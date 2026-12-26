@@ -56,7 +56,12 @@ import {
   TaskTagInput,
   TaskUpdateInput,
 } from "@t3tools/tasks-contracts/v1";
-import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import type * as Stream from "effect/Stream";
 import type * as Effect from "effect/Effect";

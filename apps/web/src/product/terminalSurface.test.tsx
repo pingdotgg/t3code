@@ -49,7 +49,7 @@ await vi.hoisted(async () => {
 });
 
 vi.mock("../components/settings/useScopedSettings", async (importOriginal) => {
-  const { DEFAULT_UNIFIED_SETTINGS } = await import("@t3tools/contracts");
+  const { DEFAULT_UNIFIED_SETTINGS } = await import("@t3tools/contracts/settings");
   return {
     ...(await importOriginal<typeof import("../components/settings/useScopedSettings")>()),
     useScopedSettings: () => DEFAULT_UNIFIED_SETTINGS,

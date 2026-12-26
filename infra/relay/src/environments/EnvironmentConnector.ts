@@ -1,11 +1,11 @@
 import {
+  EnvironmentConnectHttpClientApi,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
   EnvironmentHttpForbiddenError,
   EnvironmentHttpInternalServerError,
   EnvironmentHttpUnauthorizedError,
-} from "@t3tools/contracts";
-import { makeEnvironmentHttpApiClient } from "@t3tools/client-runtime/rpc";
+} from "@t3tools/contracts/environmentConnectHttp";
 import {
   RelayCloudEnvironmentHealthProofPayload,
   RelayEnvironmentHealthResponse,
@@ -44,6 +44,7 @@ import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
@@ -133,8 +134,7 @@ export type EnvironmentConnectorError =
   | EnvironmentMintRequestFailed
   | EnvironmentMintRequestTimedOut
   | EnvironmentMintResponseInvalid
-  | EnvironmentLinks.EnvironmentLinkLookupPersistenceError
-  | ManagedEndpointAllocations.ManagedEndpointAllocationPersistenceError;
+  | EnvironmentLinks.EnvironmentLinkLookupPersistenceError;
 
 const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
@@ -428,7 +428,6 @@ const rejectEnvironmentAnswer = Effect.fnUntraced(function* (input: {
 
 const make = Effect.gen(function* () {
   const links = yield* EnvironmentLinks.EnvironmentLinks;
-  const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const httpClient = yield* HttpClient.HttpClient;
   const random = yield* SecureRandom.SecureRandom;
@@ -436,9 +435,9 @@ const make = Effect.gen(function* () {
   const mint = yield* CloudMintSigner.CloudMintSigner;
   const relayIssuer = normalizeRelayIssuer(settings.relayIssuer);
   const makeEnvironmentClient = (httpBaseUrl: string) =>
-    makeEnvironmentHttpApiClient(httpBaseUrl).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
+    HttpApiClient.make(EnvironmentConnectHttpClientApi, {
+      baseUrl: new URL("/", httpBaseUrl).toString(),
+    }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
   const resolveManagedEndpoint = Effect.fn("relay.environment_connector.resolve_managed_endpoint")(
     function* (input: {
       readonly operation: "connect" | "status";
@@ -470,20 +469,15 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
         "relay.operation": "status",
       });
-      const { link, allocation } = yield* Effect.all(
-        {
-          link: links.getForUser(input),
-          allocation: allocations.get(input),
-        },
-        { concurrency: 2 },
-      );
-      if (!link) {
+      const linked = yield* links.getWithAllocationForUser(input);
+      if (!linked) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
           operation: "status",
           reason: "environment_link_not_found",
         });
       }
+      const { link, allocation } = linked;
       const endpoint = yield* resolveManagedEndpoint({
         operation: "status",
         link,
@@ -612,6 +606,12 @@ const make = Effect.gen(function* () {
           rejection,
         });
       }
+      // Counts hosts that follow mint key rotations, which bounds when a rotation may switch keys.
+      yield* Effect.annotateCurrentSpan({
+        "relay.environment.server_version": decoded.descriptor.serverVersion,
+        "relay.environment.cloud_mint_key_manifests":
+          decoded.descriptor.capabilities.cloudMintKeyManifests === true,
+      });
       return {
         environmentId: link.environmentId,
         endpoint,
@@ -634,20 +634,15 @@ const make = Effect.gen(function* () {
           reason: "client_proof_key_thumbprint_missing",
         });
       }
-      const { link, allocation } = yield* Effect.all(
-        {
-          link: links.getForUser(input),
-          allocation: allocations.get(input),
-        },
-        { concurrency: 2 },
-      );
-      if (!link) {
+      const linked = yield* links.getWithAllocationForUser(input);
+      if (!linked) {
         return yield* new EnvironmentConnectNotAuthorized({
           environmentId: input.environmentId,
           operation: "connect",
           reason: "environment_link_not_found",
         });
       }
+      const { link, allocation } = linked;
       const endpoint = yield* resolveManagedEndpoint({
         operation: "connect",
         link,

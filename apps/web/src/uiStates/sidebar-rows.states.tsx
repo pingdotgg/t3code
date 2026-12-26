@@ -1,6 +1,6 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
-import { ChatAttachmentId } from "@t3tools/contracts";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { expect, it, vi } from "vite-plus/test";
 
 import {

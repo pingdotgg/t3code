@@ -1,5 +1,5 @@
 import { TriangleAlertIcon } from "lucide-react";
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { type ReactNode, useId, useState } from "react";
 import { T, useGT } from "gt-react";
 

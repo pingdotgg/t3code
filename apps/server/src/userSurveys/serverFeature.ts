@@ -1,10 +1,9 @@
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   USER_SURVEY_RPC_METHODS as M,
   USER_SURVEY_RPC_NAMESPACE,
   UserSurveyRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/userSurvey";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

@@ -1,8 +1,5 @@
-import type {
-  PreviewAutomationStatus,
-  PreviewListResult,
-  PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+import type { PreviewListResult, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

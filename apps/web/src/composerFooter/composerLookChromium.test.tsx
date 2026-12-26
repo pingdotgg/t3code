@@ -44,12 +44,9 @@ import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { createServer } from "vite-plus";
 

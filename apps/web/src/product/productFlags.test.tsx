@@ -1,5 +1,6 @@
 import { GTProvider } from "gt-react";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   mergeWithDefaultKeybindings,
@@ -8,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { RightPanelTabs } from "../components/RightPanelTabs";
+import { createSearchHighlight } from "../components/sidebar/SidebarSearchResults";
 import { SidebarThreadHeader } from "../components/sidebar/SidebarThreadHeader";
 import { SidebarProvider } from "../components/ui/sidebar";
 import {
@@ -270,8 +272,8 @@ function renderSidebarHeader() {
           onSearchKeyDown={() => undefined}
           onSearchFocus={() => undefined}
           isSearching={false}
-          searchResultCount={0}
-          activeSearchResultIndex={0}
+          searchResultKeys={[]}
+          searchHighlight={createSearchHighlight()}
           onClearSearch={() => undefined}
         />
       </SidebarProvider>

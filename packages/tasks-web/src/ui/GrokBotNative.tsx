@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
-import type { DesktopGrokBotBridge } from "@t3tools/contracts";
+import type { DesktopGrokBotBridge } from "@t3tools/contracts/ipc";
 import { useGT } from "gt-react";
 
 import { Button } from "../../../../apps/web/src/components/ui/button.tsx";

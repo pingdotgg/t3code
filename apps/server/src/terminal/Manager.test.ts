@@ -2,26 +2,23 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
-  EventId,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
-  type TerminalWriteInput,
-  ProjectId,
-  ThreadId,
   TerminalCwdNotFoundError,
   TerminalAttachStreamEvent,
-  type TerminalEvent,
-  type TerminalOpenInput,
-  ProviderDriverKind,
-  ProviderInstanceId,
   retainedTerminalHistory,
-  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+  type TerminalWriteInput,
+  type TerminalEvent,
+  type TerminalOpenInput,
+} from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";

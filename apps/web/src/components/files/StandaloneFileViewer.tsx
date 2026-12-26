@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EditorId, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { lazy, Suspense } from "react";
 
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";

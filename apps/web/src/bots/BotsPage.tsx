@@ -15,8 +15,8 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthMcpClientAccess,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react";

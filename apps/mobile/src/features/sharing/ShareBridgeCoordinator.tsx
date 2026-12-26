@@ -1,10 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import * as SecureStore from "expo-secure-store";
 import { useMessages } from "gt-react-native";
 import { useEffect, useRef } from "react";

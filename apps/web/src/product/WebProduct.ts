@@ -1,4 +1,4 @@
-import { RpcScopeAuthorization, WsRpcGroup } from "@t3tools/contracts";
+import { RpcScopeAuthorization, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { makeWsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import {
   UPSTREAM_PRODUCT_FLAGS,

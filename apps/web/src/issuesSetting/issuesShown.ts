@@ -1,4 +1,4 @@
-import type { ClientSettings } from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 
 import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 import { isProductFeatureShown } from "../product/productFlags";

@@ -1,4 +1,4 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
 
 import { SettingResetButton, SettingsRow } from "../components/settings/settingsLayout";

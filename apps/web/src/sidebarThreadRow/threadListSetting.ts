@@ -1,4 +1,4 @@
-import type { ClientSettings, SidebarThreadList } from "@t3tools/contracts";
+import type { ClientSettings, SidebarThreadList } from "@t3tools/contracts/settings";
 import type { ProductSurfaceVariant } from "@t3tools/shared/productFlags";
 
 import { useClientSettings } from "../hooks/useSettings";

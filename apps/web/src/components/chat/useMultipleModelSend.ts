@@ -1,10 +1,8 @@
 import { useMessages, msg, plural, part } from "gt-react";
-import {
-  type EnvironmentId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -33,8 +31,6 @@ import {
   deriveComposerSendTitle,
   type makeThreadErrorSetter,
   withMessageContext,
-  SEND_FAILURE_TAIL,
-  threadActionErrorText,
 } from "../ChatView.logic";
 import {
   draftFanoutSelectionsAtom,
@@ -45,6 +41,7 @@ import {
   startFanoutThread,
 } from "./chatViewSend";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
+import { SEND_FAILURE_TAIL, threadActionErrorText } from "../ChatView.logic";
 
 interface MultipleModelSendInput {
   readonly environmentId: EnvironmentId;

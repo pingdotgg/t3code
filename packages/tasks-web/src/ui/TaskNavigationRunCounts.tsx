@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-native-title-tooltip -- ported V1 Tasks UI; moves to Tooltip with the product UI phase. */
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskRunCount } from "@t3tools/tasks-contracts/v1";
 import { useGT } from "gt-react";
 

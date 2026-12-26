@@ -7,7 +7,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useContext } from "react";
 
 import { errorToastDescription } from "~/components/errors/ErrorDetails";

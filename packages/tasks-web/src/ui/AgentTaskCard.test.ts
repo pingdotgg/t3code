@@ -42,7 +42,7 @@ import {
   COMPOSER_TASK_DRAG_TYPE,
   decodeTaskDragPayload,
 } from "../../../../apps/web/src/components/chat/composerTaskDrag.ts";
-import { Option } from "effect";
+import * as Option from "effect/Option";
 
 const task = (overrides: Partial<ScopedTaskListItem> = {}) =>
   ({

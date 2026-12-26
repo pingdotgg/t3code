@@ -6,8 +6,8 @@ import {
   type AuthClientSession,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 import { type M, mSource, msg } from "gt-i18n";

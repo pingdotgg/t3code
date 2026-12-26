@@ -169,15 +169,15 @@ describe("OpenCode session tools", () => {
       expect(cueT3Tools.length + OPENCODE_OWN_TOOLS_ALLOWANCE).toBeGreaterThan(API_TOOL_LIMIT);
 
       const computerUse = yield* exposure.search(SESSION, "computer");
-      expect(computerUse.map((tool) => tool.name).sort()).toEqual(
+      expect(computerUse.tools.map((tool) => tool.name).sort()).toEqual(
         COMPUTER_USE_TOOLS.map((tool) => tool.name).sort(),
       );
       // "use" also matches send_to_user, so the loosest query still finds the screenshot tool.
-      expect((yield* exposure.search(SESSION, "computer use")).map((tool) => tool.name)).toContain(
-        "computer_screenshot",
-      );
+      expect(
+        (yield* exposure.search(SESSION, "computer use")).tools.map((tool) => tool.name),
+      ).toContain("computer_screenshot");
       const browser = yield* exposure.search(SESSION, "browser preview");
-      expect(browser.map((tool) => tool.name)).toContain("preview_open");
+      expect(browser.tools.map((tool) => tool.name)).toContain("preview_open");
       // The search words OPENCODE_T3_TOOL_SEARCH_INSTRUCTIONS names, one tool each finds.
       for (const [query, tool] of [
         ["preview", "preview_open"],
@@ -198,9 +198,9 @@ describe("OpenCode session tools", () => {
         ["deploy", "thread_deploy"],
       ] as const) {
         expect(OPENCODE_T3_TOOL_SEARCH_INSTRUCTIONS).toContain(`\`${query}\``);
-        expect((yield* exposureFor().search(SESSION, query)).map((found) => found.name)).toContain(
-          tool,
-        );
+        expect(
+          (yield* exposureFor().search(SESSION, query)).tools.map((found) => found.name),
+        ).toContain(tool);
       }
 
       const sent = sentToModel(exposure);

@@ -4,7 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import { TaskError } from "@t3tools/tasks-contracts/v1";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 import {
   McpInvocationContext,
   McpToolAccess,

@@ -1,16 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { pipe } from "effect/Function";
-import { Atom } from "effect/reactivity";
+import * as Function from "effect/Function";
+import * as Atom from "effect/reactivity/Atom";
 import {
   isTaskOutputCitation,
   type AssistantCitation,
   type AssistantMessageCitation,
-  type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
   useRouter,
   type AnyRouter,
@@ -56,7 +56,7 @@ export function assistantCitationFromLocation(href: string): AssistantMessageCit
   const hash = href.slice(hashIndex + 1);
   if (!hash.startsWith(CITATION_HASH_PREFIX) || hash.length > MAX_CITATION_HASH_LENGTH) return null;
   try {
-    const citation = pipe(
+    const citation = Function.pipe(
       hash.slice(CITATION_HASH_PREFIX.length),
       Base64Url.decodeString,
       Result.getOrThrow,

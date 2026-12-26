@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderMcpStatus } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderMcpStatus } from "@t3tools/contracts/orchestrationV2";
 import type { useGT } from "gt-react";
 import { PlugIcon, UnplugIcon } from "lucide-react";
 

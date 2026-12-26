@@ -27,7 +27,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
-import { useSettingsTarget } from "../settings/EnvironmentPicker.tsx";
+import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { Note, SettingsPage } from "../settings/controls.tsx";
 import { openAccount } from "../settings/T3ConnectProfilePage.tsx";
 
@@ -44,7 +44,7 @@ export function BotSetupScreen() {
   const m = useMessages();
   const navigation = useNavigation();
   const params = useRoute().params as SettingsRoutes["BotSetup"];
-  const target = useSettingsTarget().targets.find(
+  const target = useAtomValue(settingsTargetsAtom).find(
     (entry) => entry.environmentId === params.environmentId,
   );
   const signedIn = useAtomValue(managedRelaySessionAtom) !== null;

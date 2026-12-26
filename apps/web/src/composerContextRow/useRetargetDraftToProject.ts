@@ -1,6 +1,6 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";

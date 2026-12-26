@@ -2,7 +2,7 @@
  * An automation's editable settings, as the automation window holds them
  * (moved from the former Automations page), and the upsert they save as.
  */
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { msg, type Msg } from "gt-react";
 import {
   DEFAULT_AUTOMATION_TASK_STATUS,

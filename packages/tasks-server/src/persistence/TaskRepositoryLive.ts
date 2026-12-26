@@ -50,7 +50,8 @@ import {
   statusForPersonAudience,
   taskKindAudienceError,
 } from "@t3tools/tasks-contracts/v1";
-import { ModelSelection, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -61,7 +62,7 @@ import * as Option from "effect/Option";
 import { BackgroundNotices } from "../../../../apps/server/src/extensionApi.ts";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { SqlError } from "effect/sql/SqlError";
+import * as SqlError from "effect/sql/SqlError";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
 import {
@@ -482,7 +483,7 @@ const makeTaskRepository = Effect.gen(function* () {
       return result;
     },
     Effect.mapError((cause) =>
-      cause instanceof SqlError
+      cause instanceof SqlError.SqlError
         ? toTaskPersistenceSqlError("TaskRepository.transaction")(cause)
         : cause,
     ),

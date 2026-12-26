@@ -1,10 +1,6 @@
-import {
-  CommandId,
-  DEFAULT_SERVER_SETTINGS,
-  MessageId,
-  ThreadId,
-  type OrchestrationV2Notification,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

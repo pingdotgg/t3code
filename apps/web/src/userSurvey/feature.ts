@@ -1,4 +1,4 @@
-import { UserSurveyRpcGroup } from "@t3tools/contracts";
+import { UserSurveyRpcGroup } from "@t3tools/contracts/userSurvey";
 
 // The pure host module: the product entry imports this file while the
 // connection runtime is still initializing.

@@ -10,13 +10,9 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  isStudioProject,
-  type EnvironmentId,
-  type ProjectIconOverride,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isStudioProject } from "@t3tools/contracts/orchestrationProject";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";

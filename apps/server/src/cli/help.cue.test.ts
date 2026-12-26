@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 
 import { makeCli } from "../binCli.ts";
 

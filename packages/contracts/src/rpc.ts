@@ -438,6 +438,10 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerSetTelemetryTierInput,
+  ServerReportClientErrorInput,
+  ServerTelemetryStatus,
+  TelemetryLockedError,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -712,6 +716,8 @@ export const WS_METHODS = {
   serverSetTelemetryInternalDevice: "server.setTelemetryInternalDevice",
   serverGetTelemetryPreference: "server.getTelemetryPreference",
   serverSetTelemetryPreference: "server.setTelemetryPreference",
+  serverSetTelemetryTier: "server.setTelemetryTier",
+  serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
@@ -1370,6 +1376,7 @@ const WsServerSetTelemetryInternalDeviceRpc = Rpc.make(
     error: Schema.Union([EnvironmentAuthorizationError, TelemetryInternalDeviceError]),
   },
 );
+
 const WsServerGetTelemetryPreferenceRpc = Rpc.make(WS_METHODS.serverGetTelemetryPreference, {
   payload: Schema.Struct({}),
   success: TelemetryPreference,
@@ -1381,6 +1388,20 @@ const WsServerSetTelemetryPreferenceRpc = Rpc.make(WS_METHODS.serverSetTelemetry
   success: TelemetryPreference,
   error: Schema.Union([EnvironmentAuthorizationError, TelemetryPreferenceError]),
 });
+
+const WsServerSetTelemetryTierRpc = Rpc.make(WS_METHODS.serverSetTelemetryTier, {
+  payload: ServerSetTelemetryTierInput,
+  success: ServerTelemetryStatus,
+  error: Schema.Union([TelemetryLockedError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** Answers whether the report was queued; false below Full or when throttled. */
+const WsServerReportClientErrorRpc = Rpc.make(WS_METHODS.serverReportClientError, {
+  payload: ServerReportClientErrorInput,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
   payload: ListTextGeneratorModelsInput,
   success: ListTextGeneratorModelsResult,
@@ -2930,6 +2951,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerSetTelemetryInternalDeviceRpc,
   WsServerGetTelemetryPreferenceRpc,
   WsServerSetTelemetryPreferenceRpc,
+  WsServerSetTelemetryTierRpc,
+  WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,

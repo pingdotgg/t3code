@@ -5,7 +5,7 @@ import {
   USER_SURVEY_RPC_METHODS,
   UserSurveyError,
   UserSurveyRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/userSurvey";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 

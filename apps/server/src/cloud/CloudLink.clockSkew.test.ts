@@ -3,11 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  AuthSessionId,
-  EnvironmentAuthenticatedPrincipal,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentAuthenticatedPrincipal } from "@t3tools/contracts/environmentHttp";
 import {
   RelayEnvironmentLinkProofPayload,
   RelayEnvironmentMintResponseProofPayload,
@@ -32,7 +29,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse, HttpServer } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -190,6 +189,7 @@ const provideCloudLink =
               recoveryRequests: Stream.never,
               requestRecovery: () => Effect.void,
               tunnelConnected: Stream.never,
+              tunnelWanted: Stream.never,
               inspectConnector: Effect.succeed(null),
               restartConnector: unused,
               readinessChanged: Stream.never,

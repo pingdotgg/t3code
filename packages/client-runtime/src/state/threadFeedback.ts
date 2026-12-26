@@ -1,14 +1,15 @@
-import { errorI18nMessage, resolveMarkedText } from "../errors/translatable.ts";
-import { MessageId, type ProviderUploadFeedbackResult } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderUploadFeedbackResult } from "@t3tools/contracts/provider";
 
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "./runtime.ts";
-import { plainErrorSentence } from "../errors/plainError.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { errorI18nMessage, resolveMarkedText } from "../errors/translatable.ts";
+import { plainErrorSentence } from "../errors/plainError.ts";
 
 type CodexFeedbackSubmissionDetails = {
   readonly id: MessageId;

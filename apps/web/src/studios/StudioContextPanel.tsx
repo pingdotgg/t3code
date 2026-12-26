@@ -7,17 +7,13 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  isStudioProject,
-  type EnvironmentId,
-  type ProjectIconOverride,
-  type ProjectId,
-  type ScheduledTask,
-  type ScheduledTaskUpsertSchedule,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isStudioProject } from "@t3tools/contracts/orchestrationProject";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
+import type { ScheduledTask, ScheduledTaskUpsertSchedule } from "@t3tools/contracts/scheduledTask";
 import { useRouter } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,

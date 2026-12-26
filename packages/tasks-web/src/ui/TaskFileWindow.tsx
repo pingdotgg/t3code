@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckIcon, CopyIcon, MessagesSquareIcon, XIcon } from "lucide-react";
 import { msg } from "gt-react";
-import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 
 import { WorkspaceEntryIcon } from "../../../../apps/web/src/components/chat/WorkspaceEntryIcon.tsx";

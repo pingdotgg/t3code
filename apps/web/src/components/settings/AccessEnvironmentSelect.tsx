@@ -1,4 +1,5 @@
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { T, useGT } from "gt-react";
 
 import type { EnvironmentPresentation } from "~/state/environments";

@@ -1,9 +1,6 @@
-import {
-  toTelemetryProvider,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { toTelemetryProvider, type ServerProvider } from "@t3tools/contracts/server";
 import { useEffect, useRef } from "react";
 
 import { useRecordClientEvent } from "../hooks/useRecordClientEvent";

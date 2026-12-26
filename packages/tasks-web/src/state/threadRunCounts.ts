@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TaskChange, TaskRunCount } from "@t3tools/tasks-contracts/v1";
 import type { TasksWebRpcClient } from "../rpc/tasksRpcClient.ts";
 import { isFinishedRunStatus } from "../ui/taskRunPresentation.ts";

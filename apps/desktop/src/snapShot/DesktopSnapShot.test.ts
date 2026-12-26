@@ -1,11 +1,7 @@
 import * as MacPermissions from "../permissions/MacPermissions.ts";
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  DesktopPendingSnapShot,
-  type ClientSettings,
-  type DesktopSnapShotEvent,
-} from "@t3tools/contracts";
+import { DesktopPendingSnapShot, type DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -242,6 +238,7 @@ vi.mock("node:child_process", () => ({
     };
     spawnedPollers.push(record);
     const child = {
+      stdin: { on: vi.fn(), end: vi.fn() },
       stderr: {
         on: (_event: "data", listener: (chunk: Buffer) => void) => {
           stderrListeners.push(listener);
@@ -597,10 +594,10 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     const capture = await takeSnapshot();
     return { width: bounds.width, height: bounds.height, png: capture.png };
   });
-  macCaptureMock.mockReset().mockImplementation(async (_active: unknown, imagePath: string) => {
+  macCaptureMock.mockReset().mockImplementation(async (active: unknown, imagePath: string) => {
     const capture = await takeSnapshot();
     images.set(imagePath, capture.png);
-    return { source: { name: capture.title }, png: capture.png };
+    return { active, source: { name: capture.title }, png: capture.png };
   });
   linuxCaptureMock.mockReset().mockImplementation(async () => {
     const capture = await takeSnapshot();
@@ -1513,7 +1510,12 @@ it.effect.each([false])(
     activeWindowMock.mockReset().mockResolvedValue(active);
     macCaptureMock.mockReset();
     if (fails) macCaptureMock.mockRejectedValue(new Error("Capture denied"));
-    else macCaptureMock.mockResolvedValue({ source: { name: "Setup" }, png: Buffer.from("png") });
+    else
+      macCaptureMock.mockResolvedValue({
+        active,
+        source: { name: "Setup" },
+        png: Buffer.from("png"),
+      });
     accessibilityProcessReadMock.mockClear();
     const cleanup = vi.fn();
     return Effect.scoped(

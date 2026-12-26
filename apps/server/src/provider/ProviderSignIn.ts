@@ -1,11 +1,8 @@
 // Opens a terminal in the calling agent's thread with a provider's sign-in command typed in,
 // the way the Welcome page does. The user reviews it and presses Enter themselves.
-import {
-  PROVIDER_DISPLAY_NAMES,
-  type ServerProvider,
-  type ThreadId,
-  toTelemetryProvider,
-} from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { type ServerProvider, toTelemetryProvider } from "@t3tools/contracts/server";
 import {
   providerSignInTerminalId,
   resolveProviderSignInCommand,

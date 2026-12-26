@@ -1,15 +1,11 @@
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AntigravitySettings,
-  ClaudeSettings,
-  CodexSettings,
-  defaultInstanceIdForDriver,
-  ProviderDriverKind,
   type ProviderInstallCancelInput,
   type ProviderInstallState,
-  type ProviderInstanceId,
-  ProviderSetupError,
   type ProviderSetupInput,
-} from "@t3tools/contracts";
+  ProviderSetupError,
+} from "@t3tools/contracts/providerSetup";
+import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
@@ -24,7 +20,6 @@ import * as Stream from "effect/Stream";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
-import * as OpenCodeInstallation from "./OpenCodeInstallation.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
@@ -33,6 +28,8 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import * as OpenCodeInstallation from "./OpenCodeInstallation.ts";
+import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const OPENCODE = ProviderDriverKind.make("opencode");
@@ -225,7 +222,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         instanceId,
         operation,
         detail:
-          "This instance uses a custom executable. Clear its binary path to manage installation in Cue.",
+          "This provider runs a custom executable. Clear Command in its settings to manage installation in Cue.",
       });
     // The vendor scripts install into these folders, so their verify step must look there too.
     const env = yield* withVendorCliInstallPath(

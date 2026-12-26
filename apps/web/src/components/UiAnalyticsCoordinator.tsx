@@ -1,4 +1,4 @@
-import type { AppView } from "@t3tools/contracts";
+import type { AppView } from "@t3tools/contracts/server";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef } from "react";
 

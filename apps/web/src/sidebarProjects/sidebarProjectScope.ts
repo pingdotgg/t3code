@@ -1,6 +1,6 @@
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { useProjects } from "../state/entities";

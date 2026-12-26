@@ -2,13 +2,13 @@ import {
   ASSISTANT_CITATION_MAX_ID_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   ASSISTANT_CITATION_TASK_TITLE_LENGTH,
-  EnvironmentId,
   TaskOutputCitation,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { TaskId, TaskKind } from "@t3tools/tasks-contracts/v1";
-import { Option, Schema } from "effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { type RefObject, useEffect, useEffectEvent } from "react";
 
 import { formatAssistantCitationForComposer } from "../../composer-logic";

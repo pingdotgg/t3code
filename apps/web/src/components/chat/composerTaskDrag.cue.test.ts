@@ -1,13 +1,12 @@
 import {
   ASSISTANT_CITATION_MAX_ID_LENGTH,
   ASSISTANT_CITATION_TASK_TITLE_LENGTH,
-  EnvironmentId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { TaskId } from "@t3tools/tasks-contracts/v1";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
-import { Option } from "effect";
+import * as Option from "effect/Option";
 
 import {
   type ComposerMentionDropHost,

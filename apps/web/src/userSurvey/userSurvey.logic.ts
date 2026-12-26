@@ -1,4 +1,8 @@
-import type { UserSurvey, UserSurveyAnswer, UserSurveyQuestion } from "@t3tools/contracts";
+import type {
+  UserSurvey,
+  UserSurveyAnswer,
+  UserSurveyQuestion,
+} from "@t3tools/contracts/userSurvey";
 
 /** What the person has entered for one question so far. */
 export interface SurveyDraftAnswer {

@@ -35,6 +35,7 @@ const baseConfig = {
   cloudMintPublicKey: "unused",
   managedEndpointBaseDomain: undefined,
   managedEndpointNamespace: undefined,
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
 } satisfies RelayConfiguration.RelayConfiguration["Service"];
 
 const config = {

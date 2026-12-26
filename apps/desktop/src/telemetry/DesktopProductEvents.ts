@@ -1,9 +1,9 @@
 import {
   DESKTOP_BACKEND_EXIT_SIGNALS,
-  DesktopProductEventMessage,
   type DesktopBackendExitSignal,
   type DesktopProductEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/errorTelemetry";
+import { DesktopProductEventMessage } from "@t3tools/contracts/resourceTelemetry";
 import { fingerprintError } from "@t3tools/shared/errorFingerprint";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

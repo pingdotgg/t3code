@@ -1,6 +1,6 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
-import { CUE_PRODUCT_NAME, CUE_SITE_URL } from "@t3tools/shared/cueIdentity";
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import { formatAppDisplayName, resolveHostedAppChannelLabel } from "./branding.logic";
+import { CUE_PRODUCT_NAME, CUE_SITE_URL } from "@t3tools/shared/cueIdentity";
 
 function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
   if (typeof window === "undefined") {

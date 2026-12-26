@@ -1,4 +1,4 @@
-import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useParams } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useCallback, useEffect, useRef } from "react";

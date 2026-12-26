@@ -1,7 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import * as NodeTimersPromises from "node:timers/promises";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TaskChange, TaskThreadRunCountsResult } from "@t3tools/tasks-contracts/v1";
 import type { TasksWebRpcClient } from "../rpc/tasksRpcClient.ts";
 import { ThreadRunCountsStore } from "../state/threadRunCounts.ts";

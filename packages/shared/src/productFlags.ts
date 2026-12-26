@@ -8,7 +8,7 @@
  * web compositions. The hook points are listed in
  * `docs/internals/product-flags.md`.
  */
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 
 export interface ProductFlags {
   /** Pull requests for users: the PR page, panels, badges, settings and shortcuts, review guides. */

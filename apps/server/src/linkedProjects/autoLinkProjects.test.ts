@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
 import * as NodePath from "node:path";
 
-import { type OrchestrationV2TurnItem, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 

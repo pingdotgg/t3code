@@ -11,7 +11,7 @@ import {
 } from "./canvasStore";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isNarrowChat } from "../../narrowChat/narrowChat";
 
 function panelWidthTransitions(element: HTMLElement) {

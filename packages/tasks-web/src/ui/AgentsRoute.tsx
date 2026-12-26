@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useCanGoBack, useLocation, useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { taskWorkflowVersionOf } from "@t3tools/tasks-contracts/v1";
 
 import { usePrimarySettings } from "../../../../apps/web/src/hooks/useSettings.ts";

@@ -167,6 +167,9 @@ export const VcsCreateWorktreeInput = Schema.Struct({
   newRefName: Schema.optional(GitRefName),
   baseRefName: Schema.optional(GitRefName),
   path: Schema.NullOr(NonBlankString),
+  /** Holds it for the next new thread; the request ends once it is used or deleted. */
+  ahead: Schema.optional(Schema.Boolean),
+  startFromOrigin: Schema.optional(Schema.Boolean),
 });
 export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
 

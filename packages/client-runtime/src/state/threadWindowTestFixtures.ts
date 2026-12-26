@@ -3,7 +3,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 function turnItems(
   threadId: OrchestrationV2ThreadProjection["thread"]["id"],

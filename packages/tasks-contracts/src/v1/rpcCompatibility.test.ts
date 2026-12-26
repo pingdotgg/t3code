@@ -1,4 +1,9 @@
-import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { assert, test } from "vite-plus/test";
 

@@ -1,7 +1,8 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { isStudioProject, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isStudioProject } from "@t3tools/contracts/orchestrationProject";
 import { CheckIcon, LayersIcon } from "lucide-react";
 import { memo, useRef, useState } from "react";
 import { T, useGT } from "gt-react";

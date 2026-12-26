@@ -2,7 +2,7 @@ import { useGT, useLocale, type GT } from "gt-react";
 import { useEffect, useEffectEvent, useMemo } from "react";
 import { BellIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskReminder } from "@t3tools/tasks-contracts/v1";
 
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";

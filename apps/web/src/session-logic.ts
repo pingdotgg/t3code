@@ -1,22 +1,22 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-import {
-  type AssetResource,
-  type OrchestrationV2Checkpoint,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2TurnItem,
-  type RunId,
-  type ToolActivitySurface,
-  type ToolActivityIcon,
-  type ToolActivitySource,
-  type ThreadId,
-  type TurnItemId,
-  type OrchestrationV2RunStatus,
-} from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2TurnItem,
+  OrchestrationV2RunStatus,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ToolActivitySurface,
+  ToolActivityIcon,
+  ToolActivitySource,
+} from "@t3tools/contracts/providerRuntime";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
@@ -33,6 +33,7 @@ import {
 } from "@t3tools/shared/toolOutput";
 import {
   contextCompactionLabel,
+  providerErrorPresentation,
   workEntryIndicatesToolFailure,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -77,7 +78,7 @@ export type WorkLogToolLifecycleStatus =
   | "stopped";
 
 export interface WorkLogEntry {
-  readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  readonly questionAnswer?: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   readonly id: string;
   readonly createdAt: string;
   readonly runId?: RunId | null;
@@ -279,7 +280,9 @@ const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
 // The server never closes a todo list when its run ends, so a step of an ended run that was
 // still running is shown as not started. A later turn can update a list an earlier run wrote;
 // lists from older servers do not name that run, so they count as live while any run is.
-export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
+export function findLatestTaskList(
+  projection: Pick<ThreadStructure, "runs" | "plans"> | null,
+): TaskListPlan | null {
   if (projection === null) return null;
   const runOrdinals = new Map<RunId | null, number>(
     projection.runs.map((run) => [run.id, run.ordinal]),
@@ -378,48 +381,6 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
     default:
       return "info";
   }
-}
-
-export function providerErrorPresentation(
-  item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
-  resolve: MessageResolver = mSource,
-  locale?: string,
-): { readonly label: string; readonly detail: string } {
-  // The server titles failures after the provider ("Codex usage limit reached").
-  const title =
-    item.title?.trim() ||
-    (item.failure.class === "usage_limit"
-      ? resolve(msg("Usage limit reached"))
-      : resolve(msg("Agent stopped with an error")));
-  if (item.retry === undefined) {
-    return { label: title, detail: item.failure.message };
-  }
-  const progress =
-    item.retry.maxAttempts === null
-      ? resolve(msg`attempt ${{ attempt: item.retry.attempt }}`)
-      : resolve(
-          msg`attempt ${{ attempt: item.retry.attempt }} of ${{ maxAttempts: item.retry.maxAttempts }}`,
-        );
-  const label =
-    item.status === "running"
-      ? resolve(msg`Retrying (${{ progress }})`)
-      : item.status === "completed"
-        ? resolve(msg`Recovered after retrying (${{ progress }})`)
-        : item.status === "failed"
-          ? resolve(msg`${{ title }} after retrying (${{ progress }})`)
-          : resolve(msg`Stopped retrying (${{ progress }})`);
-  const retryDelay =
-    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
-      ? item.retry.retryDelayMs < 1_000
-        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
-        : ` ${resolve(
-            msg`Retrying in ${{ delay: new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(item.retry.retryDelayMs / 1_000) }}s.`,
-          )}`
-      : "";
-  return {
-    label,
-    detail: `${item.failure.message}${retryDelay}`,
-  };
 }
 
 function projectedWorkEntry(

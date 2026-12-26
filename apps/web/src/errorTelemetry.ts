@@ -1,4 +1,5 @@
-import type { AppErrorKind, ClientTelemetryEvent } from "@t3tools/contracts";
+import type { AppErrorKind } from "@t3tools/contracts/errorTelemetry";
+import type { ClientTelemetryEvent } from "@t3tools/contracts/server";
 import { fingerprintError } from "@t3tools/shared/errorFingerprint";
 
 type AppErrorEvent = Extract<ClientTelemetryEvent, { event: "app.error" }>;

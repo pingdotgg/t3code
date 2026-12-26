@@ -2,7 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import * as NodeTimersPromises from "node:timers/promises";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
-import { RpcClientError } from "effect/rpc";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 import type {
   TaskChange,

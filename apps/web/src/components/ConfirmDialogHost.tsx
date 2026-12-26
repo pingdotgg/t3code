@@ -15,6 +15,7 @@ import {
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
+import { ScrollArea } from "./ui/scroll-area";
 import type { MessageResolver } from "../i18n/messages";
 
 type ConfirmationCopy = {
@@ -68,6 +69,7 @@ export function ConfirmDialogHost() {
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const rememberLabel = state.status === "idle" ? undefined : state.rememberLabel;
+  const details = state.status === "idle" ? null : state.details;
   const onCancel = () => queue.respond(state, false, rememberLabel !== undefined && remembered);
   const onConfirm = () => queue.respond(state, true, rememberLabel !== undefined && remembered);
 
@@ -85,7 +87,7 @@ export function ConfirmDialogHost() {
       }}
     >
       <AlertDialogPopup>
-        <AlertDialogHeader>
+        <AlertDialogHeader className={details ? "shrink-0" : undefined}>
           <AlertDialogTitle>{copy.title}</AlertDialogTitle>
           {copy.description ? (
             <AlertDialogDescription className="whitespace-pre-line">
@@ -102,6 +104,11 @@ export function ConfirmDialogHost() {
             </label>
           ) : null}
         </AlertDialogHeader>
+        {details ? (
+          <ScrollArea scrollFade>
+            <div className="px-6 pb-4">{details}</div>
+          </ScrollArea>
+        ) : null}
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>
             <T>Cancel</T>

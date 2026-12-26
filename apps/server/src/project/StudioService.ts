@@ -1,11 +1,9 @@
-import {
-  CommandId,
-  ProjectId,
-  type StudioConvertProjectInput,
-  type StudioCreateInput,
-  type StudioCreateResult,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  StudioConvertProjectInput,
+  StudioCreateInput,
+  StudioCreateResult,
+} from "@t3tools/contracts/project";
 import { newProjectFolderName } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";

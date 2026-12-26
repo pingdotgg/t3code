@@ -1,8 +1,8 @@
-import {
-  DesktopHostTelemetryMessage,
-  type DesktopProductEvent,
-  type DesktopSessionStateEntry,
-} from "@t3tools/contracts";
+import type {
+  DesktopProductEvent,
+  DesktopSessionStateEntry,
+} from "@t3tools/contracts/errorTelemetry";
+import { DesktopHostTelemetryMessage } from "@t3tools/contracts/resourceTelemetry";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

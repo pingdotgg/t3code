@@ -2,11 +2,9 @@ import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   ASSISTANT_CITATION_TASK_TITLE_LENGTH,
   type AssistantCitation,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";

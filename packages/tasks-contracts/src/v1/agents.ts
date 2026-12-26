@@ -1,13 +1,12 @@
 import {
-  ProviderInteractionMode,
   IsoDateTime,
-  ModelSelection,
   PositiveInt,
   ProjectId,
-  RuntimeMode,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

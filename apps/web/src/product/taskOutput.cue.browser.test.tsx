@@ -1,5 +1,6 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, ProjectId, ThreadId, type AssetResource } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { TaskOutput } from "@t3tools/tasks-web";
 import { readPanelTaskKey, setPanelTaskKey } from "@t3tools/tasks-web/openTask";
@@ -65,7 +66,8 @@ vi.mock(import("~/state/server"), async (original) => {
 vi.mock(import("~/state/session"), async (original) => {
   const { Option } = await import("effect");
   const { PrimaryConnectionTarget } = await import("@t3tools/client-runtime/connection");
-  const { AuthStandardClientScopes, EnvironmentId } = await import("@t3tools/contracts");
+  const { AuthStandardClientScopes } = await import("@t3tools/contracts/auth");
+  const { EnvironmentId } = await import("@t3tools/contracts/baseSchemas");
   const target = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("environment-1"),
     label: "Local",

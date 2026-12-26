@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { onTestFinished, test } from "vite-plus/test";
 
 import { ComputerUseSettings } from "@t3tools/computer-use-contracts";
-import { ServerSettings } from "@t3tools/contracts";
+import { ServerSettings } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import {

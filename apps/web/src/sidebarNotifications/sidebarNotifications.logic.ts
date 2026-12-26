@@ -1,5 +1,7 @@
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
-import type { BackgroundNotice, DesktopUpdateState, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import type { BackgroundNotice } from "@t3tools/contracts/server";
 import { n, part, plural, type useGT } from "gt-react";
 
 import { APP_BASE_NAME } from "../branding";

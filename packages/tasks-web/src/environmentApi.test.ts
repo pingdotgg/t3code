@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { createElement } from "react";
 import { create } from "react-test-renderer";

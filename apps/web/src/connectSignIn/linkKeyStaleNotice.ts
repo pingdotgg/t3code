@@ -1,5 +1,6 @@
-import { type EnvironmentId, LINK_KEY_STALE_NOTICE_ID } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { LINK_KEY_STALE_NOTICE_ID } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 
 import { serverEnvironment } from "../state/server";
 

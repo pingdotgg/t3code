@@ -10,15 +10,11 @@ import {
 } from "react";
 import { ArchiveRestoreIcon, ArrowLeftIcon } from "lucide-react";
 import { msg, n, part, plural, useGT, useMessages, type Msg } from "gt-react";
-import type {
-  EnvironmentId,
-  ProviderInteractionMode,
-  ModelSelection,
-  ProviderInstanceId,
-  ProviderOptionSelection,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   DEFAULT_TASK_STATUS,
   type TaskAgentRunTriggerStatus,

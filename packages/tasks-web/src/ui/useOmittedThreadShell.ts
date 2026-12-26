@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useThreadShell } from "../../../../apps/web/src/state/entities.ts";
 import { threadFamilies } from "../../../../apps/web/src/state/threads.ts";

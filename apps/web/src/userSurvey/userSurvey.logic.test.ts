@@ -1,4 +1,4 @@
-import type { UserSurvey } from "@t3tools/contracts";
+import type { UserSurvey } from "@t3tools/contracts/userSurvey";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

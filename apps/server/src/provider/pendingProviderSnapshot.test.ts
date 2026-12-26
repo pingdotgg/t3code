@@ -1,4 +1,4 @@
-import { ClaudeSettings, CodexSettings } from "@t3tools/contracts";
+import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -4,7 +4,7 @@ import type {
   TaskAgentRunSearchInput,
   TaskAgentSearchInput,
 } from "@t3tools/tasks-contracts/v1";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import type { TasksWebAccess, TasksWebRpcClient } from "../rpc/index.ts";
 import { reuseRows, sameEnvironmentStatuses } from "./recent.ts";

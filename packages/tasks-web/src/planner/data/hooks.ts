@@ -4,7 +4,7 @@
  */
 import { mSource, useMessages } from "gt-react";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskScheduleEntry } from "@t3tools/tasks-contracts/v1";
 
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";

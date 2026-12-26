@@ -1,13 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
 import { threadShellFromProjection } from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -115,6 +111,29 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
             Story.emit(Provider.turnCompleted(t1)),
           ]
         : []),
+    );
+  });
+
+  it.effect("refuses to move a thread to another folder while background work runs", () => {
+    const story = Story.make({
+      name: "lifecycle-move-background-work",
+      providers: {
+        codex: {
+          driver: "codex",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          hasPendingBackgroundWork: Effect.succeed(true),
+        },
+      },
+    });
+    const t1 = Thread.ref("move-with-background-work");
+    return story(
+      Story.runningTurn(t1, "start a background command"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.updateMetadata(t1, { branch: "feature", worktreePath: "/tmp/feature" })),
+      Story.rejected("OrchestratorDispatchError", /still running background agents or commands/),
+      Story.projection(t1, (p) => {
+        assert.isNull(p.thread.worktreePath);
+      }),
     );
   });
 

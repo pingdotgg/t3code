@@ -3,7 +3,7 @@ import {
   APP_ERROR_MODULE_PATTERN,
   type AppErrorClass,
   type AppErrorFingerprint,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/errorTelemetry";
 
 const KNOWN_ERROR_CLASSES: ReadonlySet<string> = new Set(APP_ERROR_CLASSES);
 const MAX_FRAMES = 12;

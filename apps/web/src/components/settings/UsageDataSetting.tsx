@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, TelemetryPreference } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TelemetryPreference } from "@t3tools/contracts/server";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 

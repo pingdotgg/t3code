@@ -1,8 +1,9 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type RefObject, useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
-import { SidebarPointerSensor } from "../Sidebar.pointer";
 import type { ThreadContextDropRef } from "./threadContextDrop.logic";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { SidebarPointerSensor } from "../Sidebar.pointer";
 
 export const THREAD_CONTEXT_DROP_EVENT = "t3-thread-context-drop";
 

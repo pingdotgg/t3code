@@ -1,4 +1,4 @@
-import { FREE_AGENT_SETUP_INSTRUCTIONS } from "@t3tools/contracts";
+import { FREE_AGENT_SETUP_INSTRUCTIONS } from "@t3tools/contracts/settings";
 
 /** OpenCode's driver: a new user without an agent gets it on a free model. */
 export const FREE_AGENT_DRIVER = "opencode";

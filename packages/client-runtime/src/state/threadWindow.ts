@@ -3,7 +3,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { encodeThreadHistoryCursorBeforeRow } from "@t3tools/shared/threadHistoryCursor";
 
 import type { ThreadHistoryMeta } from "./threadHistoryMerge.ts";

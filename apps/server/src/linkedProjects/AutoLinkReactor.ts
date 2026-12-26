@@ -1,4 +1,4 @@
-import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts";
+import { CommandId, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

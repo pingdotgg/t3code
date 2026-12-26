@@ -1,4 +1,5 @@
-import type { ClientTelemetryEvent, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ClientTelemetryEvent } from "@t3tools/contracts/server";
 
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";

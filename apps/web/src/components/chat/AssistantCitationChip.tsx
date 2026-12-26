@@ -1,15 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isTaskOutputCitation,
-  type AssistantCitation,
-  type ResponseContextRecord,
-} from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useOpenTask } from "@t3tools/tasks-web/openTask";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
@@ -42,6 +38,8 @@ import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCom
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
+import { isTaskOutputCitation } from "@t3tools/contracts/assistantCitations";
+import { useOpenTask } from "@t3tools/tasks-web/openTask";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();

@@ -1,4 +1,4 @@
-import { DEFAULT_CLIENT_SETTINGS, type SidebarThreadList } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type SidebarThreadList } from "@t3tools/contracts/settings";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import { SettingResetButton, SettingsRow } from "../components/settings/settingsLayout";

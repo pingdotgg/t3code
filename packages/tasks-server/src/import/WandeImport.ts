@@ -7,7 +7,7 @@
  * Every imported task and entry has an id derived from its wande id, so a
  * rerun only adds what is missing and never changes what is there.
  */
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { TaskError, type TaskRank, type TaskScheduleEntry } from "@t3tools/tasks-contracts/v1";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

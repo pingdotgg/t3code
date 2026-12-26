@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ManagedPolicyDocument } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -18,6 +18,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as InstallPing from "./InstallPing.ts";
 
 const SentPing = Schema.fromJsonString(
@@ -157,16 +158,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("InstallPing", (i
 
       // Stub AnalyticsService here so its 1s flush fiber does not spin 86,400 ticks under TestClock.
       const stubAnalytics = Layer.succeed(AnalyticsService.AnalyticsService, {
-        record: () => Effect.succeed(false),
-        recordMilestone: () => Effect.void,
-        flush: Effect.void,
-        recordOwners: () => Effect.void,
-        sendNow: () => Effect.succeed(false),
+        ...makeTestAnalytics(),
         enabled: true,
         preference: Effect.succeed({ enabled: true, lockedBy: null }),
         setUserEnabled: (enabled) => Effect.succeed({ enabled, lockedBy: null }),
         sessionId: undefined,
-        internalDevice: Effect.succeed(false),
         setInternalDevice: (enabled) => Effect.succeed(enabled),
       });
 

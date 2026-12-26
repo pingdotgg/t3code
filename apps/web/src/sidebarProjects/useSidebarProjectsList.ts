@@ -1,4 +1,4 @@
-import { isStudioProject } from "@t3tools/contracts";
+import { isStudioProject } from "@t3tools/contracts/orchestrationProject";
 import { useState } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";

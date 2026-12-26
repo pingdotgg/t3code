@@ -6,15 +6,19 @@ import type {
   ResourceTelemetryHistoryBucket,
   ResourceTelemetryProcess,
   ResourceTelemetryProcessSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import {
+  categoryGroup,
   emptyTelemetryCounters,
+  isFixedCommandLabel,
   MAX_DELTA_INTERVAL_MS,
   mergeProcesses,
   processIdentityKey,
+  sampleProcessDelta,
+  type ProcessDelta,
   type ProcessState,
 } from "./Model.ts";
 
@@ -50,6 +54,109 @@ interface ProcessSummaryAccumulator {
   ioReadBytes: number;
   ioWriteBytes: number;
   sampleCount: number;
+}
+
+interface ProcessTreeLayout {
+  readonly identities: ReadonlyArray<{
+    readonly pid: number;
+    readonly startTimeMs: number;
+    readonly ppid: number;
+    readonly name: string;
+    readonly command: string;
+    readonly electronRole: ResourceMonitorSnapshotEvent["processes"][number]["electronRole"];
+  }>;
+  readonly externalProcesses:
+    | ReadonlyArray<{ readonly pid: number; readonly startTimeMs: number | undefined }>
+    | undefined;
+  readonly entries: ReadonlyArray<{
+    readonly index: number;
+    readonly identityKey: string;
+    readonly category: ProcessDelta["category"];
+    readonly childPids: ReadonlyArray<number>;
+    readonly depth: number;
+    readonly command: string;
+    readonly isBackend: boolean;
+  }>;
+}
+
+interface SampleTotals {
+  readonly cpuPercent: number;
+  readonly rssBytes: number;
+  readonly processCount: number;
+}
+
+/**
+ * Records the tree placement mergeProcesses chose for one native-only snapshot. Placement depends
+ * only on the identities, parent links, labels and external roots compared in layoutMatches.
+ */
+function captureLayout(
+  snapshot: ResourceMonitorSnapshotEvent,
+  deltas: ReadonlyArray<ProcessDelta>,
+): ProcessTreeLayout | undefined {
+  // mergeProcesses collapses duplicate PIDs, so such a sample keeps no layout.
+  if (deltas.length !== snapshot.processes.length) return undefined;
+  const indexByPid = new Map<number, number>();
+  for (let index = 0; index < snapshot.processes.length; index += 1) {
+    const process = snapshot.processes[index]!;
+    // Older monitors send raw arguments, which may hold secrets. Never keep them as a cache key.
+    if (!isFixedCommandLabel(process.name, process.command)) return undefined;
+    indexByPid.set(process.pid, index);
+  }
+  return {
+    identities: snapshot.processes.map((process) => ({
+      pid: process.pid,
+      startTimeMs: process.startTimeMs,
+      ppid: process.ppid,
+      name: process.name,
+      command: process.command,
+      electronRole: process.electronRole,
+    })),
+    externalProcesses: snapshot.externalProcesses?.map((process) => ({
+      pid: process.pid,
+      startTimeMs: process.startTimeMs,
+    })),
+    entries: deltas.map((processDelta) => ({
+      index: indexByPid.get(processDelta.process.identity.pid)!,
+      identityKey: processDelta.identityKey,
+      category: processDelta.category,
+      childPids: processDelta.process.childPids,
+      depth: processDelta.process.depth,
+      command: processDelta.process.command,
+      isBackend: categoryGroup(processDelta.category) === "backend",
+    })),
+  };
+}
+
+function layoutMatches(layout: ProcessTreeLayout, snapshot: ResourceMonitorSnapshotEvent): boolean {
+  const processes = snapshot.processes;
+  if (processes.length !== layout.identities.length) return false;
+  for (let index = 0; index < processes.length; index += 1) {
+    const process = processes[index]!;
+    const identity = layout.identities[index]!;
+    if (
+      process.pid !== identity.pid ||
+      process.startTimeMs !== identity.startTimeMs ||
+      process.ppid !== identity.ppid ||
+      process.name !== identity.name ||
+      process.command !== identity.command ||
+      process.electronRole !== identity.electronRole
+    ) {
+      return false;
+    }
+  }
+  const externalProcesses = snapshot.externalProcesses;
+  if (externalProcesses === undefined || layout.externalProcesses === undefined) {
+    return externalProcesses === layout.externalProcesses;
+  }
+  if (externalProcesses.length !== layout.externalProcesses.length) return false;
+  for (let index = 0; index < externalProcesses.length; index += 1) {
+    const process = externalProcesses[index]!;
+    const expected = layout.externalProcesses[index]!;
+    if (process.pid !== expected.pid || process.startTimeMs !== expected.startTimeMs) {
+      return false;
+    }
+  }
+  return true;
 }
 
 const EMPTY_PID_SET: ReadonlySet<number> = new Set();
@@ -257,6 +364,8 @@ export function buildResourceTelemetryHistory(
   const latestSnapshotSlotMs =
     latestSnapshotMs !== undefined ? alignedBucketStart(latestSnapshotMs, bucketMs) : undefined;
   const recomputedSlotStarts = new Set<number>([alignedBucketStart(windowStartMs, bucketMs)]);
+  // Scoped to this replay: consecutive samples with the same tree reuse its placement.
+  let layout: ProcessTreeLayout | undefined;
 
   for (let index = startIndex; index < eligibleSnapshots.length; index += 1) {
     const snapshot = eligibleSnapshots[index]!;
@@ -325,22 +434,81 @@ export function buildResourceTelemetryHistory(
         }
       }
     }
-    const merged = mergeProcesses({
-      serverPid: input.serverPid,
-      sidecarPid: input.sidecarPid,
-      fallbackSampledAtMs: snapshot.sampledAtUnixMs,
-      nativeSnapshot: Option.some(snapshot),
-      desktopSnapshot: Option.none(),
-      electronRootPids,
-      electronRootStartTimes,
-      previous,
-      counters,
-      updatePrevious: true,
-      accumulateCounters: false,
-    });
-    // Keep absent identities' baselines without copying every exited process on each sample.
-    for (const [identityKey, state] of merged.previous) {
-      previous.set(identityKey, state);
+    let deltas: ReadonlyArray<ProcessDelta>;
+    let allT3: SampleTotals;
+    let backend: SampleTotals;
+    if (layout !== undefined && layoutMatches(layout, snapshot)) {
+      const sampledAt = DateTime.makeUnsafe(snapshot.sampledAtUnixMs);
+      const replayedDeltas: ProcessDelta[] = [];
+      let cpuPercent = 0;
+      let rssBytes = 0;
+      let backendCpuPercent = 0;
+      let backendRssBytes = 0;
+      let backendCount = 0;
+      for (const entry of layout.entries) {
+        const processDelta = sampleProcessDelta({
+          process: snapshot.processes[entry.index]!,
+          identityKey: entry.identityKey,
+          previous: previous.get(entry.identityKey),
+          counterSampledAtMs: snapshot.sampledAtUnixMs,
+          sampledAt,
+          category: entry.category,
+          childPids: entry.childPids,
+          depth: entry.depth,
+          command: entry.command,
+          electronMetric: undefined,
+          updatePrevious: true,
+        });
+        previous.set(entry.identityKey, {
+          process: processDelta.process,
+          sampledAtMs: snapshot.sampledAtUnixMs,
+        });
+        replayedDeltas.push(processDelta);
+        cpuPercent += processDelta.process.cpuPercent;
+        rssBytes += processDelta.process.residentBytes;
+        if (entry.isBackend) {
+          backendCpuPercent += processDelta.process.cpuPercent;
+          backendRssBytes += processDelta.process.residentBytes;
+          backendCount += 1;
+        }
+      }
+      deltas = replayedDeltas;
+      allT3 = { cpuPercent, rssBytes, processCount: replayedDeltas.length };
+      backend = {
+        cpuPercent: backendCpuPercent,
+        rssBytes: backendRssBytes,
+        processCount: backendCount,
+      };
+    } else {
+      const merged = mergeProcesses({
+        serverPid: input.serverPid,
+        sidecarPid: input.sidecarPid,
+        fallbackSampledAtMs: snapshot.sampledAtUnixMs,
+        nativeSnapshot: Option.some(snapshot),
+        desktopSnapshot: Option.none(),
+        electronRootPids,
+        electronRootStartTimes,
+        previous,
+        counters,
+        updatePrevious: true,
+        accumulateCounters: false,
+      });
+      // Keep absent identities' baselines without copying every exited process on each sample.
+      for (const [identityKey, state] of merged.previous) {
+        previous.set(identityKey, state);
+      }
+      deltas = merged.deltas;
+      allT3 = {
+        cpuPercent: merged.groups.allT3.currentCpuPercent,
+        rssBytes: merged.groups.allT3.currentRssBytes,
+        processCount: merged.groups.allT3.processCount,
+      };
+      backend = {
+        cpuPercent: merged.groups.backend.currentCpuPercent,
+        rssBytes: merged.groups.backend.currentRssBytes,
+        processCount: merged.groups.backend.processCount,
+      };
+      layout = captureLayout(snapshot, merged.deltas);
     }
     if (!inWindow) {
       continue;
@@ -350,7 +518,7 @@ export function buildResourceTelemetryHistory(
     let backendIoReadTotal = 0;
     let backendIoWriteTotal = 0;
     const scaleDeltas = deltaWindowFraction !== 1;
-    for (const processDelta of merged.deltas) {
+    for (const processDelta of deltas) {
       const cpuTimeMs = scaleDeltas
         ? Math.round(processDelta.cpuTimeMs * deltaWindowFraction)
         : processDelta.cpuTimeMs;
@@ -391,20 +559,16 @@ export function buildResourceTelemetryHistory(
         accumulator.sampleCount += 1;
       }
     }
-    processSampleCount += merged.deltas.length;
+    processSampleCount += deltas.length;
     aggregateSamples.push({
       sampledAtMs: snapshot.sampledAtUnixMs,
-      cpuPercent: merged.groups.allT3.currentCpuPercent,
-      rssBytes: merged.groups.allT3.currentRssBytes,
-      processCount: merged.groups.allT3.processCount,
+      ...allT3,
       ioReadBytes: ioReadTotal,
       ioWriteBytes: ioWriteTotal,
     });
     legacyBackendAggregateSamples.push({
       sampledAtMs: snapshot.sampledAtUnixMs,
-      cpuPercent: merged.groups.backend.currentCpuPercent,
-      rssBytes: merged.groups.backend.currentRssBytes,
-      processCount: merged.groups.backend.processCount,
+      ...backend,
       ioReadBytes: backendIoReadTotal,
       ioWriteBytes: backendIoWriteTotal,
     });

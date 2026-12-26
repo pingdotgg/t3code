@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
   COMPUTER_USE_RPC_METHODS,
   COMPUTER_USE_RPC_NAMESPACE,

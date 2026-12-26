@@ -1,7 +1,7 @@
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
 import * as NetService from "@t3tools/shared/Net";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -21,8 +21,8 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
@@ -230,7 +230,7 @@ export const layer = Layer.effect(
               { reason },
             ),
           );
-          yield* appSettings.applyWslWindowsFallbackInMemory;
+          yield* appSettings.useWindowsForLaunch;
           return true;
         }
 
@@ -247,7 +247,7 @@ export const layer = Layer.effect(
           ),
         );
         // Clear wslOnly too so enabling WSL cannot restore a failed mode.
-        // Keep the in-memory fallback if persistence fails.
+        // If this write fails, include the permanent fallback in the next settings save.
         yield* appSettings.applyWslWindowsFallback.pipe(
           Effect.catch((error) =>
             logBackendPoolWarning(

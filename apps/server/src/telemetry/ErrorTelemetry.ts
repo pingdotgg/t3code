@@ -11,7 +11,7 @@ import {
   AppErrorWhere,
   type DesktopProductEvent,
   type AppErrorReport as AppErrorReportValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/errorTelemetry";
 import { fingerprintError } from "@t3tools/shared/errorFingerprint";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

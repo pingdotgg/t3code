@@ -1,19 +1,15 @@
-import {
-  AuthOrchestrationOperateScope,
-  type ProjectIconOverride,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { type M, useMessages, msg } from "gt-react";
 
-import { errorToastDescription } from "../components/errors/ErrorDetails";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
 import { useProjectOrganizationEnvironmentIds, useProjects } from "../state/entities";
@@ -21,6 +17,8 @@ import { readEnvironment } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { errorToastDescription } from "../components/errors/ErrorDetails";
 
 export type ProjectGroupUpdate = Partial<{
   title: string;
@@ -54,19 +52,8 @@ export function useProjectGroupUpdate() {
   ): Promise<AtomCommandResult<void, unknown>> => {
     const denied = checkProjectAccess(members, failureTitle, m);
     if (denied) return denied;
-    const unavailable = members.find((member) => {
-      const environment = readEnvironment(member.environmentId);
-      return environment?.connection.phase !== "connected" || !environment.serverConfig;
-    });
-    if (unavailable) {
-      return failWith(
-        failureTitle,
-        unavailable.environmentLabel == null
-          ? m(msg("Connect the selected environment and try again."))
-          : m(msg`Connect ${{ environment: unavailable.environmentLabel }} and try again.`),
-        m,
-      );
-    }
+    const unavailable = checkProjectConnection(members, failureTitle, m);
+    if (unavailable) return unavailable;
     for (const member of members) {
       // Access can be revoked between writes.
       const revoked = checkProjectAccess([member], failureTitle, m);
@@ -153,6 +140,27 @@ export function checkProjectAccess(
           : m(
               msg`This connection cannot change projects in ${{ environment: denied.environmentLabel }}.`,
             ),
+        m,
+      )
+    : null;
+}
+
+/** Reports the first member whose machine is not connected, and returns that failure. */
+export function checkProjectConnection(
+  members: ReadonlyArray<ProjectGroupMember>,
+  failureTitle: string,
+  m: M,
+): AtomCommandResult<void, unknown> | null {
+  const unavailable = members.find((member) => {
+    const environment = readEnvironment(member.environmentId);
+    return environment?.connection.phase !== "connected" || !environment.serverConfig;
+  });
+  return unavailable
+    ? failWith(
+        failureTitle,
+        unavailable.environmentLabel == null
+          ? m(msg("Connect the selected environment and try again."))
+          : m(msg`Connect ${{ environment: unavailable.environmentLabel }} and try again.`),
         m,
       )
     : null;

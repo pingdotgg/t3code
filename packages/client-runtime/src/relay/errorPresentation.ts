@@ -1,13 +1,14 @@
-import type { DpopFailureReason } from "@t3tools/contracts";
+import type { DpopFailureReason } from "@t3tools/contracts/baseSchemas";
 import type { RelayEnvironmentStatusResponse, RelayProtectedError } from "@t3tools/contracts/relay";
+import { mSource, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { mSource, msg, part, plural } from "gt-i18n";
-import type { M } from "gt-i18n";
-
-import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
+import { part, plural } from "gt-i18n";
 
 const DPOP_CLOCK_HINT = msg(
   "Hint: Check that automatic date and time is enabled on both devices, then try again.",

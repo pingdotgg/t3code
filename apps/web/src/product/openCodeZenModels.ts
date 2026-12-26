@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ServerProviderModel } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 
 /**
  * Cue: a free Zen model the loaded catalog no longer lists is never sent; the server

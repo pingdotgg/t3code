@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 

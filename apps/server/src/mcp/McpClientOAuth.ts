@@ -1,7 +1,7 @@
 // T3 Code signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -10,7 +10,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,6 +21,7 @@ import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { transportErrorCode, UNTRUSTED_CERTIFICATE_CODES } from "../httpClientErrors.ts";
 import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 
 /** Safe to show: never carries a URL with a code, a token or a secret. */
@@ -257,7 +260,9 @@ export class McpClientOAuth extends Context.Service<
      */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
+    ) => Effect.Effect<
+      "signedIn" | "signedOut" | "noSignIn" | "unreachable" | "untrustedCertificate" | undefined
+    >;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
@@ -789,29 +794,29 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /**
-   * Whether anything answers at the server's address, whatever the status. HEAD, since a GET to
-   * an MCP endpoint may open an event stream nobody reads; even a 405 is an answer.
-   */
-  const answers = (url: string) =>
-    http.execute(HttpClientRequest.head(url)).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-      Effect.timeout(REQUEST_TIMEOUT),
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
     if ((yield* discover(url)) !== null) return "signedOut" as const;
-    if (yield* answers(url)) return "noSignIn" as const;
-    // Asked again next time, rather than reporting a server that's back as having no sign-in.
-    discovered.delete(url);
-    return "unreachable" as const;
+    // GET may open an event stream. Any HEAD response, even a 405, confirms the server answered.
+    return yield* http.execute(HttpClientRequest.head(url)).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.match({
+        onSuccess: () => "noSignIn" as const,
+        onFailure: (error) => {
+          // Retry discovery on the next check in case the server comes back with OAuth.
+          discovered.delete(url);
+          const code = transportErrorCode(error);
+          return code !== undefined && UNTRUSTED_CERTIFICATE_CODES.has(code)
+            ? ("untrustedCertificate" as const)
+            : ("unreachable" as const);
+        },
+      }),
+    );
   });
 
   /** A token a request can carry now; one the upstream just refused is refreshed first. */

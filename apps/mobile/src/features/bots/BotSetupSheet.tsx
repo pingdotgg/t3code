@@ -9,7 +9,7 @@ import {
   resolveRemoteMcpGate,
 } from "@t3tools/client-runtime/bot-apps";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useState } from "react";
 import { View } from "react-native";

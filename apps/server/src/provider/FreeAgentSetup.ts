@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { FREE_AGENT_DRIVER, setFreeAgentSetup } from "@t3tools/provider-core/server/freeAgentSetup";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

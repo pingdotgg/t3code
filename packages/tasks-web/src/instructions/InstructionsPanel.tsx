@@ -1,4 +1,7 @@
-import { CUSTOM_INSTRUCTIONS_MAX_CHARS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import {
+  CUSTOM_INSTRUCTIONS_MAX_CHARS,
+  DEFAULT_SERVER_SETTINGS,
+} from "@t3tools/contracts/settings";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   type InstructionFileEntry,

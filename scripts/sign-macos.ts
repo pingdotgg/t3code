@@ -1,18 +1,45 @@
+// oxlint-disable effecttsgo/node-builtin-import -- osx-sign calls `ignore` synchronously.
+import * as NodeFS from "node:fs";
+
 import { sign as signApplication, type SignOptions } from "@electron/osx-sign";
 
-// V8 bytecode blobs in server-compile-cache are extensionless binary data, not Mach-O executables.
-// Signing them individually adds ~250 Apple timestamp round-trips; the outer .app seal already covers Resources/.
-const SERVER_COMPILE_CACHE_RE = /[/\\]Contents[/\\]Resources[/\\]server-compile-cache[/\\]/;
+const DATA_DIRECTORIES = [
+  "/Contents/Resources/server-compile-cache/",
+  "/Contents/Resources/app.asar.unpacked/apps/server/dist/client/assets/",
+];
+
+// Thin and universal Mach-O magic numbers in either byte order.
+const MACH_O_MAGICS = new Set([
+  0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca,
+]);
+
+function isMachO(file: string): boolean {
+  const descriptor = NodeFS.openSync(file, "r");
+  try {
+    const magic = Buffer.alloc(4);
+    return (
+      NodeFS.readSync(descriptor, magic, 0, 4, 0) === 4 && MACH_O_MAGICS.has(magic.readUInt32BE())
+    );
+  } finally {
+    NodeFS.closeSync(descriptor);
+  }
+}
+
+// osx-sign gives every binary-looking file its own timestamped signature. The app's signature
+// already seals its resources, so hundreds of data files only cost about 35s per build.
+function isSealedDataFile(file: string): boolean {
+  return DATA_DIRECTORIES.some((directory) => file.includes(directory)) && !isMachO(file);
+}
 
 export default async function sign(options: SignOptions): Promise<void> {
-  const existingIgnore = options.ignore;
-  const ignore = (filePath: string): boolean => {
-    if (SERVER_COMPILE_CACHE_RE.test(filePath)) return true;
-    if (!existingIgnore) return false;
-    const entries = Array.isArray(existingIgnore) ? existingIgnore : [existingIgnore];
-    return entries.some((entry) =>
-      typeof entry === "function" ? entry(filePath) : filePath.includes(entry),
-    );
-  };
-  await signApplication({ ...options, ignore, batchCodesignCalls: true });
+  const { ignore } = options;
+  await signApplication({
+    ...options,
+    batchCodesignCalls: true,
+    ignore: (file) =>
+      isSealedDataFile(file) ||
+      (typeof ignore === "function"
+        ? ignore(file)
+        : [ignore ?? []].flat().some((pattern) => file.match(pattern) !== null)),
+  });
 }

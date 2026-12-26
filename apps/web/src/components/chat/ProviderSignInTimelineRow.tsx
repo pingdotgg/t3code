@@ -1,11 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { AuthProvidersManageScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthProvidersManageScope,
-  AuthTerminalOperateScope,
-  type EnvironmentId,
   ProviderInstanceId,
-  type ThreadId,
-} from "@t3tools/contracts";
+  type ProviderInstanceConfig,
+} from "@t3tools/contracts/providerInstance";
 import {
   providerSignInInstanceId,
   resolveProviderSignInCommand,
@@ -21,11 +20,10 @@ import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
-import { turnedOnInstance } from "../../onboarding/welcomePage.logic";
 import { SwitchChatToSignedInAgent } from "../../onboardingSurface/SwitchChatToSignedInAgent";
 import { SetupTerminal } from "../onboarding/SetupTerminal";
 import { ProviderAuthenticationSection } from "../settings/ProviderAuthenticationSection";
-import { readAntigravityAuthMethod, ProviderSetupSection } from "../settings/ProviderSetupSection";
+import { ProviderSetupSection } from "../settings/ProviderSetupSection";
 import { Button } from "../ui/button";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
 
@@ -145,6 +143,20 @@ function SignInTerminal({
   );
 }
 
+function turnedOnInstance(instance: ProviderInstanceConfig): ProviderInstanceConfig {
+  const { config } = instance;
+  const configOff =
+    typeof config === "object" &&
+    config !== null &&
+    "enabled" in config &&
+    config.enabled === false;
+  return {
+    ...instance,
+    enabled: true,
+    ...(configOff ? { config: { ...config, enabled: true } } : {}),
+  };
+}
+
 /**
  * The app's own install and sign-in for a provider that has them, as Settings shows them,
  * until the provider is signed in. The sign-in flow belongs to this client's session.
@@ -196,27 +208,7 @@ function AppSetup({
   };
   return (
     <div className="mt-4 min-w-0 overflow-hidden rounded-lg border border-border/70 px-1">
-      {provider.driver === "antigravity" ? (
-        <ProviderSetupSection
-          environmentId={environmentId}
-          environmentLabel={environmentLabel}
-          instanceId={instanceId}
-          provider={provider}
-          binaryPath={
-            config !== null &&
-            typeof config === "object" &&
-            "binaryPath" in config &&
-            typeof config.binaryPath === "string"
-              ? config.binaryPath
-              : undefined
-          }
-          authMethod={readAntigravityAuthMethod(config)}
-          enabled={provider.enabled}
-          readOnly={!canManageProviders}
-          onEnable={() => void turnOn()}
-          displayName={resolveProviderInstanceDisplayName(provider)}
-        />
-      ) : !provider.enabled ? (
+      {!provider.enabled ? (
         <div className="flex items-center justify-between gap-3 px-2 py-2">
           <span className="text-muted-foreground">
             {resolveProviderInstanceDisplayName(provider)}
@@ -230,6 +222,25 @@ function AppSetup({
             <T>Turn on</T>
           </Button>
         </div>
+      ) : provider.driver === "antigravity" ? (
+        <ProviderSetupSection
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          instanceId={instanceId}
+          provider={provider}
+          binaryPath={
+            config !== null &&
+            typeof config === "object" &&
+            "binaryPath" in config &&
+            typeof config.binaryPath === "string"
+              ? config.binaryPath
+              : undefined
+          }
+          enabled={provider.enabled}
+          readOnly={!canManageProviders}
+          displayName={resolveProviderInstanceDisplayName(provider)}
+          managedRuntime
+        />
       ) : (
         <ProviderAuthenticationSection
           environmentId={environmentId}

@@ -5,7 +5,7 @@ import {
   type UserSurveyReport,
   UserSurveyError,
   type UserSurveyState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/userSurvey";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import type { CueBuildKind } from "@t3tools/shared/cueIdentity";

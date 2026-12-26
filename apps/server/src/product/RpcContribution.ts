@@ -1,8 +1,6 @@
-import {
-  RpcScopeAuthorization,
-  type AuthEnvironmentScope,
-  type AuthSessionId,
-} from "@t3tools/contracts";
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import { RpcScopeAuthorization } from "@t3tools/contracts/rpc";
 import * as Layer from "effect/Layer";
 import type * as Rpc from "effect/rpc/Rpc";
 import type * as RpcGroup from "effect/rpc/RpcGroup";

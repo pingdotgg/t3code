@@ -1,5 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   evaluateTaskVerification,
   TASK_VERIFICATION_RECORDED_EVENT,

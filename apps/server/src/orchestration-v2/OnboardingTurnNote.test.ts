@@ -1,12 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_CUSTOM_INSTRUCTIONS,
-  ProviderInstanceId,
-  ScheduledTaskId,
-  ThreadId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-} from "@t3tools/contracts";
+import { ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CUSTOM_INSTRUCTIONS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 import { onboardingTurnNote } from "./OnboardingTurnNote.ts";

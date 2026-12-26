@@ -16,7 +16,8 @@ import {
   type TaskPromptSettingsUpdateInput,
   type TaskPromptSettingsUpdateResult,
 } from "@t3tools/tasks-contracts/v1";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

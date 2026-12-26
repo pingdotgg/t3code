@@ -1,4 +1,5 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { assert, test } from "vite-plus/test";

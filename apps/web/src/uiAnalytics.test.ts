@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ClientTelemetryEvent } from "@t3tools/contracts";
+import type { ClientTelemetryEvent } from "@t3tools/contracts/server";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { appViewForPathname, installUiClickTracking } from "./uiAnalytics";

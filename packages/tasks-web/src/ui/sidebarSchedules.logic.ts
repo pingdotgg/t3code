@@ -1,4 +1,4 @@
-import type { ScheduledTask, ScheduledTaskUpsertSchedule } from "@t3tools/contracts";
+import type { ScheduledTask, ScheduledTaskUpsertSchedule } from "@t3tools/contracts/scheduledTask";
 
 export type SidebarSchedulePreset = "later" | "in_1h" | "tomorrow_9am" | "daily_9am" | "hourly";
 

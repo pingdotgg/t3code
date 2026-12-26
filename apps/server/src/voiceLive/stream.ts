@@ -1,15 +1,13 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
-  AuthOrchestrationOperateScope,
-  CommandId,
-  MessageId,
-  type OrchestrationV2ThreadShell,
-  type ThreadId,
   VOICE_LIVE_INPUT_SAMPLE_RATE,
   VOICE_LIVE_MAX_CHUNK_BYTES,
   VOICE_LIVE_PATH,
   VoiceLiveCommand,
   type VoiceLiveEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceLive";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -17,7 +15,9 @@ import * as Schedule from "effect/Schedule";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Socket from "effect/socket/Socket";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

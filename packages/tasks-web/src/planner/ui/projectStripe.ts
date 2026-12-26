@@ -1,4 +1,4 @@
-import type { ProjectIconColor } from "@t3tools/contracts";
+import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 import { projectIconColorClassName } from "../../../../../apps/web/src/projectIconColors.ts";
 import { deriveProjectIdentity } from "../../../../../apps/web/src/projectIdentity.ts";

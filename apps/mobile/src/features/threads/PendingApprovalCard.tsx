@@ -1,12 +1,10 @@
 import { Button } from "../../components/ui/Button";
-import { SymbolView } from "../../components/ui/AppSymbol";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProviderApprovalDecision,
-  type ProviderApprovalOption,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderApprovalDecision,
+  ProviderApprovalOption,
+} from "@t3tools/contracts/providerPolicy";
 import {
   type ApprovalTextPart,
   approvalTextParts,
@@ -18,14 +16,16 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { useResolveClassNames } from "uniwind";
+import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
-import { cn } from "../../lib/cn";
 import { useEnvironmentScope } from "../../state/session";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { TextInput } from "react-native";
+import { useResolveClassNames } from "uniwind";
+import { cn } from "../../lib/cn";
 import { CompactDotMatrixWaveform } from "../voice-input/DotMatrixWaveform";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { partitionApprovalOptions, resolveApprovalOptionTone } from "./approvalOptions";
@@ -121,8 +121,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
 
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
+      <Text className="font-t3-bold text-2xs tracking-[1.1px] text-foreground-secondary">
+        {gt`Approval needed`.toUpperCase()}
       </Text>
       <Text className="font-t3-bold text-lg text-foreground">
         {pushHooks

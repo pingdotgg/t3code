@@ -8,12 +8,12 @@ import {
   type TaskWorkflowVersion,
 } from "@t3tools/tasks-contracts/v1";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   CUSTOM_INSTRUCTIONS_MAX_CHARS,
   DEFAULT_CUSTOM_INSTRUCTIONS,
   DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";

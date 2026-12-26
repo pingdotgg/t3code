@@ -3,7 +3,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { LEGACY_TASK_WORKFLOW_VERSION, type TaskWorkflowVersion } from "./tasks.ts";

@@ -3,7 +3,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 type RecordedNotification = Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>;
 

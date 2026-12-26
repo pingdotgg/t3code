@@ -1,4 +1,7 @@
-import { USER_FEEDBACK_MAX_LENGTH, type UserFeedbackSystemInfo } from "@t3tools/contracts";
+import {
+  USER_FEEDBACK_MAX_LENGTH,
+  type UserFeedbackSystemInfo,
+} from "@t3tools/contracts/userSurvey";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EMPTY_FEEDBACK_DRAFT, type FeedbackDraft, feedbackPayload } from "./sendFeedback.logic";

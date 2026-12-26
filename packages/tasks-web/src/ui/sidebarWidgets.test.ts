@@ -4,7 +4,7 @@ import {
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import type { ReleaseJob } from "@t3tools/tasks-contracts/v1";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { ThreadDeployStatus } from "../../../../apps/web/src/product/releaseActions.ts";

@@ -1,4 +1,5 @@
-import type { BackgroundNotice, DesktopUpdateState, ServerProvider } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import type { BackgroundNotice, ServerProvider } from "@t3tools/contracts/server";
 
 /**
  * What the footer's mocked data sources return; each footer state's `setup` sets it.

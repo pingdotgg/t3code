@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   decodePreferences,
@@ -68,6 +69,7 @@ describe("decodePreferences", () => {
         controls: { "": { state: "all", involvement: "authored", filters: {}, sort: "oldest" } },
       },
       pullRequestMergeMethod: "rebase",
+      pullRequestNewestFirst: false,
       pullRequestSavedViews: [
         {
           id: "view-1",
@@ -106,6 +108,12 @@ describe("decodePreferences", () => {
       labsWarningAccepted: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
+      lastModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "fable",
+        options: [{ id: "effort", value: "max" }],
+      },
+      modelOptionMemory: { claudeAgent: { fable: [{ id: "effort", value: "max" }] } },
       navigationTabOrder: ["threads", "issues", "pullRequests", "usage"],
       hiddenNavigationTabs: ["usage"],
       threadSwipes: { full: "pin", secondary: "copy-thread" },
@@ -133,6 +141,12 @@ describe("decodePreferences", () => {
           until: 1_800_000_000_000,
         },
       ],
+      dismissedStoreUpdate: "2.7.0",
+      reviewPrompt: {
+        startedAt: 1_750_000_000_000,
+        finishedRunIds: ["run-1"],
+        askedAt: null,
+      },
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       dictationEnabled: false,

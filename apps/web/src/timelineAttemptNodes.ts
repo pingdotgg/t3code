@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2ExecutionNode,
   OrchestrationV2ProjectedTurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 /**
  * Whether timeline entries derived with `previous` nodes would resolve the same attempts with

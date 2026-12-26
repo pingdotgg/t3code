@@ -58,7 +58,15 @@ vi.mock("../state/entities", () => ({
   useServerConfigs: () => new Map(),
   useQuietThreadProjection: () => null,
 }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "updateMetadata" } }));
+vi.mock("../state/threads", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    threadEnvironment: { updateMetadata: "updateMetadata" },
+    environmentThreadDetails: {
+      quietThreadAtom: Atom.family(() => Atom.make(null)),
+    },
+  };
+});
 vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../hooks/useThreadActionMenu", () => ({
   useThreadActionMenu: () => ({ openMenu: vi.fn(), closeMenu: vi.fn() }),
@@ -84,7 +92,7 @@ vi.mock("./ThreadHeaderProjects", () => ({
   ThreadHeaderProjects: () => <li data-testid="header-projects">projects</li>,
 }));
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const { ChatHeader } = await import("../components/chat/ChatHeader");
 
@@ -113,8 +121,9 @@ async function renderHeader() {
           activeThreadTitle="Find the worktree fixes"
           isServerThread
           activeProject={NO_PROJECT as never}
-          parentThreadLink={null}
-          onOpenThread={vi.fn()}
+          originTitle={null}
+          originDescription={null}
+          onOpenOrigin={vi.fn()}
           rightPanelOpen={false}
           onNewThreadInProject={vi.fn()}
         />

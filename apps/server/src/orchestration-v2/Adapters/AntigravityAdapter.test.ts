@@ -6,19 +6,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  ChatFileAttachment,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
-  type RuntimeMode,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { makeAcpAdapter, type AcpAdapterFlavor } from "@t3tools/provider-acp/server/adapter";
 import {
@@ -1864,7 +1863,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       });
       const turn = yield* agy.thread.startTurn("continue");
       const { failure } = yield* turn.awaitTerminal();
-      assert.equal(failure?.code, full ? "provider_storage_full" : null, failure?.message);
+      // An exit with no other cause keeps the plain process code, which the crash count reads.
+      assert.equal(
+        failure?.code,
+        full ? "provider_storage_full" : "process_exited",
+        failure?.message,
+      );
       assert.notInclude(failure!.message, "/private/sess");
       if (full) {
         assert.equal(failure?.retryable, false);
@@ -1918,6 +1922,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal(commandStatus(), "running");
       // Its exit may never be reported, so it must not pin the session or block worktree switches.
       assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
+      assert.isTrue(yield* agy.harness.session.hasRunningDetachedCommand!);
       yield* agy.send(u.cmdDone(agy.command));
       yield* agy.harness.awaitEventOf(
         "turn_item.updated",
@@ -1925,6 +1930,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
           e.turnItem.status === "completed",
       );
+      assert.isFalse(yield* agy.harness.session.hasRunningDetachedCommand!);
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -2410,6 +2416,17 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const steerAnswer = "It reads config/prod.yaml, falling back to config/default.yaml.";
         yield* agy.send(u.msg(steerAnswer));
         yield* agy.send(AGY_USAGE);
+        // A background subagent's approved tool call must not reopen the finished reply.
+        yield* agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: "11111111-1111-4111-8111-111111111111:call_read",
+            kind: "read",
+            title: "Read config.yaml",
+            status: "pending",
+          },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        });
         const secondSteerId = MessageId.make("steer-2");
         yield* turn.steer("And which port does it use?", { messageId: secondSteerId });
         const secondSteerAnswer = "It listens on port 8080.";
@@ -2438,6 +2455,59 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
           [],
         );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("keeps a long reply final when a background wakeup runs tools before replying", () =>
+      Effect.gen(function* () {
+        const encode = {
+          toolCallId: "call_encode",
+          kind: "execute",
+          title: "node encode.mjs",
+          rawInput: { CommandLine: "node encode.mjs" },
+        } as const;
+        const check = (id: string, command: string) =>
+          u.tc(
+            id,
+            command,
+            "execute",
+            "completed",
+            { CommandLine: command },
+            { output: "ok", exit_code: 0 },
+          );
+        const narration = `The log has the encode's result. ${"Reading it and its size tells whether every frame was written. ".repeat(3)}`;
+        const analysis = `## Codec tradeoffs\n\n${"AV1 keeps screen text sharp at the lowest bitrate. ".repeat(12)}`;
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...encode, status: "in_progress" },
+              u.msg(analysis),
+              AGY_USAGE,
+              // agy reports a model step's usage before that step's tool calls.
+              AGY_USAGE,
+              check("call_ls", "ls -la"),
+              check("call_ps", "ps -ef"),
+              u.msg("The encode is still running."),
+              AGY_USAGE,
+              u.cmdDone(encode, "done"),
+              u.msg(narration),
+              AGY_USAGE,
+              check("call_cat", "cat encode.log"),
+              check("call_stat", "stat encode.log"),
+              u.msg("The encode finished with no errors."),
+              AGY_USAGE,
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("Encode in the background and compare codecs");
+        yield* turn.awaitTerminal();
+
+        const finals = finalAssistantTexts(agy.harness.events());
+        assert.include(finals, analysis);
+        assert.notInclude(finals, narration);
       }).pipe(Effect.provide(layerSession)),
     );
 

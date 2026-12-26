@@ -6,7 +6,9 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import { CUE_PRODUCT_FLAGS, UPSTREAM_PRODUCT_FLAGS } from "@t3tools/shared/productFlags";
-import { McpServer, Tool, Toolkit } from "effect/ai";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { toolkitRegistration } from "../mcp/McpHttpServer.ts";

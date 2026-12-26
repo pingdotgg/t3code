@@ -2,7 +2,7 @@ import {
   type UserFeedback,
   USER_FEEDBACK_MAX_LENGTH,
   type UserFeedbackSystemInfo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/userSurvey";
 
 export interface FeedbackDraft {
   readonly text: string;

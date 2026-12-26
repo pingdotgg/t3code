@@ -11,12 +11,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessReadScope,
-  AuthAccessWriteScope,
-  type EnvironmentId,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useState } from "react";
@@ -30,8 +27,8 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../../lib/clock";
-import { relativeTime } from "../../lib/time";
 import { authEnvironment } from "../../state/auth";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -183,7 +180,11 @@ function ConnectedRow(props: {
   const revoke = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
   const [busy, setBusy] = useState(false);
   const active = botRecentlyActive(bot, now);
-  const time = relativeTime(DateTime.formatIso(bot.lastUsedAt ?? bot.connectedAt), now, m);
+  const time = formatRelativeTimeLabel(
+    DateTime.formatIso(bot.lastUsedAt ?? bot.connectedAt),
+    m,
+    now,
+  );
   const disconnect = async () => {
     setBusy(true);
     const result = await revoke({ environmentId, input: { sessionId: bot.sessionId } });

@@ -4,7 +4,7 @@
  * startup and once every 24 hours. Honors the same opt-out controls as
  * AnalyticsService and never writes an anonymous id while opted out.
  */
-import type { ClientOs } from "@t3tools/contracts";
+import type { ClientOs } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

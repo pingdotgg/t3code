@@ -2,7 +2,7 @@ import { useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 
-import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
+import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 
 // AppSidebarLayout owns this so drawer and Settings remounts preserve the chosen project scope.
 // Only route changes may widen that scope; scroll position is lost on remount.
@@ -106,7 +106,7 @@ export function useActiveRowReveal(
   return revealRow;
 }
 
-type RevealableThread = Parameters<typeof filterSidebarV2VisibleThreads>[0][number];
+type RevealableThread = Parameters<typeof filterVisibleThreadListThreads>[0][number];
 
 // Render records the route before deciding, so the first render of a new route
 // already widens the scope. Only a route reveal widens: the once-per-mount
@@ -121,21 +121,22 @@ export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
   readonly findThread: (key: string) => T | undefined;
   /** False while a reachable computer is still connecting, so a stored scope may not resolve yet. */
   readonly projectsReady?: boolean;
-}): { readonly pendingKey: string | null; readonly widensScope: boolean } {
+}): { readonly pendingKey: string | null; readonly hiddenThread: T | null } {
   const { reveal, routeKey, isSearching, scopedProjectKeys, delegatedUnderParent, findThread } =
     input;
   const pendingKey = pendingSidebarRouteReveal(reveal, routeKey, input.routeKeyInPlace);
   // Search results replace the thread list; the reveal waits for it to return.
   const thread = pendingKey === null || isSearching ? undefined : findThread(pendingKey);
-  const widensScope =
+  const hiddenByScope =
     thread !== undefined &&
     reveal.scopeJudged !== true &&
     scopedProjectKeys !== null &&
-    filterSidebarV2VisibleThreads([thread], scopedProjectKeys, delegatedUnderParent).length === 0 &&
-    filterSidebarV2VisibleThreads([thread], null, delegatedUnderParent).length === 1;
+    filterVisibleThreadListThreads([thread], { scopedProjectKeys, delegatedUnderParent }).length ===
+      0 &&
+    filterVisibleThreadListThreads([thread], { delegatedUnderParent }).length === 1;
   // A widening is judged on the render after it, once the scope it wrote back is read.
-  if (thread !== undefined && !widensScope && input.projectsReady !== false) {
+  if (thread !== undefined && !hiddenByScope && input.projectsReady !== false) {
     reveal.scopeJudged = true;
   }
-  return { pendingKey, widensScope };
+  return { pendingKey, hiddenThread: hiddenByScope ? thread : null };
 }

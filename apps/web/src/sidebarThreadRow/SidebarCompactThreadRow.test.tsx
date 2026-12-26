@@ -49,7 +49,7 @@ vi.mock("../state/entities", () => ({
   useServerConfigs: () => new Map(),
 }));
 
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { SidebarCompactThreadRowProps } from "./SidebarCompactThreadRow";
 
 const { __setClientSettingsForTests, persistClientSettingsPatch } =

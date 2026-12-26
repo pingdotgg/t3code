@@ -1,5 +1,5 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { createFileRoute } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -10,6 +10,7 @@ import {
 import { SORT_OPTIONS } from "../components/pullRequest/pullRequestListOptions";
 import { type PullRequestsSearch } from "../components/pullRequest/usePullRequestListView";
 import { PullRequestsPage } from "../components/pullRequest/PullRequestsPage";
+import { redirect } from "@tanstack/react-router";
 import { isProductFeatureShown } from "../product/productFlags";
 
 const MAX_SEARCH_LABEL_CANDIDATES = 100;

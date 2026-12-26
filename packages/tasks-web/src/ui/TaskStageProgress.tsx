@@ -1,9 +1,9 @@
 import { useGT } from "gt-react";
 import { useMessages } from "../../../../apps/web/src/i18n/messages.ts";
 
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNowMinute } from "../../../../apps/web/src/hooks/useNowMinute.ts";
 import { cn } from "../../../../apps/web/src/lib/utils.ts";
-import { formatElapsedDurationLabel } from "../../../../apps/web/src/timestampFormat.ts";
 
 const STAGE_COUNT = 5;
 
@@ -60,7 +60,7 @@ function RunningLabel(props: { readonly startedAt: string }) {
   const gt = useGT();
   const m = useMessages();
   const now = useNowMinute();
-  const elapsed = formatElapsedDurationLabel(props.startedAt, Date.parse(`${now}:00Z`), m);
+  const elapsed = formatCompactRelativeTime(props.startedAt, m, Date.parse(`${now}:00Z`));
   return <span className="truncate font-medium text-primary">{gt`Running · ${{ elapsed }}`}</span>;
 }
 

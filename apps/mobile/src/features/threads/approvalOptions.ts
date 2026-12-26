@@ -1,4 +1,4 @@
-import type { ProviderApprovalOption } from "@t3tools/contracts";
+import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
 
 /**
  * Splits approval options into primary approval buttons (rendered 2-up when there are two)

@@ -1,11 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  EnvironmentId,
   ProviderConsumeResetCreditInput,
-  ProviderInstanceId,
   ServerProviderResetCredits,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -17,6 +17,7 @@ import {
   type LimitPoolWindow,
   type LimitPresentations,
   type LimitReading,
+  limitsNotice as limitsNoticeWith,
   providersWithLimits,
   remainingPercent,
   type ResetCreditChoice,
@@ -73,21 +74,22 @@ export function collectExternalUsageLinks(presentations: LimitPresentations, res
   );
 }
 
+const limitNoticeCopy = (resolve: M) => ({
+  needsUsageAccess: () => resolve(msg("Allow usage access to show this agent's limits.")),
+  unsupported: () => resolve(msg("This account has no subscription limits.")),
+  probeFailed: () => resolve(msg("Could not read limits.")),
+  noLimitsReported: () => resolve(msg("No limits reported.")),
+  unreadProviders: (source: string, providers: string) =>
+    resolve(msg`${{ source }}: No Codex, Claude, or Grok accounts. Skipped ${{ providers }}.`),
+  noAccountsReported: (source: string) => resolve(msg`${{ source }}: No accounts reported.`),
+});
+
 /** @public */
 export function limitsNotice(
   limits: ServerProviderUsageLimits,
   resolve: M = mSource,
 ): string | null {
-  if (limits.needsUsageAccess) {
-    return resolve(msg("Allow usage access to show this agent's limits."));
-  }
-  if (limits.unavailable?.reason === "unsupported") {
-    return limits.unavailable.message ?? resolve(msg("This account has no subscription limits."));
-  }
-  if (limits.unavailable?.reason === "probeFailed") {
-    return limits.unavailable.message ?? resolve(msg("Could not read limits."));
-  }
-  return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
+  return limitsNoticeWith(limits, limitNoticeCopy(resolve));
 }
 
 /** @public */
@@ -120,7 +122,8 @@ export function collectLimitNotices(
       // A bare unsupported means the account has no limits; an external usage link shows its message.
       if (
         limits?.unavailable?.reason === "unsupported" &&
-        (!limits.unavailable.message || limits.externalUsage)
+        (!limits.unavailable.message ||
+          (limits.externalUsage && provider.auth.status !== "unauthenticated"))
       ) {
         continue;
       }

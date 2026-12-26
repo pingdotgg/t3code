@@ -1,4 +1,4 @@
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 import { CUE_DEVELOPMENT_PROTOCOL_SCHEME, CUE_PROTOCOL_SCHEME } from "@t3tools/shared/cueIdentity";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
@@ -15,7 +15,7 @@ export const browserApiCorsAllowedHeaders = [
   "range",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-export const browserApiCorsExposedHeaders = ["etag", "content-range"] as const;
+export const browserApiCorsExposedHeaders = ["etag", "content-range", "content-encoding"] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = [
   `${CUE_PROTOCOL_SCHEME}://app`,

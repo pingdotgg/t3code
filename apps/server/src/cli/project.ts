@@ -1,13 +1,14 @@
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthStandardClientScopes,
-  CommandId,
   EnvironmentHttpCommonError,
   EnvironmentRequestInvalidError,
+} from "@t3tools/contracts/environmentHttp";
+import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectMutation,
   type ProjectSnapshot,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeFileMetadataPath } from "@t3tools/shared/path";
@@ -18,27 +19,22 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
-import { HttpClient, HttpClientError } from "effect/http";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 import * as ServerConfig from "../config.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import type * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import { cutGraphemes } from "../project/WorktreeSetupTracker.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { projectMutationOperation } from "../project/ProjectMutation.ts";
-import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
@@ -53,7 +49,6 @@ type ProjectCliDispatchCommand = ProjectMutation;
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
-const isProjectServiceNotEmptyError = Schema.is(ProjectService.ProjectNotEmptyError);
 
 export class ProjectCommandIdGenerationError extends Schema.TaggedError<ProjectCommandIdGenerationError>()(
   "ProjectCommandIdGenerationError",
@@ -265,23 +260,50 @@ const projectCommandUuid = SecureRandom.SecureRandom.pipe(
 export const makeProjectCliRuntimeLayer = (
   layerProjectService: typeof RuntimeLayer.layerProjectService,
 ) =>
-  layerProjectService.pipe(
-    Layer.provideMerge(ProjectEnrichmentService.layer),
-    Layer.provideMerge(RepositoryIdentityResolver.layer),
-    Layer.provideMerge(
-      ProjectFaviconResolver.layer.pipe(
-        Layer.provide(WorkspacePaths.layer),
-        Layer.provide(T3ProjectFileLoader.layer),
+  Layer.unwrap(
+    Effect.promise(() =>
+      Promise.all([
+        import("../auth/ServerSecretStore.ts"),
+        import("../persistence/Sqlite.ts"),
+        import("../policy/ManagedPolicy.ts"),
+        import("../project/ProjectEnrichmentService.ts"),
+        import("../project/ProjectFaviconResolver.ts"),
+        import("../project/RepositoryIdentityResolver.ts"),
+        import("../project/T3ProjectFileLoader.ts"),
+        import("../serverSettings.ts"),
+      ]),
+    ).pipe(
+      Effect.map(
+        ([
+          ServerSecretStore,
+          SqlitePersistence,
+          ManagedPolicy,
+          ProjectEnrichmentService,
+          ProjectFaviconResolver,
+          RepositoryIdentityResolver,
+          T3ProjectFileLoader,
+          ServerSettings,
+        ]) =>
+          layerProjectService.pipe(
+            Layer.provideMerge(ProjectEnrichmentService.layer),
+            Layer.provideMerge(RepositoryIdentityResolver.layer),
+            Layer.provideMerge(
+              ProjectFaviconResolver.layer.pipe(
+                Layer.provide(WorkspacePaths.layer),
+                Layer.provide(T3ProjectFileLoader.layer),
+              ),
+            ),
+            Layer.provideMerge(WorkspacePaths.layer),
+            Layer.provideMerge(
+              ServerSettings.layer.pipe(
+                Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layer)),
+              ),
+            ),
+            // Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
+            Layer.provideMerge(SqlitePersistence.layerConfig),
+          ),
       ),
     ),
-    Layer.provideMerge(WorkspacePaths.layer),
-    Layer.provideMerge(
-      ServerSettings.layer.pipe(
-        Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layer)),
-      ),
-    ),
-    // Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
-    Layer.provideMerge(SqlitePersistence.layerConfig),
   );
 
 const normalizeWorkspaceRootForProjectCommand = Effect.fn(
@@ -296,9 +318,9 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
       input = input.trimStart();
     }
   }
-  // Windows drops trailing spaces from file names; POSIX keeps them, so "ws " is a sibling of "ws".
+  // Windows drops trailing ASCII spaces, but a non-breaking space can name a different folder.
   if (yield* HostProcess.isWindows) {
-    input = input.trimEnd();
+    input = input.replace(/[ \t\n\v\f\r]+$/, "");
   }
   return yield* workspacePaths.normalizeWorkspaceRoot(input);
 });
@@ -366,7 +388,12 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
       ? normalizedWorkspaceRootResult.success
       : normalizedWorkspaceRootResult.failure.normalizedWorkspaceRoot;
 
-  const exactWorkspaceMatch = findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot);
+  // Stored roots are trimmed and the Windows comparison trims too, so a root ending in
+  // whitespace (also from resolving `.`) would match its sibling; only the real path can tell.
+  const exactWorkspaceMatch =
+    normalizedWorkspaceRoot === normalizedWorkspaceRoot.trimEnd()
+      ? findByWorkspaceRoot(activeProjects, normalizedWorkspaceRoot)
+      : undefined;
 
   // Stored roots keep the path the project was added with, which may pass through a
   // symlink (macOS /tmp), while a shell inside it reports the real folder for `.`.
@@ -440,10 +467,10 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             >[0]),
         });
       }, Effect.mapError(projectCommandErrorFromServerAnswer)),
-      locally: Effect.promise(() => import("../orchestration-v2/runtimeLayer.ts")).pipe(
-        Effect.flatMap(({ layerProjectService }) =>
+      locally: Effect.promise(() => import("./projectOffline.ts")).pipe(
+        Effect.flatMap(({ layerProjectOffline, projectService }) =>
           Effect.gen(function* () {
-            const projects = yield* ProjectService.ProjectService;
+            const projects = yield* projectService;
             return yield* run({
               snapshot: yield* projects.snapshot,
               dispatch: (command) =>
@@ -451,7 +478,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
             });
           }).pipe(
             Effect.provide(
-              makeProjectCliRuntimeLayer(layerProjectService).pipe(
+              layerProjectOffline.pipe(
                 Layer.provide(ServerConfig.layer(config)),
                 Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
               ),
@@ -522,7 +549,7 @@ const projectAddCommand = Command.make("add", {
             const name = (path.basename(resolved) || resolved).trim() || "folder";
             return {
               path: resolved,
-              name: cutGraphemes(name, 128).trim(),
+              name: graphemePrefix(name, 128).trim(),
             };
           })
           .filter(
@@ -570,6 +597,9 @@ const projectAddCommand = Command.make("add", {
 
         const title = yield* resolveProjectTitle(workspaceRoot, Option.getOrUndefined(flags.title));
         // Found here, not by a running server: this command runs on the server's machine.
+        const { discoverFolders, mergeProjectFolders } = yield* Effect.promise(
+          () => import("../workspace/WorkspaceFolders.ts"),
+        );
         const found = yield* discoverFolders(workspaceRoot);
         if (named.length > PROJECT_TRACKED_FOLDERS_MAX) {
           return yield* new ProjectTooManyTrackedFoldersError({
@@ -633,7 +663,7 @@ const projectRemoveCommand = Command.make("remove", {
         }).pipe(
           Effect.catchIf(
             (cause) =>
-              isProjectServiceNotEmptyError(cause) ||
+              Predicate.isTagged(cause, "ProjectNotEmptyError") ||
               (isEnvironmentRequestInvalidError(cause) && cause.reason === "project_not_empty"),
             (cause) =>
               Effect.fail(

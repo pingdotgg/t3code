@@ -1,4 +1,5 @@
-import type { BackgroundNotice, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BackgroundNotice } from "@t3tools/contracts/server";
 import { useEffect, useSyncExternalStore } from "react";
 
 /**

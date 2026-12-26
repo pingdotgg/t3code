@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { TASKS_RPC_METHODS } from "@t3tools/tasks-contracts/v1";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import * as Schema from "effect/Schema";
 

@@ -1,5 +1,4 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { plainErrorSentence } from "@t3tools/client-runtime/errors";
 import {
   getNewProjectRepository,
   type NewProjectPublishTarget,
@@ -9,7 +8,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -17,9 +17,10 @@ import { waitForProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
+import { plainErrorSentence } from "@t3tools/client-runtime/errors";
 import { claimDraftMoveForAddedProject } from "~/composerContextRow/draftIntoAddedProject";
 import { selectAddedProjectInSidebar } from "~/sidebarProjects/sidebarProjectScope";
-import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 
 function errorMessage(error: unknown): string {
   return plainErrorSentence(error);

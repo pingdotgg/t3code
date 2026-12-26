@@ -1,12 +1,11 @@
-import {
-  type BackgroundNotice,
-  type DesktopUpdateState,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUpdateState,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  BackgroundNotice,
+  ServerProvider,
+  ServerProviderUpdateState,
+} from "@t3tools/contracts/server";
 import { it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

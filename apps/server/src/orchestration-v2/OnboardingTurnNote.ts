@@ -1,9 +1,9 @@
-import {
-  hasPendingOnboarding,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { hasPendingOnboarding } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 /**

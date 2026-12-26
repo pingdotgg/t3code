@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReleaseJob } from "@t3tools/tasks-contracts/v1";
 
 import { readEnvironmentReleases, subscribeReleaseFeed } from "./useCueReleases.ts";

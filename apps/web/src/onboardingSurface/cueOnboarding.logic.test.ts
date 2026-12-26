@@ -1,11 +1,7 @@
-import {
-  EnvironmentId,
-  type FirstRunAgentFailureReason,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { FirstRunAgentFailureReason, ServerProvider } from "@t3tools/contracts/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const surface = vi.hoisted(() => ({ variant: "cue" as "upstream" | "cue" }));

@@ -3,8 +3,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DESKTOP_SESSION_STATE_FILE,
   DesktopSessionState as StateSchema,
-  type ManagedPolicyDocument,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/errorTelemetry";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

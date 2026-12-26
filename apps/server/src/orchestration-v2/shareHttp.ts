@@ -1,8 +1,5 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentHttpApi,
-  EnvironmentShareBodyLimit,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentHttpApi, EnvironmentShareBodyLimit } from "@t3tools/contracts/environmentHttp";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

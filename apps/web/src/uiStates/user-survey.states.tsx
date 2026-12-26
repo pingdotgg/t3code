@@ -1,4 +1,5 @@
-import type { DesktopUpdateState, UserSurvey } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import type { UserSurvey } from "@t3tools/contracts/userSurvey";
 import { it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

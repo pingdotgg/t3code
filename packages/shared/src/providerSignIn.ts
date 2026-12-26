@@ -1,9 +1,6 @@
-import type {
-  ExecutionEnvironmentPlatformOs,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettings,
-} from "@t3tools/contracts";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
 export const PROVIDER_SIGN_IN_TOOL_NAME = "provider_sign_in";
 

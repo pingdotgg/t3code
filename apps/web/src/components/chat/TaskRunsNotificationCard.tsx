@@ -1,4 +1,5 @@
-import type { EnvironmentId, OrchestrationV2NotificationSource } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2NotificationSource } from "@t3tools/contracts/orchestrationV2";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useOpenTask } from "@t3tools/tasks-web/openTask";
 import { part, plural, useGT } from "gt-react";

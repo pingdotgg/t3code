@@ -33,7 +33,7 @@ class TelemetryIdentityReadError extends Schema.TaggedError<TelemetryIdentityRea
   },
 ) {
   override get message(): string {
-    return `Failed to read anonymous telemetry identity at '${this.filePath}'.`;
+    return `Failed to read telemetry install ID at '${this.filePath}'.`;
   }
 }
 
@@ -45,7 +45,7 @@ export class TelemetryAnonymousIdGenerationError extends Schema.TaggedError<Tele
   },
 ) {
   override get message(): string {
-    return `Failed to generate anonymous telemetry identity for '${this.filePath}'.`;
+    return `Failed to generate telemetry install ID for '${this.filePath}'.`;
   }
 }
 
@@ -57,7 +57,7 @@ export class TelemetryAnonymousIdPersistenceError extends Schema.TaggedError<Tel
   },
 ) {
   override get message(): string {
-    return `Failed to persist anonymous telemetry identity at '${this.filePath}'.`;
+    return `Failed to persist telemetry install ID at '${this.filePath}'.`;
   }
 }
 
@@ -147,9 +147,8 @@ const removeLegacyPinnedId = Effect.gen(function* () {
 });
 
 /**
- * `distinctId` and `installId` are the same hash of a random id kept in the state
- * directory. Identity never comes from a provider's sign-in files or account. Both
- * names are sent because the ingest side reads each. Null disables telemetry.
+ * The install ID is the hash of a random ID in the state directory. Identity never
+ * comes from a provider's sign-in files or account. Null disables telemetry.
  */
 export const getTelemetryIdentity = upsertAnonymousId.pipe(
   Effect.map(hashTelemetryId),

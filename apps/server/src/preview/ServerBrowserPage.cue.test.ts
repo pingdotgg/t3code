@@ -16,7 +16,7 @@ import {
   vi,
 } from "vite-plus/test";
 
-import { PREVIEW_AUTOMATION_SNAPSHOT_NO_SCREENSHOT_WARNING } from "@t3tools/contracts";
+import { PREVIEW_AUTOMATION_SNAPSHOT_NO_SCREENSHOT_WARNING } from "@t3tools/contracts/previewAutomation";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 

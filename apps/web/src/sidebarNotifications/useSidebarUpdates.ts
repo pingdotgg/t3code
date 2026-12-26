@@ -1,9 +1,6 @@
 import { plainErrorSentence } from "@t3tools/client-runtime/errors";
-import {
-  type DesktopBridge,
-  type DesktopUpdateState,
-  PROVIDER_DISPLAY_NAMES,
-} from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { type ReactNode, useState } from "react";
 import { useGT } from "gt-react";
@@ -19,10 +16,11 @@ import { runningThreadCountAtom } from "../components/sidebar/UpdateEverythingDi
 import { useUpdateEverythingRun } from "../components/sidebar/updateEverythingRun";
 import { useUpdateEverything } from "../components/sidebar/useUpdateEverything";
 import {
-  collectProviderUpdateCandidates,
-  hasOneClickUpdateProviderCandidate,
+  dedupeProvidersByDriver,
+  isProviderUpdateCandidate,
   type ProviderUpdateCandidate,
-} from "../components/ProviderUpdateLaunchNotification.logic";
+} from "@t3tools/client-runtime/provider-update-all";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { ensureLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -64,6 +62,23 @@ export interface ProviderUpdateCard {
   readonly update: () => void;
 }
 
+function hasOneClickUpdate(
+  candidate: ProviderUpdateCandidate,
+  providers: ReadonlyArray<ServerProvider>,
+): boolean {
+  if (candidate.versionAdvisory.canUpdate !== true) return false;
+  const driverProviders = providers.filter((provider) => provider.driver === candidate.driver);
+  if (driverProviders.length === 0) return false;
+  const updateCommands = new Set<string | null>();
+  for (const provider of driverProviders) {
+    if (!isProviderUpdateCandidate(provider)) continue;
+    const advisory = provider.versionAdvisory;
+    if (!advisory || advisory.canUpdate !== true) return false;
+    updateCommands.add(advisory.updateCommand);
+  }
+  return updateCommands.size === 1;
+}
+
 /**
  * Provider CLIs one click can update, one card each. Unlike Update everything's
  * list, a provider stays while its own update runs, so its card can show it.
@@ -78,8 +93,8 @@ function useProviderUpdateCards(): ReadonlyArray<ProviderUpdateCard> {
   const machines = environments.flatMap((environment) => {
     if (environment.connection.phase !== "connected") return [];
     const providers = providersByEnvironment.get(environment.environmentId) ?? [];
-    const candidates = collectProviderUpdateCandidates(providers).filter((candidate) =>
-      hasOneClickUpdateProviderCandidate(candidate, providers),
+    const candidates = dedupeProvidersByDriver(providers.filter(isProviderUpdateCandidate)).filter(
+      (candidate) => hasOneClickUpdate(candidate, providers),
     );
     return candidates.length > 0 ? [{ environment, candidates }] : [];
   });

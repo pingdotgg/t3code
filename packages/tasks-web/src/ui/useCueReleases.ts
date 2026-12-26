@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReleaseJob, ReleaseJobKind, ReleaseTrigger } from "@t3tools/tasks-contracts/v1";
 
 import {

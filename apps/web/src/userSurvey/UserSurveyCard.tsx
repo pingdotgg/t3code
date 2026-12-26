@@ -1,4 +1,4 @@
-import type { UserSurvey } from "@t3tools/contracts";
+import type { UserSurvey } from "@t3tools/contracts/userSurvey";
 import { useGT } from "gt-react";
 import { CircleQuestionMarkIcon, XIcon } from "lucide-react";
 

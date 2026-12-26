@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ManagedPolicyDocument, UserFeedback, UserSurveyReport } from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { UserFeedback, UserSurveyReport } from "@t3tools/contracts/userSurvey";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { CueBuildKind } from "@t3tools/shared/cueIdentity";
 import * as ConfigProvider from "effect/ConfigProvider";

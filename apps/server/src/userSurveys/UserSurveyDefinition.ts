@@ -2,7 +2,11 @@
  * The survey this release asks, and its events as posthog-js sends them
  * (`survey shown`, `survey sent`, `survey dismissed` in `@posthog/core`).
  */
-import type { UserSurvey, UserSurveyAnswer, UserSurveyQuestion } from "@t3tools/contracts";
+import type {
+  UserSurvey,
+  UserSurveyAnswer,
+  UserSurveyQuestion,
+} from "@t3tools/contracts/userSurvey";
 
 /** A new survey ships under a new id: answers and dismissals are remembered per id. */
 export const FEEDBACK_SURVEY: UserSurvey = {

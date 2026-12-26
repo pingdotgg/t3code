@@ -5,7 +5,7 @@ import {
   DESKTOP_SESSION_STATE_FILE,
   DesktopSessionState as DesktopSessionStateSchema,
   type DesktopSessionStateEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/errorTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

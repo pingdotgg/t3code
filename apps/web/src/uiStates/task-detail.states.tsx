@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { TASK_STATUS_CHANGED_EVENT, type TaskEvent } from "@t3tools/tasks-contracts/v1";
 import type { ReactNode } from "react";
 import { it, vi } from "vite-plus/test";

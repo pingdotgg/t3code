@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
@@ -27,10 +27,10 @@ describe("resolveSidebarRouteReveal: a scope judged once per route", () => {
     // Readiness is true even with a computer offline, since the Sidebar reads settled shells.
     for (const projectsReady of [undefined, true]) {
       const resolve = resolver({ observedKey: "environment-test:other", pendingKey: null });
-      expect(resolve(null, projectsReady)).toEqual({ pendingKey: hiddenKey, widensScope: false });
+      expect(resolve(null, projectsReady)).toEqual({ pendingKey: hiddenKey, hiddenThread: null });
       expect(resolve(scopedProjectKeys, projectsReady)).toEqual({
         pendingKey: hiddenKey,
-        widensScope: false,
+        hiddenThread: null,
       });
     }
   });
@@ -38,7 +38,10 @@ describe("resolveSidebarRouteReveal: a scope judged once per route", () => {
   it("widens for a stored scope whose project loads after the thread", () => {
     // The stored scope's project is on a computer still connecting, so it reads as All projects.
     const resolve = resolver({ observedKey: "environment-test:other", pendingKey: null });
-    expect(resolve(null, false)).toEqual({ pendingKey: hiddenKey, widensScope: false });
-    expect(resolve(scopedProjectKeys, true)).toEqual({ pendingKey: hiddenKey, widensScope: true });
+    expect(resolve(null, false)).toEqual({ pendingKey: hiddenKey, hiddenThread: null });
+    expect(resolve(scopedProjectKeys, true)).toEqual({
+      pendingKey: hiddenKey,
+      hiddenThread: hidden,
+    });
   });
 });

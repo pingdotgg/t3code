@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -57,6 +57,7 @@ it("removes a referenced image and its references without asking", async () => {
     attachmentTargetKey: target,
     attachmentDraftTarget: target,
     fileStagingLimit: null,
+    indirectUploadRoute: null,
     promptRef: { current: draft()?.prompt ?? "" },
     composerImagesRef: { current: draft()?.images ?? [] },
     composerFilesRef: { current: [] },

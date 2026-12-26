@@ -5,7 +5,7 @@ import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   AssistantCitation,
   isTaskOutputCitation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -120,13 +120,7 @@ export function parseAssistantCitationHref(href: string): AssistantCitation | nu
 export function assistantCitationLabel(citation: AssistantCitation): string {
   const preview = (citation.comment?.trim() || citation.text).replace(/\s+/g, " ");
   if (preview.length <= 64) return preview;
-  let end = 64;
-  const previous = preview.charCodeAt(end - 1);
-  const next = preview.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${preview.slice(0, end)}…`;
+  return `${preview.slice(0, splitsSurrogatePair(preview, 64) ? 63 : 64)}…`;
 }
 
 export function serializeAssistantCitation(citation: AssistantCitation): string {
@@ -282,15 +276,7 @@ export function findAssistantCitationText(
     normalized.slice(Math.max(0, start - prefix.length), start) === prefix &&
     normalized.slice(end, end + suffix.length) === suffix;
 
-  let match =
-    Number.isSafeInteger(selector.start) &&
-    Number.isSafeInteger(selector.end) &&
-    selector.start >= 0 &&
-    selector.end - selector.start === quote.length &&
-    normalized.slice(selector.start, selector.end) === quote &&
-    matchesContext(selector.start, selector.end)
-      ? { start: selector.start, end: selector.end }
-      : null;
+  let match: { start: number; end: number } | null = null;
   let onlyQuote: { start: number; end: number } | null = null;
   let quoteCount = 0;
 
@@ -303,7 +289,7 @@ export function findAssistantCitationText(
     quoteCount += 1;
     onlyQuote = { start, end };
     if (!matchesContext(start, end)) continue;
-    if (match !== null && match.start !== start) return null;
+    if (match !== null) return null;
     match = { start, end };
   }
 

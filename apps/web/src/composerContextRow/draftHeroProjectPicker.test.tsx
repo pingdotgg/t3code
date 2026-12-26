@@ -100,7 +100,7 @@ vi.mock("../composerDraftStore", () => {
   return { useComposerDraftStore: (select: (value: typeof store) => unknown) => select(store) };
 });
 
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 const { DraftHeroHeadline } = await import("../components/chat/DraftHeroHeadline");
 

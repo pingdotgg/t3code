@@ -1,4 +1,4 @@
-import { IsoDateTime, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { IsoDateTime, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { LEGACY_TASK_PROMPT_SETTINGS, type TaskPromptField } from "./prompts.ts";

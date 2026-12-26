@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { CSSProperties } from "react";
 import { msg, type useGT } from "gt-react";
 

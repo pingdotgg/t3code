@@ -1,15 +1,11 @@
 import "../adaptiveSidebar/adaptiveSidebar.css";
 
-import {
-  type BackgroundNotice,
-  type DesktopUpdateState,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { BackgroundNotice, ServerProvider } from "@t3tools/contracts/server";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { vi } from "vite-plus/test";
 import { create } from "zustand";
 

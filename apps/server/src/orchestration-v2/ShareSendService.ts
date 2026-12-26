@@ -1,22 +1,21 @@
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ChatAttachment,
   ChatAttachmentId,
-  CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   getProviderAttachmentLimitError,
   isProviderSendTurnSupportedImageMimeType,
-  MessageId,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-  ProjectId,
-  type ShareSendAttachmentInput,
-  type ShareSendRequest,
-  type ShareSendResponse,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type {
+  ShareSendAttachmentInput,
+  ShareSendRequest,
+  ShareSendResponse,
+} from "@t3tools/contracts/environmentHttp";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import * as Base64 from "effect/encoding/Base64";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

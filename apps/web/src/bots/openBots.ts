@@ -1,5 +1,5 @@
 import type { McpAppId } from "@t3tools/client-runtime/bot-apps";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { useNavigate } from "@tanstack/react-router";
 
 export interface BotsSearch {

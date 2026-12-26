@@ -1,4 +1,6 @@
 import { Debouncer } from "@tanstack/react-pacer";
+import * as Equal from "effect/Equal";
+import type { PersistStorage, StorageValue } from "zustand/middleware";
 
 export interface StateStorage<R = unknown> {
   getItem: (name: string) => string | null | Promise<string | null>;
@@ -110,5 +112,108 @@ export function createDeferredStorage<TValue>(
       debouncedSetItem.cancel();
       return writePending();
     },
+  };
+}
+
+/** Applies only the entries `local` changed since `baseline` over what other tabs stored. */
+export function mergeTabRecord<V>(
+  stored: Readonly<Record<string, V>> | undefined,
+  local: Readonly<Record<string, V>>,
+  baseline: Readonly<Record<string, V>>,
+  mergeChanged?: (value: V, previous: V, stored: V | undefined, key: string) => V,
+): Record<string, V> {
+  const merged = { ...stored };
+  for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
+    if (Equal.equals(local[key], baseline[key])) continue;
+    const value = local[key];
+    if (value === undefined) delete merged[key];
+    else if (mergeChanged && baseline[key] !== undefined)
+      merged[key] = mergeChanged(value, baseline[key], stored?.[key], key);
+    else merged[key] = value;
+  }
+  return merged;
+}
+
+type TabMergedField = Record<string, unknown> | ReadonlyArray<unknown>;
+type RecordFields = Record<string, TabMergedField>;
+
+function isTabRecord(value: TabMergedField | undefined): value is Record<string, unknown> {
+  return value !== undefined && !Array.isArray(value);
+}
+
+/** Local storage for a store of keyed records (and top-level lists) that keeps other tabs' edits. */
+export function createTabMergedStorage(): PersistStorage<RecordFields> & {
+  /** Also drops an entry that only another tab saved, with the next write. */
+  forget: (key: string) => void;
+} {
+  const memory = createMemoryStorage();
+  const storage = () => (typeof window === "undefined" ? memory : window.localStorage);
+  const parse = (text: unknown) =>
+    typeof text === "string" ? (JSON.parse(text) as StorageValue<RecordFields> | null) : null;
+  /** This tab's own state as of its last read or write; entries it still matches were not edited here. */
+  let baseline: StorageValue<RecordFields> | null = null;
+  let lastWrite: { text: string; value: StorageValue<RecordFields> } | null = null;
+  const forgotten = new Set<string>();
+
+  const readStored = (text: unknown) => {
+    if (text === lastWrite?.text) return lastWrite?.value;
+    try {
+      return parse(text);
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    getItem: (name) => {
+      baseline = null;
+      let text: unknown = null;
+      try {
+        text = storage().getItem(name);
+      } catch {}
+      return (baseline = parse(text));
+    },
+    setItem: (name, value) => {
+      if (forgotten.size === 0 && baseline && Equal.equals(baseline, value)) return;
+      try {
+        // A failed read or write leaves the baseline alone, so the next change saves this one too.
+        const stored = readStored(storage().getItem(name));
+        const state: RecordFields = { ...value.state };
+        if (stored && stored.version === value.version) {
+          for (const [field, local] of Object.entries(value.state)) {
+            if (!isTabRecord(local)) {
+              const storedField = stored.state[field];
+              state[field] =
+                Equal.equals(local, baseline?.state[field]) && Array.isArray(storedField)
+                  ? storedField
+                  : local;
+              continue;
+            }
+            const storedField = stored.state[field];
+            const baselineField = baseline?.state[field];
+            const mergedRecord = mergeTabRecord(
+              isTabRecord(storedField) ? storedField : undefined,
+              local,
+              isTabRecord(baselineField) ? baselineField : {},
+            );
+            for (const key of forgotten) delete mergedRecord[key];
+            state[field] = mergedRecord;
+          }
+        }
+        const merged = { ...value, state };
+        const text = JSON.stringify(merged);
+        storage().setItem(name, text);
+        lastWrite = { text, value: merged };
+        baseline = value;
+        forgotten.clear();
+      } catch {}
+    },
+    removeItem: (name) => {
+      baseline = null;
+      try {
+        storage().removeItem(name);
+      } catch {}
+    },
+    forget: (key) => void forgotten.add(key),
   };
 }

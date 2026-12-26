@@ -1,4 +1,4 @@
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 import {
   WorkspaceBreadcrumb,
@@ -10,12 +10,12 @@ import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 const SETTINGS_LABEL = msg("Settings");
 
 // Section labels are read at render in settingsBreadcrumbLabel, not spread here.
-const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
+const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string | Msg>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/open-source-licenses": msg("Open source licenses"),
 };
 
-function settingsBreadcrumbLabel(pathname: string): string | null {
+function settingsBreadcrumbLabel(pathname: string): string | Msg | null {
   const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
   // Read at render: some section labels depend on the product flags.
   return (

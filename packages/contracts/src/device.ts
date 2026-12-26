@@ -70,7 +70,7 @@ export const EasDeviceHostConfig = Schema.Struct({
 export type EasDeviceHostConfig = typeof EasDeviceHostConfig.Type;
 
 /**
- * Alpha: devices leased from a Simlock gateway (https://incubator.callstack.com/simlock).
+ * Devices leased from a Simlock gateway (https://incubator.callstack.com/simlock).
  * T3 never installs Simlock; the gateway and its workers are the user's own.
  */
 export const SimlockDeviceHostConfig = Schema.Struct({

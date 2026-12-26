@@ -1,4 +1,8 @@
-import type { UserSurvey, UserSurveyAnswer, UserSurveyQuestion } from "@t3tools/contracts";
+import type {
+  UserSurvey,
+  UserSurveyAnswer,
+  UserSurveyQuestion,
+} from "@t3tools/contracts/userSurvey";
 import { cva, type VariantProps } from "class-variance-authority";
 import { mSource, msg, useGT } from "gt-react";
 import { CheckIcon, PencilIcon, PlusIcon } from "lucide-react";

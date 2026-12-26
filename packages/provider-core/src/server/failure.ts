@@ -1,20 +1,23 @@
-import { graphemeSegmenter } from "./graphemes.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 
+import type {
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   GoogleAccountVerificationUrl,
-  PROVIDER_DISPLAY_NAMES,
-  type NodeId,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderFailureClass,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2TurnItem,
-  type ProviderDriverKind,
-  type ProviderThreadId,
-  type ProviderTurnId,
-  type RunId,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -143,12 +146,13 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
 
 /**
  * What to do after a provider CLI exits on its own. Only recognises the
- * output; the output itself stays out of the message.
+ * output; the output itself stays out of the message. `reason` is what the CLI
+ * said through its protocol, if anything.
  */
-export function providerProcessExitGuidance(output: unknown): string {
+export function providerProcessExitGuidance(output: unknown, reason?: string): string {
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow Cue under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
-    : "Check the server logs for the provider's output, then retry the turn.";
+    : (reason ?? "Check the server logs for the provider's output, then retry the turn.");
 }
 
 // codex_protocol::protocol::validate_thread_goal_objective
@@ -175,6 +179,16 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
 };
+
+/**
+ * Failure codes of a provider process that ended by itself. The Claude SDK names the first two;
+ * `makeProviderFailure` gives the last to an ACP or Codex process exit that has no code.
+ */
+export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
+  "process_killed_by_signal",
+  "process_exited_nonzero",
+  "process_exited",
+]);
 
 function safeReason(record: Record<string, unknown>): string | undefined {
   switch (record._tag) {
@@ -250,13 +264,20 @@ function describeCause(cause: unknown, provider: string): DescribedCause | undef
         case "ContextHandoffBackgroundWorkError":
           return {
             message: new ContextHandoffBackgroundWorkError().message,
-            code: undefined,
+            code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
             retryable: true,
             detail: undefined,
             known: true,
           };
-        case "AcpModelSelectionError":
         case "ClaudeBackgroundWorkBlocksQueryReplacementError":
+          return {
+            message: stringField(cause, "message") ?? "",
+            code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
+            retryable: undefined,
+            detail: undefined,
+            known: true,
+          };
+        case "AcpModelSelectionError":
         case "ClaudeAppendSystemPromptFileError":
         case "ClaudeAppendSystemPromptMissingValueError":
         case "ClaudeSettingsLaunchArgError":
@@ -265,6 +286,8 @@ function describeCause(cause: unknown, provider: string): DescribedCause | undef
         case "ClaudeCodeStartupExitError":
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
+        case "CursorSandboxUnavailableError":
+        case "CopilotSdkError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
@@ -355,7 +378,7 @@ function describeCause(cause: unknown, provider: string): DescribedCause | undef
           if (PERMISSION_DENIED_OUTPUT.test(stringField(record, "stderr") ?? "")) {
             return {
               message: `${provider} stopped. ${providerProcessExitGuidance(record.stderr)}`,
-              code: wrapper === "open_session" ? ProviderFailureCode.sessionOpen : undefined,
+              code: wrapper === "open_session" ? ProviderFailureCode.sessionOpen : "process_exited",
               retryable: undefined,
               detail: rawText(record),
               known: true,
@@ -367,6 +390,27 @@ function describeCause(cause: unknown, provider: string): DescribedCause | undef
         }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError": {
+          if (
+            record.code === -32603 &&
+            (record.method === "session/new" ||
+              record.method === "session/load" ||
+              record.method === "session/resume" ||
+              record.method === "session/fork")
+          ) {
+            // The server name and diagnostic can contain private configuration.
+            // Recognize the failure without echoing either into the thread.
+            const details = stringField(record.data, "details");
+            if (details && /^MCP .+ initialize failed:/u.test(details)) {
+              return {
+                message:
+                  "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+                code: wrapper === "open_session" ? ProviderFailureCode.sessionOpen : undefined,
+                retryable: undefined,
+                detail: undefined,
+                known: true,
+              };
+            }
+          }
           if (record.code === -32000) {
             return {
               message: `${provider} needs you to sign in. Sign in from Settings or with ${midSentence(provider)}'s own app or CLI, then send the message again.`,
@@ -522,7 +566,7 @@ export function knownProviderFailureMessage(
 
 function stringField(
   value: unknown,
-  key: "message" | "code" | "cwd" | "instanceId" | "stderr",
+  key: "message" | "code" | "cwd" | "instanceId" | "stderr" | "details",
 ): string | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   try {
@@ -584,13 +628,7 @@ function redactProviderFailureText(value: string): string {
 function boundedText(value: string, maxLength: number): string {
   const redacted = redactProviderFailureText(value);
   if (redacted.length <= maxLength) return redacted;
-  const limit = Math.max(0, maxLength - 1);
-  let prefix = "";
-  for (const { segment } of graphemeSegmenter().segment(redacted)) {
-    if (prefix.length + segment.length > limit) break;
-    prefix += segment;
-  }
-  return `${prefix}…`;
+  return `${graphemePrefix(redacted, maxLength - 1)}…`;
 }
 
 const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);
@@ -598,6 +636,8 @@ const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificati
 export function makeProviderFailure(input: {
   readonly cause?: unknown;
   readonly message?: string | undefined;
+  /** Names the CLI that wrote `message`, so its words don't read as T3's. */
+  readonly quotedFrom?: string | undefined;
   readonly code?: string | null | undefined;
   readonly class?: OrchestrationV2ProviderFailureClass;
   readonly retryable?: boolean | null;
@@ -616,9 +656,13 @@ export function makeProviderFailure(input: {
   const fallback = unexplained(provider, undefined).message;
   // A provider's own text arrives as the message or, wrapped in a sentence, as the detail.
   const requestTooLarge = isRequestTooLarge(input.message) || isRequestTooLarge(input.detail);
+  const quoted =
+    input.quotedFrom !== undefined && input.message?.trim()
+      ? `${input.quotedFrom}: ${input.message.trim()}`
+      : input.message;
   const rawMessage = requestTooLarge
     ? `This thread's request is too large for ${midSentence(provider)} (HTTP 413), so sending it again fails the same way. Start a fresh session with /clear, or continue in a new thread.`
-    : (input.message ?? described?.message ?? fallback);
+    : (quoted ?? described?.message ?? fallback);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
   const rawCode = input.code ?? stringField(input.cause, "code") ?? described?.code ?? null;
   const code =
@@ -850,9 +894,10 @@ export function makeProviderFailureTurnItem(input: {
 }
 
 /**
- * Longest a provider retry may run before the adapter fails the turn. Codex counts
- * the whole retry window; Claude counts silence since the latest attempt, since a
- * hung request can take minutes per attempt and its CLI bounds quick failures.
+ * Longest a provider retry may run before the adapter fails the turn. Codex and
+ * OpenCode 2 count the whole retry window; Claude counts silence since the latest
+ * attempt, since a hung request can take minutes per attempt and its CLI bounds
+ * quick failures.
  */
 export const PROVIDER_RETRY_BUDGET_MS = 10 * 60 * 1000;
 

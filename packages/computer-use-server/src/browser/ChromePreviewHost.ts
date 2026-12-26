@@ -26,13 +26,19 @@ const requirePlaywright = NodeModule.createRequire(import.meta.url);
 const playwrightErrors = () =>
   (requirePlaywright("playwright-core") as typeof import("playwright-core")).errors;
 
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   FILL_PREVIEW_VIEWPORT,
-  isOrchestrationV2WorkActive,
+  type PreviewViewportSetting,
+  PreviewTabId,
+} from "@t3tools/contracts/preview";
+import {
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   type BrowserNavigationTarget,
-  type EnvironmentId,
-  type OrchestrationV2DomainEvent,
   type PreviewAutomationActionEvent,
   type PreviewAutomationClickInput,
   type PreviewAutomationConsoleEntry,
@@ -59,10 +65,7 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
-  type PreviewViewportSetting,
-  type ThreadId,
-  PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 

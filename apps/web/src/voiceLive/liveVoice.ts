@@ -1,11 +1,10 @@
 import { getEnvironmentVoiceLiveUrl } from "@t3tools/client-runtime/voice-input";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   VOICE_LIVE_OUTPUT_SAMPLE_RATE,
   VoiceLiveEvent,
-  type EnvironmentId,
-  type ThreadId,
   type VoiceLiveCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voiceLive";
 import { encodeSpeechPcm16, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { type M, getMessages, mSource, msg } from "gt-react";

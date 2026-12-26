@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { CLI_RELEASE_CHECKSUMS_FILE, cliReleaseTag } from "@t3tools/shared/cliRelease";
 import { CUE_UPDATE_REPOSITORY } from "@t3tools/shared/cueIdentity";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
 import { useEffect } from "react";
 

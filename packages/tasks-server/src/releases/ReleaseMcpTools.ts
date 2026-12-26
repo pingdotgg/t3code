@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 import {
   McpInvocationContext,
   McpToolAccess,

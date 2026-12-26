@@ -8,18 +8,17 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import {
-  EnvironmentId,
   PREVIEW_AUTOMATION_SNAPSHOT_NO_SCREENSHOT_WARNING,
-  PreviewTabId,
   PreviewAutomationSnapshot,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationV2DomainEvent,
   type PreviewAutomationOperation,
   type PreviewAutomationRequest,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

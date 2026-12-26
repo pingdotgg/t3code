@@ -1,17 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
-
 import { assert, it } from "@effect/vitest";
+import { EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ComposerContextId,
-  EventId,
   type OrchestrationMessageContext,
-  ProjectId,
-  ProviderDriverKind,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +22,13 @@ import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 
 import { layerReaderDatabase } from "../../persistence/testkit/SqliteRouting.ts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node boundary code with no Effect platform service for it
+import * as NodePath from "node:path";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 const layerDatabase = layerReaderDatabase;
 const layerEventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(layerDatabase));

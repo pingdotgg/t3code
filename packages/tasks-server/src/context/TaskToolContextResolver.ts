@@ -1,11 +1,8 @@
-import {
-  isProviderReady,
-  type ModelSelection,
-  type OrchestrationProjectShell,
-  type OrchestrationV2AppThread,
-  type ProjectId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { isProviderReady, type ServerProvider } from "@t3tools/contracts/server";
 import { createModelSelection } from "@t3tools/shared/model";
 import type { TaskToolContextInclude, TaskToolContextInput } from "@t3tools/tasks-contracts/v1";
 import * as Context from "effect/Context";

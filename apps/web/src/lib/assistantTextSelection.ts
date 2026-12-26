@@ -1,6 +1,7 @@
-import { isTaskOutputCitation, type AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
+import { isTaskOutputCitation } from "@t3tools/contracts/assistantCitations";
 
 export {
   createAssistantTextSelector,

@@ -1,5 +1,5 @@
 import * as NodeAssert from "node:assert/strict";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReleaseJob } from "@t3tools/tasks-contracts/v1";
 import { test, vi } from "vite-plus/test";
 import { TasksWebCapabilityUnavailableError } from "./capabilityGate.ts";

@@ -31,6 +31,7 @@ import {
   collectLimitNotices,
   formatResetsIn,
 } from "@t3tools/shared/usageLimitsCopy";
+import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { T, useGT, useMessages } from "gt-react";
 import { AlertTriangleIcon, ExternalLinkIcon, GripVerticalIcon } from "lucide-react";
 import type { CSSProperties } from "react";
@@ -43,7 +44,7 @@ import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
-import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
+import { UsageAccessQuestion } from "./UsageAccessDialog";
 import { UsageLimitLedger } from "./UsageLimitLedger";
 
 type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];

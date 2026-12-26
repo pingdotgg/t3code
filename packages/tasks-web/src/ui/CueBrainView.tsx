@@ -1,10 +1,6 @@
-import {
-  ProjectId,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ScheduledTask,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { collectStudioThreadKeys } from "@t3tools/client-runtime/studio-threads";

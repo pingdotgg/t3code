@@ -2,7 +2,8 @@
  * What an install has set up, for `server.boot.heartbeat`. Counts go out as
  * buckets: a returning user's setup is what matters, not its exact size.
  */
-import type { ScheduledTask, ServerProvider } from "@t3tools/contracts";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

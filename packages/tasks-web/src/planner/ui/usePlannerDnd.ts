@@ -15,7 +15,7 @@ import {
   type DropAnimation,
   type Over,
 } from "@dnd-kit/core";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TaskAutomationListItem, TaskScheduleEntry } from "@t3tools/tasks-contracts/v1";
 
 import {

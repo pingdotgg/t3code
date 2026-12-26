@@ -1,11 +1,11 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
-  PROVIDER_DISPLAY_NAMES,
   type UserFeedback,
   UserFeedbackError,
   type UserFeedbackSystemInfo,
   USER_SURVEY_RPC_METHODS,
   UserSurveyRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/userSurvey";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useState } from "react";

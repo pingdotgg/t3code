@@ -1,4 +1,4 @@
-import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import { T } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";

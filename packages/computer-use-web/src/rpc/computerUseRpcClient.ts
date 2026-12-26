@@ -5,7 +5,7 @@ import {
   type ComputerUseSettingsInput,
   type ComputerUseStateSnapshot,
 } from "@t3tools/computer-use-contracts/rpc";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as Effect from "effect/Effect";
 
 import {

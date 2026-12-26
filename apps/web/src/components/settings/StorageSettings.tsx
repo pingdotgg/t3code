@@ -2,7 +2,7 @@ import type {
   StorageCleanupReport,
   StorageCleanupSettings,
   WorktreeCleanupRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
@@ -92,6 +92,7 @@ export function WorktreesDirectoryRow() {
           autoCapitalize="none"
           spellCheck={false}
           placeholder={mixed ? gt`Mixed` : gt`Default`}
+          dir="ltr"
           defaultValue={mixed ? "" : settings.worktreesDirectory}
           onFocus={(event) => {
             draft.current = event.target.value;
@@ -129,8 +130,8 @@ function RetentionControl({
   const gt = useGT();
   const [draft, setDraft] = useState(value);
   const [savedValue, setSavedValue] = useState(value);
-  // Saving an age can start a cleanup sweep, so turning a rule on only opens a draft.
-  // While its first save is in flight this holds that submission.
+  // Saving an age can start a cleanup sweep, so turning a rule on only opens a draft, saved by
+  // Enter or by focus leaving the row. While its first save is in flight this holds that submission.
   const [enabling, setEnabling] = useState<"draft" | "edited" | { days: number } | null>(null);
   // Holds an age until Enter or focus leaves the row: one edited before focus moved to the
   // switch, so switching off never saves it first, or one stepped toward a rule's first age,
@@ -183,7 +184,10 @@ function RetentionControl({
       className="flex items-center gap-3"
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
-        if (held && draft !== null) commit(draft);
+        const untouched = enabling === "draft";
+        // Another window taking focus leaves the field active, and is not a choice of the shown age.
+        if (untouched && event.target === event.target.ownerDocument.activeElement) return;
+        if ((held || untouched) && draft !== null) commit(draft);
         else setEnabling((current) => (typeof current === "string" ? null : current));
       }}
       onKeyDown={(event) => {
@@ -250,10 +254,11 @@ function RetentionControl({
               autoFocus={value === null}
               size={5}
               className="w-auto grow-0 text-right"
-              // Any typed or pasted edit replaces a held age: NumberField commits it on blur itself,
-              // and text it cannot parse yet must not leave the held age to be saved.
+              // Any typed or pasted edit replaces a held or untouched age: NumberField commits it on
+              // blur itself, and text it cannot parse yet must not leave that age to be saved.
               onChange={() => {
                 setHeld(false);
+                setEnabling((current) => (current === "draft" ? "edited" : current));
                 setEdited(true);
               }}
               onPaste={() => setHeld(false)}
@@ -264,15 +269,9 @@ function RetentionControl({
                   if (event.key === "Escape") event.stopPropagation();
                   return;
                 }
-                if (event.key === "Enter") {
-                  // Blurring lets NumberField parse the visible text and commit it once. It
-                  // skips an unedited value, so an untouched draft is committed here.
-                  const input = event.currentTarget;
-                  const shown =
-                    draft !== null && input.value === new Intl.NumberFormat().format(draft);
-                  if (enabling === "draft" && shown) commit(draft);
-                  commitNumberFieldOnEnter(event);
-                }
+                // Blurring lets NumberField parse the visible text and commit it once. It skips an
+                // unedited value, so the row's blur saves an untouched draft.
+                commitNumberFieldOnEnter(event);
               }}
             />
             <span aria-hidden="true" className="self-center pr-2 text-xs">
@@ -385,7 +384,8 @@ function CleanupResults({
             }
             control={
               (entry.outcome === "removed" ||
-                (entry.outcome === "kept" && entry.bytes !== null)) && (
+                (entry.outcome === "kept" &&
+                  (entry.bytes !== null || entry.bytesFreed !== undefined))) && (
                 <span className="text-xs text-muted-foreground">
                   {[
                     entry.kind !== "worktree" && entry.files !== null
@@ -398,6 +398,9 @@ function CleanupResults({
                         )}`
                       : null,
                     entry.bytes !== null ? formatBytes(entry.bytes) : null,
+                    entry.bytesFreed !== undefined
+                      ? gt`${{ size: formatBytes(entry.bytesFreed) }} freed`
+                      : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -846,10 +849,10 @@ export function WorktreeCleanupSection() {
                   managedPaths={lockablePath("worktreeKeepWhen")}
                   description={
                     settings.worktreeKeepWhen === "any-local-files"
-                      ? gt`Includes ignored files, except node_modules.`
+                      ? gt`Includes ignored files, except node_modules. Kept worktrees lose only node_modules.`
                       : settings.worktreeKeepWhen === "tracked-changes"
-                        ? gt`Deletes untracked and ignored files, including .env.`
-                        : gt`Keeps edits and untracked files. Deletes ignored files, including .env.`
+                        ? gt`Deletes untracked and ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
+                        : gt`Keeps edits and untracked files. Deletes ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
                   }
                   serverScoped={!isProjectScope}
                   control={

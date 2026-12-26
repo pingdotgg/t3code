@@ -5,23 +5,16 @@ import {
   managedCapabilityDenial,
   managedRuntimeModeDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import {
-  type McpApp,
-  mcpApprovalStep,
-  mcpHandoffAction,
-  mcpHandoffStep,
-  OTHER_MCP_APP_STEPS,
-} from "@t3tools/client-runtime/bot-apps";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import {
   AuthAccessWriteScope,
   AuthMcpClientAccess,
   AuthRelayReadScope,
-  type EnvironmentConnectReachability,
-  type EnvironmentId,
   mcpClientScopes,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentConnectReachability } from "@t3tools/contracts/environmentHttp";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import * as Option from "effect/Option";
@@ -30,7 +23,7 @@ import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
-import { isManagedTunnelActive } from "~/cloud/t3ConnectState";
+import { isManagedTunnelActive } from "@t3tools/client-runtime/t3-connect-state";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -63,6 +56,13 @@ import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { afterFailedCheck, resolveMcpGate } from "./mcpGate";
+import {
+  type McpApp,
+  mcpApprovalStep,
+  mcpHandoffAction,
+  mcpHandoffStep,
+  OTHER_MCP_APP_STEPS,
+} from "@t3tools/client-runtime/bot-apps";
 
 export type Choice = McpApp | "other";
 

@@ -2,7 +2,7 @@ import {
   PREVIEW_AUTOMATION_SNAPSHOT_NO_SCREENSHOT_WARNING,
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 
 export const PREVIEW_AUTOMATION_SNAPSHOT_HIDDEN_TAB_WARNING =
   "This snapshot has no screenshot: the browser tab is not on screen in the Cue window (its thread is not the one open there), and this computer did not paint it in the background. Its text, accessibility tree and refs are still valid. To get a screenshot, ask the user to open this thread in Cue and snapshot again.";

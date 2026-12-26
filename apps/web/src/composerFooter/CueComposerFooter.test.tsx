@@ -52,7 +52,8 @@ vi.mock("../components/ui/tooltip", () => ({
   useTooltipHoldPositionOnExit: () => false,
 }));
 
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { resolveRuntimeModeOption, runtimeModeOptions } from "../components/chat/runtimeModeConfig";
 import type { CueComposerFooterProps } from "./CueComposerFooter";

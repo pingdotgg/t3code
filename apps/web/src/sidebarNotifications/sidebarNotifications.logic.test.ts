@@ -4,7 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 const gtFallback = await getGT();
 
-import { EnvironmentId, type BackgroundNotice } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BackgroundNotice } from "@t3tools/contracts/server";
 
 import {
   backgroundNoticeHref,

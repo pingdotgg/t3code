@@ -14,7 +14,7 @@ You can also add any widget from **Settings → Home Screen widgets** in the app
 
 Tapping a widget opens the thread that made it.
 
-## Buttons, checklists and counters
+## Buttons, checklists, and counters
 
 Ask for interactive pieces and the agent adds them:
 

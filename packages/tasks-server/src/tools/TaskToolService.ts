@@ -67,13 +67,11 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import {
-  CUSTOM_INSTRUCTIONS_MAX_CHARS,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  ProjectId,
-  type ModelSelection,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
+import { CUSTOM_INSTRUCTIONS_MAX_CHARS } from "@t3tools/contracts/settings";
 
 import {
   ProjectStoreV2,

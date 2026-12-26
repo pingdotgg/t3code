@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { toTelemetryProvider, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { toTelemetryProvider } from "@t3tools/contracts/server";
 import { useNavigate } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { BootSplash } from "../components/BootSplash";

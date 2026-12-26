@@ -1,5 +1,5 @@
 import { GTProvider } from "gt-react";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

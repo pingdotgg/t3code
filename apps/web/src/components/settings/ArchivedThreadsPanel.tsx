@@ -1,8 +1,8 @@
 import { foldSearchText } from "@t3tools/shared/path";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
+
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import { errorToastDescription } from "~/components/errors/ErrorDetails";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -42,6 +42,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
+import { errorToastDescription } from "~/components/errors/ErrorDetails";
 
 const ARCHIVE_ACTIONS = [
   {

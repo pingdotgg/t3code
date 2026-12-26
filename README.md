@@ -50,7 +50,7 @@ Or grab the signed macOS `.dmg` or Windows `x64` installer directly from [GitHub
 
 Cue runs the coding agents already installed on your machine (and on your linked remote servers or VPSes) and gives them one fast interface — plus a persistent automation layer for tasks, scheduled workers, voice briefings, and local merge-and-deploy workflows.
 
-It works with **Claude Code, Codex, Cursor, OpenCode, Ollama (local & Cloud), Grok Build, Antigravity, Kiro, Pi, Muse Code, fx**, and any [ACP](./docs/user/providers-acp.md) agent. Bring your own subscriptions or local models; Cue does not resell tokens.
+It works with **Claude Code, Codex, Cursor, OpenCode, Ollama (local & Cloud), Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot**, and any [ACP](./docs/user/providers-acp.md) agent. Bring your own subscriptions or local models; Cue does not resell tokens.
 
 ## What Cue does
 

@@ -3,7 +3,7 @@ import {
   UI_UNTRACKED_TARGET,
   type AppView,
   type ClientTelemetryEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { useEffect, useSyncExternalStore } from "react";
 
 type UiClickEvent = Extract<ClientTelemetryEvent, { event: "ui.click" }>;

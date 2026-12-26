@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 import { WorkspaceToolkit } from "../linkedProjects/WorkspaceMcpTools.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";

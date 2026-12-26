@@ -47,6 +47,8 @@ export function WorkLogList({ children }: { children: ReactNode }) {
 type RowContent = {
   icon?: ReactNode;
   label: ReactNode;
+  /** Links right after the label. They sit outside a toggle, which would hide them from assistive tech. */
+  beside?: ReactNode;
   trailing?: ReactNode;
   wrapLabel?: boolean;
 };
@@ -59,25 +61,30 @@ type LineProps = Omit<ComponentProps<"div">, "className" | "style" | "children">
 function WorkLogLine({
   icon,
   label,
+  beside,
   trailing,
   wrapLabel,
   interactiveHeader = false,
   ...lineProps
 }: RowContent & LineProps & { interactiveHeader?: boolean }) {
   const isButtonHeader = lineProps.role === "button";
+  const toggleRing = isButtonHeader && focusRingClassName;
   return (
     <div
-      {...lineProps}
+      {...(beside ? {} : lineProps)}
       className={cn(
         "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
-        isButtonHeader && "-mx-1.5 px-1.5",
-        isButtonHeader && focusRingClassName,
+        !beside && isButtonHeader && "-mx-1.5 px-1.5",
+        !beside && toggleRing,
         interactiveHeader &&
           "rounded-xl transition-colors hover:bg-foreground/4 dark:hover:bg-foreground/6",
       )}
     >
-      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+      <div
+        {...(beside ? lineProps : {})}
+        className={cn("flex min-w-0 items-baseline gap-1.5", beside ? toggleRing : "flex-1")}
+      >
         {icon ? (
           <span className="relative min-w-6 shrink-0 leading-0">
             <span className="inline-block h-6 min-w-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
@@ -95,6 +102,11 @@ function WorkLogLine({
           {label}
         </div>
       </div>
+      {beside ? (
+        <div className="mr-auto flex max-w-1/2 shrink-0 flex-wrap items-baseline gap-x-1.5">
+          {beside}
+        </div>
+      ) : null}
       {trailing}
     </div>
   );
@@ -137,6 +149,7 @@ type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
 export function WorkLogRow({
   icon,
   label,
+  beside,
   trailing,
   wrapLabel = false,
   toggle,
@@ -155,6 +168,7 @@ export function WorkLogRow({
         interactiveHeader={interactive && expanded}
         icon={icon}
         label={label}
+        beside={beside}
         trailing={trailing}
         wrapLabel={wrapLabel}
       />

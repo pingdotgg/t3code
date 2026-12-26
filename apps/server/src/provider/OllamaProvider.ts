@@ -1,10 +1,7 @@
-import {
-  type ClaudeSettings,
-  type ModelCapabilities,
-  type OllamaSettings,
-  type ProviderInstanceEnvironment,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ClaudeSettings, OllamaSettings } from "@t3tools/contracts/settings";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   buildServerProvider,
@@ -25,8 +22,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 export const OLLAMA_CLOUD_BASE_URL = "https://ollama.com";
 export const OLLAMA_LOCAL_DEFAULT_BASE_URL = "http://localhost:11434";

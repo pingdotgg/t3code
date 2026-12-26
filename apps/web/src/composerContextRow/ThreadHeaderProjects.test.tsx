@@ -101,7 +101,7 @@ vi.mock("./useRetargetDraftToProject", () => ({
 }));
 vi.mock("../commandPaletteBus", () => ({ openCommandPalette: state.openCommandPalette }));
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const { ThreadHeaderProjects } = await import("./ThreadHeaderProjects");
 
