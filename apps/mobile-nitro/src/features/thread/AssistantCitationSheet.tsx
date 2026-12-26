@@ -198,7 +198,12 @@ function FileQuoteLine({
     );
   }
   return (
-    <MaskedView maskElement={label} layout={{ flexDirection: "row", overflow: "hidden" }}>
+    <MaskedView
+      maskElement={label}
+      layout={{ flexDirection: "row", overflow: "hidden" }}
+      // Android applies the mask only to a view that has a background.
+      style={{ background: "#00000000" }}
+    >
       {colors}
     </MaskedView>
   );

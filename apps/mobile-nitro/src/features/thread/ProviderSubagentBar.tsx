@@ -71,6 +71,8 @@ export function ProviderSubagentBar(props: {
         </View>
         {/* Nitro Text has no accessibilityLabel. The mask keeps the clock outside VoiceOver's tree. */}
         <MaskedView
+          // Android applies the mask only to a view that has a background.
+          style={{ background: "#00000000" }}
           maskElement={
             <Text fontSize={12} numberOfLines={1} iosRenderer="label">
               {visibleStatus}
