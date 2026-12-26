@@ -1002,7 +1002,7 @@ function useChatMarkdownState(
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef, projectId);
   const startDeferredLinkOpen = () =>
     startDeferredChangeRequestLinkOpen(pullRequestPanelRef ?? threadRef);
-  const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
+  const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef, projectId);
   const openDeferredMarkdownLink = useOpenLink(threadRef);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
@@ -1758,6 +1758,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           ? resolveIssueLinkTarget({
               url: href,
               projects: issueProjects,
+              preferredProjectId: resolvedProjectId,
               trackers: issueTrackers,
             })
           : null;

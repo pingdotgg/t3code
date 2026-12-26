@@ -2,8 +2,24 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ openIssue: vi.fn() }));
 const environmentId = EnvironmentId.make("env");
+const projectA = {
+  id: ProjectId.make("project-a"),
+  environmentId,
+  repositoryIdentity: {
+    canonicalKey: "github.com/owner/repo",
+    provider: SourceControlProviderKind.make("github"),
+    displayName: "owner/repo",
+    owner: "owner",
+    name: "repo",
+  },
+};
+const projectB = { ...projectA, id: ProjectId.make("project-b") };
+
+const state = vi.hoisted(() => ({
+  openIssue: vi.fn(),
+  threadProjectId: undefined as ProjectId | undefined,
+}));
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../components/issue/issueListPreferences", () => ({
@@ -23,19 +39,8 @@ vi.mock("../state/server", () => ({
   environmentServerConfigsAtom: {},
 }));
 vi.mock("../state/entities", () => ({
-  readProjects: () => [
-    {
-      id: ProjectId.make("project"),
-      environmentId,
-      repositoryIdentity: {
-        canonicalKey: "github.com/owner/repo",
-        provider: SourceControlProviderKind.make("github"),
-        displayName: "owner/repo",
-        owner: "owner",
-        name: "repo",
-      },
-    },
-  ],
+  readProjects: () => [projectA, projectB],
+  readThreadShell: () => ({ projectId: state.threadProjectId }),
 }));
 
 const { useOpenIssueLink } = await import("./openIssueLink");
@@ -43,8 +48,9 @@ const { useOpenIssueLink } = await import("./openIssueLink");
 const url = "https://github.com/owner/repo/issues/1";
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 
-function setup() {
+function setup(threadProjectId: ProjectId) {
   state.openIssue.mockReset();
+  state.threadProjectId = threadProjectId;
 }
 
 function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
@@ -59,13 +65,29 @@ function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
 
 describe("useOpenIssueLink", () => {
   it("opens a plain click on a bound repository's issue beside the thread", () => {
-    setup();
+    setup(projectA.id);
     const event = click();
     expect(useOpenIssueLink(threadRef)(event, url)).toBe(true);
     expect(event.preventDefault).toHaveBeenCalled();
     expect(state.openIssue).toHaveBeenCalledWith(
       threadRef,
       expect.objectContaining({ tracker: "github", scope: "owner/repo", key: "1" }),
+    );
+  });
+
+  it("prefers the panel's project, then the thread's, when projects share a repository", () => {
+    setup(projectB.id);
+    useOpenIssueLink(threadRef)(click(), url);
+    expect(state.openIssue).toHaveBeenLastCalledWith(
+      threadRef,
+      expect.objectContaining({ projectId: projectB.id }),
+    );
+
+    setup(projectA.id);
+    useOpenIssueLink(threadRef, threadRef, projectB.id)(click(), url);
+    expect(state.openIssue).toHaveBeenLastCalledWith(
+      threadRef,
+      expect.objectContaining({ projectId: projectB.id }),
     );
   });
 });

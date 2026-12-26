@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
@@ -8,7 +8,7 @@ import type { MouseEvent } from "react";
 import { readIssueListPreferences } from "../components/issue/issueListPreferences";
 import { ISSUES_PANEL_REF, PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProjects } from "../state/entities";
+import { readProjects, readThreadShell } from "../state/entities";
 import { environmentServerConfigsAtom } from "../state/server";
 
 /**
@@ -20,6 +20,7 @@ import { environmentServerConfigsAtom } from "../state/server";
 export function useOpenIssueLink(
   threadRef?: ScopedThreadRef,
   panelRef?: ScopedThreadRef,
+  projectId?: ProjectId,
 ): (
   event: Pick<
     MouseEvent<HTMLElement>,
@@ -41,9 +42,12 @@ export function useOpenIssueLink(
     // Read at click time so config/project pushes do not re-render every mounted markdown block.
     const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     if (serverConfigs.get(environmentId)?.environment.capabilities.issues !== true) return false;
+    const preferredProjectId =
+      projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined);
     const target = resolveIssueLinkTarget({
       url: targetUrl,
       projects: readProjects().filter((project) => project.environmentId === environmentId),
+      preferredProjectId,
       trackers,
     });
     if (target === null) return false;
