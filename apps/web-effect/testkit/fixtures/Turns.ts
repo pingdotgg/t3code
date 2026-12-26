@@ -168,6 +168,22 @@ export const jfifFileMessage = (() => {
   ]);
 })();
 
+/** One video sent without words, which draws at its own shape. */
+export const loneVideoMessage = projectWith([
+  item(0, {
+    id: "user-video",
+    type: "user_message",
+    messageId: "msg-attachments",
+    inputIntent: "turn_start",
+    text: "",
+    attachments: [
+      { type: "file", id: "clip", name: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4096 },
+    ],
+    createdBy: "user",
+    creationSource: "web",
+  }),
+]);
+
 /** A PDF sent alone, which draws as a file card rather than a chip in the message's markdown. */
 export const fileMessage = projectWith([
   item(0, {
