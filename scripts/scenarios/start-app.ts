@@ -103,7 +103,9 @@ const removeDemoProjects = Effect.fn("startApp.removeDemoProjects")(function* (h
   const path = yield* Path.Path;
   for (const name of yield* fs.readDirectory(home)) {
     if (name === "userdata") continue;
-    yield* fs.remove(path.join(home, name), { recursive: true, force: true });
+    yield* fs
+      .remove(path.join(home, name), { recursive: true, force: true })
+      .pipe(Effect.ignore({ log: true }));
   }
 });
 
