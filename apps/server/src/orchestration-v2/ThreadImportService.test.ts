@@ -155,14 +155,30 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.equal(foreign._tag, "ThreadImportOtherLinkError");
 
       // Another handoff of the same source thread is a new thread; without a prompt, no run.
-      const again = yield* imports.importThread({
+      const second = {
         ...request,
         source: { ...source, handoffId: "handoff-2" },
+        runtimeMode: "auto" as const,
+      };
+      const saved = { ...modelSelection, options: [{ id: "_t3/session-mode", value: "yolo" }] };
+      const again = yield* imports.importThread({
+        ...second,
+        modelSelection: saved,
         continuationPrompt: undefined,
       });
       assert.notEqual(again.threadId, first.threadId);
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
+
+      // A limited retry starts the missing continuation without changing the saved mode.
+      const resumed = yield* imports.importThread({
+        ...second,
+        modelSelection: { ...modelSelection, options: [] },
+      });
+      const resumedThread = yield* projections.getThreadProjection(again.threadId);
+      assert.isNotNull(resumed.runId);
+      assert.deepEqual(resumedThread.runs[0]?.modelSelection.options ?? [], []);
+      assert.deepEqual(resumedThread.thread.modelSelection, saved);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

@@ -78,7 +78,10 @@ import {
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
-import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
+import {
+  orchestratorMcpQuestionBlocksSend,
+  threadMoveMessageId,
+} from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   ProviderInteractionMode,
@@ -10435,9 +10438,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    // A move retry can omit agent modes the link cannot use. Those restrictions
+    // apply to this run, not the destination user's saved options.
+    const moveContinuation =
+      command.linkedSender !== undefined &&
+      command.messageId === threadMoveMessageId(command.threadId);
     if (
-      !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      projection.thread.providerInstanceId !== modelSelection.instanceId ||
+      (!moveContinuation && !modelSelectionsEqual(projection.thread.modelSelection, modelSelection))
     ) {
       yield* emit(
         events,

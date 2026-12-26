@@ -55,6 +55,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
+  withoutAgentModePicks,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -896,12 +897,22 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
           (candidate) => candidate.instanceId === instanceId,
         );
-        yield* refuseAgentModePick({
-          callerRuntimeMode: runtimeMode,
-          picked: options,
-          descriptors: providerOptionDescriptors(provider),
-          held: existing?.modelSelection.options,
-        });
+        const descriptors = providerOptionDescriptors(provider);
+        if (!existing) {
+          yield* refuseAgentModePick({
+            callerRuntimeMode: runtimeMode,
+            picked: options,
+            descriptors,
+            held: undefined,
+          });
+        } else if (runtimeMode !== "full-access" && options?.length) {
+          // A retry may be the first continuation to run. Never inherit a mode
+          // added by the destination user after import.
+          modelSelection = {
+            ...modelSelection,
+            options: withoutAgentModePicks(options, descriptors) ?? [],
+          };
+        }
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
         const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
           modelSelection,

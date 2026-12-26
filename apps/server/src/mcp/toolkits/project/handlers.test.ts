@@ -1103,12 +1103,16 @@ it("matches managed and CLI logins without guessing between accounts", () => {
   expect(match({ ...login, auth: { ...login.auth, workspaceId: undefined } }, login)).toBe(login);
 });
 
-it.effect("a move maps the login once and a limited retry keeps the saved mode", () =>
+it.effect("a move maps the login once and a limited retry excludes the saved agent mode", () =>
   Effect.gen(function* () {
     const source = { environmentId, threadId: ThreadId.make("remote"), handoffId: "accepted" };
     const id = yield* ThreadImportService.importedThreadId(yield* Digest.Digest, source);
     const modelSelection = { instanceId: login.instanceId, model: "gpt-5.4" };
-    const saved = { ...modelSelection, options: [{ id: "_t3/session-mode", value: "yolo" }] };
+    const ordinary = { id: "reasoningEffort", value: "high" };
+    const saved = {
+      ...modelSelection,
+      options: [ordinary, { id: "_t3/session-mode", value: "yolo" }],
+    };
     const captured: ModelSelection[] = [];
     const { projectId, call } = yield* clientLaunchHarness({
       linked: true,
@@ -1134,7 +1138,8 @@ it.effect("a move maps the login once and a limited retry keeps the saved mode",
     };
     yield* call("t3_thread_import", { ...remote, providerAccount: handoffAccount("new", login)! });
     yield* call("t3_thread_import", input);
-    expect(captured).toEqual([modelSelection, saved]);
+    expect(captured).toEqual([modelSelection, { ...modelSelection, options: [ordinary] }]);
+    expect(saved.options).toHaveLength(2);
     expect((yield* call("t3_thread_import", remote)).at(-1)?.result).toMatchObject({
       code: "invalid_request",
     });
