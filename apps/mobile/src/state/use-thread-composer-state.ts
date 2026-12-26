@@ -33,6 +33,7 @@ import {
 import { orchestrationEnvironment } from "./orchestration";
 import { useEnvironmentQuery } from "./query";
 import {
+  canContinueInterruptedThread,
   canResumeThread,
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
@@ -482,6 +483,9 @@ export function useThreadComposerState(input: {
   const canResume = selectedThreadProjection
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
+  const canContinue = selectedThreadProjection
+    ? canContinueInterruptedThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
+    : false;
 
   const runlessWorkStartedAt = useThreadStructureValue(
     selectedThreadDetailRef,
@@ -1178,6 +1182,7 @@ export function useThreadComposerState(input: {
     queueHeld,
     resumableRunId,
     canResume,
+    canContinue,
     queuedRunEdit,
     isSavingQueuedEdit,
     cancelQueuedRunEdit,

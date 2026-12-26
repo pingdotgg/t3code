@@ -745,16 +745,13 @@ it("a send leaves a queued message alone that was opened for an edit before it e
   );
 });
 
-it("Enter on an empty prompt resumes an interrupted thread", async () => {
+it("the timeline Resume button resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
   const thread = { ...history, runs: [interruptedRun] };
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await expect.element(page.getByRole("button", { name: "Resume thread" })).toBeVisible();
-
-  await userEvent.click(page.getByTestId("composer-editor"));
-  await userEvent.keyboard("{Enter}");
+  await userEvent.click(page.getByRole("button", { name: "Resume thread" }));
 
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
@@ -784,6 +781,116 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   await expect
     .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
     .toBeDisabled();
+});
+
+it("the timeline Continue button sends 'continue' for an interrupted run without native resume", async () => {
+  const history = threadWithHistory("interrupted-no-native-resume", 1);
+  const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
+  const attemptId = "attempt-no-native-resume" as never;
+  const sessionId = "session-no-native-resume" as never;
+  const thread = {
+    ...history,
+    runs: [interruptedRun],
+    attempts: [
+      {
+        id: attemptId,
+        threadId: history.id,
+        runId: interruptedRun.id,
+        rootNodeId: null,
+        providerThreadId: null,
+        providerInstanceId: interruptedRun.providerInstanceId,
+        attemptOrdinal: 1,
+        reason: "initial",
+        status: "interrupted",
+        startedAt: interruptedRun.startedAt,
+        completedAt: interruptedRun.completedAt,
+      } as never,
+    ],
+    providerTurns: [
+      {
+        id: "provider-turn-1",
+        threadId: history.id,
+        providerThreadId: null,
+        runId: interruptedRun.id,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        status: "interrupted",
+        startedAt: interruptedRun.startedAt,
+        completedAt: interruptedRun.completedAt,
+      } as never,
+    ],
+    providerSessions: [
+      {
+        id: sessionId,
+        driver: "codex",
+        providerInstanceId: interruptedRun.providerInstanceId,
+        status: "ready",
+        cwd: "/workspace/render",
+        model: interruptedRun.modelSelection.model,
+        capabilities: {
+          sessions: {
+            supportsPersistentSession: true,
+            supportsNativeThreadResume: true,
+            supportsProviderSwitchingViaHandoff: true,
+            supportsWorkspaceMidThreadChange: false,
+            requiresRestartOnModelChange: false,
+          },
+          turns: {
+            supportsSteer: false,
+            supportsInterrupt: true,
+            supportsNativeResume: false,
+            supportsInteractionModes: false,
+            supportsAttachments: true,
+            supportsPlanMode: false,
+            supportsAskUserQuestion: false,
+            supportsApprovalRequests: true,
+          },
+          streaming: {
+            emitsReasoningDeltas: true,
+            emitsAssistantTextDeltas: true,
+            emitsToolLifecycleEvents: true,
+            emitsTokenUsage: true,
+          },
+          handoff: {
+            canConsumeHandoffSummaries: true,
+            supportsDeltaHandoff: true,
+            supportsFullThreadHandoff: true,
+            maxRecommendedHandoffChars: null,
+          },
+          rollback: {
+            supportsConversationRollback: false,
+            providerCanRollbackConversation: false,
+            providerRollbackReturnsSnapshot: false,
+            providerCanReadConversationSnapshot: false,
+          },
+          identity: {
+            nativeThreadIds: "strong",
+            nativeTurnIds: "weak",
+            nativeItemIds: "weak",
+            nativeRequestIds: "none",
+          },
+          runtimePolicy: { enforcement: "native" },
+        },
+        createdAt: interruptedRun.startedAt,
+        updatedAt: interruptedRun.completedAt,
+      } as never,
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const continueButton = page.getByRole("button", { name: "Continue thread" });
+  await expect.element(continueButton).toHaveTextContent("Continue");
+  await userEvent.click(continueButton);
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        text: "continue",
+      }),
+    ),
+  );
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
