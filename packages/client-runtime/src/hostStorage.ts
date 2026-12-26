@@ -102,17 +102,105 @@ export function summarizeHostStorage(
   return null;
 }
 
+export interface SystemMonitorHistoryPoint {
+  readonly sampledAt: number;
+  readonly cpuPercent: number | null;
+  readonly memoryPercent: number;
+  readonly diskReadBps: number;
+  readonly diskWriteBps: number;
+  readonly netRxBps: number;
+  readonly netTxBps: number;
+  readonly gpuPercents: ReadonlyArray<number | null>;
+}
+
+const DEFAULT_HISTORY_MAX_POINTS = 60;
+
+export function appendSystemMonitorHistory(
+  history: ReadonlyArray<SystemMonitorHistoryPoint>,
+  snapshot: HostResourcesSnapshot,
+  maxPoints = DEFAULT_HISTORY_MAX_POINTS,
+): ReadonlyArray<SystemMonitorHistoryPoint> {
+  if (history.length > 0 && history[history.length - 1]!.sampledAt === snapshot.sampledAt) {
+    return history;
+  }
+  const summary = summarizeHostResources(snapshot);
+  const netRxBps = (snapshot.network ?? []).reduce((sum, iface) => sum + iface.rxBytesPerSec, 0);
+  const netTxBps = (snapshot.network ?? []).reduce((sum, iface) => sum + iface.txBytesPerSec, 0);
+  const point: SystemMonitorHistoryPoint = {
+    sampledAt: snapshot.sampledAt,
+    cpuPercent: summary.cpuPercent,
+    memoryPercent: summary.memory.usedPercent,
+    diskReadBps: snapshot.diskIo?.readBytesPerSec ?? 0,
+    diskWriteBps: snapshot.diskIo?.writeBytesPerSec ?? 0,
+    netRxBps,
+    netTxBps,
+    gpuPercents: summary.gpus.map((gpu) => gpu.usedPercent),
+  };
+  const next = [...history, point];
+  return next.length > maxPoints ? next.slice(next.length - maxPoints) : next;
+}
+
+export function formatBytesPerSecond(bytesPerSec: number): string {
+  const value = Math.max(0, bytesPerSec);
+  if (value < 1024) return `${Math.round(value)} B/s`;
+  if (value < 1024 ** 2) return `${(value / 1024).toFixed(1)} KB/s`;
+  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB/s`;
+  return `${(value / 1024 ** 3).toFixed(2)} GB/s`;
+}
+
+export function formatFrequencyGhz(mhz: number | null | undefined): string | null {
+  if (mhz === null || mhz === undefined || !Number.isFinite(mhz) || mhz <= 0) return null;
+  return mhz >= 1000 ? `${(mhz / 1000).toFixed(2)} GHz` : `${Math.round(mhz)} MHz`;
+}
+
 export function summarizeHostResources(snapshot: HostResourcesSnapshot) {
   const totalBytes = snapshot.totalMemoryBytes;
   const usedBytes = Math.max(0, totalBytes - snapshot.availableMemoryBytes);
+  const swapTotalBytes = snapshot.swapTotalBytes ?? 0;
+  const swapUsedBytes = Math.min(swapTotalBytes, Math.max(0, snapshot.swapUsedBytes ?? 0));
   return {
     cpuPercent: snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization),
-    memory: { usedBytes, totalBytes, usedPercent: percentUsed(usedBytes, totalBytes) },
+    cpuCores: (snapshot.cpuCores ?? []).map((fraction, core) => ({
+      id: `core-${core}`,
+      label: `C${core}`,
+      percent: percentOf(fraction),
+    })),
+    cpuFrequencyLabel: formatFrequencyGhz(snapshot.cpuFrequencyMhz),
+    cpuTemperatureC: snapshot.cpuTemperatureC ?? null,
+    loadAverage: snapshot.loadAverage ?? null,
+    memory: {
+      usedBytes,
+      availableBytes: snapshot.availableMemoryBytes,
+      cachedBytes: snapshot.memoryCachedBytes ?? null,
+      totalBytes,
+      usedPercent: percentUsed(usedBytes, totalBytes),
+    },
+    swap:
+      swapTotalBytes > 0
+        ? {
+            usedBytes: swapUsedBytes,
+            totalBytes: swapTotalBytes,
+            usedPercent: percentUsed(swapUsedBytes, swapTotalBytes),
+          }
+        : null,
     gpus: (snapshot.gpus ?? []).map((gpu, index) => ({
       ...gpu,
       key: `${gpu.name}:${index}`,
       usedPercent: gpu.utilization === null ? null : percentOf(gpu.utilization),
+      vramUsedPercent:
+        gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null && gpu.totalMemoryBytes > 0
+          ? percentUsed(gpu.usedMemoryBytes, gpu.totalMemoryBytes)
+          : null,
     })),
     storage: summarizeHostStorage(snapshot),
+    diskIo: snapshot.diskIo ?? null,
+    network: snapshot.network ?? [],
+    networkTotals: {
+      rxBytesPerSec: (snapshot.network ?? []).reduce((sum, iface) => sum + iface.rxBytesPerSec, 0),
+      txBytesPerSec: (snapshot.network ?? []).reduce((sum, iface) => sum + iface.txBytesPerSec, 0),
+    },
+    processCount: snapshot.processCount ?? null,
+    runningProcessCount: snapshot.runningProcessCount ?? null,
+    topProcesses: snapshot.topProcesses ?? [],
   };
 }

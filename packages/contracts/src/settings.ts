@@ -1565,6 +1565,11 @@ export const ProviderFallbackPolicy = Schema.Struct({
 export type ProviderFallbackPolicy = typeof ProviderFallbackPolicy.Type;
 export const DEFAULT_PROVIDER_FALLBACK_POLICY = Schema.decodeSync(ProviderFallbackPolicy)({});
 
+export const SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS = [1, 2, 3, 5, 10, 15] as const;
+export const SystemMonitorRefreshSeconds = Schema.Literals(SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS);
+export type SystemMonitorRefreshSeconds = typeof SystemMonitorRefreshSeconds.Type;
+export const DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS: SystemMonitorRefreshSeconds = 2;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1784,6 +1789,10 @@ export const ServerSettings = Schema.Struct({
   addProjectBaseDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Default parent directory for Git repository clones; falls back to addProjectBaseDirectory when empty. */
   defaultCloneDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Refresh interval in seconds for live System Performance and Thread Details machine load. */
+  systemMonitorRefreshSeconds: SystemMonitorRefreshSeconds.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS)),
+  ),
   /** Clones default to `<defaultCloneDirectory || addProjectBaseDirectory>/<host>/<owner>/<repo>`, like ghq. */
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   textGenerationModelSelection: ModelSelection.pipe(
@@ -2534,6 +2543,7 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   defaultCloneDirectory: Schema.optionalKey(TrimmedString),
+  systemMonitorRefreshSeconds: Schema.optionalKey(SystemMonitorRefreshSeconds),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
   textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),

@@ -4494,7 +4494,13 @@ const layerWsRpc = (
           [WS_METHODS.serverMigrateTrack]: (input) => migration.migrateTrack(input),
           [WS_METHODS.serverMoveDataDirectory]: (input) => migration.moveDataDirectory(input),
           [WS_METHODS.serverGetHostResources]: (input) =>
-            input.includeGpu ? hostResources.readWithGpu : hostResources.read,
+            input.detailed
+              ? hostResources.readDetailed
+              : input.live && input.includeGpu
+                ? hostResources.readLiveWithGpu
+                : input.includeGpu
+                  ? hostResources.readWithGpu
+                  : hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),

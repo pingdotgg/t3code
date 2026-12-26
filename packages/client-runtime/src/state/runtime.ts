@@ -114,7 +114,12 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
   readonly persistence?: QueryPersistence<A>;
   readonly staleTimeMs?: number;
   readonly idleTtlMs?: number;
-  readonly refreshIntervalMs?: number;
+  readonly refreshIntervalMs?:
+    | number
+    | ((target: {
+        readonly environmentId: EnvironmentIdType;
+        readonly input: Input;
+      }) => number | undefined);
   /** Each change of the returned signal refreshes the query; `query` is the data it refreshes. */
   readonly refreshTrigger?: (
     target: {
@@ -964,10 +969,14 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
       // Interval and trigger wrappers stay outside the cache TTL so unmounted queries stop
       // polling and drop their subscription to `cache` immediately while `cache` stays warm.
+      const resolvedRefreshIntervalMs =
+        typeof options.refreshIntervalMs === "function"
+          ? options.refreshIntervalMs(target)
+          : options.refreshIntervalMs;
       const intervalQuery =
-        options.refreshIntervalMs === undefined
+        resolvedRefreshIntervalMs === undefined
           ? cache
-          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+          : cache.pipe(refreshEveryUntilFinal(resolvedRefreshIntervalMs, isFinal));
       const refreshTrigger = options.refreshTrigger?.(target, cache);
       const active =
         refreshTrigger === undefined

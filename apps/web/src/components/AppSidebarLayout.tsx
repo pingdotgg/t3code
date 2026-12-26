@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { ActivityIcon } from "lucide-react";
 import { useLocation, useMatches, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
@@ -69,6 +70,32 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+
+function BottomRightSystemShortcut() {
+  const gt = useGT();
+  const router = useRouter();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  if (isAppModalPage(pathname)) return null;
+  const label = gt`System performance`;
+  return (
+    <div className="pointer-events-none fixed right-3 bottom-3 z-20 hidden sm:flex">
+      <SharedTooltipTrigger
+        side="left"
+        label={label}
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            onClick={() => void router.navigate({ to: "/system" })}
+            className="pointer-events-auto flex size-8 items-center justify-center rounded-full border border-border/70 bg-card/90 text-muted-foreground shadow-xs backdrop-blur-sm transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <ActivityIcon className="size-4" />
+          </button>
+        }
+      />
+    </div>
+  );
+}
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
 
@@ -519,6 +546,7 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <BottomRightSystemShortcut />
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />

@@ -1,4 +1,5 @@
 import {
+  ActivityIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
@@ -284,6 +285,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handleSystemClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/system" });
+  };
+
   const handleWrappedClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/wrapped" });
@@ -344,6 +350,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<ActivityIcon />}
+            label={gt`System performance`}
+            onClick={handleSystemClick}
+          />
           <SidebarUtilityItem
             icon={
               <>

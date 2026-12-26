@@ -65,6 +65,7 @@ import {
   ArrowLeftIcon,
   BotIcon,
   BugIcon,
+  ActivityIcon,
   ChartNoAxesColumnIcon,
   GiftIcon,
   CheckIcon,
@@ -2057,6 +2058,29 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "usage.open",
     run: async () => {
       await navigate({ to: "/usage" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:system-performance",
+    searchTerms: [
+      "system",
+      "performance",
+      "btop",
+      "monitor",
+      "cpu",
+      "gpu",
+      "ram",
+      "memory",
+      "processes",
+      "disk",
+      "network",
+    ],
+    title: gt`Open system performance`,
+    icon: <ActivityIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/system" });
     },
   });
 

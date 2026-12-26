@@ -1,11 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  formatBytesPerSecond,
   summarizeHostResources,
   type HostStorageSummary,
 } from "@t3tools/client-runtime/host-storage";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
+import {
+  DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS,
+  SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS,
+  type SystemMonitorRefreshSeconds,
+} from "@t3tools/contracts/settings";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -77,7 +84,12 @@ export function SystemMonitorScreen() {
               selected={tab}
               onSelect={setTab}
             />
-            <HostResources key={host[0]} environmentId={host[0]} storage={tab === "storage"} />
+            <HostResources
+              key={host[0]}
+              environmentId={host[0]}
+              storage={tab === "storage"}
+              detailed
+            />
           </>
         ) : null}
       </ScrollPage>
@@ -130,18 +142,42 @@ export function ThreadDetailsScreen() {
 function HostResources({
   environmentId,
   storage = false,
+  detailed = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly storage?: boolean;
+  readonly detailed?: boolean;
 }) {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const foreground = useAppForeground();
   const focused = useIsFocused();
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const refreshSeconds = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (hosts) =>
+      hosts.get(environmentId)?.serverConfig?.settings.systemMonitorRefreshSeconds ??
+      DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS,
+  );
   const atom = storage
     ? serverEnvironment.hostResources({ environmentId, input: {} })
-    : serverEnvironment.liveHostResources({ environmentId, input: { includeGpu: true } });
+    : detailed
+      ? serverEnvironment.liveSystemMonitor({
+          environmentId,
+          input: {
+            includeGpu: true,
+            detailed: true,
+            refreshIntervalMs: refreshSeconds * 1000,
+          },
+        })
+      : serverEnvironment.liveHostResources({
+          environmentId,
+          input: {
+            includeGpu: true,
+            live: true,
+            refreshIntervalMs: refreshSeconds * 1000,
+          },
+        });
   const result = useOptionalAtomValue(
     canRead && (storage || (focused && foreground)) ? atom : null,
   );
@@ -156,7 +192,16 @@ function HostResources({
     ) : (
       <Note>{m(msg("Loading host resources…"))}</Note>
     );
-  if (!storage) return <Overview snapshot={snapshot} />;
+  if (!storage) {
+    return (
+      <Overview
+        environmentId={environmentId}
+        snapshot={snapshot}
+        refreshSeconds={refreshSeconds}
+        detailed={detailed}
+      />
+    );
+  }
   return (
     <View layout={{ gap: 16 }}>
       <Storage
@@ -217,60 +262,195 @@ function Meter({
   );
 }
 
-function Overview({ snapshot }: { readonly snapshot: HostResourcesSnapshot }) {
+function Overview({
+  environmentId,
+  snapshot,
+  refreshSeconds,
+  detailed = false,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly snapshot: HostResourcesSnapshot;
+  readonly refreshSeconds: number;
+  readonly detailed?: boolean;
+}) {
   const m = useMessages();
-  const { cpuPercent, memory, gpus, storage } = summarizeHostResources(snapshot);
+  const [sortBy, setSortBy] = useState<"cpu" | "memory">("cpu");
+  const canUpdateSettings = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(environmentId),
+  );
+  const handleSelectRefresh = (value: string) => {
+    const parsed = Number(value) as SystemMonitorRefreshSeconds;
+    if (SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS.includes(parsed)) {
+      void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+        environmentId,
+        input: { systemMonitorRefreshSeconds: parsed },
+      });
+    }
+  };
+  const summary = summarizeHostResources(snapshot);
+  const { cpuPercent, memory, swap, gpus, storage, diskIo, network, topProcesses } = summary;
+  const cpuDetail = [
+    snapshot.cpuModel,
+    summary.cpuFrequencyLabel,
+    summary.cpuTemperatureC !== null ? `${Math.round(summary.cpuTemperatureC)}°C` : null,
+    summary.loadAverage
+      ? m(msg`Load ${{ values: summary.loadAverage.map((n) => n.toFixed(2)).join(" · ") }}`)
+      : null,
+    m(msg`Logical CPUs ${{ count: snapshot.cpuCount }}`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const sortedProcesses = [...topProcesses]
+    .sort((a, b) =>
+      sortBy === "cpu"
+        ? b.cpuPercent - a.cpuPercent || b.memoryBytes - a.memoryBytes
+        : b.memoryBytes - a.memoryBytes || b.cpuPercent - a.cpuPercent,
+    )
+    .slice(0, 8);
+
   return (
-    <GroupedSection title={m(msg("System"))}>
-      <Meter
-        label="CPU"
-        percent={cpuPercent}
-        detail={[snapshot.cpuModel, m(msg`Logical CPUs ${{ count: snapshot.cpuCount }}`)]
-          .filter(Boolean)
-          .join(" · ")}
-      />
-      <Meter
-        label={m(msg("Memory"))}
-        percent={memory.usedPercent}
-        detail={`${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`}
-      />
-      {gpus.length === 0 ? (
-        <Meter label="GPU" percent={null} />
-      ) : (
-        gpus.map((gpu) => (
-          <Meter
-            key={gpu.key}
-            label={m(msg`GPU · ${{ name: gpu.name }}`)}
-            percent={gpu.usedPercent}
-            detail={
-              gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
-                ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
-                : undefined
-            }
-          />
-        ))
-      )}
-      <Meter
-        label={m(msg("Disk"))}
-        percent={storage?.primary.usedPercent ?? null}
-        detail={
-          storage
-            ? m(
-                msg`${{ free: formatBytes(storage.primary.freeBytes) }} free of ${{ total: formatBytes(storage.primary.totalBytes) }}`,
-              )
-            : undefined
-        }
-      />
-      {snapshot.uptimeSeconds !== undefined ? (
-        <TextBlock
-          lines={[
-            m(
-              msg`Uptime ${{ time: formatWholeSecondsDuration(snapshot.uptimeSeconds * 1000, m) }}`,
-            ),
-          ]}
-        />
+    <View layout={{ gap: 16 }}>
+      {detailed && canUpdateSettings ? (
+        <GroupedSection title={m(msg("Live refresh interval"))}>
+          <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}>
+            <SegmentedControl
+              options={SYSTEM_MONITOR_REFRESH_SECONDS_OPTIONS.map((sec) => ({
+                value: String(sec),
+                label: `${sec}s`,
+              }))}
+              selected={String(refreshSeconds)}
+              onSelect={handleSelectRefresh}
+            />
+          </View>
+        </GroupedSection>
       ) : null}
-    </GroupedSection>
+      <GroupedSection
+        title={detailed ? m(msg`System · Live (${String(refreshSeconds)}s)`) : m(msg("System"))}
+      >
+        <Meter label="CPU" percent={cpuPercent} detail={cpuDetail} />
+        <Meter
+          label={m(msg("Memory"))}
+          percent={memory.usedPercent}
+          detail={[
+            `${formatBytes(memory.usedBytes)} / ${formatBytes(memory.totalBytes)}`,
+            memory.cachedBytes !== null
+              ? m(msg`Cached ${{ value: formatBytes(memory.cachedBytes) }}`)
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        />
+        {swap ? (
+          <Meter
+            label={m(msg("Swap"))}
+            percent={swap.usedPercent}
+            detail={`${formatBytes(swap.usedBytes)} / ${formatBytes(swap.totalBytes)}`}
+          />
+        ) : null}
+        {gpus.length === 0 ? (
+          <Meter label="GPU" percent={null} />
+        ) : (
+          gpus.map((gpu) => (
+            <Meter
+              key={gpu.key}
+              label={m(msg`GPU · ${{ name: gpu.name }}`)}
+              percent={gpu.usedPercent}
+              detail={
+                [
+                  gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
+                    ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
+                    : null,
+                  gpu.temperatureC != null ? `${Math.round(gpu.temperatureC)}°C` : null,
+                  gpu.powerWatts != null
+                    ? gpu.powerLimitWatts != null
+                      ? `${Math.round(gpu.powerWatts)}W / ${Math.round(gpu.powerLimitWatts)}W`
+                      : `${Math.round(gpu.powerWatts)}W`
+                    : null,
+                  gpu.fanSpeedPercent != null ? m(msg`Fan ${String(gpu.fanSpeedPercent)}%`) : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+            />
+          ))
+        )}
+        <Meter
+          label={m(msg("Disk"))}
+          percent={storage?.primary.usedPercent ?? null}
+          detail={
+            storage
+              ? m(
+                  msg`${{ free: formatBytes(storage.primary.freeBytes) }} free of ${{ total: formatBytes(storage.primary.totalBytes) }}`,
+                )
+              : undefined
+          }
+        />
+        {snapshot.uptimeSeconds !== undefined ? (
+          <TextBlock
+            lines={[
+              m(
+                msg`Uptime ${{ time: formatWholeSecondsDuration(snapshot.uptimeSeconds * 1000, m) }}`,
+              ),
+            ]}
+          />
+        ) : null}
+      </GroupedSection>
+
+      {detailed && (network.length > 0 || diskIo !== null) ? (
+        <GroupedSection title={m(msg("Network & Disk I/O"))}>
+          {network.length > 0 ? (
+            <GroupedRow
+              title={m(msg("Network"))}
+              detail={`↓ ${formatBytesPerSecond(summary.networkTotals.rxBytesPerSec)} · ↑ ${formatBytesPerSecond(summary.networkTotals.txBytesPerSec)}`}
+              subtitle={network
+                .slice(0, 2)
+                .map(
+                  (iface) =>
+                    `${iface.iface}: ↓ ${formatBytes(iface.rxTotalBytes)} · ↑ ${formatBytes(iface.txTotalBytes)}`,
+                )
+                .join("\n")}
+              subtitleLines={2}
+            />
+          ) : null}
+          {diskIo ? (
+            <GroupedRow
+              title={m(msg("Disk I/O"))}
+              detail={`R ${formatBytesPerSecond(diskIo.readBytesPerSec)} · W ${formatBytesPerSecond(diskIo.writeBytesPerSec)}`}
+            />
+          ) : null}
+        </GroupedSection>
+      ) : null}
+
+      {detailed && sortedProcesses.length > 0 ? (
+        <GroupedSection
+          title={
+            summary.processCount !== null
+              ? m(msg`Processes (${String(summary.processCount)})`)
+              : m(msg("Processes"))
+          }
+        >
+          <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}>
+            <SegmentedControl
+              options={[
+                { value: "cpu", label: m(msg("CPU")) },
+                { value: "memory", label: m(msg("Memory")) },
+              ]}
+              selected={sortBy}
+              onSelect={setSortBy}
+            />
+          </View>
+          {sortedProcesses.map((proc) => (
+            <GroupedRow
+              key={proc.pid}
+              title={proc.name}
+              subtitle={`PID ${proc.pid}${proc.user ? ` · ${proc.user}` : ""}`}
+              detail={`${proc.cpuPercent.toFixed(1)}% · ${formatBytes(proc.memoryBytes)}`}
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
+    </View>
   );
 }
 

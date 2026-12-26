@@ -178,8 +178,41 @@ export const HostGpuSnapshot = Schema.Struct({
   utilization: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   usedMemoryBytes: Schema.NullOr(NonNegativeInt),
   totalMemoryBytes: Schema.NullOr(NonNegativeInt),
+  temperatureC: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  powerWatts: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  powerLimitWatts: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  clockCoreMhz: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  clockMemoryMhz: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  fanSpeedPercent: Schema.optionalKey(
+    Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+  ),
 });
 export type HostGpuSnapshot = typeof HostGpuSnapshot.Type;
+
+export const HostNetworkSnapshot = Schema.Struct({
+  iface: TrimmedNonEmptyString,
+  rxBytesPerSec: NonNegativeInt,
+  txBytesPerSec: NonNegativeInt,
+  rxTotalBytes: NonNegativeInt,
+  txTotalBytes: NonNegativeInt,
+});
+export type HostNetworkSnapshot = typeof HostNetworkSnapshot.Type;
+
+export const HostDiskIoSnapshot = Schema.Struct({
+  readBytesPerSec: NonNegativeInt,
+  writeBytesPerSec: NonNegativeInt,
+});
+export type HostDiskIoSnapshot = typeof HostDiskIoSnapshot.Type;
+
+export const HostProcessEntry = Schema.Struct({
+  pid: NonNegativeInt,
+  name: TrimmedNonEmptyString,
+  user: Schema.optionalKey(TrimmedNonEmptyString),
+  cpuPercent: Schema.Number,
+  memoryBytes: NonNegativeInt,
+  state: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type HostProcessEntry = typeof HostProcessEntry.Type;
 
 export const HostResourcesSnapshot = Schema.Struct({
   sampledAt: NonNegativeInt,
@@ -188,13 +221,28 @@ export const HostResourcesSnapshot = Schema.Struct({
   gpus: Schema.optionalKey(Schema.Array(HostGpuSnapshot)),
   cpuUtilization: Schema.NullOr(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   cpuCount: NonNegativeInt,
+  /** Per-logical-core utilization (0..1); populated on detailed live monitor reads. */
+  cpuCores: Schema.optionalKey(
+    Schema.Array(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+  ),
+  cpuFrequencyMhz: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  cpuTemperatureC: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  loadAverage: Schema.optionalKey(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number])),
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
+  memoryCachedBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  swapUsedBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  swapTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Absent from older servers. */
   diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   /** Mounted local storage volumes on the host; absent from older servers or when unreadable. */
   disks: Schema.optionalKey(Schema.Array(HostDiskSnapshot)),
+  diskIo: Schema.optionalKey(Schema.NullOr(HostDiskIoSnapshot)),
+  network: Schema.optionalKey(Schema.Array(HostNetworkSnapshot)),
+  processCount: Schema.optionalKey(NonNegativeInt),
+  runningProcessCount: Schema.optionalKey(NonNegativeInt),
+  topProcesses: Schema.optionalKey(Schema.Array(HostProcessEntry)),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 

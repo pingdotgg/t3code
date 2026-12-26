@@ -449,6 +449,24 @@ const makeLayerConfigSources = () => {
       HostResources.HostResources,
       HostResources.HostResources.of({
         readWithGpu: Effect.die("Unexpected GPU probe"),
+        readLiveWithGpu: Effect.succeed({
+          sampledAt: 0,
+          cpuUtilization: null,
+          cpuCount: 1,
+          availableMemoryBytes: 0,
+          totalMemoryBytes: 0,
+          diskFreeBytes: null,
+          diskTotalBytes: null,
+        }),
+        readDetailed: Effect.succeed({
+          sampledAt: 0,
+          cpuUtilization: null,
+          cpuCount: 1,
+          availableMemoryBytes: 0,
+          totalMemoryBytes: 0,
+          diskFreeBytes: null,
+          diskTotalBytes: null,
+        }),
         read: Effect.succeed({
           sampledAt: 0,
           cpuUtilization: null,

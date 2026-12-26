@@ -1756,14 +1756,41 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
         request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
     }),
-    /** The same snapshot, refreshed while a thread's details card shows machine load. */
+    /** Instantaneous snapshot refreshed while a thread's details card shows machine load. */
     liveHostResources: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:live-host-resources",
       idleTtlMs: 0,
-      staleTimeMs: 15_000,
-      refreshIntervalMs: 15_000,
-      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources>) =>
-        request(WS_METHODS.serverGetHostResources, input).pipe(Effect.timeout("5 seconds")),
+      staleTimeMs: 1_000,
+      refreshIntervalMs: ({ input }) => input.refreshIntervalMs ?? 15_000,
+      execute: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources> & {
+          readonly refreshIntervalMs?: number;
+        },
+      ) => {
+        const { refreshIntervalMs: _refreshIntervalMs, ...rpcInput } = input;
+        return request(WS_METHODS.serverGetHostResources, rpcInput).pipe(
+          Effect.timeout("5 seconds"),
+        );
+      },
+    }),
+    /** High-frequency btop-grade snapshot while the System Performance screen is actively open. */
+    liveSystemMonitor: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:server:live-system-monitor",
+      idleTtlMs: 0,
+      staleTimeMs: 1_000,
+      refreshIntervalMs: ({ input }) => input.refreshIntervalMs ?? 2_000,
+      execute: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.serverGetHostResources> & {
+          readonly refreshIntervalMs?: number;
+        },
+      ) => {
+        const { refreshIntervalMs: _refreshIntervalMs, ...rpcInput } = input;
+        return request(WS_METHODS.serverGetHostResources, {
+          ...rpcInput,
+          includeGpu: true,
+          detailed: true,
+        }).pipe(Effect.timeout("5 seconds"));
+      },
     }),
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-resource-history",

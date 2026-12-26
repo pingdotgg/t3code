@@ -3,12 +3,15 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type HostDiskIoSnapshot,
   type HostDiskSnapshot,
   type HostGpuSnapshot,
+  type HostNetworkSnapshot,
   type HostPressure,
   type HostPressureAgent,
   type HostPressureLevel,
   type HostPressureSevereSince,
+  type HostProcessEntry,
   type HostResourcesSnapshot,
   CALM_HOST_PRESSURE,
   HOST_PRESSURE_KINDS,
@@ -44,6 +47,10 @@ export class HostResources extends Context.Service<
   {
     readonly read: Effect.Effect<HostResourcesSnapshot>;
     readonly readWithGpu: Effect.Effect<HostResourcesSnapshot>;
+    /** Lightweight instantaneous snapshot (1s cache) for Thread Details machine load. */
+    readonly readLiveWithGpu: Effect.Effect<HostResourcesSnapshot>;
+    /** High-frequency btop-grade snapshot (per-core CPU, temps, GPU sensors, disk/net I/O, processes). */
+    readonly readDetailed: Effect.Effect<HostResourcesSnapshot>;
     /** Changes only; samples while someone listens. */
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
@@ -52,6 +59,7 @@ export class HostResources extends Context.Service<
 >()("t3/resourceTelemetry/HostResources") {}
 
 interface HostCpuSample {
+  readonly speed?: number;
   readonly times: {
     readonly user: number;
     readonly nice: number;
@@ -77,7 +85,27 @@ type GpuReading = Pick<
   | "memoryTotal"
   | "vram"
   | "vramDynamic"
+  | "temperatureGpu"
+  | "powerDraw"
+  | "powerLimit"
+  | "clockCore"
+  | "clockMemory"
+  | "fanSpeed"
 >;
+
+type CpuTempReading = Pick<
+  Awaited<ReturnType<typeof import("systeminformation").cpuTemperature>>,
+  "main" | "max"
+>;
+
+type MemReading = Pick<
+  Awaited<ReturnType<typeof import("systeminformation").mem>>,
+  "cached" | "buffcache" | "swaptotal" | "swapused"
+>;
+
+type FsStatsReading = Awaited<ReturnType<typeof import("systeminformation").fsStats>>;
+type NetworkStatsReading = Awaited<ReturnType<typeof import("systeminformation").networkStats>>;
+type ProcessesReading = Awaited<ReturnType<typeof import("systeminformation").processes>>;
 
 export const HostSystemProbes = Context.Reference<{
   readonly statfs: (path: string) => Promise<HostStatfsSample>;
@@ -88,6 +116,11 @@ export const HostSystemProbes = Context.Reference<{
   readonly cpu: () => Promise<{ readonly manufacturer: string; readonly brand: string }>;
   readonly gpu: () => Promise<ReadonlyArray<GpuReading>>;
   readonly time: () => Promise<{ readonly uptime: number } | null>;
+  readonly cpuTemperature?: () => Promise<CpuTempReading>;
+  readonly mem?: () => Promise<MemReading>;
+  readonly fsStats?: () => Promise<FsStatsReading>;
+  readonly networkStats?: () => Promise<NetworkStatsReading>;
+  readonly processes?: () => Promise<ProcessesReading>;
   readonly loadavg: () => ReadonlyArray<number>;
   readonly availableParallelism: () => number;
 }>("t3/resourceTelemetry/HostResources/HostSystemProbes", {
@@ -100,6 +133,11 @@ export const HostSystemProbes = Context.Reference<{
     cpu: async () => (await import("systeminformation")).cpu(),
     gpu: async () => (await import("systeminformation")).gpu(),
     time: async () => (await import("systeminformation")).time(),
+    cpuTemperature: async () => (await import("systeminformation")).cpuTemperature(),
+    mem: async () => (await import("systeminformation")).mem(),
+    fsStats: async () => (await import("systeminformation")).fsStats(),
+    networkStats: async () => (await import("systeminformation")).networkStats(),
+    processes: async () => (await import("systeminformation")).processes(),
     loadavg: () => NodeOS.loadavg(),
     availableParallelism: () => NodeOS.availableParallelism(),
   }),
@@ -132,6 +170,16 @@ function hardwareName(vendor: string, model: string) {
   return `${prefix} ${name}`.trim().slice(0, 128).trimEnd();
 }
 
+function finiteNumber(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function safeNonNegInt(value: number | null | undefined): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  const rounded = Math.round(value);
+  return Number.isSafeInteger(rounded) ? rounded : null;
+}
+
 function gpuSnapshot(gpu: GpuReading, index: number): HostGpuSnapshot {
   const bytes = (mib: number | null | undefined) => {
     if (mib == null || mib < 0) return null;
@@ -141,6 +189,14 @@ function gpuSnapshot(gpu: GpuReading, index: number): HostGpuSnapshot {
   const utilization = gpu.utilizationGpu;
   const total = bytes(gpu.memoryTotal) || (gpu.vramDynamic ? null : bytes(gpu.vram)) || null;
   const used = bytes(gpu.memoryUsed);
+  const temperatureC = finiteNumber(gpu.temperatureGpu);
+  const powerWatts = finiteNumber(gpu.powerDraw);
+  const powerLimitWatts = finiteNumber(gpu.powerLimit);
+  const clockCoreMhz = safeNonNegInt(gpu.clockCore);
+  const clockMemoryMhz = safeNonNegInt(gpu.clockMemory);
+  const fanRaw = finiteNumber(gpu.fanSpeed);
+  const fanSpeedPercent =
+    fanRaw !== null && fanRaw >= 0 && fanRaw <= 100 ? Math.round(fanRaw) : null;
   return {
     name: hardwareName(gpu.vendor, gpu.name?.trim() || gpu.model) || `GPU ${index + 1}`,
     utilization:
@@ -149,6 +205,135 @@ function gpuSnapshot(gpu: GpuReading, index: number): HostGpuSnapshot {
         : null,
     usedMemoryBytes: used !== null && total !== null && used > total ? null : used,
     totalMemoryBytes: total,
+    ...(temperatureC !== null ? { temperatureC: Math.round(temperatureC * 10) / 10 } : {}),
+    ...(powerWatts !== null && powerWatts >= 0
+      ? { powerWatts: Math.round(powerWatts * 10) / 10 }
+      : {}),
+    ...(powerLimitWatts !== null && powerLimitWatts > 0
+      ? { powerLimitWatts: Math.round(powerLimitWatts * 10) / 10 }
+      : {}),
+    ...(clockCoreMhz !== null && clockCoreMhz > 0 ? { clockCoreMhz } : {}),
+    ...(clockMemoryMhz !== null && clockMemoryMhz > 0 ? { clockMemoryMhz } : {}),
+    ...(fanSpeedPercent !== null ? { fanSpeedPercent } : {}),
+  };
+}
+
+function computePerCoreUtilization(
+  before: ReadonlyArray<HostCpuSample> | null,
+  after: ReadonlyArray<HostCpuSample>,
+): ReadonlyArray<number> | undefined {
+  if (!before || before.length !== after.length || after.length === 0) return undefined;
+  const cores: Array<number> = [];
+  for (let i = 0; i < after.length; i += 1) {
+    const prev = before[i]!.times;
+    const curr = after[i]!.times;
+    const prevTotal = prev.user + prev.nice + prev.sys + prev.idle + prev.irq;
+    const currTotal = curr.user + curr.nice + curr.sys + curr.idle + curr.irq;
+    const totalDelta = currTotal - prevTotal;
+    const idleDelta = curr.idle - prev.idle;
+    if (totalDelta <= 0 || idleDelta < 0) {
+      cores.push(0);
+    } else {
+      cores.push(Math.max(0, Math.min(1, 1 - idleDelta / totalDelta)));
+    }
+  }
+  return cores;
+}
+
+function averageCpuFrequencyMhz(cpus: ReadonlyArray<HostCpuSample>): number | null {
+  let sum = 0;
+  let count = 0;
+  for (const cpu of cpus) {
+    if (typeof cpu.speed === "number" && Number.isFinite(cpu.speed) && cpu.speed > 0) {
+      sum += cpu.speed;
+      count += 1;
+    }
+  }
+  return count > 0 ? Math.round(sum / count) : null;
+}
+
+function normalizeDiskIo(stats: FsStatsReading | undefined): HostDiskIoSnapshot | null {
+  if (!stats) return null;
+  const readBps = safeNonNegInt(stats.rx_sec);
+  const writeBps = safeNonNegInt(stats.wx_sec);
+  if (readBps === null && writeBps === null) return null;
+  return {
+    readBytesPerSec: readBps ?? 0,
+    writeBytesPerSec: writeBps ?? 0,
+  };
+}
+
+function normalizeNetworkStats(
+  stats: NetworkStatsReading | undefined,
+): ReadonlyArray<HostNetworkSnapshot> {
+  if (!stats || stats.length === 0) return [];
+  const rows: Array<HostNetworkSnapshot> = [];
+  for (const entry of stats) {
+    const iface = entry.iface?.trim();
+    if (!iface || iface === "lo" || iface === "lo0") continue;
+    const rxTotal = safeNonNegInt(entry.rx_bytes) ?? 0;
+    const txTotal = safeNonNegInt(entry.tx_bytes) ?? 0;
+    const rxSec = safeNonNegInt(entry.rx_sec) ?? 0;
+    const txSec = safeNonNegInt(entry.tx_sec) ?? 0;
+    rows.push({
+      iface: iface.slice(0, 48),
+      rxBytesPerSec: rxSec,
+      txBytesPerSec: txSec,
+      rxTotalBytes: rxTotal,
+      txTotalBytes: txTotal,
+    });
+  }
+  rows.sort(
+    (a, b) =>
+      b.rxBytesPerSec + b.txBytesPerSec - (a.rxBytesPerSec + a.txBytesPerSec) ||
+      b.rxTotalBytes + b.txTotalBytes - (a.rxTotalBytes + a.txTotalBytes),
+  );
+  return rows.slice(0, 6);
+}
+
+function normalizeTopProcesses(procs: ProcessesReading | undefined): {
+  readonly processCount?: number;
+  readonly runningProcessCount?: number;
+  readonly topProcesses: ReadonlyArray<HostProcessEntry>;
+} {
+  if (!procs || !Array.isArray(procs.list)) {
+    return { topProcesses: [] };
+  }
+  const byCpu = [...procs.list].sort((a, b) => (b.cpu ?? 0) - (a.cpu ?? 0)).slice(0, 12);
+  const byMem = [...procs.list].sort((a, b) => (b.memRss ?? 0) - (a.memRss ?? 0)).slice(0, 12);
+  const merged = new Map<number, (typeof procs.list)[number]>();
+  for (const proc of [...byCpu, ...byMem]) {
+    if (!merged.has(proc.pid)) merged.set(proc.pid, proc);
+    if (merged.size >= 16) break;
+  }
+  const topProcesses: Array<HostProcessEntry> = [];
+  for (const proc of merged.values()) {
+    const pid = safeNonNegInt(proc.pid);
+    const name = proc.name?.trim();
+    if (pid === null || !name) continue;
+    const cpuPercent =
+      typeof proc.cpu === "number" && Number.isFinite(proc.cpu) && proc.cpu >= 0
+        ? Math.round(proc.cpu * 10) / 10
+        : 0;
+    // systeminformation reports memRss in KiB.
+    const memoryBytes = safeNonNegInt((proc.memRss ?? 0) * 1024) ?? 0;
+    const user = proc.user?.trim();
+    const state = proc.state?.trim();
+    topProcesses.push({
+      pid,
+      name: name.slice(0, 64),
+      ...(user ? { user: user.slice(0, 32) } : {}),
+      cpuPercent,
+      memoryBytes,
+      ...(state ? { state: state.slice(0, 24) } : {}),
+    });
+  }
+  const processCount = safeNonNegInt(procs.all);
+  const runningProcessCount = safeNonNegInt(procs.running);
+  return {
+    ...(processCount !== null ? { processCount } : {}),
+    ...(runningProcessCount !== null ? { runningProcessCount } : {}),
+    topProcesses,
   };
 }
 
@@ -1510,7 +1695,119 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readWithGpu = Effect.all([read, hardware], { concurrency: 2 }).pipe(
     Effect.map(([snapshot, details]) => ({ ...snapshot, ...details })),
   );
-  return HostResources.of({ read, readWithGpu, pressure, readPressure });
+
+  const lastPerCoreCpu = yield* Ref.make<ReadonlyArray<HostCpuSample> | null>(null);
+  const sampleDetailed = Effect.fn("HostResources.sampleDetailed")(function* () {
+    const previousPerCore = (yield* Ref.get(lastPerCoreCpu)) ?? probes.cpus();
+    const snapshot = yield* sample();
+    const currentPerCore = probes.cpus();
+    yield* Ref.set(lastPerCoreCpu, currentPerCore);
+    const cpuCores = computePerCoreUtilization(previousPerCore, currentPerCore);
+    const cpuFrequencyMhz = averageCpuFrequencyMhz(currentPerCore);
+    const rawLoad = probes.loadavg();
+    const loadAverage =
+      rawLoad.length >= 3 &&
+      rawLoad.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n))
+        ? ([
+            Math.round(rawLoad[0]! * 100) / 100,
+            Math.round(rawLoad[1]! * 100) / 100,
+            Math.round(rawLoad[2]! * 100) / 100,
+          ] as const)
+        : undefined;
+
+    const probed = yield* Effect.all(
+      {
+        cpuModel,
+        gpus: boundedHardwareProbe(probes.gpu),
+        time: boundedHardwareProbe(probes.time),
+        cpuTemp: probes.cpuTemperature
+          ? boundedHardwareProbe(probes.cpuTemperature)
+          : Effect.undefined,
+        mem: probes.mem ? boundedHardwareProbe(probes.mem) : Effect.undefined,
+        fsStats: probes.fsStats ? boundedHardwareProbe(probes.fsStats) : Effect.undefined,
+        networkStats: probes.networkStats
+          ? boundedHardwareProbe(probes.networkStats)
+          : Effect.undefined,
+        processes: probes.processes ? boundedHardwareProbe(probes.processes) : Effect.undefined,
+      },
+      { concurrency: "unbounded" },
+    );
+
+    const uptimeSeconds = Math.floor(probed.time?.uptime ?? -1);
+    const cpuTemperatureC = finiteNumber(probed.cpuTemp?.main ?? probed.cpuTemp?.max);
+    const memoryCachedBytes = safeNonNegInt(probed.mem?.buffcache ?? probed.mem?.cached);
+    const swapTotalBytes = safeNonNegInt(probed.mem?.swaptotal);
+    const swapUsedBytes = safeNonNegInt(probed.mem?.swapused);
+    const diskIo = normalizeDiskIo(probed.fsStats);
+    const network = normalizeNetworkStats(probed.networkStats);
+    const procInfo = normalizeTopProcesses(probed.processes);
+
+    return {
+      ...snapshot,
+      ...(probed.cpuModel ? { cpuModel: probed.cpuModel } : {}),
+      ...(Number.isSafeInteger(uptimeSeconds) && uptimeSeconds >= 0 ? { uptimeSeconds } : {}),
+      gpus: (probed.gpus ?? []).slice(0, 16).map(gpuSnapshot),
+      ...(cpuCores ? { cpuCores } : {}),
+      ...(cpuFrequencyMhz !== null ? { cpuFrequencyMhz } : {}),
+      ...(cpuTemperatureC !== null
+        ? { cpuTemperatureC: Math.round(cpuTemperatureC * 10) / 10 }
+        : {}),
+      ...(loadAverage ? { loadAverage } : {}),
+      ...(memoryCachedBytes !== null ? { memoryCachedBytes } : {}),
+      ...(swapTotalBytes !== null ? { swapTotalBytes } : {}),
+      ...(swapUsedBytes !== null ? { swapUsedBytes } : {}),
+      ...(diskIo !== null ? { diskIo } : {}),
+      ...(network.length > 0 ? { network } : {}),
+      ...(procInfo.processCount !== undefined ? { processCount: procInfo.processCount } : {}),
+      ...(procInfo.runningProcessCount !== undefined
+        ? { runningProcessCount: procInfo.runningProcessCount }
+        : {}),
+      ...(procInfo.topProcesses.length > 0 ? { topProcesses: procInfo.topProcesses } : {}),
+    } satisfies HostResourcesSnapshot;
+  });
+
+  const detailedCache = yield* Cache.make({
+    capacity: 1,
+    lookup: (_key: "detailed") => sampleDetailed(),
+    timeToLive: "1 second",
+  });
+  const readDetailed = Cache.get(detailedCache, "detailed");
+
+  const liveHardware = yield* Effect.all(
+    {
+      cpuModel,
+      gpus: boundedHardwareProbe(probes.gpu),
+      time: boundedHardwareProbe(probes.time),
+    },
+    { concurrency: 3 },
+  ).pipe(
+    Effect.map(({ cpuModel, gpus, time }) => {
+      const uptimeSeconds = Math.floor(time?.uptime ?? -1);
+      return {
+        ...(cpuModel ? { cpuModel } : {}),
+        ...(Number.isSafeInteger(uptimeSeconds) && uptimeSeconds >= 0 ? { uptimeSeconds } : {}),
+        gpus: (gpus ?? []).slice(0, 16).map(gpuSnapshot),
+      };
+    }),
+    Effect.cachedWithTTL("1 second"),
+  );
+  const liveBaseCache = yield* Cache.make({
+    capacity: 1,
+    lookup: (_key: "live") => sample(),
+    timeToLive: "1 second",
+  });
+  const readLiveWithGpu = Effect.all([Cache.get(liveBaseCache, "live"), liveHardware], {
+    concurrency: 2,
+  }).pipe(Effect.map(([snapshot, details]) => ({ ...snapshot, ...details })));
+
+  return HostResources.of({
+    read,
+    readWithGpu,
+    readLiveWithGpu,
+    readDetailed,
+    pressure,
+    readPressure,
+  });
 });
 
 export const layer = Layer.effect(HostResources, make());

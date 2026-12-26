@@ -5,6 +5,8 @@ import {
 } from "@t3tools/client-runtime/host-storage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
+import { useNavigate } from "@tanstack/react-router";
+import { ActivityIcon } from "lucide-react";
 import { useGT, plural, part } from "gt-react";
 import { use, useState } from "react";
 
@@ -134,6 +136,7 @@ export function ThreadDetailsMachineLoad({
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const hiddenThread = use(HiddenThreadContext);
   const { data: sample } = useLiveHostResources(environmentId, !hiddenThread);
   const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
@@ -214,7 +217,10 @@ export function ThreadDetailsMachineLoad({
               tooltip={
                 <>
                   <span className="text-foreground">{gpu.name}</span>
-                  {memory && <span>{gt`GPU memory: ${{ memory }}`}</span>}
+                  {memory ? <span>{gt`GPU memory: ${{ memory }}`}</span> : null}
+                  {gpu.temperatureC != null ? (
+                    <span>{gt`Temperature: ${String(Math.round(gpu.temperatureC))}°C`}</span>
+                  ) : null}
                 </>
               }
             />
@@ -251,6 +257,18 @@ export function ThreadDetailsMachineLoad({
             tooltip={ioDetail}
           />
         ) : null}
+      </div>
+      <div className="flex justify-end pt-1">
+        <button
+          type="button"
+          onClick={() =>
+            void navigate({ to: "/system", search: { environmentId, tab: "overview" } })
+          }
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <ActivityIcon className="size-3" />
+          {gt`System performance`}
+        </button>
       </div>
     </ThreadDetailsSection>
   );

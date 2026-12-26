@@ -1398,7 +1398,11 @@ const WsServerMoveDataDirectoryRpc = Rpc.make(WS_METHODS.serverMoveDataDirectory
 });
 
 const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, {
-  payload: Schema.Struct({ includeGpu: Schema.optionalKey(Schema.Boolean) }),
+  payload: Schema.Struct({
+    includeGpu: Schema.optionalKey(Schema.Boolean),
+    detailed: Schema.optionalKey(Schema.Boolean),
+    live: Schema.optionalKey(Schema.Boolean),
+  }),
   success: HostResourcesSnapshot,
   error: EnvironmentAuthorizationError,
 });
