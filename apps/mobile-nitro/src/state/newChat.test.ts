@@ -4,17 +4,20 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { disk, enqueueNewChat, restoreDraftAttachments, saved } = vi.hoisted(() => ({
-  disk: { failing: false },
-  saved: {
-    config: null as object | null,
-    preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
-  },
-  enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
-    queued: true,
-  })),
-  restoreDraftAttachments: vi.fn(),
-}));
+const { disk, enqueueNewChat, moveDraftAttachments, restoreDraftAttachments, saved } = vi.hoisted(
+  () => ({
+    disk: { failing: false },
+    saved: {
+      config: null as object | null,
+      preferences: { useLastProjectForNewThreads: false, lastThreadProject: null } as object,
+    },
+    enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
+      queued: true,
+    })),
+    moveDraftAttachments: vi.fn(),
+    restoreDraftAttachments: vi.fn(),
+  }),
+);
 
 const photo = {
   id: "photo",
@@ -22,7 +25,7 @@ const photo = {
   name: "photo.png",
   mimeType: "image/png",
   sizeBytes: 10,
-  kind: "image",
+  kind: "image" as const,
   width: 1,
   height: 1,
   thumbnailPath: "",
@@ -62,6 +65,7 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
+  moveDraftAttachments,
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
@@ -107,6 +111,7 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -192,6 +197,33 @@ it("reopens only the unsent draft and leaves its content on its environment when
   ]);
   drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
+});
+
+it("moves a removed checkout's unsent chat, files included, to one on another machine", async () => {
+  const from = { environmentId: EnvironmentId.make("env"), projectId: ProjectId.make("removed") };
+  const to = { environmentId: EnvironmentId.make("other"), projectId: ProjectId.make("kept") };
+  const chat = {
+    ...appAtomRegistry.get(newChatDraftAtom)!,
+    ...from,
+    threadId: ThreadId.make("unpicked"),
+    baseBranch: "release",
+  };
+  appAtomRegistry.set(newChatDraftAtom, chat);
+  drafts.setComposerDraftText("env:unpicked", "Fix the login");
+  drafts.setNewChatTarget(chat, { runtimeMode: "approval-required", attachments: [photo] });
+
+  await moveUnsentNewChats(from, to);
+
+  const moved = { ...chat, ...to, baseBranch: null };
+  expect(drafts.readComposerDraft("other:unpicked")).toEqual({
+    text: "Fix the login",
+    records: [],
+    newChat: moved,
+    newChatPicks: { runtimeMode: "approval-required", attachments: [photo] },
+  });
+  expect(moveDraftAttachments).toHaveBeenCalledWith("env:unpicked", "other:unpicked", "other");
+  expect(drafts.readComposerDraft("env:unpicked")).toEqual({ text: "", records: [] });
+  expect(appAtomRegistry.get(newChatDraftAtom)).toEqual(moved);
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {
