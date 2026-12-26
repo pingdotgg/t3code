@@ -5496,6 +5496,8 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   /** The client's translation of an answered card's "None selected" label; English when omitted. */
   noneSelectedLabel: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  /** Enables sent-message results only for clients that render and locate those rows. */
+  findSentMessages: Schema.optionalKey(Schema.Boolean),
   index: Schema.optionalKey(NonNegativeInt),
   offset: Schema.optionalKey(Schema.Int),
   start: Schema.optionalKey(

@@ -12,7 +12,11 @@ import {
 } from "@t3tools/shared/threadSearch";
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
-import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  htmlRenderFromToolItem,
+  mcpAppFromToolItem,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -79,13 +83,17 @@ interface RenderedSnapshot {
 }
 class TextKey extends Data.Class<{
   text: string;
-  role: "user" | "assistant" | "plan";
+  role: "user" | "assistant" | "plan" | "sent";
   streaming: boolean;
   hasContext: boolean;
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
 }> {}
+
+interface SentRow extends Omit<FindDocument, "count"> {
+  readonly key: TextKey;
+}
 
 function textKey(
   item: OrchestrationV2TurnItem,
@@ -131,10 +139,11 @@ function parseText(
       )
     : (threadFindText.searchableMessageSegments(
         {
-          role: key.role,
+          role: key.role === "sent" ? "assistant" : key.role,
           text: key.text,
           streaming: key.streaming,
           context: key.hasContext ? { version: 1, records: [] } : undefined,
+          sent: key.role === "sent",
         },
         key.cwd,
         key.skills,
@@ -325,6 +334,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
+        findSentMessages: Schema.Boolean,
       }),
     ),
   );
@@ -409,7 +419,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme, noneSelectedLabel } = input;
+      const { threadId, theme, noneSelectedLabel, findSentMessages = false } = input;
       // The newest event of the thread and its fork sources identifies the snapshot. Reading it with
       // the thread answers a cached search in one round trip.
       const active = yield* sql<{ cwd: string | null; sequence: number }>`
@@ -439,6 +449,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId,
         cwd,
         query: input.query,
+        findSentMessages,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -454,6 +465,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       const documentKey = yield* encodeCacheKey({
         threadId,
         cwd,
+        findSentMessages,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
@@ -463,7 +475,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         return { rendered: rendered.documents, cwd, sequence, cacheKey, documentKey };
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
-      // Only fetch output for likely visuals. The full payload can include the entire HTML source.
+      // Only fetch output for likely visuals and sent messages. The full payload can include the
+      // entire HTML source.
       const renders = yield* sql<{
         thread_id: ThreadId;
         turn_item_id: TurnItemId;
@@ -478,7 +491,8 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         WHERE thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds(sourceThreadIds)}))
           AND type = 'dynamic_tool' AND status = 'completed'
           AND inline_work_output = 1
-          AND (instr(toolName, 'html_render') > 0 OR toolName = 'execute')
+          AND (instr(toolName, 'html_render') > 0 OR instr(toolName, 'send_to_user') > 0
+            OR toolName = 'execute')
       `;
       const byId = new Map(renders.map((render) => [render.turn_item_id, render]));
       const visuals = renders.length
@@ -609,18 +623,41 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
-        const uncached: Array<FindPayload | RenderedDocument> = payloads.filter(
+        const uncached: Array<FindPayload | RenderedDocument | SentRow> = payloads.filter(
           (row) =>
             (row.type !== "user_input_request" || answeredCards.has(row.position)) &&
             !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
         );
-        if (fileSystem && config && data.visuals?.length) {
+        if (data.visuals?.length) {
           for (const visual of data.visuals) {
-            const page = htmlRenderFromToolItem({
+            const tool = {
               toolName: visual.toolName,
               output: Option.getOrUndefined(decodeOutput(visual.output)),
-            });
-            if (!page) continue;
+            };
+            const entry = {
+              position: visual.position,
+              visibility: visual.visibility,
+              sourceThreadId: visual.thread_id,
+              sourceItemId: visual.turn_item_id,
+              entryId: visual.turn_item_id,
+              runId: visual.run_id,
+            };
+            const page = htmlRenderFromToolItem(tool);
+            const sent =
+              page || !input.findSentMessages ? undefined : sentMessageFromToolItem(tool);
+            if (sent !== undefined) {
+              const key = new TextKey({
+                text: sent,
+                role: "sent",
+                streaming: false,
+                hasContext: false,
+                cwd,
+                skills: input.skills ?? [],
+                theme: input.theme,
+              });
+              uncached.push({ ...entry, key });
+            }
+            if (!page || !fileSystem || !config) continue;
             const path = resolveAttachmentPathById({
               attachmentsDir: config.attachmentsDir,
               attachmentId: page.attachmentId,
@@ -631,12 +668,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               .pipe(Effect.orElseSucceed(() => ""));
             if (!text) continue;
             uncached.push({
-              position: visual.position,
-              visibility: visual.visibility,
-              sourceThreadId: visual.thread_id,
-              sourceItemId: visual.turn_item_id,
-              entryId: visual.turn_item_id,
-              runId: visual.run_id,
+              ...entry,
               visual: true,
               segments: [text],
               sourceLength: text.length,
@@ -663,7 +695,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           return segments;
         });
         let scannedLength = 0;
-        const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
+        const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument | SentRow) {
           const cached = documents.get(row.position);
           if (cached) return cached;
           let rendered: RenderedDocument;
@@ -672,6 +704,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else if (card) {
             rendered = card;
+          } else if ("key" in row) {
+            const { key, ...entry } = row;
+            const segments = yield* Cache.get(textCache.text, key);
+            rendered = { ...entry, segments, sourceLength: key.text.length };
           } else {
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);

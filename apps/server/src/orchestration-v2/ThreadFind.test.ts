@@ -461,6 +461,40 @@ describe("V2 thread find", () => {
     ),
   );
 
+  it.effect("finds a message sent with send_to_user as the chat shows it", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const sentMessage = "The **release** is ready.\n\n★ Insight ─────\nShip the release.\n─────";
+      yield* putItems([
+        item("before", 1, "Start the release"),
+        {
+          ...item("sent", 2, ""),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__send_to_user",
+          input: { message: sentMessage },
+          output: { sentMessage },
+        },
+        item("after", 3, "Done"),
+      ]);
+      const search = (query: string) =>
+        projection.searchThread({ threadId, query, index: 1, findSentMessages: true });
+
+      const release = yield* search("release is");
+      assert.deepEqual(release.match, { entryId: "sent", runId, occurrence: 0 });
+      assert.deepEqual((yield* search("release")).navigation, [
+        { entryId: "before", runId, count: 1, startIndex: 0 },
+        { entryId: "sent", runId, count: 2, startIndex: 1 },
+      ]);
+      // Chat shows insight blocks in sent messages as written.
+      assert.equal((yield* search("★ Insight")).totalMatches, 1);
+      // Clients that cannot mark sent messages would keep scrolling back to one.
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "release" })).totalMatches,
+        1,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds the question and same-run answer shown in an answered question card", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
