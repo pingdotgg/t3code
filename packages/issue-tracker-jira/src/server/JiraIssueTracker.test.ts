@@ -230,6 +230,7 @@ describe("JiraIssueTracker", () => {
                 { id: "11", name: "Back", to: TODO },
               ],
               changelog: {
+                total: 3,
                 histories: [
                   {
                     id: "h1",
@@ -248,6 +249,24 @@ describe("JiraIssueTracker", () => {
               },
             },
           );
+        },
+        // The expansion has only the newest change. The changelog pages from the oldest,
+        // and Jira can return fewer entries than requested.
+        "GET /rest/api/3/issue/ENG-7/changelog": ({ query }) => {
+          const startAt = Number(query.get("startAt"));
+          return {
+            startAt,
+            total: 3,
+            maxResults: 1,
+            values: ["In Progress", "Done"]
+              .map((toString, index) => ({
+                id: `older-${index}`,
+                author: JULIUS,
+                created: `2026-07-01T1${index}:00:00.000+0000`,
+                items: [{ field: "status", toString }],
+              }))
+              .slice(startAt, startAt + 1),
+          };
         },
         "GET /rest/api/3/issue/ENG-7/comment": ({ query }) => {
           expect(query.get("orderBy")).toBe("-created");
@@ -315,6 +334,8 @@ describe("JiraIssueTracker", () => {
         ["unassigned", "Julius"],
         ["assigned", "Theo"],
         ["renamed", "Issue ENG-7"],
+        ["state-changed", "Done"],
+        ["state-changed", "In Progress"],
       ]);
     }),
   );
