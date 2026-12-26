@@ -790,7 +790,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const project = path.join(home, "project");
       const cacheDirectory = path.join(home, "caches");
       yield* fileSystem.writeFileString(path.join(home, "agent.js"), "");
-      const homeLink = path.join(home, "home-link");
+      const links = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-probe-links-" });
+      const homeLink = path.join(links, "home");
       yield* fileSystem.symlink(home, homeLink);
       const probeFrom = (
         serverDirectory: string,
