@@ -188,6 +188,23 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
+// Bounds how far spacing beside a mark reads from the caret, so it costs the same in any draft.
+const SPACING_CONTEXT_LENGTH = 256;
+
+// Whether `before` ends inside a bracket that hugs the text before it, as a call or a path segment
+// does (`f(a, b`, `app/[id`). A bracket after a space is prose, so the search goes on outward.
+function endsInsideAttachedBracket(before: string) {
+  let closed = 0;
+  for (let index = before.length - 1; index > 0; index -= 1) {
+    const char = before[index]!;
+    if (/\p{Pe}/u.test(char)) closed += 1;
+    else if (!/\p{Ps}/u.test(char)) continue;
+    else if (closed > 0) closed -= 1;
+    else if (/[^\s\p{Ps}\p{Pi}"']/u.test(before[index - 1]!)) return true;
+  }
+  return false;
+}
+
 export function resolveTranscriptCommit(
   captured: VoiceDraftSnapshot,
   current: VoiceDraftSnapshot | null,
@@ -237,7 +254,7 @@ export function resolveTranscriptCommit(
     let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
     const left = text.slice(Math.max(0, leftBase - 3), caret);
-    const right = text.slice(caret, caret + 3);
+    const right = text.slice(caret, caret + SPACING_CONTEXT_LENGTH);
     const leftEdge = auto
       ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
@@ -255,20 +272,32 @@ export function resolveTranscriptCommit(
     const opensQuote = french
       ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
       : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
+    // A mark between the caret and the neighboring word separates them only when letters meet
+    // letters (a number may belong to its neighbor, as in "10px") outside a call or a path.
+    const joinsWords = (before: string, after: string) =>
+      /[\p{L}\p{M}]\)?$/u.test(before) &&
+      /^\p{L}/u.test(after) &&
+      !endsInsideAttachedBracket(text.slice(Math.max(0, caret - SPACING_CONTEXT_LENGTH), caret));
+    // Text right after the marks continues a path, a file name or a number: `file.ts`, `[id]/page`.
+    const closingMark = /^[.!?,;:…“”।॥؟،؛۔\p{Pe}][.!?,;…“”"'\p{Pe}\p{Pf}]*(?:\s|$)/u;
+    const openingMark = /(?:^|\s)[\p{Ps}\p{Pi}]$/u;
+    const continuesPath = /^[^\s\p{Ps}\p{Pe}]+\p{Pe}+\.?[-/\\_\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
       (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
-      (!right || /^\s/.test(right));
+      (!right || /^\s/.test(right) || (closingMark.test(right) && joinsWords(left, replacement)));
     const rightNeedsBoundary =
       (!auto ||
         /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
       (rightEdge.test(right) || opensQuote.test(right)) &&
-      (!left || /\s$/.test(left));
+      (!left ||
+        /\s$/.test(left) ||
+        (openingMark.test(left) && !continuesPath.test(right) && joinsWords(replacement, right)));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
