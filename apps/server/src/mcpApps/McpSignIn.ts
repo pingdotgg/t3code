@@ -726,28 +726,37 @@ const make = Effect.gen(function* () {
       if (Option.isNone(settings) || Option.isNone(oauth)) {
         return yield* fail(input.server, "This environment's sign-ins aren't available.");
       }
-      const current = yield* settings.value.getSettings.pipe(
-        Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
-      );
       const { server: name, removingFrom } = input;
       const projectId = removingFrom === undefined ? input.projectId : removingFrom;
-      const transport =
-        projectId == null
-          ? current.mcpServers[name]?.transport
-          : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
-      if (!transport) return yield* fail(name, `${name} isn't configured here.`);
-      if (
-        removingFrom !== undefined &&
-        (yield* otherConfigUses(current, name, transport, removingFrom))
-      )
-        return;
-      const [server] = yield* expanded([{ name, transport }]);
-      if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
-      yield* oauth.value
-        .signOut(server)
-        .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+      const signedOut = yield* settings.value
+        .withSettingsSnapshot((current) =>
+          Effect.gen(function* () {
+            const transport =
+              projectId == null
+                ? current.mcpServers[name]?.transport
+                : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
+            if (!transport) return yield* fail(name, `${name} isn't configured here.`);
+            if (
+              removingFrom !== undefined &&
+              (yield* otherConfigUses(current, name, transport, removingFrom))
+            )
+              return false;
+            const [server] = yield* expanded([{ name, transport }]);
+            if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
+            yield* oauth.value
+              .signOut(server)
+              .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+            return true;
+          }),
+        )
+        .pipe(
+          Effect.catchTags({
+            ServerSettingsError: () =>
+              fail(input.server, "Couldn't read this environment's settings."),
+          }),
+        );
       // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
-      if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
+      if (signedOut && Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
     },
     (effect, input) => serverLocks.withLock(input.server, effect),
   );
@@ -782,7 +791,6 @@ const make = Effect.gen(function* () {
   ) => Effect.logWarning("mcp-sign-in.sign-out-failed", { server, stage, cause });
 
   const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
-    readonly current: ServerSettingsValue;
     readonly projectId: ProjectId | undefined;
     readonly name: string;
     readonly previous: McpServerConfig | McpServerProjectOverride | undefined;
@@ -790,29 +798,33 @@ const make = Effect.gen(function* () {
   }) {
     const before = input.previous?.transport;
     const after = input.next?.transport;
-    if (Option.isNone(oauth) || after?.type !== "http") return;
+    if (Option.isNone(oauth) || Option.isNone(settings) || after?.type !== "http") return;
     if (before !== undefined && (yield* sameAddress(input.name, before, after))) return;
-    // Another scope's server there shares the grant, which is then in use, not left over.
-    if (yield* otherConfigUses(input.current, input.name, after, input.projectId ?? null)) return;
     const [added] = yield* expanded([{ name: input.name, transport: after }]);
-    if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
-    yield* oauth.value.signOut(added).pipe(
-      Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
-      Effect.mapError((error) =>
-        fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
-      ),
+    if (added === undefined) return;
+    yield* settings.value.withSettingsSnapshot((latest) =>
+      Effect.gen(function* () {
+        // Another scope's server there shares the grant, which is then in use, not left over.
+        if (yield* otherConfigUses(latest, input.name, after, input.projectId ?? null)) return;
+        if (!(yield* oauth.value.holdsToken(added))) return;
+        yield* oauth.value.signOut(added).pipe(
+          Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
+          Effect.mapError((error) =>
+            fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
+          ),
+        );
+      }),
     );
   });
 
   const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (input: {
-    readonly current: ServerSettingsValue;
     readonly projectId: ProjectId | undefined;
     readonly threadId: ThreadId | undefined;
     readonly name: string;
     readonly previous: McpServerConfig | McpServerProjectOverride | undefined;
     readonly next: McpServerConfig | McpServerProjectOverride | null;
   }) {
-    if (Option.isNone(oauth)) return;
+    if (Option.isNone(oauth) || Option.isNone(settings)) return;
     const before = input.previous?.transport;
     const after = input.next?.transport;
     if (
@@ -820,24 +832,26 @@ const make = Effect.gen(function* () {
       (after === undefined || !(yield* sameAddress(input.name, before, after)))
     ) {
       const [previous] = yield* expanded([{ name: input.name, transport: before }]);
-      // Another scope's server at the old address still uses the grant.
-      if (
-        previous !== undefined &&
-        !(yield* otherConfigUses(input.current, input.name, before, input.projectId ?? null))
-      ) {
-        yield* oauth.value.signOut(previous).pipe(
-          Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
-          Effect.mapError((error) =>
-            fail(
-              input.name,
-              `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
-            ),
-          ),
+      if (previous !== undefined) {
+        yield* settings.value.withSettingsSnapshot((latest) =>
+          Effect.gen(function* () {
+            // Another scope's server at the old address still uses the grant.
+            if (yield* otherConfigUses(latest, input.name, before, input.projectId ?? null)) return;
+            yield* oauth.value.signOut(previous).pipe(
+              Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
+              Effect.mapError((error) =>
+                fail(
+                  input.name,
+                  `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
+                ),
+              ),
+            );
+          }),
         );
       }
       if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
     }
-    if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
+    if (input.threadId === undefined || after?.type !== "http") return;
     if (gatewayDenial !== undefined) return;
     // The server this thread reaches under that name, a project's own one included: only the one
     // just saved is announced.
@@ -876,7 +890,6 @@ const make = Effect.gen(function* () {
           : (current.projectSettingsOverrides[input.projectId]?.mcpServers ?? {});
       const previous = Object.hasOwn(ownServers, input.name) ? ownServers[input.name] : undefined;
       yield* beforeServerSaved({
-        current,
         projectId: input.projectId,
         name: input.name,
         previous,
@@ -899,7 +912,6 @@ const make = Effect.gen(function* () {
                 input.config,
               );
         yield* serverSaved({
-          current: saved,
           projectId: input.projectId,
           threadId: input.threadId,
           name: input.name,

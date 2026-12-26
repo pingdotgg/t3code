@@ -24,7 +24,9 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -529,6 +531,10 @@ const withToolsHarness = <A, E, R = never>(
   enabled: boolean,
   options: {
     readonly signOutFails?: boolean;
+    readonly onAfterProjectServerWrite?: (
+      settings: ServerSettings.ServerSettingsService["Service"],
+    ) => Effect.Effect<void>;
+    readonly onSignOut?: (server: ResolvedMcpServer) => Effect.Effect<void>;
     readonly extraServers?: Readonly<Record<string, McpServerConfig>>;
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
@@ -536,6 +542,7 @@ const withToolsHarness = <A, E, R = never>(
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
+    readonly settings: ServerSettings.ServerSettingsService["Service"];
     readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
     readonly calls: {
       readonly serverChanged: Array<string>;
@@ -554,7 +561,7 @@ const withToolsHarness = <A, E, R = never>(
     signedOut: [] as Array<ResolvedMcpServer>,
   };
   const layerDb = SqlitePersistence.layerMemory;
-  const layerSettings = ServerSettings.ServerSettingsService.layerTest(
+  const layerRawSettings = ServerSettings.ServerSettingsService.layerTest(
     {
       providerInstances: { [claude]: { driver, enabled: true } },
       ...(options.projectSettingsOverrides === undefined
@@ -599,6 +606,21 @@ const withToolsHarness = <A, E, R = never>(
     },
     enabled ? undefined : gatewayOffPolicy,
   );
+  const layerSettings =
+    options.onAfterProjectServerWrite === undefined
+      ? layerRawSettings
+      : Layer.effect(
+          ServerSettings.ServerSettingsService,
+          Effect.map(ServerSettings.ServerSettingsService, (real) =>
+            ServerSettings.ServerSettingsService.of({
+              ...real,
+              updateProjectMcpServer: (targetProjectId, name, server) =>
+                real
+                  .updateProjectMcpServer(targetProjectId, name, server)
+                  .pipe(Effect.tap(() => options.onAfterProjectServerWrite!(real))),
+            }),
+          ),
+        ).pipe(Layer.provide(layerRawSettings));
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "mcp-sign-in-tools" },
     ProviderAdapterRegistry.layerFromAdapters([makeSessionAdapter({})]),
@@ -632,10 +654,14 @@ const withToolsHarness = <A, E, R = never>(
                 detail: `Couldn't sign out of ${server.name}.`,
               }),
             )
-          : Effect.sync(() => {
-              calls.signedOut.push(server);
-              signedIn.delete(grantOf(server));
-            }),
+          : (options.onSignOut?.(server) ?? Effect.void).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  calls.signedOut.push(server);
+                  signedIn.delete(grantOf(server));
+                }),
+              ),
+            ),
     }),
   );
   const layerRealGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
@@ -673,11 +699,12 @@ const withToolsHarness = <A, E, R = never>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
+  const layerAll = Layer.mergeAll(layerCore, layerSettings, layerSessions, layerSignIn);
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
     const service = yield* McpSignIn.McpSignIn;
+    const settings = yield* ServerSettings.ServerSettingsService;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const readNotices = projections
       .getThreadRecords(threadId, ["turnItems"], { turnItemTypes: ["system_notice"] })
@@ -691,7 +718,7 @@ const withToolsHarness = <A, E, R = never>(
         ),
         Effect.orDie,
       );
-    return yield* body({ service, mcpSessions, calls, readNotices });
+    return yield* body({ service, settings, mcpSessions, calls, readNotices });
   }).pipe(Effect.provide(layerAll));
 };
 
@@ -900,6 +927,112 @@ it.effect(
     );
   },
 );
+
+it.effect("serializes shared-grant sign-out with concurrent client settings updates", () => {
+  const otherProjectId = ProjectId.make("project-other");
+  const shared = {
+    enabled: true,
+    transport: { type: "http" as const, url: "https://concurrent.example/mcp", headers: [] },
+  };
+  const sharedName = McpServerName.make("shared");
+
+  return Effect.gen(function* () {
+    // 1. A client settings write adding another project's shared server right after project A's
+    // removal commits is visible before sign-out, keeping the shared grant signed in.
+    let injected = false;
+    yield* withToolsHarness(
+      true,
+      {
+        projectSettingsOverrides: {
+          [projectId]: { mcpServers: { shared } },
+        },
+        onAfterProjectServerWrite: (settings) => {
+          if (injected) return Effect.void;
+          injected = true;
+          return settings
+            .updateSettings({
+              setProjectMcpServer: { projectId: otherProjectId, name: sharedName, server: shared },
+            })
+            .pipe(Effect.asVoid, Effect.orDie);
+        },
+      },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.gatewaySignInStart({ server: sharedName, projectId });
+          yield* service.gatewaySignInComplete({ server: sharedName, projectId, callbackUrl });
+          yield* service.saveServer({
+            threadId: undefined,
+            projectId,
+            name: sharedName,
+            config: null,
+          });
+          assert.deepStrictEqual(calls.signedOut, []);
+          assert.strictEqual(
+            (yield* service.gatewayServers({ projectId: otherProjectId })).servers.find(
+              (s) => s.name === "shared",
+            )?.signIn,
+            "signed-in",
+          );
+        }),
+    );
+
+    // 2. While post-save sign-out holds the settings snapshot lock, a concurrent client
+    // `updateSettings` waits until sign-out finishes rather than racing into the same grant.
+    const signOutStarted = yield* Deferred.make<void>();
+    const releaseSignOut = yield* Deferred.make<void>();
+    const order: Array<string> = [];
+    yield* withToolsHarness(
+      true,
+      {
+        projectSettingsOverrides: {
+          [projectId]: { mcpServers: { shared } },
+        },
+        onSignOut: () =>
+          Effect.gen(function* () {
+            order.push("sign-out:start");
+            yield* Deferred.succeed(signOutStarted, undefined);
+            yield* Deferred.await(releaseSignOut);
+            order.push("sign-out:end");
+          }),
+      },
+      ({ service, settings }) =>
+        Effect.gen(function* () {
+          yield* service.gatewaySignInStart({ server: sharedName, projectId });
+          yield* service.gatewaySignInComplete({ server: sharedName, projectId, callbackUrl });
+
+          const removeFiber = yield* Effect.forkChild(
+            service.saveServer({
+              threadId: undefined,
+              projectId,
+              name: sharedName,
+              config: null,
+            }),
+            { startImmediately: true },
+          );
+          yield* Deferred.await(signOutStarted);
+
+          const updateFiber = yield* Effect.forkChild(
+            settings
+              .updateSettings({
+                setProjectMcpServer: {
+                  projectId: otherProjectId,
+                  name: sharedName,
+                  server: shared,
+                },
+              })
+              .pipe(Effect.tap(() => Effect.sync(() => void order.push("update-done")))),
+            { startImmediately: true },
+          );
+          assert.deepStrictEqual(order, ["sign-out:start"]);
+
+          yield* Deferred.succeed(releaseSignOut, undefined);
+          yield* Fiber.join(removeFiber);
+          yield* Fiber.join(updateFiber);
+          assert.deepStrictEqual(order, ["sign-out:start", "sign-out:end", "update-done"]);
+        }),
+    );
+  });
+});
 
 it.effect("lists a server's saved address, never one its variables expanded", () =>
   withToolsHarness(
