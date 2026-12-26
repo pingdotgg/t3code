@@ -22,8 +22,10 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
@@ -1597,6 +1599,173 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(after.usageLimits?.windows).toEqual([]);
       expect(after.auth.email).toBeUndefined();
       expect(usageArgs()).toEqual([["usage", "--json"]]);
+      yield* h.assertClosed;
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "uses `agy login --no-browser` with isolated HOME on 1.6.1 and installs unified tokens",
+      source: "managed" as const,
+      reportedVersion: "1.6.1" as string | null,
+      actualVersion: "1.6.1",
+      expectedUnified: true,
+    },
+    {
+      name: "probes unversioned overrides via `--version` before choosing `agy login --no-browser`",
+      source: "override" as const,
+      reportedVersion: null,
+      actualVersion: "1.6.1",
+      expectedUnified: true,
+    },
+    {
+      name: "falls back to `agy acp --login` before 1.5.28",
+      source: "managed" as const,
+      reportedVersion: "1.5.27" as string | null,
+      actualVersion: "1.5.27",
+      expectedUnified: false,
+    },
+  ])("$name", ({ source, reportedVersion, actualVersion, expectedUnified }) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const auth = h.instance.auth;
+      if (!auth || !auth.respond) return yield* Effect.die("Antigravity has no code auth flow.");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const nodePath = yield* HostProcess.ExecutablePath;
+      const hostHome = yield* HostProcess.HomeDirectory;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const fixtureDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-code-login-" });
+      const logFile = path.join(fixtureDir, "invocations.jsonl");
+      const scriptPath = path.join(fixtureDir, "fake-agy.mjs");
+      yield* fs.writeFileString(
+        scriptPath,
+        [
+          `import { spawn } from "node:child_process";`,
+          `import fs from "node:fs";`,
+          `import path from "node:path";`,
+          `import readline from "node:readline";`,
+          `const args = process.argv.slice(2);`,
+          `const version = ${JSON.stringify(actualVersion)};`,
+          `const logFile = ${JSON.stringify(logFile)};`,
+          `const mockAgentPath = ${JSON.stringify(mockAgentPath)};`,
+          `const record = (entry) => fs.appendFileSync(logFile, JSON.stringify(entry) + "\\n");`,
+          `record({ args, home: process.env.HOME, userprofile: process.env.USERPROFILE, forceFile: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, ssh: process.env.SSH_CONNECTION });`,
+          `if (args[0] === "--version") { process.stdout.write(version + "\\n"); process.exit(0); }`,
+          `const waitCode = (state, onCode) => {`,
+          `  process.stdout.write("https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=" + state + "\\n");`,
+          `  const rl = readline.createInterface({ input: process.stdin });`,
+          `  rl.once("line", (line) => { record({ code: line.trim() }); onCode(); rl.close(); process.exit(0); });`,
+          `};`,
+          `if (args[0] === "login" && args[1] === "--no-browser") {`,
+          `  waitCode("unified-state", () => {`,
+          `    const dir = path.join(process.env.HOME || process.env.USERPROFILE, ".gemini", "antigravity-cli");`,
+          `    fs.mkdirSync(dir, { recursive: true });`,
+          `    fs.writeFileSync(path.join(dir, "antigravity-oauth-token-unified"), JSON.stringify({ token: { access_token: "unified-token" }, id_token_email: "team@example.com" }));`,
+          `    fs.writeFileSync(path.join(dir, "antigravity-oauth-token-unified-session"), "");`,
+          `  });`,
+          `} else if (args[0] === "acp" && args.includes("--login")) {`,
+          `  waitCode("legacy-state", () => {`,
+          `    const dir = path.join(args[args.indexOf("--gemini-dir") + 1], "antigravity-acp");`,
+          `    fs.mkdirSync(dir, { recursive: true });`,
+          `    fs.writeFileSync(path.join(dir, "antigravity-oauth-token"), JSON.stringify({ token: { access_token: "legacy-token" } }));`,
+          `  });`,
+          `} else {`,
+          `  const child = spawn(process.execPath, [mockAgentPath, ...args], { stdio: "inherit", env: { ...process.env, T3_ACP_AGENT_VERSION: version } });`,
+          `  child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));`,
+          `}`,
+          "",
+        ].join("\n"),
+      );
+      const executablePath = path.join(fixtureDir, windowsHost ? "agy.cmd" : "agy");
+      if (windowsHost) {
+        yield* fs.writeFileString(
+          executablePath,
+          `@echo off\r\n"${nodePath}" "${scriptPath}" %*\r\n`,
+        );
+      } else {
+        yield* fs.writeFileString(
+          executablePath,
+          `#!/bin/sh\nexec ${shellQuote(nodePath)} ${shellQuote(scriptPath)} "$@"\n`,
+        );
+        yield* fs.chmod(executablePath, 0o755);
+      }
+      h.controls.selected = {
+        executablePath,
+        source,
+        version: reportedVersion,
+        managedVersionDirectory: source === "managed" ? fixtureDir : null,
+      };
+      const acpDir = path.join(h.profileDirectory, "antigravity-acp");
+      yield* fs.makeDirectory(acpDir, { recursive: true });
+      yield* fs.writeFileString(path.join(acpDir, "antigravity-oauth-token"), "stale-legacy");
+
+      const owner = "code-login-owner";
+      const awaitPhase = (target: "waiting" | "succeeded") =>
+        auth.subscribe(owner).pipe(
+          Stream.filter((state) => state.phase === target),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      const waitingFiber = yield* Effect.forkScoped(awaitPhase("waiting"));
+      const succeededFiber = yield* Effect.forkScoped(awaitPhase("succeeded"));
+      const started = yield* auth.start(owner);
+      const waiting = yield* Fiber.join(waitingFiber);
+      expect(waiting.interaction?.type).toBe("credentials");
+      expect(waiting.authorizationUrl).toContain(
+        expectedUnified ? "state=unified-state" : "state=legacy-state",
+      );
+      yield* auth.respond(owner, {
+        instanceId: h.instance.instanceId,
+        flowId: started.flowId!,
+        interactionId: started.flowId!,
+        response: { type: "credentials", values: { code: "4/0TestCode" } },
+      });
+      yield* Fiber.join(succeededFiber);
+
+      const decodeInvocation = Schema.decodeEffect(
+        Schema.fromJsonString(
+          Schema.Struct({
+            args: Schema.optional(Schema.Array(Schema.String)),
+            home: Schema.optional(Schema.String),
+            userprofile: Schema.optional(Schema.String),
+            forceFile: Schema.optional(Schema.String),
+            code: Schema.optional(Schema.String),
+          }),
+        ),
+      );
+      const records = yield* Effect.forEach(
+        (yield* fs.readFileString(logFile)).split(/\r?\n/u).filter(Boolean),
+        (line) => decodeInvocation(line),
+      );
+      expect(records.some((entry) => entry.code === "4/0TestCode")).toBe(true);
+      if (expectedUnified) {
+        const loginCall = records.find((entry) => entry.args?.[0] === "login");
+        expect(loginCall).toMatchObject({
+          args: ["login", "--no-browser"],
+          forceFile: "1",
+        });
+        expect(loginCall?.home).not.toBe(hostHome);
+        expect(loginCall?.userprofile).not.toBe(hostHome);
+        expect(loginCall?.home).toBe(loginCall?.userprofile);
+        expect(records.some((entry) => entry.args?.[0] === "--version")).toBe(
+          reportedVersion === null,
+        );
+        expect(yield* fs.exists(path.join(acpDir, "antigravity-oauth-token-unified"))).toBe(true);
+        expect(yield* fs.exists(path.join(acpDir, "antigravity-oauth-token-unified-session"))).toBe(
+          true,
+        );
+        expect(yield* fs.exists(path.join(acpDir, "antigravity-oauth-token"))).toBe(false);
+      } else {
+        expect(
+          records.some((entry) => entry.args?.[0] === "acp" && entry.args.includes("--login")),
+        ).toBe(true);
+        expect(yield* fs.readFileString(path.join(acpDir, "antigravity-oauth-token"))).toContain(
+          "legacy-token",
+        );
+      }
       yield* h.assertClosed;
     }),
   );

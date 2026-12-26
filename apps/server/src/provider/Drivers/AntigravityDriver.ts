@@ -42,6 +42,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
+import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import {
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
@@ -54,6 +55,7 @@ import {
   AntigravityProviderCapabilities,
   antigravityServesT3Code,
   antigravitySessionMode,
+  antigravitySupportsUnifiedLogin,
   isAntigravityTextGenerationAvailable,
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
@@ -69,11 +71,14 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityLoginEnvironment,
   buildAntigravityAcpSpawnInput,
+  installAntigravityLoginTokens,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
+  type AntigravityProfile,
 } from "../antigravityAuthSupport.ts";
 import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -628,6 +633,7 @@ export const AntigravityDriver: ProviderDriver<
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
+        readonly profile: AntigravityProfile;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
         readonly profileMcpNames: ReadonlyArray<string>;
       },
@@ -698,6 +704,7 @@ export const AntigravityDriver: ProviderDriver<
               );
       return {
         executable,
+        profile,
         profileMcpNames,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
@@ -870,8 +877,46 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    // The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google sign-in runs its
-    // remote-friendly `--login`, which stores the sign-in where the ACP process reads it.
+    const resolveCodeLoginVersion = Effect.fn("AntigravityDriver.resolveCodeLoginVersion")(
+      function* (
+        executable: AntigravityInstallation.AntigravityExecutable,
+        cwd: string,
+        env: NodeJS.ProcessEnv,
+      ) {
+        if (executable.version !== null) return executable.version;
+        const resolved = yield* resolveSpawnCommand(executable.executablePath, ["--version"], {
+          env,
+        }).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
+        const child = yield* spawner.spawn(
+          ChildProcess.make(resolved.command, resolved.args, {
+            cwd,
+            env,
+            extendEnv: false,
+            shell: resolved.shell,
+            stdin: "ignore",
+            forceKillAfter: "1 second",
+          }),
+        );
+        const [stdout, , exitCode] = yield* Effect.all(
+          [
+            collectUint8StreamText({ stream: child.stdout, maxBytes: 1_024 }),
+            Stream.runDrain(child.stderr),
+            child.exitCode,
+          ],
+          { concurrency: "unbounded" },
+        );
+        return Number(exitCode) === 0 ? stdout.text.trim() : null;
+      },
+      Effect.scoped,
+      Effect.timeoutOption("5 seconds"),
+      Effect.map(Option.getOrElse(() => null)),
+      Effect.orElseSucceed(() => null),
+    );
+
+    // The agy CLI ignores T3's browser helper during ACP `authenticate`. On 1.5.28+ prefer
+    // `agy login --no-browser` (unified OAuth for personal, Workspace Team, and Enterprise
+    // accounts) in an isolated HOME, then install its token files into the instance profile;
+    // older runtimes keep `agy acp --login`.
     const codeLogin = Effect.fn("AntigravityDriver.codeLogin")(function* (input: {
       readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
     }) {
@@ -889,12 +934,33 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
-      const { spawn } = yield* prepareSpawn(cwd, processEnvironment);
+      const { executable, profile, spawn } = yield* prepareSpawn(cwd, processEnvironment);
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // Without a display it prints the link only, instead of opening a browser on this machine.
-      const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...env } = spawn.env ?? {};
-      const resolvedLogin = yield* resolveSpawnCommand(spawn.command, [...spawn.args, "--login"], {
+      const { DISPLAY: _display, WAYLAND_DISPLAY: _wayland, ...acpLoginEnv } = spawn.env ?? {};
+      const loginVersion = yield* resolveCodeLoginVersion(executable, cwd, acpLoginEnv);
+      const useUnifiedLogin = antigravitySupportsUnifiedLogin(loginVersion);
+      const loginHome = useUnifiedLogin
+        ? yield* fileSystem
+            .makeTempDirectoryScoped({ prefix: "t3-antigravity-login-home-" })
+            .pipe(
+              Effect.mapError((cause) =>
+                failed("Could not create an Antigravity setup workspace.", cause),
+              ),
+            )
+        : undefined;
+      const env =
+        loginHome === undefined
+          ? acpLoginEnv
+          : antigravityLoginEnvironment(
+              hostPlatform,
+              processEnvironment,
+              loginHome,
+              profile.caBundlePath,
+            );
+      const loginArgs = useUnifiedLogin ? ["login", "--no-browser"] : [...spawn.args, "--login"];
+      const resolvedLogin = yield* resolveSpawnCommand(spawn.command, loginArgs, {
         env,
       }).pipe(Effect.provideService(HostProcess.Platform, hostPlatform));
       const child = yield* spawner
@@ -943,6 +1009,22 @@ export const AntigravityDriver: ProviderDriver<
             return yield* failed(
               "Antigravity could not finish Google sign-in. Start sign-in again.",
             );
+          }
+          if (loginHome !== undefined) {
+            const installed = yield* installAntigravityLoginTokens({
+              loginHome,
+              profileDirectory,
+              platform: hostPlatform,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.mapError((cause) => failed("Could not save the Antigravity sign-in.", cause)),
+            );
+            if (installed === undefined) {
+              return yield* failed(
+                "Antigravity could not finish Google sign-in. Start sign-in again.",
+              );
+            }
           }
         }),
       };

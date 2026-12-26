@@ -20,12 +20,12 @@ To set it up from Settings:
 
 Choose **Sign-in method** in the Antigravity instance settings:
 
-| Method                         | Credentials                                                             |
-| ------------------------------ | ----------------------------------------------------------------------- |
-| **Google account**             | Personal Google browser sign-in                                         |
-| **Gemini Enterprise**          | Browser sign-in, GCP project, and GCP location                          |
-| **Gemini API key**             | API key (no browser required)                                           |
-| **Agent Platform / Vertex AI** | API key, or GCP project + location with Application Default Credentials |
+| Method                         | Credentials                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| **Google account**             | Google browser sign-in (personal; Workspace Team and Enterprise require Antigravity 1.5.28+ with a detectable version) |
+| **Gemini Enterprise**          | Browser sign-in, GCP project, and GCP location                                                                         |
+| **Gemini API key**             | API key (no browser required)                                                                                          |
+| **Agent Platform / Vertex AI** | API key, or GCP project + location with Application Default Credentials                                                |
 
 API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Google env vars do not override the instance's configured method.
 
