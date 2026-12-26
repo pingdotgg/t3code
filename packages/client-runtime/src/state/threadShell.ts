@@ -1,23 +1,20 @@
 import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type {
-  EnvironmentId,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadFamily,
-  ProjectId,
-  ScopedProjectRef,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadFamily,
+  type OrchestrationV2ThreadShell,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 import { getShellArrayReplacementIndex } from "./shellReducer.ts";
 
@@ -179,11 +176,9 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
   ) {
     return null;
   }
-  // A link card still asks the user after the run that posted it ends.
   return (
-    (isChildRunLive(thread) || thread.pendingRuntimeRequest?.userOnly === true
-      ? requestOf(thread)
-      : null) ?? (waitsOnUser(thread) ? "user_input" : null)
+    (isChildRunLive(thread) || requestOutlivesRun(thread) ? requestOf(thread) : null) ??
+    (waitsOnUser(thread) ? "user_input" : null)
   );
 }
 
@@ -435,7 +430,6 @@ export function quietThreadShellList(
 
 /** The server's side of `sameQuietThreadShell`. `running`: the run of `after` is active. */
 export interface ThreadWorkspace {
-  readonly codespaceName?: string;
   readonly projectId: OrchestrationV2ThreadShell["projectId"];
   readonly worktreePath: OrchestrationV2ThreadShell["worktreePath"];
 }
@@ -952,18 +946,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     return Atom.make((get) => {
       const shell = get(threadShellAtomFamily(key));
       if (shell === null) return (previous = null);
-      if (
-        previous?.projectId === shell.projectId &&
-        previous.worktreePath === shell.worktreePath &&
-        previous.codespaceName === (shell.codespaceName ?? undefined)
-      ) {
+      if (previous?.projectId === shell.projectId && previous.worktreePath === shell.worktreePath) {
         return previous;
       }
-      previous = {
-        projectId: shell.projectId,
-        worktreePath: shell.worktreePath,
-        ...(shell.codespaceName ? { codespaceName: shell.codespaceName } : {}),
-      };
+      previous = { projectId: shell.projectId, worktreePath: shell.worktreePath };
       return previous;
     }).pipe(Atom.withLabel(`environment-thread-workspace:${key}`));
   });

@@ -1,13 +1,11 @@
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
   type ProviderInteractionMode,
   type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
@@ -92,7 +90,6 @@ export interface PendingThreadCreationInput {
   readonly interactionMode?: ProviderInteractionMode;
   readonly creation: {
     readonly projectId: ProjectId;
-    readonly codespaceName?: string | null | undefined;
     readonly branch: string | null;
     readonly workspaceMode: "local" | "worktree";
     readonly worktreePath: string | null;
@@ -109,7 +106,6 @@ export function pendingThreadCreationShell(
   return presentThreadShell(input.environmentId, {
     id: input.threadId,
     projectId: creation.projectId,
-    codespaceName: creation.codespaceName ?? null,
     title,
     providerInstanceId: input.modelSelection.instanceId,
     modelSelection: input.modelSelection,

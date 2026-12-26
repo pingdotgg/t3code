@@ -1,5 +1,5 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
-import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -39,21 +39,11 @@ export interface CodexRuntimeInfo {
   readonly reasoningEffort?: string | undefined;
 }
 
-// Tool descriptions already carry these two instructions; the runtime copy is redundant.
-const PR_TOOL_PREFERENCE =
-  " When pull_request_* tools are listed, use them, not gh or cafe, to read, list, open, edit, review, reply on, close, or merge PRs, and ci_logs and ci_rerun for their checks. pull_request_create links for you.";
-const ISSUE_LINKING =
-  "\nIf available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.";
-
-export function compactRuntimeInstructions(value: string): string {
-  return value.replace(PR_TOOL_PREFERENCE, "").replace(ISSUE_LINKING, "");
-}
-
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | T3CodeToolAvailability = true,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
@@ -69,7 +59,7 @@ export function buildCodexAdditionalContext(
     ),
     t3_code_runtime: {
       kind: "application",
-      value: compactRuntimeInstructions(buildRuntimeInstructions({ harness: "Codex", ...runtime })),
+      value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };

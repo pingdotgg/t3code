@@ -1,7 +1,7 @@
 import { useMessages, msg } from "gt-react";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { UnifiedSettings } from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -23,7 +23,6 @@ import { openPullRequestThreadDialog } from "./ChatOverlayHosts";
 interface PullRequestDraftThreadInput {
   readonly routeKind: "server" | "draft";
   readonly draftId: DraftId | null;
-  readonly codespaceName: string | null;
   readonly settings: UnifiedSettings;
   readonly projectGroupingSettings: ReturnType<typeof selectProjectGroupingSettings>;
   readonly activeProject: EnvironmentProject | null;
@@ -40,7 +39,6 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
   const m = useMessages();
   const {
     routeKind,
-    codespaceName,
     draftId,
     settings,
     projectGroupingSettings,
@@ -71,7 +69,6 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
   const openOrReuseProjectDraftThread = async (input: {
     branch: string;
     worktreePath: string | null;
-    codespaceName: string | null;
     envMode: DraftThreadEnvMode;
     checkoutPullRequest: DraftCheckoutPullRequest;
   }) => {
@@ -143,7 +140,6 @@ export function usePullRequestDraftThread(input: PullRequestDraftThreadInput) {
     await openOrReuseProjectDraftThread({
       branch: input.branch,
       worktreePath: input.worktreePath,
-      codespaceName,
       envMode: input.worktreePath ? "worktree" : "local",
       checkoutPullRequest: { url: input.pullRequestUrl, branch: input.branch },
     });

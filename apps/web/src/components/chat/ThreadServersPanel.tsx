@@ -1,13 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthPreviewOperateScope,
-  AuthTerminalOperateScope,
-  type DiscoveredLocalServer,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -16,17 +12,16 @@ import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useMessages, T, useGT, Var } from "gt-react";
 
 import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { type MouseEvent, useState } from "react";
+import { memo, type MouseEvent, useState } from "react";
 
 import {
-  resolveDiscoveredServerUrl,
   resolveExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "../../browser/browserTargetResolver";
 import { readLocalApi } from "../../localApi";
 import { cn, isMacPlatform } from "../../lib/utils";
-import { useDiscoveredPortsState } from "../../portDiscoveryState";
-import { useEnvironment } from "../../state/environments";
+import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
+import { readEnvironment } from "../../state/environments";
 import {
   canForwardPorts,
   findPortForward,
@@ -36,6 +31,7 @@ import {
   useForwardLocality,
   usePortForwards,
 } from "../../state/portForwards";
+import { environmentPresentations } from "../../state/presentation";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -57,45 +53,43 @@ interface ThreadServersPanelProps {
   readonly threadId: ThreadId;
 }
 
-/** Local servers the thread's terminals and agent started. Hidden while none run. */
-export function ThreadServersPanel(props: ThreadServersPanelProps) {
+/**
+ * Local servers the thread's terminals and agent started. Hidden while none run. Memoized: the
+ * details card builds this element inside a render prop, so each server config push re-creates it.
+ */
+export const ThreadServersPanel = memo(function ThreadServersPanel(props: ThreadServersPanelProps) {
   return (
     // Adjacent rows share the hover delay, so the next row's tooltip opens at once.
     <TooltipProvider>
       <ThreadServersList key={`${props.environmentId}:${props.threadId}`} {...props} />
     </TooltipProvider>
   );
-}
+});
 
 function ThreadServersList(props: ThreadServersPanelProps) {
   const m = useMessages();
   const gt = useGT();
-  const discovery = useDiscoveredPortsState(props.environmentId, undefined, props.threadId);
-  const servers = discovery.servers.filter(
-    (server) =>
-      (discovery.codespaceName !== undefined &&
-        server.terminal === null &&
-        server.agent === null) ||
-      server.terminal?.threadId === props.threadId ||
-      server.agent?.threadId === props.threadId,
-  );
+  const servers = useThreadDiscoveredPorts(props);
   const canOpen = useEnvironmentScope(props.environmentId, AuthPreviewOperateScope);
   const canStop = useAtomValue(
     previewEnvironment.stopLocalServer.permissionAtom(props.environmentId),
   );
-  const environment = useEnvironment(props.environmentId);
-  const supportsStop =
-    environment?.serverConfig?.environment.capabilities.localServerStop === true ||
-    discovery.codespaceName !== undefined;
+  const presentationAtom = environmentPresentations.presentationAtom(props.environmentId);
+  const supportsStop = useAtomValue(
+    presentationAtom,
+    (presentation) => presentation?.serverConfig?.environment.capabilities.localServerStop === true,
+  );
+  const canForwardEnv = useAtomValue(
+    presentationAtom,
+    (presentation) =>
+      presentation?.connection.phase === "connected" && canForwardPorts(presentation),
+  );
   const forwards = usePortForwards();
   const forwardable =
-    useEnvironmentScope(props.environmentId, AuthTerminalOperateScope) &&
-    environment?.connection.phase === "connected" &&
-    canForwardPorts(environment);
+    useEnvironmentScope(props.environmentId, AuthTerminalOperateScope) && canForwardEnv;
   const locality = useForwardLocality(forwardable ? props.environmentId : null);
   const canForward = locality === "remote";
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const resolveUrl = useAtomCommand(previewEnvironment.resolveUrl, { reportFailure: false });
   const stopServer = useAtomCommand(previewEnvironment.stopLocalServer, {
     label: "thread server stop",
   });
@@ -103,7 +97,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
 
-  if (servers.length === 0 && !discovery.codespaceName) return null;
+  if (servers.length === 0) return null;
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);
   const hiddenCount = Math.max(0, servers.length - visibleCount);
@@ -123,39 +117,24 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     // Like links: modified and middle clicks go to the system browser.
     if (event.metaKey || event.ctrlKey || event.button === 1) {
       event.preventDefault();
-      let requestedUrl = server.url;
-      if (discovery.codespaceName !== undefined) {
-        const resolution = await resolveUrl({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId, url: server.url },
-        });
-        if (resolution._tag === "Failure") {
-          if (!isAtomCommandInterrupted(resolution))
-            reportFailure(gt`Unable to open in browser`, squashAtomCommandFailure(resolution));
-          return;
-        }
-        requestedUrl = resolution.value;
-      }
-      const forwarding = requestedUrl === server.url && forwardable && locality !== "local";
-      const url =
-        requestedUrl !== server.url
-          ? resolveDiscoveredServerUrl(props.environmentId, requestedUrl)
-          : forwarding
-            ? await forwardPort(props.environmentId, server.port, m).then(
-                (forward) => forwardedUrl(forward, server.url),
-                (error: unknown) => {
-                  reportFailure(gt`Could not forward port ${{ port: server.port }}`, error);
-                  return null;
-                },
-              )
-            : resolveExternalServerUrl(props.environmentId, server.url);
+      // This machine's browser reaches another environment's loopback only through a forward.
+      // Starting a forward runs the probe; only a confirmed local environment opens directly.
+      const forwarding = forwardable && locality !== "local";
+      const url = forwarding
+        ? await forwardPort(props.environmentId, server.port, m).then(
+            (forward) => forwardedUrl(forward, server.url),
+            (error: unknown) => {
+              reportFailure(gt`Could not forward port ${{ port: server.port }}`, error);
+              return null;
+            },
+          )
+        : resolveExternalServerUrl(props.environmentId, server.url);
       if (url === null) return;
       // Without a forward, a remote environment's localhost would open this machine's instead.
       if (
         !forwarding &&
-        requestedUrl === server.url &&
         locality !== "local" &&
-        tunnelsEnvironmentLoopback(environment?.entry.target) &&
+        tunnelsEnvironmentLoopback(readEnvironment(props.environmentId)?.entry.target) &&
         isLoopbackHost(new URL(url).hostname)
       ) {
         reportFailure(
@@ -182,12 +161,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     setStoppingKey(serverKey(server));
     const result = await stopServer({
       environmentId: props.environmentId,
-      input: {
-        pid: server.pid,
-        port: server.port,
-        ...(discovery.threadId ? { threadId: discovery.threadId } : {}),
-        ...(server.processStartTime ? { processStartTime: server.processStartTime } : {}),
-      },
+      input: { pid: server.pid, port: server.port },
     });
     setStoppingKey(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -213,26 +187,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
       headingId="thread-details-servers-heading"
       title={gt({ context: "thread details section: running dev servers" })`Servers`}
     >
-      {discovery.codespaceName && (
-        <div className="px-2 py-1 text-2xs text-muted-foreground">
-          {discovery.error
-            ? gt`Codespace disconnected`
-            : discovery.resources
-              ? gt`Codespace · CPU ${{
-                  cpu:
-                    discovery.resources.cpuUtilization === null
-                      ? gt`sampling`
-                      : `${Math.round(discovery.resources.cpuUtilization * 100)}%`,
-                }} · RAM ${{
-                  used: (
-                    (discovery.resources.totalMemoryBytes -
-                      discovery.resources.availableMemoryBytes) /
-                    1024 ** 3
-                  ).toFixed(1),
-                }} / ${{ total: (discovery.resources.totalMemoryBytes / 1024 ** 3).toFixed(1) }} GiB`
-              : gt`Reading Codespace resources`}
-        </div>
-      )}
       <ul className="m-0 list-none p-0">
         {servers.slice(0, visibleCount).map((server, index) => {
           const key = serverKey(server);
@@ -280,11 +234,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                               context: "a remote dev server reachable on this machine's port",
                             })`Forwarded to :${{ port: forward.localPort }}`
                           : null,
-                        server.terminal
-                          ? gt({ context: "who started a dev server" })`Terminal`
-                          : server.agent
-                            ? gt({ context: "who started a dev server" })`Agent`
-                            : gt({ context: "who started a dev server" })`Workspace`,
+                        server.terminal === null
+                          ? gt({ context: "who started a dev server" })`Agent`
+                          : gt({ context: "who started a dev server" })`Terminal`,
                         server.processName,
                       ]
                         .filter(Boolean)

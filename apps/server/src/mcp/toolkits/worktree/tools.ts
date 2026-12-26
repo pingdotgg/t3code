@@ -1,18 +1,21 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
 import {
-  WorktreeMcpFailure,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
-  VcsListRefsInput,
-  VcsListRefsResult,
+} from "@t3tools/contracts/orchestratorMcp";
+import {
+  WorktreeMcpFailure,
   WorktreeMcpHandoffInput,
   WorktreeMcpHandoffResult,
   WorktreeMcpStatusResult,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import * as Schema from "effect/Schema";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
@@ -27,7 +30,7 @@ const WorktreeToolFailure = Schema.Union([WorktreeMcpFailure, OrchestratorMcpFai
 
 const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   description:
-    "Move this thread into a worktree. Ends session. continuationPrompt starts a turn. Worktree survives deletion. New threads use t3_thread_launch.",
+    "Move THIS thread to a new git worktree and branch. Runs setup by default. Call last in your turn. The next turn resumes the task there automatically. For a separate agent, use `t3_thread_launch` with `workspaceStrategy`. Fails if already in a worktree. Deleting the thread keeps the worktree.",
   parameters: WorktreeMcpHandoffInput,
   success: WorktreeMcpHandoffResult,
   failure: WorktreeToolFailure,
@@ -42,7 +45,8 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WorktreeStatusTool = Tool.make("t3_worktree_status", {
-  description: "Before t3_worktree_handoff: attachment, path, branch, root, origin default.",
+  description:
+    "Report this thread's worktree: attached or not, path, branch, project root, and the `startFromOrigin` default. Check before `t3_worktree_handoff`.",
   // No `parameters`: Tool.make defaults to Tool.EmptyParams, which serializes
   // to a top-level `type: "object"` JSON Schema. An explicit empty
   // Schema.Struct({}) serializes to `anyOf: [object, array]`, which is not a
@@ -60,7 +64,8 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const WorktreeListTool = Tool.make("t3_worktree_list", {
-  description: "List branch worktrees (default this thread); omit detached.",
+  description:
+    "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),

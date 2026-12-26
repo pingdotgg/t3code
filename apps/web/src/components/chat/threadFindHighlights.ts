@@ -4,9 +4,11 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 
 import { observeResize } from "~/lib/observeResize";
 
+const THREAD_FIND_HIGHLIGHT_NAME = "t3-thread-find";
+const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
+
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
-const highlightUsers = new WeakMap<Highlight, number>();
 
 interface ThreadFindRange {
   readonly rowId: string;
@@ -68,7 +70,11 @@ function shownText(value: string, collapse: boolean, afterSpace: boolean) {
  * One element's shown text as runs. A phrase can cross inline elements but not blocks.
  * `collapseSpaces` reads whitespace runs as the one space the browser shows.
  */
-export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun[] {
+export function collectFindRuns(
+  scope: Element,
+  collapseSpaces = false,
+  includeMath = false,
+): FindRun[] {
   const runs: FindRun[] = [];
   let text = "";
   let afterSpace = false;
@@ -80,25 +86,43 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     nodes = [];
   };
   const visit = (node: Node, inPre = false) => {
-    if (node.nodeType === 3) {
-      const value = node.nodeValue ?? "";
-      const start = text.length;
-      const canCollapse = collapseSpaces && !inPre;
-      const collapse =
-        canCollapse &&
-        (/[\t\r\f]|[ \n]{2}/.test(value) ||
-          (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
-        collapsesSpaces(node.parentElement);
-      const shown = inPre
-        ? { text: value, domOffsets: null }
-        : shownText(value, collapse, afterSpace);
-      // Checking the accumulated text would make V8 flatten the whole run for each token.
-      if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
-      text += shown.text;
-      nodes.push({ node, start, end: text.length, domOffsets: shown.domOffsets });
+    const element = node.nodeType === 1 ? (node as Element) : null;
+    const math = includeMath && element?.hasAttribute("data-markdown-math") === true;
+    if (node.nodeType === 3 || math) {
+      const standaloneDisplay =
+        math &&
+        element.getAttribute("data-markdown-math") === "display" &&
+        element.parentElement?.tagName.toLowerCase() !== "p";
+      if (standaloneDisplay) flush();
+      const value = math
+        ? (element.getAttribute("data-thread-find-math") ??
+          element.querySelector("svg")?.getAttribute("aria-label") ??
+          "")
+        : (node.nodeValue ?? "");
+      const parts = math && value.includes("\u001e") ? value.split("\u001e") : [value];
+      for (let index = 0; index < parts.length; index++) {
+        if (index > 0) flush();
+        const part = parts[index]!;
+        if (part.length > 0 || !math) {
+          const start = text.length;
+          const canCollapse = collapseSpaces && !inPre;
+          const collapse =
+            canCollapse &&
+            (/[\t\r\f]|[ \n]{2}/.test(part) ||
+              (afterSpace && COLLAPSIBLE_SPACE.test(part[0] ?? ""))) &&
+            collapsesSpaces(node.parentElement);
+          const shown = inPre
+            ? { text: part, domOffsets: null }
+            : shownText(part, collapse, afterSpace);
+          // Checking the accumulated text would make V8 flatten the whole run for each token.
+          if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
+          text += shown.text;
+          nodes.push({ node, start, end: text.length, domOffsets: math ? null : shown.domOffsets });
+        }
+      }
+      if (standaloneDisplay) flush();
       return;
     }
-    const element = node.nodeType === 1 ? (node as Element) : null;
     if (element?.matches("svg")) return;
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"], .sr-only`)) {
       flush();
@@ -135,14 +159,23 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
     return low;
   };
   const startIndex = nodeAt(offset, 0, false);
+  const endIndex = nodeAt(offset + length, startIndex, true);
   const start = nodes[startIndex];
-  const end = nodes[nodeAt(offset + length, startIndex, true)];
+  const end = nodes[endIndex];
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
   const range = new Range();
-  range.setStart(start.node, domOffset(start, offset));
-  range.setEnd(end.node, domOffset(end, offset + length));
+  if (start.node.nodeType === 1) range.setStartBefore(start.node);
+  else range.setStart(start.node, domOffset(start, offset));
+  if (end.node.nodeType === 1) range.setEndAfter(end.node);
+  else range.setEnd(end.node, domOffset(end, offset + length));
+  let math: HTMLElement[] | null = null;
+  for (let index = startIndex; index <= endIndex; index++) {
+    const node = nodes[index]!.node;
+    if (node.nodeType === 1) (math ??= []).push(node as HTMLElement);
+  }
+  if (math) mathByRange.set(range, math);
   return range;
 }
 
@@ -156,7 +189,7 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     if (scope.parentElement?.closest(THREAD_FIND_TEXT_SELECTOR)) continue;
     const rowId = scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
-    for (const run of collectFindRuns(scope)) {
+    for (const run of collectFindRuns(scope, false, true)) {
       const lengths: number[] = [];
       const offsets = findThreadSearchOccurrences(run.text, query, lengths);
       for (const [index, offset] of offsets.entries()) {
@@ -173,10 +206,13 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
 
 const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
 
+const rangeElement = (node: Node): Element | null =>
+  node.nodeType === 1 ? (node as Element) : node.parentElement;
+
 function foldsHiding(range: Range, container: HTMLElement): Element[] {
   const folds: Element[] = [];
   for (
-    let fold = range.startContainer.parentElement?.closest(FOLD_SELECTOR);
+    let fold = rangeElement(range.startContainer)?.closest(FOLD_SELECTOR);
     fold && container.contains(fold);
     fold = fold.parentElement?.closest(FOLD_SELECTOR)
   ) {
@@ -215,19 +251,8 @@ export function useThreadFindHighlights(input: {
   readonly activeOccurrence: number;
   readonly navigationId: number;
   readonly onActiveRange: (range: Range | null) => void;
-  readonly highlightPrefix?: string;
-  readonly onMatchCountChange?: (count: number) => void;
 }): void {
-  const {
-    container,
-    query,
-    activeRowId,
-    activeOccurrence,
-    navigationId,
-    onActiveRange,
-    highlightPrefix = "t3-thread-find",
-    onMatchCountChange,
-  } = input;
+  const { container, query, activeRowId, activeOccurrence, navigationId, onActiveRange } = input;
 
   const paintRef = useRef<ReturnType<typeof makeThreadFindHighlightPainter> | null>(null);
   // The observer repaints with whichever match is selected when text changes.
@@ -236,7 +261,6 @@ export function useThreadFindHighlights(input: {
     activeOccurrence,
     navigationId,
     onActiveRange,
-    onMatchCountChange,
   }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paints CSS Highlight ranges for the query, repainting on DOM mutations, and clears them on cleanup
@@ -245,19 +269,11 @@ export function useThreadFindHighlights(input: {
     const highlights = view?.CSS.highlights;
     if (!container || !query || !highlights || !view?.Highlight) {
       readSelection().onActiveRange(null);
-      readSelection().onMatchCountChange?.(0);
       return;
     }
-    const activeName = `${highlightPrefix}-active`;
-    let ownedRanges: readonly ThreadFindRange[] = [];
 
     const cache = new Map<Element, readonly ThreadFindRange[]>();
-    const inactive = highlights.get(highlightPrefix) ?? new view.Highlight();
-    const active = highlights.get(activeName) ?? new view.Highlight();
-    highlightUsers.set(inactive, (highlightUsers.get(inactive) ?? 0) + 1);
-    highlights.set(highlightPrefix, inactive);
-    highlights.set(activeName, active);
-    const paint = makeThreadFindHighlightPainter(container, inactive, active);
+    const paint = makeThreadFindHighlightPainter(container);
     paintRef.current = paint;
     const repaint = () => {
       const rows = new Set(container.querySelectorAll("[data-timeline-row-id]"));
@@ -276,8 +292,6 @@ export function useThreadFindHighlights(input: {
         for (const match of matches) ranges.push(match);
       }
       for (const row of cache.keys()) if (!rows.has(row)) cache.delete(row);
-      ownedRanges = ranges;
-      readSelection().onMatchCountChange?.(ranges.length);
       paint.update(cache, ranges, readSelection());
     };
     let frame: number | null = null;
@@ -290,6 +304,17 @@ export function useThreadFindHighlights(input: {
         else paint.place(cache);
         dirty = false;
       });
+    };
+    // The painted zone reaches a screen past the viewport, so it need not follow every frame.
+    let scrollTimer: number | null = null;
+    const onScroll = (event: Event) => {
+      if (scrollTimer !== null) return;
+      // Code blocks and command output scroll inside their row, which stays where it is.
+      if ((event.target as Element).closest("[data-timeline-row-id]")) return;
+      scrollTimer = view.setTimeout(() => {
+        scrollTimer = null;
+        schedule();
+      }, 100);
     };
     const observer = new MutationObserver((mutations) => {
       // Ignore timer and status mutations outside searchable text and folds.
@@ -321,34 +346,27 @@ export function useThreadFindHighlights(input: {
         "data-timeline-row-id",
         "data-thread-find-text",
         "data-thread-find-ignore",
+        "data-thread-find-math",
       ],
     });
-    container.addEventListener("scroll", schedule, { passive: true });
+    // The list inside the container scrolls, and scroll events do not bubble.
+    container.addEventListener("scroll", onScroll, { capture: true, passive: true });
     const stopResize = observeResize(container, schedule);
     // Revealing the first match can synchronously mount or recycle list rows.
     repaint();
     return () => {
       observer.disconnect();
       stopResize();
-      container.removeEventListener("scroll", schedule);
+      container.removeEventListener("scroll", onScroll, { capture: true });
+      if (scrollTimer !== null) view.clearTimeout(scrollTimer);
       if (frame !== null) cancelAnimationFrame(frame);
       cache.clear();
+      paint.clear();
       paintRef.current = null;
-      for (const { range } of ownedRanges) {
-        inactive.delete(range);
-        active.delete(range);
-      }
-      ownedRanges = [];
-      const remainingUsers = (highlightUsers.get(inactive) ?? 1) - 1;
-      if (remainingUsers > 0) {
-        highlightUsers.set(inactive, remainingUsers);
-      } else {
-        highlightUsers.delete(inactive);
-        if (highlights.get(highlightPrefix) === inactive) highlights.delete(highlightPrefix);
-        if (highlights.get(activeName) === active) highlights.delete(activeName);
-      }
+      highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
+      highlights.delete(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME);
     };
-  }, [container, query, highlightPrefix]);
+  }, [container, query]);
 
   // onActiveRange is read at paint time: its identity follows the caller's
   // layout inputs, and repainting the active highlight for those is wasted work.
@@ -412,13 +430,13 @@ function textRuns(row: Element, matches: readonly ThreadFindRange[]): readonly T
   let text: Node | null = null;
   for (const [index, { range }] of matches.entries()) {
     const last = runs.at(-1);
-    if (last && range.startContainer === text) {
+    if (last && range.startContainer.nodeType === 3 && range.startContainer === text) {
       last.end = index + 1;
       continue;
     }
-    const parent = range.startContainer.parentElement;
+    const parent = rangeElement(range.startContainer);
     if (!parent) continue;
-    text = range.startContainer;
+    text = range.startContainer.nodeType === 3 ? range.startContainer : null;
     let box = parent;
     while (box !== row && box.parentElement && INLINE_DISPLAYS.has(displayOf(box)))
       box = box.parentElement;
@@ -480,24 +498,81 @@ function matchesInZone(
   }
 }
 
-function makeThreadFindHighlightPainter(
-  container: HTMLElement,
-  inactive: Highlight,
-  active: Highlight,
-) {
+const mathByRange = new WeakMap<Range, readonly HTMLElement[]>();
+
+// Formulas take a wrapper tint instead of ::highlight, which paints over SVG glyphs.
+function splitMathRange(range: Range) {
+  const math = mathByRange.get(range);
+  if (!math) return { text: [range], math: [] as readonly HTMLElement[] };
+  if (range.startContainer === range.endContainer && range.endOffset - range.startOffset === 1) {
+    return { text: [] as Range[], math };
+  }
+  const text: Range[] = [];
+  let rest = range.cloneRange();
+  for (const element of math) {
+    rest.setEndBefore(element);
+    if (!rest.collapsed) text.push(rest);
+    rest = range.cloneRange();
+    rest.setStartAfter(element);
+  }
+  if (!rest.collapsed) text.push(rest);
+  return { text, math };
+}
+
+function makeThreadFindHighlightPainter(container: HTMLElement) {
+  const view = container.ownerDocument.defaultView ?? window;
+  const inactive = new view.Highlight();
+  const active = new view.Highlight();
   const zoned = new Set<Range>();
   const windows = new Map<Element, Set<Range>>();
   const rangesByRow = new Map<string, Range[]>();
+  const inactiveParts = new Map<Range, ReturnType<typeof splitMathRange>>();
+  const mathCounts = new Map<HTMLElement, number>();
+  const activeMath = new Set<HTMLElement>();
   let selected: Range | null = null;
   const opened = new WeakSet<Element>();
   let shownKey: string | null = null;
+  view.CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
+  view.CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
+  const syncMath = (element: HTMLElement) => {
+    if (activeMath.has(element)) element.dataset.threadFindMatch = "active";
+    else if (mathCounts.get(element)) element.dataset.threadFindMatch = "match";
+    else delete element.dataset.threadFindMatch;
+  };
+  const paintInactive = (range: Range, on: boolean) => {
+    const parts = on
+      ? inactiveParts.has(range)
+        ? null
+        : splitMathRange(range)
+      : inactiveParts.get(range);
+    if (!parts) return;
+    if (on) inactiveParts.set(range, parts);
+    else inactiveParts.delete(range);
+    for (const part of parts.text)
+      if (on) inactive.add(part);
+      else inactive.delete(part);
+    for (const element of parts.math) {
+      const next = (mathCounts.get(element) ?? 0) + (on ? 1 : -1);
+      if (next > 0) mathCounts.set(element, next);
+      else mathCounts.delete(element);
+      syncMath(element);
+    }
+  };
+  const clearActive = () => {
+    active.clear();
+    for (const element of activeMath) {
+      activeMath.delete(element);
+      syncMath(element);
+    }
+  };
   const show = (range: Range) => {
     zoned.add(range);
-    if (range !== selected && foldsHiding(range, container).length === 0) inactive.add(range);
+    if (range !== selected && foldsHiding(range, container).length === 0)
+      paintInactive(range, true);
   };
   const hide = (range: Range) => {
     zoned.delete(range);
-    inactive.delete(range);
+    paintInactive(range, false);
   };
   const place = (rows: ReadonlyMap<Element, readonly ThreadFindRange[]>) => {
     const viewport = container.getBoundingClientRect();
@@ -517,17 +592,26 @@ function makeThreadFindHighlightPainter(
     }
   };
   const select = (selection: ThreadFindSelection) => {
-    const next =
+    let next =
       selection.activeRowId === null
         ? null
         : (rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence] ?? null);
-    if (selected && selected !== next && zoned.has(selected)) {
-      if (foldsHiding(selected, container).length === 0) inactive.add(selected);
+    // Without a range, Find never marks the visual as revealed and scrolls back on every timeline update.
+    if (!next && selection.activeRowId !== null) {
+      const visual = container.querySelector(
+        `[data-timeline-row-id="${CSS.escape(selection.activeRowId)}"] [data-thread-find-visual]`,
+      );
+      if (visual) {
+        next = container.ownerDocument.createRange();
+        next.selectNode(visual);
+      }
     }
-    // The active Highlight is shared by simultaneous finds; drop only this one's match.
-    if (selected) active.delete(selected);
+    if (selected && selected !== next && zoned.has(selected)) {
+      if (foldsHiding(selected, container).length === 0) paintInactive(selected, true);
+    }
     selected = next;
-    if (next) inactive.delete(next);
+    clearActive();
+    if (next) paintInactive(next, false);
     const key = `${selection.navigationId}:${selection.activeRowId}:${selection.activeOccurrence}`;
     const folds = next ? foldsHiding(next, container) : [];
     // Once the selected match is shown, only folds find never opened (a row that folds itself
@@ -541,7 +625,12 @@ function makeThreadFindHighlightPainter(
       selection.onActiveRange(null);
     } else {
       if (next) {
-        active.add(next);
+        const parts = splitMathRange(next);
+        for (const part of parts.text) active.add(part);
+        for (const element of parts.math) {
+          activeMath.add(element);
+          syncMath(element);
+        }
         shownKey = key;
       }
       selection.onActiveRange(next);
@@ -561,5 +650,9 @@ function makeThreadFindHighlightPainter(
     place(rows);
     select(selection);
   };
-  return { update, place, select };
+  const clear = () => {
+    clearActive();
+    for (const range of inactiveParts.keys()) paintInactive(range, false);
+  };
+  return { update, place, select, clear };
 }

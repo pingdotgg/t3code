@@ -1,13 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  allowsPreviewTunnel,
-  type EnvironmentId,
-  type PreviewRuntime,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-
-import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
+import type { PreviewRuntime, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { isElectron } from "~/env";
@@ -32,19 +27,8 @@ const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`preview:desktop-loads-loopback:${environmentId}`)),
 );
 
-// Keep workspace loopback URLs on the environment that owns the port.
-export function previewRuntimeFor(
-  environmentId: EnvironmentId,
-  url?: string,
-): PreviewRuntime | undefined {
+export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
   if (!readEnvironmentSupportsServerBrowser(environmentId)) return undefined;
-  if (url !== undefined) {
-    try {
-      if (isLoopbackHost(new URL(normalizePreviewUrl(url)).hostname)) return "server";
-    } catch {
-      // The preview open command reports invalid URLs through its existing error channel.
-    }
-  }
   // Without its tunnel, another environment's tabs stream from it, as on the web.
   if (
     isPreviewSupportedInRuntime() &&

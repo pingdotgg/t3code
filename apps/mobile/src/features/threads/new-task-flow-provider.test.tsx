@@ -2,20 +2,18 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { createEnvironmentSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult } from "@t3tools/contracts/git";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { act, useEffect, useLayoutEffect, type ReactNode } from "react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
@@ -36,11 +34,6 @@ const mocks = vi.hoisted(() => ({
   writeSettings: vi.fn(),
   writeText: vi.fn(),
   serverConfig: vi.fn(),
-  serverConfigs: vi.fn(),
-  savedConnections: vi.fn(),
-  workspaceEnvironments: vi.fn(),
-  goBack: vi.fn(),
-  codespacesPicker: vi.fn(() => null),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
   repositoryChoices: vi.fn(),
@@ -57,10 +50,9 @@ vi.mock("../../state/atom-registry", () => ({
 vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
-  useEnvironmentServerConfig: (id: EnvironmentId | null) => mocks.serverConfig(id) ?? null,
-  useServerConfigs: mocks.serverConfigs,
+  useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
+  useServerConfigs: () => new Map(),
 }));
-vi.mock("../../state/codespaces", () => ({ codespacesEnvironment: { project: vi.fn() } }));
 vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },
 }));
@@ -70,7 +62,6 @@ vi.mock("../../state/projects", () => ({
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: mocks.session },
-  useEnvironmentScope: () => true,
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentConnection: mocks.presentation,
@@ -78,7 +69,6 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("../../state/threads", () => ({ olderSettledThreads: {}, threadFamilies: {} }));
 vi.mock("../../state/pull-requests", () => ({ composerPullRequests: {} }));
-vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 }));
 vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
@@ -86,9 +76,8 @@ vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
-  useSavedRemoteConnections: () => ({ savedConnectionsById: mocks.savedConnections() }),
-  useRemoteConnectionStatus: () => ({ connectedEnvironments: mocks.workspaceEnvironments() }),
-  useRemoteConnections: () => ({ onReconnectEnvironment: vi.fn() }),
+  useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
+  useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
   setPendingConnectionError: vi.fn(),
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
@@ -121,7 +110,7 @@ vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map()
 vi.mock("../../state/project-has-threads", () => ({ useProjectHasThreads: () => false }));
 vi.mock("../../state/workspace", () => ({
   useConnectionsReady: () => true,
-  useWorkspaceEnvironments: mocks.workspaceEnvironments,
+  useWorkspaceEnvironments: () => [],
 }));
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
@@ -134,59 +123,6 @@ vi.mock("../../lib/appState", () => ({
 vi.mock("../../state/use-worktree-repository-choices", () => ({
   useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
 }));
-
-vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Pressable: (props: {
-    accessibilityRole: string;
-    accessibilityLabel: string;
-    disabled?: boolean;
-    onPress: () => void;
-    children?: ReactNode;
-  }) => (
-    <button
-      role={props.accessibilityRole}
-      aria-label={props.accessibilityLabel}
-      disabled={props.disabled}
-      onClick={props.onPress}
-    >
-      {props.children}
-    </button>
-  ),
-}));
-vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: mocks.goBack }) }));
-vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 0 }) }));
-vi.mock("expo-haptics", () => ({ selectionAsync: vi.fn() }));
-vi.mock("@legendapp/list/react-native", () => ({ LegendList: () => null }));
-vi.mock("../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
-vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
-vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
-vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
-vi.mock("../../components/ui/SelectionRow", () => ({ SelectionRow: () => null }));
-vi.mock("../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: () => null }));
-vi.mock("../../components/ui/useBarInset", () => ({ useSearchToolbarInset: () => 0 }));
-vi.mock("../../components/ui/ScreenContent", () => ({
-  ScreenContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
-}));
-vi.mock("../../components/ui/AppText", () => ({
-  AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-}));
-vi.mock("../../components/EnvironmentMachineSymbol", () => ({
-  EnvironmentMachineSymbol: () => null,
-}));
-vi.mock("../connection/CodespacesSettings", () => ({
-  CodespacesPickerRows: mocks.codespacesPicker,
-}));
-vi.mock("../connection/ConnectionStatusDot", () => ({ ConnectionStatusDot: () => null }));
-vi.mock("../connection/ConnectionDiagnosisDetails", () => ({
-  ConnectionDiagnosisDetails: () => null,
-  useConnectionDiagnosis: () => ({ diagnosis: null, state: {} }),
-}));
-
-import { NewTaskEnvironmentPickerRouteScreen } from "./NewTaskContextPickerScreens";
 
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
 
@@ -205,7 +141,7 @@ function project(environment: string, id: string): EnvironmentProject {
   };
 }
 
-function setup(projects = [project("one", "a"), project("one", "b"), project("two", "b")]) {
+function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
@@ -217,11 +153,8 @@ function setup(projects = [project("one", "a"), project("one", "b"), project("tw
   });
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
+  const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
   mocks.projects.mockReturnValue(projects);
-  mocks.serverConfig.mockReset();
-  mocks.serverConfigs.mockReturnValue(new Map());
-  mocks.savedConnections.mockReturnValue({});
-  mocks.workspaceEnvironments.mockReturnValue([]);
   mocks.presentation.mockReturnValue({
     isReady: true,
     connection: { phase: "connected", error: null },
@@ -310,8 +243,7 @@ function setup(projects = [project("one", "a"), project("one", "b"), project("tw
     }, []);
     return null;
   }
-  const container = document.createElement("div");
-  const root = createRoot(container);
+  const root = createRoot(document.createElement("div"));
   return {
     projects,
     events,
@@ -336,23 +268,12 @@ function setup(projects = [project("one", "a"), project("one", "b"), project("tw
     get current() {
       return current;
     },
-    environmentRow(label: string) {
-      return [...container.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((row) =>
-        row.getAttribute("aria-label")?.startsWith(`${label}, `),
-      );
-    },
-    async render(
-      active: boolean,
-      pickOnMount?: EnvironmentProject,
-      routeDraftId?: string,
-      openPicker = false,
-    ) {
+    async render(active: boolean, pickOnMount?: EnvironmentProject, routeDraftId?: string) {
       await act(async () =>
         root.render(
           <RegistryContext.Provider value={registry}>
             <NewTaskFlowProvider active={active} flowKey="test-flow" routeDraftId={routeDraftId}>
               <Probe pickOnMount={pickOnMount} />
-              {openPicker && <NewTaskEnvironmentPickerRouteScreen />}
             </NewTaskFlowProvider>
           </RegistryContext.Provider>,
         ),
@@ -386,134 +307,7 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
-it("switches paired Codespaces and submits to each host's project with the Mac offline", async () => {
-  const inRepository = (host: string, id: string, repository: string | null = "shared") => ({
-    ...project(host, id),
-    title: "shared",
-    workspaceRoot: `/${host}/shared`,
-    repositoryIdentity:
-      repository === null
-        ? null
-        : {
-            canonicalKey: `github.com/example/${repository}`,
-            locator: {
-              source: "git-remote" as const,
-              remoteName: "origin",
-              remoteUrl: `https://github.com/example/${repository}.git`,
-            },
-          },
-  });
-  const mac = inRepository("mac", "local-project");
-  const first = inRepository("host-a", "project-a");
-  const second = inRepository("host-b", "project-b");
-  const unrelated = inRepository("unrelated", "project-u", "other");
-  const unknown = inRepository("unknown", "project-n", null);
-  const offline = inRepository("offline", "project-o");
-  const ordinary = inRepository("ordinary", "ordinary-project");
-  const entries = [
-    { project: mac, label: "Mac", connected: false, dedicated: false },
-    { project: first, label: "Codespace A", connected: true, dedicated: true },
-    { project: second, label: "Codespace B", connected: true, dedicated: true },
-    { project: unrelated, label: "Unrelated Codespace", connected: true, dedicated: true },
-    { project: unknown, label: "Unknown Codespace", connected: true, dedicated: true },
-    { project: offline, label: "Offline Codespace", connected: false, dedicated: true },
-    { project: ordinary, label: "Ordinary server", connected: true, dedicated: false },
-  ];
-  using screen = setup(entries.map((entry) => entry.project));
-  const environments = entries.map(({ project, label, connected }) => ({
-    environmentId: project.environmentId,
-    environmentLabel: label,
-    connectionState: connected ? "connected" : "offline",
-    isEnabled: true,
-  }));
-  mocks.savedConnections.mockReturnValue(
-    Object.fromEntries(environments.map((environment) => [environment.environmentId, environment])),
-  );
-  mocks.workspaceEnvironments.mockReturnValue(environments);
-  mocks.presentation.mockImplementation((id: EnvironmentId) => ({
-    isReady: true,
-    presentation: {
-      connection: {
-        phase: environments.find((environment) => environment.environmentId === id)
-          ?.connectionState,
-        error: null,
-      },
-    },
-  }));
-  const provider = ProviderInstanceId.make("codex");
-  const configs = new Map(
-    entries.map(({ project, dedicated }) => [
-      project.environmentId,
-      {
-        environment: {
-          platform: { machine: "server" },
-          capabilities: {
-            codespaces: project === mac,
-            ...(dedicated ? { dedicatedCodespaceHost: true } : {}),
-          },
-        },
-        settings: DEFAULT_SERVER_SETTINGS,
-        providers: [
-          {
-            instanceId: provider,
-            driver: "codex",
-            displayName: "Fixture provider",
-            installed: true,
-            enabled: true,
-            auth: { status: "authenticated" },
-            models: [
-              { slug: "fixture-model", name: "Fixture model", isCustom: false, capabilities: null },
-            ],
-          },
-        ],
-      },
-    ]),
-  );
-  mocks.serverConfigs.mockReturnValue(configs);
-  mocks.serverConfig.mockImplementation((id: EnvironmentId) => configs.get(id));
-  await screen.render(true, first);
-  await screen.render(true, undefined, undefined, true);
-  act(() => screen.current.setPrompt("Run on the selected host"));
-  const draftKey = screen.current.draftKey;
-  const assertDestination = (selected: EnvironmentProject) => {
-    expect(screen.current.selectedProject).toBe(selected);
-    expect(screen.snapshot(draftKey).project).toEqual({
-      environmentId: selected.environmentId,
-      projectId: selected.id,
-    });
-    expect(
-      screen.current.buildPendingTaskMessage({
-        threadId: "fixture-thread",
-        commandId: "fixture-command",
-        messageId: "fixture-message",
-        createdAt: "2026-10-26T00:00:00Z",
-      }),
-    ).toMatchObject({
-      environmentId: selected.environmentId,
-      creation: { projectId: selected.id, projectCwd: selected.workspaceRoot, codespaceName: null },
-    });
-  };
-  assertDestination(first);
-  expect(mocks.codespacesPicker).not.toHaveBeenCalled();
-  expect(screen.environmentRow("Mac")?.getAttribute("aria-label")).toBe("Mac, Offline");
-  for (const label of ["Unrelated Codespace", "Unknown Codespace", "Offline Codespace"]) {
-    expect(screen.environmentRow(label)).toBeUndefined();
-  }
-  for (const [label, target] of [
-    ["Codespace B", second],
-    ["Codespace A", first],
-    ["Ordinary server", ordinary],
-  ] as const) {
-    const row = screen.environmentRow(label);
-    expect(row).toBeDefined();
-    await act(async () => row!.click());
-    await screen.render(true);
-    assertDestination(target);
-    await screen.render(true, undefined, undefined, true);
-  }
-});
-
-it("does not send a saved draft to another project after its project is removed", async () => {
+it.each(["new", "saved"])("blocks a %s draft after its project is removed", async (source) => {
   using screen = setup();
   mocks.serverConfig.mockReturnValue({
     settings: DEFAULT_SERVER_SETTINGS,
@@ -531,16 +325,23 @@ it("does not send a saved draft to another project after its project is removed"
   });
   const originalProject = screen.projects[0]!;
   const project = screen.projects[1]!;
-  const draftId = mocks.createDraft({
-    environmentId: originalProject.environmentId,
-    projectId: originalProject.id,
-  });
-  mocks.writeSettings(draftId, {
-    text: "Update the billing logic in this repository",
-    modelSelection: { instanceId: "codex", model: "test-model" },
-    workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
-  });
-  await screen.render(true, undefined, draftId);
+  const routeDraftId =
+    source === "saved"
+      ? mocks.createDraft({
+          environmentId: originalProject.environmentId,
+          projectId: originalProject.id,
+        })
+      : undefined;
+  await screen.render(true, source === "new" ? originalProject : undefined, routeDraftId);
+  const draftId = screen.current.draftKey!;
+  const text = "Update the billing logic in this repository";
+  act(() =>
+    mocks.writeSettings(draftId, {
+      text,
+      modelSelection: { instanceId: "codex", model: "test-model" },
+      workspaceSelection: { mode: "local", branch: "main", worktreePath: null },
+    }),
+  );
   expect(screen.current.selectedProject).toEqual(originalProject);
   act(() => screen.current.setProject(project));
   expect(screen.current.selectedProject).toEqual(project);
@@ -553,13 +354,30 @@ it("does not send a saved draft to another project after its project is removed"
   expect(screen.current.buildPendingTaskMessage(metadata)?.creation?.projectId).toBe(project.id);
 
   mocks.projects.mockReturnValue(screen.projects.filter((candidate) => candidate !== project));
-  await screen.render(true, undefined, draftId);
+  await screen.render(true, undefined, routeDraftId);
 
   expect(screen.snapshot(draftId).project).toEqual({
     environmentId: project.environmentId,
     projectId: project.id,
   });
   expect(screen.current.buildPendingTaskMessage(metadata)).toBeNull();
+  expect(screen.current.selectedProject).toBeNull();
+  expect(screen.current.unopenableRouteDraft).toEqual({
+    flowKey: "test-flow",
+    kind: "pickProject",
+    draftId,
+  });
+  expect(screen.current.prompt).toBe(text);
+
+  await act(async () => screen.current.switchEnvironment(EnvironmentId.make("two")));
+  expect(screen.current.selectedProject).toBeNull();
+  act(() => screen.current.setProject(originalProject));
+  expect(screen.current.draftKey).toBe(draftId);
+  expect(screen.current.unopenableRouteDraft).toBeNull();
+  expect(screen.current.buildPendingTaskMessage(metadata)).toMatchObject({
+    text,
+    creation: { projectId: originalProject.id },
+  });
 });
 
 it("keeps the first line's indentation in a multiline first message", async () => {

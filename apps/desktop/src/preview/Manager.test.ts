@@ -8,7 +8,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
@@ -24,7 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -84,6 +84,7 @@ describe("previewWindowOpenAction", () => {
 
 const {
   browserWindowConstructor,
+  clipboardItemConstructor,
   createFromPath,
   fromId,
   getFocusedWebContents,
@@ -93,12 +94,16 @@ const {
   showMessageBoxSync,
   webviewSend,
   writeFile,
-  writeImage,
+  writeClipboard,
 } = vi.hoisted(() => ({
   /** The Leave/Stay box; 0 is Leave. */
   showMessageBoxSync: vi.fn((_options: Electron.MessageBoxSyncOptions) => 0),
   browserWindowConstructor: vi.fn(),
-  createFromPath: vi.fn(() => ({ isEmpty: (): boolean => false, toPNG: () => Buffer.from("png") })),
+  clipboardItemConstructor: vi.fn(),
+  createFromPath: vi.fn((): { readonly isEmpty: () => boolean; readonly toPNG: () => Buffer } => ({
+    isEmpty: () => false,
+    toPNG: () => Buffer.from("png"),
+  })),
   fromId: vi.fn<(_id?: number) => Electron.WebContents | null>((_id?: number) => null),
   getFocusedWebContents: vi.fn(() => null),
   mkdir: vi.fn((_path: string) => undefined),
@@ -106,14 +111,21 @@ const {
   showItemInFolder: vi.fn(),
   webviewSend: vi.fn(),
   writeFile: vi.fn((_path: string, _data: Uint8Array) => undefined),
-  writeImage: vi.fn(),
+  writeClipboard: vi.fn(async () => undefined),
 }));
 
 vi.mock("electron", () => ({
   app: { getPath: vi.fn() },
   BrowserWindow: browserWindowConstructor,
-  ClipboardItem: vi.fn(),
-  clipboard: { write: writeImage },
+  // oxlint-disable-next-line typescript/no-extraneous-class -- This constructor-only mock implements the browser ClipboardItem API.
+  ClipboardItem: class {
+    constructor(data: Record<string, unknown>) {
+      clipboardItemConstructor(data);
+    }
+  },
+  clipboard: {
+    write: writeClipboard,
+  },
   nativeImage: {
     createFromPath,
   },
@@ -184,6 +196,7 @@ const managerLayer = (
         register: () => Effect.void,
         recordMetrics: () => Effect.void,
         shutdown: Effect.void,
+        mainRendererGone: Stream.empty,
       }),
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
@@ -562,8 +575,9 @@ describe("PreviewManager", () => {
     previewSession.on.mockClear();
     writeFile.mockClear();
     showItemInFolder.mockClear();
-    writeImage.mockReset().mockResolvedValue(undefined);
     showMessageBoxSync.mockClear();
+    clipboardItemConstructor.mockClear();
+    writeClipboard.mockClear();
     createFromPath.mockClear();
     webviewSend.mockClear();
   });
@@ -818,6 +832,20 @@ describe("PreviewManager", () => {
         expect(
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
         ).toHaveBeenLastCalledWith(false);
+        // Dvorak types "," on KeyW: Settings stays live and the tab is not closed as mod+w.
+        yield* manager.setForwardedShortcuts([
+          { command: "view.reopenClosed", shortcut },
+          { command: "rightPanel.close", shortcut: parseKeybindingShortcut("mod+w")! },
+        ]);
+        beforeInput(
+          { preventDefault: vi.fn() } as never,
+          { ...key, key: ",", code: "KeyW", shift: false } as never,
+        );
+        expect(
+          (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
+        ).toHaveBeenLastCalledWith(false);
+        expect(send).not.toHaveBeenCalled();
+        yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
 
         const preventDefault = vi.fn();
         beforeInput({ preventDefault } as never, { ...key, key: "T", shift: true } as never);
@@ -1233,13 +1261,24 @@ describe("PreviewManager", () => {
     const detachListeners = new Set<(event: unknown, reason?: string) => void>();
     let chromiumDetaches = 0;
     let destroyed = false;
+    let devToolsOpened = false;
+    const openDevTools = vi.fn(() => {
+      devToolsOpened = true;
+    });
+    const closeDevTools = vi.fn(() => {
+      devToolsOpened = false;
+      listeners.get("devtools-closed")?.();
+    });
     const wc = {
       id,
       isDestroyed: () => destroyed,
       isDevToolsOpened: () => {
         if (destroyed) throw new TypeError("Object has been destroyed");
-        return false;
+        return devToolsOpened;
       },
+      devToolsWebContents: { focus: vi.fn() },
+      openDevTools,
+      closeDevTools,
       getType: () => "webview",
       getURL: () => "http://localhost:5173/README.md",
       getTitle: () => "README.md",
@@ -1282,6 +1321,8 @@ describe("PreviewManager", () => {
       attach,
       detach,
       sendCommand,
+      openDevTools,
+      closeDevTools,
       chromiumDetach,
       detachListenerCount: () => detachListeners.size,
       destroy: () => {
@@ -1290,6 +1331,65 @@ describe("PreviewManager", () => {
       },
     };
   };
+
+  effectIt.effect("closes open DevTools when DevTools is requested again", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(49);
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.createTab("tab_devtools");
+        yield* manager.registerWebview("tab_devtools", 49);
+
+        yield* manager.openDevTools("tab_devtools");
+        expect(guest.openDevTools).toHaveBeenCalledTimes(1);
+
+        yield* manager.openDevTools("tab_devtools");
+        expect(
+          guest.closeDevTools,
+          "a second request should close the open DevTools",
+        ).toHaveBeenCalledTimes(1);
+      }),
+    ),
+  );
+
+  effectIt.effect("closes DevTools when the close arrives before they finish opening", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(50);
+        const events = new NodeEvents.EventEmitter();
+        let state = "closed" as "closed" | "opening" | "open";
+        // Electron reports DevTools closed until "devtools-opened", but a close cancels the opening.
+        Object.assign(guest.wc, {
+          on: events.on.bind(events),
+          once: events.once.bind(events),
+          off: events.off.bind(events),
+          isDevToolsOpened: () => state === "open",
+          devToolsWebContents: { executeJavaScript: async () => undefined },
+          openDevTools: () => {
+            state = "opening";
+          },
+          closeDevTools: () => {
+            if (state === "closed") return;
+            state = "closed";
+            events.emit("devtools-closed");
+          },
+        });
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.createTab("tab_devtools_opening");
+        yield* manager.registerWebview("tab_devtools_opening", 50);
+
+        yield* manager.openDevTools("tab_devtools_opening");
+        yield* manager.closeDevTools("tab_devtools_opening");
+        if (state === "opening") {
+          state = "open";
+          events.emit("devtools-opened");
+        }
+        yield* Effect.yieldNow;
+
+        expect(state, "DevTools should not stay open after a close").toBe("closed");
+      }),
+    ),
+  );
 
   effectIt.effect(
     "releases a Chromium-detached debugger session without reattaching before destroy",
@@ -1489,7 +1589,7 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("tells the server when a tab it renders natively closes", () =>
+  effectIt.effect("tells the server when a tab it renders natively is recorded and closes", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.DesktopBrowserHost;
       const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
@@ -1517,6 +1617,10 @@ describe("PreviewManager", () => {
       yield* manager.createTab("tab_1", { serverTab });
       yield* manager.registerWebview("tab_1", 42);
       expect(yield* nextType).toBe("attached");
+      yield* manager.startRecording("tab_1");
+      expect(yield* Queue.take(lines)).toContain('"recording":true');
+      yield* manager.stopRecording("tab_1");
+      expect(yield* Queue.take(lines)).toContain('"recording":false');
       yield* manager.closeTab("tab_1");
       expect(yield* nextType).toBe("detached");
     }).pipe(Effect.provide(managerLayer())),
@@ -2584,112 +2688,6 @@ describe("PreviewManager", () => {
           artifactDirectory: "/tmp/t3/dev/browser-artifacts",
         });
         expect("cause" in error).toBe(false);
-      }),
-    ),
-  );
-
-  effectIt.effect("copies screenshot artifacts to the system clipboard", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const artifactPath = "/tmp/t3/dev/browser-artifacts/browser-screenshot-test.png";
-
-        yield* manager.copyArtifactToClipboard(artifactPath);
-
-        expect(createFromPath).toHaveBeenCalledWith(artifactPath);
-        expect(writeImage).toHaveBeenCalledOnce();
-        const exit = yield* Effect.exit(
-          manager.copyArtifactToClipboard("/tmp/t3/dev/settings.json"),
-        );
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (Exit.isSuccess(exit)) return;
-        const error = Option.getOrThrow(Cause.findErrorOption(exit.cause));
-        expect(error).toMatchObject({
-          _tag: "PreviewArtifactPathOutsideDirectoryError",
-          artifactPath: "/tmp/t3/dev/settings.json",
-          artifactDirectory: "/tmp/t3/dev/browser-artifacts",
-        });
-        expect("cause" in error).toBe(false);
-
-        createFromPath.mockReturnValueOnce({ isEmpty: () => true, toPNG: () => Buffer.alloc(0) });
-        const invalidImageExit = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
-        expect(Exit.isFailure(invalidImageExit)).toBe(true);
-        if (Exit.isSuccess(invalidImageExit)) return;
-        expect(Option.getOrThrow(Cause.findErrorOption(invalidImageExit.cause))).toMatchObject({
-          _tag: "PreviewArtifactImageLoadError",
-          artifactPath,
-        });
-
-        const writeCause = new Error("clipboard write failed");
-        writeImage.mockRejectedValueOnce(writeCause);
-        const writeExit = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
-        expect(Exit.isFailure(writeExit)).toBe(true);
-        if (Exit.isSuccess(writeExit)) return;
-        expect(Option.getOrThrow(Cause.findErrorOption(writeExit.cause))).toMatchObject({
-          _tag: "PreviewOperationError",
-          operation: "copyArtifactToClipboard.write",
-          artifactPath,
-          cause: writeCause,
-        });
-      }),
-    ),
-  );
-
-  effectIt.effect("keeps preview shortcuts out of the host window", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const preview = makeFaviconWebContents();
-        const sendInputEvent = vi.fn();
-        const send = vi.fn();
-        const hostWebContents = { sendInputEvent, send, isDestroyed: () => false };
-        Object.assign(preview.webContents, { hostWebContents });
-        fromId.mockReturnValue(preview.webContents);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn(),
-          webContents: hostWebContents,
-        } as never);
-        yield* manager.createTab("tab_keys");
-        yield* manager.registerWebview("tab_keys", 42);
-
-        expect(
-          (preview.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
-        ).toHaveBeenCalledWith(true);
-        const beforeInput = preview.listeners.get("before-input-event")!;
-        for (const control of [false, true]) {
-          for (const key of ["k", ",", "w", "j", "q", "+"]) {
-            for (const type of ["keyDown", "keyUp"]) {
-              const preventDefault = vi.fn();
-              beforeInput(
-                { preventDefault } as never,
-                { type, key, meta: !control, control, shift: key === "j", alt: false } as never,
-              );
-              yield* Effect.yieldNow;
-              expect(preventDefault).not.toHaveBeenCalled();
-              expect(
-                (preview.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
-              ).toHaveBeenLastCalledWith(true);
-            }
-          }
-        }
-        expect(sendInputEvent).not.toHaveBeenCalled();
-
-        const preventDefault = vi.fn();
-        beforeInput(
-          { preventDefault } as never,
-          {
-            type: "keyDown",
-            key: "r",
-            meta: true,
-            control: false,
-            shift: false,
-            alt: false,
-          } as never,
-        );
-        yield* Effect.yieldNow;
-        expect(preventDefault).toHaveBeenCalledOnce();
-        expect(preview.reload).not.toHaveBeenCalled();
-        expect(send).toHaveBeenCalledWith("desktop:menu-action", "preview.refresh");
-        expect(sendInputEvent).not.toHaveBeenCalled();
       }),
     ),
   );

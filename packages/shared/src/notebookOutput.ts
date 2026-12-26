@@ -1,34 +1,3 @@
-import {
-  stripSavedOsc,
-  terminalOutputCollapseRedraws,
-  terminalOutputPlainText,
-  terminalOutputReplayLineEdits,
-} from "./terminalOutput.ts";
-
-export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
-
-const LINE_EDIT =
-  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
-
-export function notebookStreamText(
-  text: string,
-  stripControls: (text: string) => string = terminalOutputPlainText,
-): string {
-  text = stripSavedOsc(text);
-  if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
-
-  // Replay horizontal edits, including cursor restores within a line. Keep each line
-  // independent so a saved stream cannot overwrite previous rows.
-  const lines = text.split(/(\r?\n)/u);
-  for (let index = 0; index < lines.length; index += 2) {
-    const line = lines[index]!;
-    lines[index] = LINE_EDIT.test(line)
-      ? (terminalOutputReplayLineEdits(line) ?? stripControls(line))
-      : stripControls(line);
-  }
-  return terminalOutputCollapseRedraws(lines.join(""));
-}
-
 function notebookStream(output: unknown) {
   if (
     !output ||

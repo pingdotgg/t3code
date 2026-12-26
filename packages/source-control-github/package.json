@@ -3,29 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./shared/definition": {
-      "types": "./src/shared/definition.ts",
-      "import": "./src/shared/definition.ts"
-    },
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
-    },
-    "./server/GitHubRest": {
-      "types": "./src/server/GitHubRest.ts",
-      "import": "./src/server/GitHubRest.ts"
-    },
-    "./server/GitHubRequestPolicy": {
-      "types": "./src/server/GitHubRequestPolicy.ts",
-      "import": "./src/server/GitHubRequestPolicy.ts"
-    },
-    "./server/GitHubCredentials": {
-      "types": "./src/server/GitHubCredentials.ts",
-      "import": "./src/server/GitHubCredentials.ts"
-    }
+    "./shared/definition": "./src/shared/definition.ts",
+    "./server/driver": "./src/server/driver.ts"
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir .",
     "generate": "graphqlgen"
   },
   "dependencies": {

@@ -1,5 +1,5 @@
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildPhysicalToLogicalProjectKeyMap,
@@ -249,90 +249,5 @@ describe("environment grouping", () => {
       environmentId: primaryEnvironmentId,
       id: fallbackPrimary.id,
     });
-  });
-
-  it("targets an open copy when the preferred project is archived", () => {
-    const archived = makeProject({
-      repositoryIdentity,
-      archivedAt: "2026-01-02T00:00:00.000Z",
-    });
-    const open = makeProject({
-      id: ProjectId.make("open-copy"),
-      environmentId: remoteEnvironmentId,
-      repositoryIdentity,
-    });
-    const groups = buildSidebarProjectSnapshots({
-      projects: [archived, open],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: () => null,
-    });
-    const [entry] = buildSidebarProjectPickerEntries({
-      groups: pickableProjectGroups(groups),
-      preferredProjectRef: { environmentId: archived.environmentId, projectId: archived.id },
-    });
-
-    expect(entry?.targetProject).toMatchObject({ environmentId: open.environmentId, id: open.id });
-    expect(entry?.group.memberProjectRefs).toContainEqual({
-      environmentId: archived.environmentId,
-      projectId: archived.id,
-    });
-  });
-
-  it("offers a dedicated Codespace separately from local folders in the same repository", () => {
-    const local = makeProject({ repositoryIdentity, workspaceRoot: "/local/shared-repo/server" });
-    const cloud = makeProject({
-      id: ProjectId.make("codespace-root"),
-      environmentId: remoteEnvironmentId,
-      repositoryIdentity,
-      workspaceRoot: "/workspaces/shared-repo",
-    });
-    const groups = buildSidebarProjectSnapshots({
-      projects: [local, cloud],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: (id) => (id === remoteEnvironmentId ? "GitHub Codespace" : "Mac"),
-    });
-    expect(groups).toHaveLength(1);
-
-    for (const [preferred, other] of [
-      [local, cloud],
-      [cloud, local],
-    ] as const) {
-      const entries = buildSidebarProjectPickerEntries({
-        groups,
-        preferredProjectRef: { environmentId: preferred.environmentId, projectId: preferred.id },
-        separateEnvironmentIds: new Set([remoteEnvironmentId]),
-      });
-      expect(
-        entries.map(({ targetProject, isPreferred }) => [targetProject.id, isPreferred]),
-      ).toEqual([
-        [preferred.id, true],
-        [other.id, false],
-      ]);
-    }
-  });
-
-  it("puts the preferred project before pinned projects", () => {
-    const project = (title: string, pinnedAt: string | null = null) =>
-      makeProject({
-        id: ProjectId.make(title),
-        title,
-        workspaceRoot: `/tmp/${title}`,
-        repositoryIdentity: null,
-        pinnedAt,
-      });
-    const current = project("current");
-    const groups = buildSidebarProjectSnapshots({
-      projects: [project("other"), project("pinned", "2026-01-01T00:00:00.000Z"), current],
-      settings: defaultGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: () => null,
-    });
-    const entries = buildSidebarProjectPickerEntries({
-      groups: pickableProjectGroups(groups),
-      preferredProjectRef: { environmentId: current.environmentId, projectId: current.id },
-    });
-    expect(entries.map((entry) => entry.group.displayName)).toEqual(["current", "pinned", "other"]);
   });
 });

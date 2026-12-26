@@ -2,13 +2,15 @@ import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+} from "@t3tools/contracts/desktopBootstrap";
+import {
   DesktopUpdateChannelSchema,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -28,14 +30,14 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import * as HttpClient from "effect/http/HttpClient";
-import { checkUpstreamRelease } from "./upstreamRelease.ts";
 import { msg } from "gt-i18n";
 
+import * as DesktopAlwaysOn from "../backend/DesktopAlwaysOn.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
@@ -356,6 +358,9 @@ function shouldBroadcastDownloadProgress(
   currentState: DesktopUpdateState,
   nextPercent: number,
 ): boolean {
+  if (currentState.status === "downloaded") {
+    return false;
+  }
   if (currentState.status !== "downloading") {
     return true;
   }
@@ -417,13 +422,14 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
 
 /** @public */
 export const make = Effect.gen(function* () {
-  const httpClient = yield* HttpClient.HttpClient;
   const config = yield* DesktopConfig.DesktopConfig;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const alwaysOn = yield* DesktopAlwaysOn.DesktopAlwaysOn;
+  const networkCost = yield* DesktopNetworkCost.DesktopNetworkCost;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -633,8 +639,8 @@ export const make = Effect.gen(function* () {
     const allowsPrerelease = channel === "nightly";
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
-    // An older build can lack migrations this one ran. Only a guarded track switch's own check
-    // may offer one.
+    // An older build can lack migrations this one ran. Only checks for a track switch may offer
+    // one.
     yield* electronUpdater.setAllowDowngrade(false);
     yield* electronUpdater.setFullChangelog(allowsPrerelease);
     yield* logUpdaterInfo("using update channel", {
@@ -644,76 +650,17 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const handleUpdateNotAvailable = Effect.gen(function* () {
-    const checkedAt = yield* currentIsoTimestamp;
-    const state = yield* Ref.get(updateStateRef);
-    const next = yield* noOfferState(state, checkedAt);
-    const feed = appUpdateYmlConfig;
-    const repository =
-      Option.isSome(feed) && feed.value.provider === "github"
-        ? `${feed.value.owner}/${feed.value.repo}`
-        : null;
-    if (
-      repository &&
-      !policy.feedUrl &&
-      next.status === "up-to-date" &&
-      next.downloadedVersion === null
-    ) {
-      const result = yield* checkUpstreamRelease(
-        repository,
-        environment.appVersion,
-        state.channel,
-      ).pipe(
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.timeout("15 seconds"),
-        Effect.result,
-      );
-      if (result._tag === "Failure") {
-        yield* setState(
-          reduceDesktopUpdateStateOnCheckFailure(
-            next,
-            "No fork update is available, but the upstream release check failed. Try again.",
-            checkedAt,
-          ),
-        );
-      } else {
-        yield* setState({ ...next, upstreamRelease: result.success });
-      }
-    } else {
-      yield* setState(next);
-    }
-    yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
-    yield* logUpdaterInfo("no fork updates available");
-  }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
-  // Native no-update events may be the only result when the updater returns null.
-  let checkingUpdater = false;
-  let checkReportedNoUpdate = false;
+  // The flag is shared updater state, so callers flip it only while holding a reservation.
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
-    const state = yield* Ref.get(updateStateRef);
-    checkingUpdater = true;
-    checkReportedNoUpdate = false;
-    return yield* electronUpdater.checkForUpdates(manualInstall).pipe(
-      Effect.tap(
-        Effect.fn("desktop.updates.checkUpstreamFallback")(function* (result) {
-          if (
-            checkReportedNoUpdate ||
-            (result && (!result.available || !(yield* offerable(result.version, state))))
-          ) {
-            yield* handleUpdateNotAvailable;
-          }
-        }),
-      ),
-      Effect.ensuring(
-        Effect.sync(() => {
-          checkingUpdater = false;
-        }),
-      ),
-      Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
-    );
+    return yield* electronUpdater
+      .checkForUpdates(manualInstall)
+      .pipe(
+        Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
+      );
   });
 
   const checkForUpdates = Effect.fn("desktop.updates.checkForUpdates")(function* (
@@ -748,31 +695,17 @@ export const make = Effect.gen(function* () {
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
-      return yield* runUpdaterCheck(allowDowngrade).pipe(
+      // The release a guarded switch cleared stays on offer until this build leaves its track.
+      const switchPending =
+        state.channel !== desktopUpdateChannelOf(environment.appVersion) &&
+        Option.isSome(yield* Ref.get(releaseFloorRef));
+      return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         Effect.catchTags({
           ElectronUpdaterCheckForUpdatesError: Effect.fn(
             "desktop.updates.handleCheckForUpdatesFailure",
           )(function* (error) {
-            const feed = appUpdateYmlConfig;
-            const cause = error.cause;
-            const missingChannel =
-              typeof cause === "object" &&
-              cause !== null &&
-              "code" in cause &&
-              (cause.code === "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND" ||
-                cause.code === "ERR_UPDATER_NO_PUBLISHED_VERSIONS");
-            if (
-              missingChannel &&
-              Option.isSome(feed) &&
-              feed.value.provider === "github" &&
-              feed.value.owner?.toLowerCase() !== "pingdotgg" &&
-              !policy.feedUrl
-            ) {
-              yield* handleUpdateNotAvailable;
-              return true;
-            }
             yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
@@ -1301,10 +1234,38 @@ export const make = Effect.gen(function* () {
       (expectedVersion === undefined || retainedVersion === expectedVersion);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
+      const admission = yield* Effect.scoped(
+        admitAfterCheck(
+          Effect.gen(function* () {
+            const current = yield* Ref.get(updateStateRef);
+            if (current.downloadedVersion !== retainedVersion) {
+              return "refused" as const;
+            }
+            const activeAction = yield* Ref.get(activeUpdateActionRef);
+            if (Option.isSome(activeAction)) {
+              return activeAction.value === "check"
+                ? ("wait-for-check" as const)
+                : ("refused" as const);
+            }
+            const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
+            yield* Ref.set(updateStateRef, nextState);
+            yield* PubSub.publish(stateChanges, nextState);
+            return "admitted" as const;
+          }),
+        ),
+      );
+      if (admission === "refused") {
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      yield* emitState;
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
-      yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
       const download = yield* downloadAvailableUpdate("explicit", retainedVersion);
       if (!download.completed) {
         return {
@@ -1336,9 +1297,21 @@ export const make = Effect.gen(function* () {
         return;
     }
     const state = yield* Ref.get(updateStateRef);
-    if (state.status === "available" && state.availableVersion !== previousInstallTarget) {
-      yield* downloadAvailableUpdate("background");
+    if (state.status !== "available" || state.availableVersion === previousInstallTarget) return;
+    // The offer stays on screen, so the user can still download it by hand.
+    if (!(yield* alwaysOn.isAlwaysOn())) {
+      yield* logUpdaterInfo("skipping background download on a machine that is not always on", {
+        version: state.availableVersion,
+      });
+      return;
     }
+    if (yield* networkCost.isMetered()) {
+      yield* logUpdaterInfo("skipping background download on a metered network", {
+        version: state.availableVersion,
+      });
+      return;
+    }
+    yield* downloadAvailableUpdate("background");
   });
 
   const forkPoller = (
@@ -1454,6 +1427,14 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const handleUpdateNotAvailable = Effect.gen(function* () {
+    const checkedAt = yield* currentIsoTimestamp;
+    const state = yield* Ref.get(updateStateRef);
+    yield* setState(yield* noOfferState(state, checkedAt));
+    yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
+    yield* logUpdaterInfo("no updates available");
+  }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
+
   const handleUpdaterError = Effect.fn("desktop.updates.handleUpdaterError")(function* (
     cause: unknown,
   ) {
@@ -1501,10 +1482,30 @@ export const make = Effect.gen(function* () {
     yield* decodeDownloadProgressInfo(raw).pipe(
       Effect.flatMap(
         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
-          const state = yield* Ref.get(updateStateRef);
           const percent = Math.floor(progress.percent);
-          if (shouldBroadcastDownloadProgress(state, progress.percent) || state.message !== null) {
-            yield* setState(reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent));
+          const outcome = yield* stateMutex.withPermits(1)(
+            Effect.gen(function* () {
+              const state = yield* Ref.get(updateStateRef);
+              if (state.status === "downloaded") {
+                return "ignored" as const;
+              }
+              if (
+                !shouldBroadcastDownloadProgress(state, progress.percent) &&
+                state.message === null
+              ) {
+                return "unchanged" as const;
+              }
+              const nextState = reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent);
+              yield* Ref.set(updateStateRef, nextState);
+              yield* PubSub.publish(stateChanges, nextState);
+              return "updated" as const;
+            }),
+          );
+          if (outcome === "ignored") {
+            return;
+          }
+          if (outcome === "updated") {
+            yield* emitState;
           }
           const milestone = percent - (percent % 10);
           const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
@@ -1682,20 +1683,7 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateAvailable(info));
       });
       yield* electronUpdater.on("update-not-available", () => {
-        if (checkingUpdater) {
-          checkReportedNoUpdate = true;
-          return;
-        }
-        runEffect(
-          Effect.gen(function* () {
-            const action = yield* activeUpdateAction;
-            if (
-              Option.isNone(action) ||
-              (yield* Ref.get(updateStateRef)).downloadedVersion !== null
-            )
-              yield* handleUpdateNotAvailable;
-          }),
-        );
+        runEffect(handleUpdateNotAvailable);
       });
       yield* electronUpdater.on("error", (error: unknown) => {
         // A forwarded native error must not restart a backend that is still stopping.

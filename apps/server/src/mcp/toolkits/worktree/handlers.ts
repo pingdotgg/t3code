@@ -1,5 +1,4 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Option from "effect/Option";
 import * as Project from "../../../project/ProjectService.ts";
 import { readThread, unavailable } from "../../threadAccess.ts";
@@ -35,7 +34,7 @@ const handlers = {
         .listRefs({
           ...refs,
           worktreePath: thread.worktreePath,
-          workspaceRoot: threadWorkspaceRoot(thread, project.value.workspaceRoot),
+          workspaceRoot: project.value.workspaceRoot,
         })
         .pipe(Effect.mapError(unavailable));
     }),

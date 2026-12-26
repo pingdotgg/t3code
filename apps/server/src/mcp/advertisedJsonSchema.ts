@@ -1,6 +1,6 @@
 import * as Predicate from "effect/Predicate";
 import * as SchemaAST from "effect/SchemaAST";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 declare module "effect/Schema" {
   namespace Annotations {
@@ -35,12 +35,11 @@ const SAFE_INTEGER_BOUNDS: Record<string, number> = {
 const isNonStringEnum = (key: string, value: Json) =>
   key === "enum" && Array.isArray(value) && value.some((item) => typeof item !== "string");
 
-// Keep field hints that carry limits or hard rules; the rest only restate the field name.
-const keepsFieldHint = (value: string) => /\d|Never|Only|Must|required/.test(value);
-
-const tagsOf = (branch: JsonObject, key: string): ReadonlyArray<Json> => {
+const tagOf = (branch: JsonObject, key: string): Json => {
   const property = Predicate.isObject(branch.properties) ? branch.properties[key] : undefined;
-  return Predicate.isObject(property) && Array.isArray(property.enum) ? property.enum : [];
+  return Predicate.isObject(property) && Array.isArray(property.enum) && property.enum.length === 1
+    ? property.enum[0]
+    : undefined;
 };
 
 /** One object for a tagged union of objects: each property once, the tag listing every value. */
@@ -54,13 +53,12 @@ const mergeTaggedObjects = (branches: ReadonlyArray<Json>): JsonObject | undefin
   );
   if (objects.length !== branches.length) return undefined;
   const tag = Object.keys(objects[0]!.properties).find((key) => {
-    const tags = objects.map((object) => tagsOf(object, key));
-    const values = tags.flat();
-    return tags.every((values) => values.length > 0) && new Set(values).size === values.length;
+    const values = objects.map((object) => tagOf(object, key));
+    return values.every((value) => value !== undefined) && new Set(values).size === values.length;
   });
   if (tag === undefined) return undefined;
   const properties: JsonObject = {
-    [tag]: { type: "string", enum: objects.flatMap((object) => tagsOf(object, tag)) },
+    [tag]: { type: "string", enum: objects.map((object) => tagOf(object, tag)) },
   };
   for (const object of objects) {
     for (const [name, property] of Object.entries(object.properties)) {
@@ -107,6 +105,7 @@ const compact = (
   schema: Json,
   optional: boolean,
   keepsNull: ReadonlySet<string> = new Set(),
+  path = "",
 ): Json => {
   if (Array.isArray(schema)) return schema.map((item) => compact(item, false));
   if (!Predicate.isObject(schema)) return schema;
@@ -116,13 +115,17 @@ const compact = (
     if (key === "additionalProperties" && value === true) continue;
     if (SAFE_INTEGER_BOUNDS[key] === value) continue;
     if (isNonStringEnum(key, value)) continue;
-    if (key === "description" && typeof value === "string" && !keepsFieldHint(value)) continue;
     result[key] =
       key === "properties" && Predicate.isObject(value)
         ? Object.fromEntries(
             Object.entries(value).map(([name, property]) => [
               name,
-              compact(property, !required.has(name) && !keepsNull.has(name)),
+              compact(
+                property,
+                !required.has(name) && !keepsNull.has(`${path}/${name}`),
+                keepsNull,
+                `${path}/${name}`,
+              ),
             ]),
           )
         : compact(value, false);
@@ -145,20 +148,26 @@ const compact = (
   return result;
 };
 
+/** Paths of the properties annotated `advertiseNull`, through objects nested directly in objects. */
+const advertiseNullPaths = (ast: SchemaAST.AST, path = ""): ReadonlyArray<string> => {
+  const encoded = SchemaAST.toEncoded(ast);
+  if (!SchemaAST.isObjects(encoded)) return [];
+  return encoded.propertySignatures.flatMap(({ name, type }) => {
+    const propertyPath = `${path}/${String(name)}`;
+    return [
+      ...(type.context?.annotations?.advertiseNull === true ? [propertyPath] : []),
+      ...advertiseNullPaths(type, propertyPath),
+    ];
+  });
+};
+
 /**
  * The input schema T3 advertises for a tool, without JSON noise every thread pays for. Optional
  * properties lose their `null` branch unless annotated `advertiseNull`. Tagged unions become one
  * object, array-or-object maps the object map. Decoding still uses the full schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) => {
-  const parameters = tool.parametersSchema.ast;
-  const keepsNull = new Set(
-    SchemaAST.isObjects(parameters)
-      ? parameters.propertySignatures
-          .filter((property) => property.type.context?.annotations?.advertiseNull === true)
-          .map((property) => String(property.name))
-      : [],
-  );
+  const keepsNull = new Set(advertiseNullPaths(tool.parametersSchema.ast));
   return compact(Tool.getJsonSchema(tool), false, keepsNull) as ReturnType<
     typeof Tool.getJsonSchema
   >;

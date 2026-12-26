@@ -1,4 +1,4 @@
-import { threadWorkspaceRoot as executionWorkspaceRoot, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -13,8 +13,7 @@ export const threadWorkspaceRoot = Effect.fn("threadWorkspaceRoot")(
     const shell = yield* threads.getThreadShell(threadId);
     if (shell === null) return undefined;
     if (shell.worktreePath) return shell.worktreePath;
-    const project = Option.getOrUndefined(yield* projects.getById(shell.projectId));
-    return project ? executionWorkspaceRoot(shell, project.workspaceRoot) : undefined;
+    return Option.getOrUndefined(yield* projects.getById(shell.projectId))?.workspaceRoot;
   },
   Effect.orElseSucceed(() => undefined),
 );

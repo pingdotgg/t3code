@@ -1,13 +1,11 @@
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import {
-  resolveEnvironmentMachineKind,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ResolvedKeybindingsConfig,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
@@ -21,6 +19,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
+import { readNewThreadProject } from "~/lib/newThreadProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { textDirection } from "~/textDirection";
@@ -106,11 +105,6 @@ export function DraftHeroHeadline({
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
-  const dedicatedEnvironmentIds = new Set(
-    environments
-      .filter(({ serverConfig }) => serverConfig?.environment.capabilities.dedicatedCodespaceHost)
-      .map(({ environmentId }) => environmentId),
-  );
   const pickableGroups = pickableProjectGroups(projectGroups);
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
@@ -130,10 +124,7 @@ export function DraftHeroHeadline({
             (projectRef) => scopedProjectKey(projectRef) === scopedProjectKey(activeProjectRef),
           ),
         ) ?? null);
-  const activeProjectKey =
-    activeProjectRef && dedicatedEnvironmentIds.has(activeProjectRef.environmentId)
-      ? `codespace:${scopedProjectKey(activeProjectRef)}`
-      : (activeProjectGroup?.projectKey ?? "");
+  const activeProjectKey = activeProjectGroup?.projectKey ?? "";
   const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = pickableGroups.some((group) =>
     group.memberProjects.some(isPickableProjectMember),
@@ -172,16 +163,10 @@ export function DraftHeroHeadline({
       return;
     }
     pendingScratchRef.current = null;
-    const selectingDedicatedHost =
-      dedicatedEnvironmentIds.has(project.environmentId) ||
-      (activeProjectRef !== null && dedicatedEnvironmentIds.has(activeProjectRef.environmentId));
-    const options = selectingDedicatedHost
-      ? { environmentSelection: "manual" as const }
-      : undefined;
-    if (!moveDraftToProject(draftId, project, options)) {
+    if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
       const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
-      return openProjectDraft(projectRef, { ...options, ...(group ? { group } : {}) });
+      return group ? openProjectDraft(projectRef, { group }) : openProjectDraft(projectRef);
     }
   };
   const startScratch = async (): Promise<boolean> => {
@@ -203,7 +188,6 @@ export function DraftHeroHeadline({
   const projectSelector = shouldShowProjectMenu ? (
     <DraftHeroProjectPicker
       pickableGroups={pickableGroups}
-      dedicatedEnvironmentIds={dedicatedEnvironmentIds}
       activeProjectRef={activeProjectRef}
       activeProjectKey={activeProjectKey}
       resolvedProjectTitle={resolvedProjectTitle}
@@ -299,7 +283,6 @@ export function DraftHeroHeadline({
 
 function DraftHeroProjectPicker({
   pickableGroups,
-  dedicatedEnvironmentIds,
   activeProjectRef,
   activeProjectKey,
   resolvedProjectTitle,
@@ -313,7 +296,6 @@ function DraftHeroProjectPicker({
   onOpenAddProject,
 }: {
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
-  readonly dedicatedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeProjectRef: ScopedProjectRef | null;
   readonly activeProjectKey: string;
   readonly resolvedProjectTitle: string | null;
@@ -323,7 +305,7 @@ function DraftHeroProjectPicker({
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly scratchWorkspaceRootFor: (environmentId: EnvironmentId) => string | null;
-  readonly onSelectProject: (project: SidebarProjectPickerEntry["targetProject"]) => void;
+  readonly onSelectProject: (project: EnvironmentProject) => void;
   readonly onOpenAddProject: () => void;
 }) {
   const gt = useGT();
@@ -342,15 +324,10 @@ function DraftHeroProjectPicker({
     ? buildSidebarProjectPickerEntries({
         groups: pickableGroups,
         preferredProjectRef: activeProjectRef,
-        separateEnvironmentIds: dedicatedEnvironmentIds,
       })
     : [];
-  const entryKey = ({ group, targetProject }: SidebarProjectPickerEntry) =>
-    dedicatedEnvironmentIds.has(targetProject.environmentId)
-      ? `codespace:${scopedProjectKey(scopeProjectRef(targetProject.environmentId, targetProject.id))}`
-      : group.projectKey;
   const projectEntryByKey: ReadonlyMap<string, SidebarProjectPickerEntry> = hasPopupContent
-    ? new Map(projectPickerEntries.map((entry) => [entryKey(entry), entry] as const))
+    ? new Map(projectPickerEntries.map((entry) => [entry.group.projectKey, entry] as const))
     : EMPTY_PICKER_ENTRY_MAP;
   const menuEntries = hasPopupContent
     ? projectPickerEntries.filter(
@@ -361,7 +338,7 @@ function DraftHeroProjectPicker({
   // The active project always leads buildSidebarProjectPickerEntries, so seeding it while closed
   // lets Base UI resolve selectedIndex = 0 before open without building every picker entry.
   const baseKeys: readonly string[] = hasPopupContent
-    ? [...menuEntries.map(entryKey), ADD_PROJECT_VALUE]
+    ? [...menuEntries.map(({ group }) => group.projectKey), ADD_PROJECT_VALUE]
     : activeProjectKey.length > 0
       ? [activeProjectKey]
       : EMPTY_STRING_LIST;
@@ -369,10 +346,6 @@ function DraftHeroProjectPicker({
   // Pinning from a row keeps rows in place while the picker is open.
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
 
-  const projectLabel = ({ group, targetProject }: SidebarProjectPickerEntry) =>
-    dedicatedEnvironmentIds.has(targetProject.environmentId) && targetProject.environmentLabel
-      ? `${group.displayName} · ${targetProject.environmentLabel}`
-      : group.displayName;
   const pickerSearch = hasPopupContent ? pickerQuery.trim().normalize("NFC") : "";
   const filteredKeys =
     !hasPopupContent || pickerSearch.length === 0
@@ -382,13 +355,13 @@ function DraftHeroProjectPicker({
           const entry = projectEntryByKey.get(key);
           return (
             entry !== undefined &&
-            baseFilter.contains(projectLabel(entry).normalize("NFC"), pickerSearch)
+            baseFilter.contains(entry.group.displayName.normalize("NFC"), pickerSearch)
           );
         });
-  const labelForKey = (key: string) => {
-    const entry = projectEntryByKey.get(key);
-    return key === ADD_PROJECT_VALUE ? gt`Add project` : entry ? projectLabel(entry) : key;
-  };
+  const labelForKey = (key: string) =>
+    key === ADD_PROJECT_VALUE
+      ? gt`Add project`
+      : (projectEntryByKey.get(key)?.group.displayName ?? key);
   const selectedKey =
     activeProjectKey.length > 0 && orderedKeys.includes(activeProjectKey) ? activeProjectKey : null;
   const initialSelectedIndex =
@@ -409,7 +382,7 @@ function DraftHeroProjectPicker({
     if (!entry || key === activeProjectKey) {
       return;
     }
-    onSelectProject(entry.targetProject);
+    onSelectProject(readNewThreadProject(entry.targetProject));
   };
 
   const listExtraData = {

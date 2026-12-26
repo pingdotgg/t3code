@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
@@ -19,7 +19,7 @@ it("drops JSON noise, merges tagged unions, and keeps null where it is required"
       target: Schema.optional(
         Schema.NullOr(
           Schema.Union([
-            Schema.Struct({ kind: Schema.Literals(["url", "https"]), url: Schema.String }),
+            Schema.Struct({ kind: Schema.Literal("url"), url: Schema.String }),
             Schema.Struct({ kind: Schema.Literal("number"), number: Schema.Int }),
           ]),
         ),
@@ -37,7 +37,7 @@ it("drops JSON noise, merges tagged unions, and keeps null where it is required"
       target: {
         type: "object",
         properties: {
-          kind: { type: "string", enum: ["url", "https", "number"] },
+          kind: { type: "string", enum: ["url", "number"] },
           url: { type: "string" },
           number: { type: "integer" },
         },
@@ -134,5 +134,18 @@ it("advertises null for t3_queue beforeRunId, which moves a queued message to th
   };
   expect(schema.properties.beforeRunId).toEqual({
     anyOf: [{ type: "string" }, { type: "null" }],
+  });
+});
+
+it("advertises null for the nested model selection ids t3_thread_import accepts as null", () => {
+  expect(
+    advertisedOptions(ProjectToolkit.tools.t3_thread_import, ["modelSelection"]),
+  ).toMatchObject({
+    properties: {
+      provider: { anyOf: [{ type: "string" }, { type: "null" }] },
+      instanceId: { anyOf: [{ type: "string" }, { type: "null" }] },
+      model: { type: "string" },
+    },
+    required: ["model"],
   });
 });

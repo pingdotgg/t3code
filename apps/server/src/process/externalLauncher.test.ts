@@ -1,5 +1,3 @@
-import * as Fiber from "effect/Fiber";
-import * as CodespacesWorkspace from "../codespaces/CodespacesWorkspace.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -15,9 +13,10 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { EDITORS } from "@t3tools/contracts";
+import { EDITORS } from "@t3tools/contracts/editor";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -32,7 +31,7 @@ const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 interface MockSpawnResult {
   readonly spawnError?: PlatformError.PlatformError;
   readonly exitCode?: number;
-  readonly stdout?: string;
+  readonly stdout?: string | ReadonlyArray<string>;
   readonly stall?: boolean;
 }
 
@@ -55,7 +54,11 @@ function makeMockDetachedHandle(input: MockSpawnResult & { readonly onUnref?: ()
     stdout:
       input.stdout === undefined
         ? Stream.empty
-        : Stream.make(new TextEncoder().encode(input.stdout)),
+        : Stream.fromIterable(
+            (typeof input.stdout === "string" ? [input.stdout] : input.stdout).map((chunk) =>
+              new TextEncoder().encode(chunk),
+            ),
+          ),
     stderr: Stream.empty,
     all: Stream.empty,
     getInputFd: () => Sink.drain,
@@ -65,7 +68,6 @@ function makeMockDetachedHandle(input: MockSpawnResult & { readonly onUnref?: ()
 
 const layerTest = (input: {
   readonly platform: NodeJS.Platform;
-  readonly fileSystem?: FileSystem.FileSystem;
   readonly env?: Record<string, string>;
   readonly path?: Path.Path;
   readonly resolveExecutable?: (command: string) => string | undefined;
@@ -1271,6 +1273,87 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
 );
 
 it.effect.skipIf(windowsHost)(
+  "recognizes Zed when its version output arrives in several writes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-probe-" });
+      const binDir = path.join(home, "bin");
+      const systemBin = path.join(home, "system-bin");
+      yield* fs.makeDirectory(binDir, { recursive: true });
+      yield* fs.makeDirectory(systemBin, { recursive: true });
+      const zedBin = path.join(binDir, "zed");
+      yield* fs.writeFileString(zedBin, "#!/bin/sh\n");
+      yield* fs.chmod(zedBin, 0o755);
+      const editor = EDITORS.find((editor) => editor.id === "zed")!;
+      const resolveWithVersionOutput = (stdout: ReadonlyArray<string>) =>
+        resolveEditorCommand(editor, { HOME: home, PATH: binDir }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(() => Effect.succeed(makeMockDetachedHandle({ stdout }))),
+          ),
+        );
+
+      assert.deepEqual(
+        yield* resolveWithVersionOutput(["Z", "ed 0.170.0\n"]),
+        Option.some({ command: "zed", baseArgs: [] }),
+      );
+      assert.deepEqual(yield* resolveWithVersionOutput(["NotZed 1.0.0\n"]), Option.none());
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "finds Zed Preview, Nightly, and Dev macOS bundles, preferring stable",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-macos-" });
+      const systemBin = path.join(home, "system-bin");
+      yield* fs.makeDirectory(systemBin, { recursive: true });
+      const editor = EDITORS.find((editor) => editor.id === "zed")!;
+      const resolve = () =>
+        resolveEditorCommand(editor, { HOME: home, PATH: path.join(home, "empty") }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+        );
+      const install = (bundle: string) =>
+        Effect.gen(function* () {
+          const cli = path.join(home, "Applications", bundle, "Contents/MacOS/cli");
+          yield* fs.makeDirectory(path.dirname(cli), { recursive: true });
+          yield* fs.writeFileString(cli, "#!/bin/sh\n");
+          yield* fs.chmod(cli, 0o755);
+          return cli;
+        });
+
+      const preview = yield* install("Zed Preview.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: preview, baseArgs: [] }));
+
+      const stable = yield* install("Zed.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: stable, baseArgs: [] }));
+
+      yield* fs.remove(preview);
+      yield* fs.remove(stable);
+      const nightly = yield* install("Zed Nightly.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: nightly, baseArgs: [] }));
+
+      yield* fs.remove(nightly);
+      const dev = yield* install("Zed Dev.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: dev, baseArgs: [] }));
+
+      yield* fs.remove(dev);
+      const numbered = yield* install("Zed 2.app");
+      assert.deepEqual(yield* resolve(), Option.some({ command: numbered, baseArgs: [] }));
+
+      yield* fs.remove(numbered);
+      assert.deepEqual(yield* resolve(), Option.none());
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
   "discovers the Windows Cursor launcher in WSL without running it",
   () =>
     Effect.gen(function* () {
@@ -1448,144 +1531,6 @@ it.effect.skipIf(windowsHost)("opens the macOS Kiro launcher on PATH without ide
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("matches macOS bundles on the name boundary only", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const unrelatedHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-unrelated-" });
-    const unrelated = path.join(
-      unrelatedHome,
-      "Applications/WebStormHelper.app/Contents/MacOS/webstorm",
-    );
-    yield* fs.makeDirectory(path.dirname(unrelated), { recursive: true });
-    yield* fs.writeFileString(unrelated, "#!/bin/sh\n");
-    yield* fs.chmod(unrelated, 0o755);
-
-    const editorsFor = (home: string) =>
-      Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        return yield* launcher.resolveAvailableEditors();
-      }).pipe(
-        Effect.provide(
-          layerTest({ platform: "darwin", env: { HOME: home, PATH: path.join(home, "bin") } }),
-        ),
-      );
-
-    assert.notInclude(yield* editorsFor(unrelatedHome), "webstorm");
-
-    const exactHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-exact-" });
-    const exact = path.join(exactHome, "Applications/WebStorm.app/Contents/MacOS/webstorm");
-    yield* fs.makeDirectory(path.dirname(exact), { recursive: true });
-    yield* fs.writeFileString(exact, "#!/bin/sh\n");
-    yield* fs.chmod(exact, 0o755);
-
-    assert.include(yield* editorsFor(exactHome), "webstorm");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("keeps the macOS VS Code Insiders bundle out of stable VS Code", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-insiders-" });
-    // The real Insiders bundle ships both `code-insiders` and `code`.
-    const bin = path.join(
-      home,
-      "Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin",
-    );
-    yield* fs.makeDirectory(bin, { recursive: true });
-    for (const name of ["code", "code-insiders"]) {
-      yield* fs.writeFileString(path.join(bin, name), "#!/bin/sh\n");
-      yield* fs.chmod(path.join(bin, name), 0o755);
-    }
-
-    let spawned: ChildProcess.StandardCommand | undefined;
-    const editors = yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      const available = yield* launcher.resolveAvailableEditors();
-      yield* launcher.launchEditor({ editor: "vscode-insiders", cwd: "/workspace/file.ts" });
-      return available;
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "darwin",
-          fileSystem: {
-            ...fs,
-            stat: (target) =>
-              target.startsWith("/Applications/")
-                ? FileSystem.makeNoop({}).stat(target)
-                : fs.stat(target),
-          },
-          env: { HOME: home, PATH: path.join(home, "empty") },
-          onSpawn: (command) => {
-            spawned = command;
-          },
-        }),
-      ),
-    );
-
-    assert.notInclude(editors, "vscode");
-    assert.include(editors, "vscode-insiders");
-    assert.equal(spawned?.command, path.join(bin, "code-insiders"));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.each([
-  {
-    platform: "darwin",
-    scripts: "Library/Application Support/JetBrains/Toolbox/scripts",
-    suffix: "",
-  },
-  { platform: "linux", scripts: ".local/share/JetBrains/Toolbox/scripts", suffix: "" },
-  { platform: "win32", scripts: "JetBrains/Toolbox/scripts", suffix: ".cmd" },
-  {
-    platform: "win32",
-    scripts: "JetBrains/Toolbox/scripts",
-    suffix: ".cmd",
-    install: "Programs/IntelliJ IDEA/bin/idea64.exe",
-  },
-] as const)(
-  "discovers a numbered JetBrains Toolbox script on $platform",
-  ({ platform, scripts, suffix, ...row }) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-toolbox-numbered-" });
-      const dir = path.join(home, scripts);
-      yield* fs.makeDirectory(dir, { recursive: true });
-      for (const name of ["idea10", "idea2"]) {
-        yield* fs.writeFileString(path.join(dir, `${name}${suffix}`), "#!/bin/sh\n");
-        yield* fs.chmod(path.join(dir, `${name}${suffix}`), 0o755);
-      }
-      const install = "install" in row ? path.join(home, row.install) : undefined;
-      if (install) {
-        yield* fs.makeDirectory(path.dirname(install), { recursive: true });
-        yield* fs.writeFileString(install, "");
-      }
-
-      const editor = EDITORS.find((editor) => editor.id === "idea")!;
-      const resolved = yield* resolveEditorCommand(editor, {
-        HOME: home,
-        LOCALAPPDATA: home,
-        PATH: path.join(home, "empty"),
-        PATHEXT: ".COM;.EXE;.BAT;.CMD",
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, platform),
-        // Keep IDEs installed on the host out of system locations such as /Applications.
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          stat: (file) =>
-            fs.stat(file.startsWith(`${home}${path.sep}`) ? file : path.join(home, "missing")),
-        }),
-      );
-
-      assert.deepEqual(
-        resolved,
-        Option.some({ command: install ?? path.join(dir, `idea2${suffix}`), baseArgs: [] }),
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
 it.effect.skipIf(windowsHost)(
   "resolves IntelliJ IDEA's idea.sh launcher on Linux PATH after Toolbox scripts",
   () =>
@@ -1620,90 +1565,6 @@ it.effect.skipIf(windowsHost)(
         Option.some({ command: path.join(toolbox, "idea2"), baseArgs: [] }),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-for (const { platform, installPath, onPath } of [
-  { platform: "darwin", installPath: ".local/bin/agy", onPath: true },
-  { platform: "linux", installPath: ".local/bin/agy", onPath: false },
-  { platform: "win32", installPath: "agy/bin/agy.cmd", onPath: true },
-] as const) {
-  it.effect.skipIf(windowsHost && platform !== "win32")(
-    `does not report the agy CLI as the Antigravity IDE on ${platform}`,
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-cli-" });
-        const executable = path.join(home, installPath);
-        yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-        yield* fs.writeFileString(executable, "#!/bin/sh\n");
-        yield* fs.chmod(executable, 0o755);
-        const editors = yield* Effect.gen(function* () {
-          const launcher = yield* ExternalLauncher.ExternalLauncher;
-          return yield* launcher.resolveAvailableEditors();
-        }).pipe(
-          Effect.provide(
-            layerTest({
-              platform,
-              env: {
-                HOME: home,
-                LOCALAPPDATA: home,
-                PATH: onPath ? path.dirname(executable) : path.join(home, "empty"),
-                PATHEXT: ".COM;.EXE;.BAT;.CMD",
-              },
-            }),
-          ),
-        );
-        assert.notInclude(editors, "antigravity");
-      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-}
-
-it.effect.skipIf(windowsHost)("ignores unusable app bundles and keeps PATH launchers first", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-priority-" });
-    const executable = path.join(home, "Applications/Cursor.app/Contents/Resources/app/bin/code");
-    const env = { HOME: home, PATH: path.join(home, "bin") };
-    const discover = Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      return yield* launcher.resolveAvailableEditors();
-    });
-    const before = yield* discover.pipe(Effect.provide(layerTest({ platform: "darwin", env })));
-    yield* fs.makeDirectory(executable, { recursive: true });
-    assert.deepEqual(
-      yield* discover.pipe(Effect.provide(layerTest({ platform: "darwin", env }))),
-      before,
-    );
-    yield* fs.remove(executable, { recursive: true });
-    yield* fs.writeFileString(executable, "#!/bin/sh\n");
-    yield* fs.chmod(executable, 0o644);
-    assert.deepEqual(
-      yield* discover.pipe(Effect.provide(layerTest({ platform: "darwin", env }))),
-      before,
-    );
-    yield* fs.chmod(executable, 0o755);
-    yield* fs.makeDirectory(env.PATH);
-    yield* fs.writeFileString(path.join(env.PATH, "cursor"), "#!/bin/sh\n");
-    yield* fs.chmod(path.join(env.PATH, "cursor"), 0o755);
-    let spawned: ChildProcess.StandardCommand | undefined;
-    yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      yield* launcher.launchEditor({ editor: "cursor", cwd: "/workspace" });
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "darwin",
-          env: { ...env, PATH: `${env.PATH}:/usr/bin` },
-          onSpawn: (command) => {
-            spawned = command;
-          },
-        }),
-      ),
-    );
-    assert.equal(spawned?.command, "cursor");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
@@ -1839,152 +1700,6 @@ it.effect("starts a Windows command shim for unicode paths with cmd metacharacte
   }),
 );
 
-it.effect.skipIf(windowsHost)(
-  "opens home-relative app bundles using the server home directory",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-app-open-" });
-      yield* fs.writeFileString(path.join(bin, "open"), "#!/bin/sh\n");
-      yield* fs.chmod(path.join(bin, "open"), 0o755);
-      const spawned: ChildProcess.StandardCommand[] = [];
-      yield* Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        for (const cwd of ["~/Applications/My App.app", "/Applications/My App.app"]) {
-          yield* launcher.launchEditor({ editor: "file-manager", cwd });
-        }
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            platform: "darwin",
-            env: { PATH: bin },
-            onSpawn: (command) => spawned.push(command),
-          }),
-        ),
-        Effect.provideService(HostProcess.HomeDirectory, "/Users/server"),
-      );
-      assert.deepEqual(
-        spawned.map((command) => command.args),
-        [["/Users/server/Applications/My App.app"], ["/Applications/My App.app"]],
-      );
-    }).pipe(Effect.provide(NodeServices.layer)),
-);
-
-it.effect(
-  "opens Codespace worktree directories and files through the remote VS Code authority",
-  () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const binDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-remote-editors-" });
-      yield* fileSystem.writeFileString(path.join(binDir, "code"), "#!/bin/sh\n");
-      yield* fileSystem.chmod(path.join(binDir, "code"), 0o755);
-      const spawned: ChildProcess.StandardCommand[] = [];
-      const cwd = "/workspace/.git/t3-worktrees/project/feature";
-      yield* Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        yield* launcher.launchEditor({ editor: "vscode", cwd });
-        yield* launcher.launchEditor({ editor: "vscode", cwd: cwd + "/file.ts:12:4" });
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            layerTest({
-              platform: "linux",
-              env: { PATH: binDir, DISPLAY: ":0" },
-              onSpawn: (command) => spawned.push(command),
-            }),
-            Layer.mock(CodespacesWorkspace.CodespacesWorkspace)({
-              lookup: (target) =>
-                Effect.succeed({
-                  name: "space",
-                  localRoot: "/workspace",
-                  remoteCwd: target.replace("/workspace", "/workspaces/project"),
-                  executor: { remoteRoot: "/workspaces/project" },
-                } as never),
-              call: () => Effect.succeed({ type: "Directory" }) as never,
-            }),
-          ),
-        ),
-      );
-      assert.deepEqual(
-        spawned
-          .filter(
-            (command) =>
-              command.command === "code" || command.command === path.join(binDir, "code"),
-          )
-          .map((command) => command.args),
-        [
-          [
-            "--folder-uri",
-            "vscode-remote://codespaces+space/workspaces/project/.git/t3-worktrees/project/feature",
-          ],
-          [
-            "--goto",
-            "vscode-remote://codespaces+space/workspaces/project/.git/t3-worktrees/project/feature/file.ts:12:4",
-          ],
-        ],
-      );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("keeps scanning after the caller is interrupted and shares that scan", () => {
-  const fileInfo = { type: "File" } as FileSystem.File.Info;
-  const release = Deferred.makeUnsafe<void>();
-  let parkedStats = 0;
-  const layerLauncher = ExternalLauncher.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        FileSystem.layerNoop({
-          stat: () =>
-            Effect.gen(function* () {
-              if (!Deferred.isDoneUnsafe(release)) {
-                parkedStats += 1;
-                yield* Deferred.await(release);
-              }
-              return fileInfo;
-            }),
-        }),
-        Path.layer,
-        Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.sync(() => makeMockDetachedHandle())),
-        ),
-      ),
-    ),
-  );
-
-  return Effect.gen(function* () {
-    const launcher = yield* ExternalLauncher.ExternalLauncher;
-
-    const interrupted = yield* Effect.forkChild(launcher.resolveAvailableEditors());
-    yield* Effect.yieldNow;
-    yield* Fiber.interrupt(interrupted);
-
-    const next = yield* Effect.forkChild(launcher.resolveAvailableEditors());
-    yield* Effect.yieldNow;
-    assert.equal(parkedStats, 1);
-
-    yield* Deferred.succeed(release, undefined);
-    const editors = yield* Fiber.join(next);
-    assert.equal(editors.includes("vscode"), true);
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        layerLauncher,
-        Layer.succeed(HostProcess.Platform, "win32"),
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({
-            env: {
-              PATH: "C:\\t3-editor-discovery-interrupt-test",
-              PATHEXT: ".COM;.EXE;.BAT;.CMD",
-            },
-          }),
-        ),
-      ),
-    ),
-  );
-});
 it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.cmd" }] as const)(
   "discovers and opens Devin on $platform",
   ({ platform, install }) =>

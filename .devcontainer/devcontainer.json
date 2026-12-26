@@ -13,8 +13,7 @@
     // native/resource-monitor (edition 2024, needs stable >= 1.85). The server
     // degrades gracefully without the binary, but CI checks cargo fmt + test.
     "ghcr.io/devcontainers/features/rust:1": {},
-    "ghcr.io/devcontainers/features/github-cli:1": {},
-    "ghcr.io/devcontainers/features/sshd:1": {}
+    "ghcr.io/devcontainers/features/github-cli:1": {}
   },
   "hostRequirements": {
     "cpus": 4,
@@ -40,7 +39,6 @@
   ],
   "onCreateCommand": "bash .devcontainer/on-create.sh",
   "updateContentCommand": "bash .devcontainer/update-content.sh",
-  "postStartCommand": "bash .devcontainer/t3-host.sh resume",
   "forwardPorts": [5733, 13773],
   "portsAttributes": {
     "5733": {
@@ -50,9 +48,6 @@
     "13773": {
       "label": "t3 server",
       "onAutoForward": "silent"
-    },
-    "13774": {
-      "onAutoForward": "ignore"
     }
   },
   "customizations": {

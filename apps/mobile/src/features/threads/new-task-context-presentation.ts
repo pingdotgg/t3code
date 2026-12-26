@@ -10,15 +10,12 @@ import type { ComposerDraftWorkspaceSelection } from "../../state/use-composer-d
 type WorkspaceMode = "local" | "worktree";
 
 export function resolveNewTaskWorkspaceSelection(input: {
-  readonly selection?: ComposerDraftWorkspaceSelection;
+  readonly selection: ComposerDraftWorkspaceSelection | undefined;
   readonly fallback: ComposerDraftWorkspaceSelection;
   readonly isGitRepo: boolean;
-  readonly canChooseWorkspace: boolean;
   /** A project folder that is no repository can still take a worktree of one it tracks. */
   readonly tracksGitRepositories?: boolean | undefined;
 }): ComposerDraftWorkspaceSelection {
-  if (!input.canChooseWorkspace)
-    return { mode: "local", branch: null, worktreePath: null, startFromOrigin: false };
   const selection = input.selection ?? input.fallback;
   if (input.isGitRepo) return selection;
   const mode = resolveSendEnvMode({
@@ -208,7 +205,6 @@ export function resolveNewTaskDraftWorkspace(input: {
   const selection = input.canChooseWorkspace ? input.selection : undefined;
   return fillNewTaskWorkspaceBranch({
     selection: resolveNewTaskWorkspaceSelection({
-      canChooseWorkspace: input.canChooseWorkspace,
       selection,
       fallback: { mode: input.defaultMode, branch: null, worktreePath: null },
       isGitRepo: input.isGitRepo,

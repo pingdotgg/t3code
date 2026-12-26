@@ -1,4 +1,3 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -9,29 +8,22 @@ import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import { codespacesProjectSendBlockReason } from "@t3tools/client-runtime/codespaces-presentation";
-import { codespacesEnvironment } from "../../state/codespaces";
 import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProviderOptionSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerProvider,
-} from "@t3tools/contracts";
+import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
-  CommandId,
+  type RuntimeMode,
   DEFAULT_PROVIDER_INTERACTION_MODE,
-  MessageId,
-  repositoryGroupingKeyOf,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 
 import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
@@ -115,18 +107,16 @@ import {
   readNewTaskFlowState,
   resolveRouteDraft,
   type RouteDraftResolution,
-  stampedEnvironmentProjectsLoading,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
 import { usePrepareTriage } from "../triage/usePrepareTriage";
-import { useEnvironmentShellReadiness } from "../../state/shell";
+import { useEnvironmentProjectsLoading } from "./use-environment-projects-loading";
 import { useWorktreeRepositoryChoices } from "../../state/use-worktree-repository-choices";
 import {
   resolveWorktreeRepositorySelection,
   type WorktreeRepositoryChoice,
   type WorktreeRepositorySelection,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -157,8 +147,6 @@ type NewTaskFlowContextValue = {
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
-  readonly codespaceName: string | null;
-  readonly selectCodespace: (name: string | null) => void;
   readonly selectedModelKey: string | null;
   readonly workspaceMode: WorkspaceMode;
   readonly isGitRepo: boolean;
@@ -170,9 +158,7 @@ type NewTaskFlowContextValue = {
   readonly refreshWorktreeRepositoryChoices: () => void;
   readonly worktreeRepositorySelection: WorktreeRepositorySelection;
   readonly setWorktreeRepositories: (repositoryPaths: ReadonlyArray<string>) => void;
-  /** Workspace selection stays locked until binding status is known. */
   readonly canChooseWorkspace: boolean;
-  readonly workspaceLocationBlockReason: string | null;
   readonly selectedBranchName: string | null;
   readonly selectedWorktreePath: string | null;
   /** Where the draft's agent will run: the selected worktree, else the project root. */
@@ -205,20 +191,21 @@ type NewTaskFlowContextValue = {
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
-  readonly setProject: (project: EnvironmentProject) => void;
+  /** `group` is the group a new draft's thread joins; an existing draft keeps its own. */
+  readonly setProject: (project: EnvironmentProject, group?: ThreadGroup) => void;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
   /**
    * The route this flow serves when its draft cannot open: the draft is gone
    * (`missing`) or only its project is (`pickProject`). Only the topmost draft
-   * route is served, so a screen compares `draftId` with its own draft id.
+   * route is served. A newly created draft has no id in its route, so match the flow key.
    */
   readonly unopenableRouteDraft: {
+    readonly flowKey: string;
     readonly draftId: string;
     readonly kind: "missing" | "pickProject";
   } | null;
   readonly selectEnvironment: (environmentId: EnvironmentId) => void;
-  readonly selectProjectHost: (environmentId: EnvironmentId, projectId: ProjectId) => boolean;
   readonly switchEnvironment: (environmentId: EnvironmentId) => Promise<boolean>;
   readonly switchingToEnvironmentId: EnvironmentId | null;
   readonly setSelectedModelKey: (
@@ -285,26 +272,14 @@ export function NewTaskFlowProvider(
   const flowKey = props.flowKey ?? INACTIVE_FLOW_KEY;
   const storedFlowState = useAtomValue(newTaskFlowStateAtom(flowKey));
   const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
-  // A draft route opened from a list row, a deep link, or restored state binds
-  // its draft here until the flow's first write stores the binding; after that
-  // its stamp still tells whether the draft's project is gone.
-  const routeDraft = useComposerDraft(props.routeDraftId ?? null);
+  // New drafts get their id when the user picks a project. Only reopened drafts
+  // have it on the route. Both must keep checking their stamped project.
+  const draftId = storedFlowState.draftKey ?? props.routeDraftId;
+  const routeDraft = useComposerDraft(draftId ?? null);
   // Readiness of the environment the route's draft is stamped to; another
   // environment's projects loading first says nothing about it.
   const stampedEnvironmentId = routeDraft.project?.environmentId ?? null;
-  const connectionsReady = useConnectionsReady();
-  const stampedEnvironmentConnection =
-    useWorkspaceEnvironments().find(
-      (environment) => environment.environmentId === stampedEnvironmentId,
-    )?.connectionState ?? null;
-  const stampedEnvironmentShell = useEnvironmentShellReadiness(stampedEnvironmentId);
-  const stampedEnvironmentLoading = stampedEnvironmentProjectsLoading({
-    connectionsReady,
-    connectionState: stampedEnvironmentConnection,
-    shellCacheRead: stampedEnvironmentShell.cacheRead,
-    shellStatus: stampedEnvironmentShell.status,
-    shellHasError: stampedEnvironmentShell.hasError,
-  });
+  const stampedEnvironmentLoading = useEnvironmentProjectsLoading(stampedEnvironmentId);
   const resolveRoute = (
     flow: NewTaskFlowState,
     loaded: boolean,
@@ -312,7 +287,7 @@ export function NewTaskFlowProvider(
   ): RouteDraftResolution =>
     resolveRouteDraft({
       flow,
-      routeDraftId: props.routeDraftId,
+      routeDraftId: draftId,
       draftsLoaded: loaded,
       stamp,
       projects,
@@ -331,12 +306,11 @@ export function NewTaskFlowProvider(
   // Continuations read the flow at use time, with the route's draft applied.
   const readFlow = (): NewTaskFlowState => {
     const stored = readNewTaskFlowState(flowKey);
+    if (stored.draftKey !== null || props.routeDraftId === undefined) return stored;
     const resolution = resolveRoute(
       stored,
       appAtomRegistry.get(composerDraftsLoadedAtom),
-      props.routeDraftId === undefined
-        ? undefined
-        : getComposerDraftSnapshot(props.routeDraftId).project,
+      getComposerDraftSnapshot(props.routeDraftId).project,
     );
     return resolution.kind === "open" ? resolution.flow : stored;
   };
@@ -346,7 +320,7 @@ export function NewTaskFlowProvider(
     updateNewTaskFlowState(flowKey, { ...readFlow(), ...patch });
   // A draft's project stamp is the selection: picking a project writes it, and uploads and
   // the send read it, so the screen cannot show one project while the draft holds another.
-  const draftStamp = useComposerDraft(activeDraftKey).project;
+  const draftStamp = routeDraft.project;
   const stampedProject =
     draftStamp === undefined
       ? undefined
@@ -361,7 +335,7 @@ export function NewTaskFlowProvider(
     projects.some((project) => project.environmentId === selectedEnvironmentIdOverride)
       ? selectedEnvironmentIdOverride
       : (projects[0]?.environmentId ?? null));
-  const projectsForEnvironment = pipe(
+  const projectsForEnvironment = Function.pipe(
     projects,
     Arr.filter((project) => project.environmentId === selectedEnvironmentId),
   );
@@ -383,6 +357,15 @@ export function NewTaskFlowProvider(
   const storedStickyModelSelection = useStickyComposerModelSelection();
   const modelSelectionNow = useNowMinuteMs();
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
+  const retryFailedProjectFile = useEffectEvent(projectDefaults.retryFailedProjectFile);
+  const openFlowProject =
+    props.active !== false && selectedProject !== null
+      ? `${flowKey}:${scopedProjectKey(selectedProject.environmentId, selectedProject.id)}`
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- this provider keeps the t3.json query mounted between drafts, so a failed read is retried when navigation opens a draft or its project changes
+  useEffect(() => {
+    if (openFlowProject !== null) retryFailedProjectFile();
+  }, [openFlowProject]);
   const isScratchDraft = projectDefaults.isScratch;
   const serverConfigs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();
@@ -399,25 +382,13 @@ export function NewTaskFlowProvider(
           : null;
   const activeNewTask = props.active === false ? null : { pendingKey: activePendingKey };
   const selectedProjectDraft = useComposerDraft(selectedProjectDraftKey);
-  const codespaceName = selectedProjectDraft.codespaceName ?? null;
-  // Keep cwd primitive across hooks so React Compiler can cache model-option derivation.
-  const projectCwd = selectedProject
-    ? String(threadWorkspaceRoot({ codespaceName }, selectedProject.workspaceRoot))
-    : null;
-  const selectCodespace = (name: string | null) => {
-    if (!selectedProjectDraftKey) return;
-    updateComposerDraftSettings(selectedProjectDraftKey, {
-      codespaceName: name,
-      workspaceSelection: { mode: "local", branch: null, worktreePath: null },
-    });
-  };
   const prompt = selectedProjectDraft.text;
   const attachments = selectedProjectDraft.attachments;
   const projectGitStatus = useEnvironmentQuery(
     props.active !== false && selectedProject !== null && selectedProject.workspaceRoot !== ""
       ? vcsEnvironment.status({
           environmentId: selectedProject.environmentId,
-          input: { cwd: projectCwd! },
+          input: { cwd: selectedProject.workspaceRoot },
         })
       : null,
   );
@@ -425,7 +396,7 @@ export function NewTaskFlowProvider(
   // The unfiltered ref list also provides repository capability while offline.
   const projectBranches = useBranches({
     environmentId: selectedProject?.environmentId ?? null,
-    cwd: projectCwd,
+    cwd: selectedProject?.workspaceRoot || null,
   });
   const knownIsGitRepo = projectGitStatus.data?.isRepo ?? projectBranches.data?.isRepo ?? null;
   const isGitRepo = knownIsGitRepo ?? true;
@@ -433,38 +404,17 @@ export function NewTaskFlowProvider(
     choices: worktreeRepositoryChoices,
     tracksGitRepositories,
     refresh: refreshWorktreeRepositoryChoices,
-  } = useWorktreeRepositoryChoices(
-    props.active === false || codespaceName !== null ? null : selectedProject,
-  );
+  } = useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
   const projectSettings = projectDefaults.projectSettings;
-  const codespace = useEnvironmentQuery(
-    selectedProject &&
-      codespaceName &&
-      projectDefaults.serverConfig?.environment.capabilities.codespaces
-      ? codespacesEnvironment.project({
-          environmentId: selectedProject.environmentId,
-          input: { projectId: selectedProject.id, name: codespaceName },
-        })
-      : null,
-  );
-  const workspaceLocationBlockReason = codespacesProjectSendBlockReason(
-    selectedProject && codespaceName
-      ? projectDefaults.serverConfig?.environment.capabilities
-      : { codespaces: false },
-    codespace,
-    messages,
-  );
-  const canChooseWorkspace = !isScratchDraft && workspaceLocationBlockReason === null;
-  const defaultWorkspaceMode: WorkspaceMode = canChooseWorkspace
-    ? projectDefaults.defaultWorkspaceMode
-    : "local";
+  const canChooseWorkspace = !isScratchDraft;
+  const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
     environmentId: selectedProject?.environmentId ?? null,
-    cwd: projectCwd,
+    cwd: selectedProject?.workspaceRoot || null,
   });
   const branchesLoading = branchState.isPending && branchState.data === null;
   const allBranchRefs = branchState.refs;
-  const availableBranches = pipe(
+  const availableBranches = Function.pipe(
     allBranchRefs,
     Arr.filter((branch) => !branch.isRemote),
   );
@@ -478,7 +428,7 @@ export function NewTaskFlowProvider(
       isGitRepo,
       tracksGitRepositories,
       branches: allBranchRefs,
-      projectCwd,
+      projectCwd: selectedProject?.workspaceRoot ?? null,
     });
   const workspaceSelection = resolveWorkspaceSelection(selectedProjectDraft.workspaceSelection);
   const workspaceMode = workspaceSelection.mode;
@@ -486,7 +436,9 @@ export function NewTaskFlowProvider(
   const selectedWorktreePath = workspaceSelection.worktreePath;
   // A new worktree does not exist yet, so the project root stands in for it.
   const workspaceCwd =
-    (workspaceMode === "worktree" ? projectCwd : (selectedWorktreePath ?? projectCwd)) || null;
+    (workspaceMode === "worktree"
+      ? selectedProject?.workspaceRoot
+      : (selectedWorktreePath ?? selectedProject?.workspaceRoot)) || null;
   const selectedEnvironmentServerConfig = serverConfigForCwd(
     projectDefaults.serverConfig,
     workspaceCwd,
@@ -494,7 +446,7 @@ export function NewTaskFlowProvider(
   // Keep the user's explicit choice separate from the resolved display value:
   // only the explicit flag is ever written back to the draft, so the resolved
   // value keeps tracking the server setting when the config loads late.
-  const draftStartFromOrigin = workspaceSelection.startFromOrigin;
+  const draftStartFromOrigin = selectedProjectDraft.workspaceSelection?.startFromOrigin;
   const draftRepositories = workspaceSelection.repositories;
   const worktreeRepositorySelection = resolveWorktreeRepositorySelection(
     { choices: worktreeRepositoryChoices, chosen: draftRepositories },
@@ -583,7 +535,7 @@ export function NewTaskFlowProvider(
       option.providerDriver,
       option.capabilities,
     );
-    rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+    rememberModelOptions(selection);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -591,13 +543,13 @@ export function NewTaskFlowProvider(
     if (!selectedModel || !selectedProjectDraftKey) {
       return;
     }
-    rememberModelOptions(selectedModel.instanceId, selectedModel.model, options ?? []);
     const nextSelection: ModelSelection = options
       ? { ...selectedModel, options }
       : {
           instanceId: selectedModel.instanceId,
           model: selectedModel.model,
         };
+    rememberModelOptions(nextSelection);
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,
     });
@@ -646,6 +598,7 @@ export function NewTaskFlowProvider(
   const carryDraftContentTo = (
     project: EnvironmentProject,
     options?: Parameters<typeof retargetNewTaskDraft>[2],
+    group?: ThreadGroup,
   ): string => {
     const target = { environmentId: project.environmentId, projectId: project.id };
     const current = readFlow().draftKey;
@@ -653,38 +606,15 @@ export function NewTaskFlowProvider(
       retargetNewTaskDraft(current, target, options);
       return current;
     }
-    return createNewTaskDraft(target);
+    return createNewTaskDraft(target, group);
   };
 
-  const setProject = (project: EnvironmentProject) => {
+  const setProject = (project: EnvironmentProject, group?: ThreadGroup) => {
     updateFlow({
-      draftKey: carryDraftContentTo(project),
+      draftKey: carryDraftContentTo(project, undefined, group),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
     });
-  };
-
-  const selectProjectHost = (environmentId: EnvironmentId, projectId: ProjectId) => {
-    const project = projects.find(
-      (entry) => entry.environmentId === environmentId && entry.id === projectId,
-    );
-    if (!project) return false;
-    const draftKey = carryDraftContentTo(project, {
-      keepPullRequestWorkspace: isSameRepository(project, selectedProject),
-    });
-    const workspace = getComposerDraftSnapshot(draftKey).workspaceSelection;
-    updateComposerDraftSettings(draftKey, {
-      codespaceName: null,
-      workspaceSelection: workspace?.pullRequestReference
-        ? workspace
-        : { mode: workspaceMode, branch: null, worktreePath: null },
-    });
-    updateFlow({
-      draftKey,
-      environmentId,
-      projectKey: scopedProjectKey(environmentId, projectId),
-    });
-    return true;
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
@@ -737,7 +667,7 @@ export function NewTaskFlowProvider(
   );
   const latestSwitchRef = useRef<object | null>(null);
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
-    if (environmentId === selectedEnvironmentId) {
+    if (routeDraftAwaitsProject || environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;
       setSwitchingToEnvironmentId(null);
       return true;
@@ -787,7 +717,6 @@ export function NewTaskFlowProvider(
   };
 
   const setWorkspaceMode = (mode: WorkspaceMode) => {
-    if (!canChooseWorkspace) return;
     if (!selectedProjectDraftKey) {
       return;
     }
@@ -796,7 +725,7 @@ export function NewTaskFlowProvider(
     }
     const localSelection = resolveNewTaskLocalWorkspaceSelection({
       branches: availableBranches,
-      projectCwd: projectCwd!,
+      projectCwd: selectedProject.workspaceRoot,
     });
     updateComposerDraftSettings(selectedProjectDraftKey, {
       workspaceSelection: {
@@ -814,7 +743,6 @@ export function NewTaskFlowProvider(
   };
 
   const selectBranch = (branch: VcsRef) => {
-    if (!canChooseWorkspace) return;
     if (!selectedProject || !selectedProjectDraftKey) {
       return;
     }
@@ -824,7 +752,7 @@ export function NewTaskFlowProvider(
         branch: branch.name,
         worktreePath: resolveNewTaskBranchWorktreePath({
           workspaceMode,
-          projectCwd: projectCwd!,
+          projectCwd: selectedProject.workspaceRoot,
           branchWorktreePath: branch.worktreePath,
         }),
         ...(draftStartFromOrigin !== undefined ? { startFromOrigin: draftStartFromOrigin } : {}),
@@ -834,7 +762,6 @@ export function NewTaskFlowProvider(
   };
 
   const setStartFromOrigin = (value: boolean) => {
-    if (!canChooseWorkspace) return;
     if (!selectedProjectDraftKey) {
       return;
     }
@@ -882,7 +809,6 @@ export function NewTaskFlowProvider(
   };
 
   const worktreeCreation = (chosen: ReadonlyArray<string> | undefined) => {
-    if (codespaceName !== null) return {};
     const repositories = resolveWorktreeRepositorySelection({
       choices: worktreeRepositoryChoices,
       chosen,
@@ -899,7 +825,7 @@ export function NewTaskFlowProvider(
     metadata: TurnCommandMetadata,
     options?: { readonly currentCheckoutBranch?: string | null },
   ): QueuedThreadMessage | null => {
-    if (!selectedProject || !selectedProjectDraftKey || workspaceLocationBlockReason !== null) {
+    if (!selectedProject || !selectedProjectDraftKey) {
       return null;
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
@@ -941,10 +867,9 @@ export function NewTaskFlowProvider(
       ),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       creation: {
-        codespaceName,
         projectId: selectedProject.id,
         projectTitle: selectedProject.title,
-        projectCwd: projectCwd!,
+        projectCwd: selectedProject.workspaceRoot,
         workspaceMode: mode,
         ...(mode === "worktree" && workspaceSelection?.pullRequestReference
           ? { pullRequestReference: workspaceSelection.pullRequestReference }
@@ -960,7 +885,9 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(draft.group ? { group: draft.group } : {}),
       },
+      sourceDraftKey: selectedProjectDraftKey,
       createdAt: metadata.createdAt,
     };
   };
@@ -1057,8 +984,6 @@ export function NewTaskFlowProvider(
     projectScopes,
     selectedEnvironmentId,
     selectedProjectKey,
-    codespaceName,
-    selectCodespace,
     selectedModelKey,
     workspaceMode,
     isGitRepo,
@@ -1069,7 +994,6 @@ export function NewTaskFlowProvider(
     worktreeRepositorySelection,
     setWorktreeRepositories,
     canChooseWorkspace,
-    workspaceLocationBlockReason,
     selectedBranchName,
     selectedWorktreePath,
     workspaceCwd,
@@ -1097,12 +1021,11 @@ export function NewTaskFlowProvider(
     setProject,
     getSelectedProjectKey: () => readFlow().projectKey,
     unopenableRouteDraft:
-      props.routeDraftId !== undefined &&
+      draftId !== undefined &&
       (routeDraftResolution.kind === "missing" || routeDraftResolution.kind === "pickProject")
-        ? { draftId: props.routeDraftId, kind: routeDraftResolution.kind }
+        ? { flowKey, draftId, kind: routeDraftResolution.kind }
         : null,
     selectEnvironment,
-    selectProjectHost,
     switchEnvironment,
     switchingToEnvironmentId,
     setSelectedModelKey,

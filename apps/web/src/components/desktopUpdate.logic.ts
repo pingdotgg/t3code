@@ -3,14 +3,14 @@ import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
-export type DesktopUpdateButtonAction = "download" | "install" | "update-fork" | "none";
+export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
 const DEFAULT_DESKTOP_RELEASE_REPOSITORY = "pingdotgg/t3code";
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
@@ -70,7 +70,6 @@ export function resolveDesktopUpdateButtonAction(
       return "download";
     }
   }
-  if (state.enabled && state.status === "up-to-date" && state.upstreamRelease) return "update-fork";
   return "none";
 }
 
@@ -181,11 +180,6 @@ export function getDesktopUpdateButtonTooltip(
     return state.message ?? resolve(msg("Update failed"));
   }
   if (state.status === "manual") return resolve(msg("Manual update required"));
-  if (state.upstreamRelease) {
-    return resolve(
-      msg`Upstream ${{ version: state.upstreamRelease.version }} available, missing from fork. Click to update fork.`,
-    );
-  }
   const disabledReason = getDesktopUpdateDisabledReason(state, undefined, resolve);
   if (disabledReason) {
     return disabledReason;

@@ -1,15 +1,16 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -27,7 +28,6 @@ const state = vi.hoisted(() => ({
   runtime: vi.fn(),
   interaction: vi.fn(),
   prepare: vi.fn(),
-  binding: vi.fn(),
   checkout: vi.fn(),
   removeStoredMessage: vi.fn(async () => {}),
   pendingTaskConfirm: vi.fn<(request: { onConfirm: () => void }) => void>(),
@@ -100,28 +100,6 @@ vi.mock("./server", async () => {
   return {
     serverEnvironment: { configValueAtom: Atom.family((_id: string) => Atom.make(state.config)) },
     environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.config]])),
-  };
-});
-vi.mock("./codespaces", async () => {
-  const { Atom } = await import("effect/reactivity");
-  const Effect = await import("effect/Effect");
-  const Schema = await import("effect/Schema");
-  class BindingError extends Schema.TaggedError<BindingError>()("BindingError", {
-    cause: Schema.Defect(),
-  }) {}
-  const project = Atom.family((key: string) =>
-    Atom.make(
-      Effect.tryPromise({
-        try: () => state.binding(JSON.parse(key)),
-        catch: (cause) => new BindingError({ cause }),
-      }),
-    ).pipe(Atom.keepAlive),
-  );
-  return {
-    codespacesEnvironment: {
-      project: (target: { environmentId: string; input: { projectId: string } }) =>
-        project(JSON.stringify(target)),
-    },
   };
 });
 vi.mock("./threads", async () => {
@@ -287,8 +265,6 @@ beforeEach(() => {
   setOperateGrant("primary", true);
   setOperateGrant("secondary", false);
   state.draftText = "Keep this draft separate";
-  state.config.environment.capabilities = {};
-  state.binding.mockReset().mockResolvedValue({ name: null });
   state.config.shellThreadFamilies = false;
   state.modelUnavailable.mockReset().mockReturnValue(false);
   state.familyMount.mockReset().mockReturnValue(() => {});
@@ -336,20 +312,6 @@ describe("queued PR checkout", () => {
     worktreePath: "/repo/.t3/worktrees/pr-123",
     isOnPullRequestHead: true,
   };
-
-  it("starts a bound project PR draft in its remote worktree", async () => {
-    setOperateGrant("secondary", true);
-    state.config.environment.capabilities = { codespaces: true };
-    state.binding.mockResolvedValue({ name: "space" });
-    state.checkout.mockResolvedValue(AsyncResult.success(preparedCheckout));
-    await state.manager.enqueue(queuedPullRequest());
-    await runDrain();
-    expect(state.checkout).toHaveBeenCalledOnce();
-    expect(state.start.mock.calls[0]?.[0].input.bootstrap.createThread.worktreePath).toBe(
-      preparedCheckout.worktreePath,
-    );
-    expect(remaining()).toEqual([]);
-  });
 
   it("waits for the provider's PR checkout and launches in that worktree", async () => {
     setOperateGrant("secondary", true);
@@ -437,78 +399,6 @@ describe("queued PR checkout", () => {
 });
 afterEach(() => {
   state.cleanups.splice(0).forEach((cleanup) => cleanup());
-});
-
-describe("queued creation workspace delivery", () => {
-  it.each([false, true])(
-    "preserves queued Codespace worktree target after binding changes, bound: %s",
-    async (bound) => {
-      setOperateGrant("secondary", true);
-      state.config.environment.capabilities = { codespaces: true };
-      const queued = message({
-        threadId: ThreadId.make("new-thread"),
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        creation: {
-          projectId: ProjectId.make("project"),
-          projectCwd: "/repo/.git/t3-codespaces/saved-space",
-          codespaceName: "saved-space",
-          workspaceMode: "worktree",
-          branch: "feature/saved",
-          worktreePath: "/old/worktree",
-          startFromOrigin: true,
-        },
-      });
-      await state.manager.enqueue(queued);
-      const { executeAtomQuery } = await import("@t3tools/client-runtime/state/runtime");
-      const { codespacesEnvironment } = await import("./codespaces");
-      await executeAtomQuery(
-        appAtomRegistry,
-        codespacesEnvironment.project({
-          environmentId: queued.environmentId,
-          input: { projectId: queued.creation!.projectId },
-        }),
-        { refresh: true },
-      );
-      state.binding.mockResolvedValue({ name: bound ? "new-binding" : null });
-      await runDrain();
-      expect(state.binding).toHaveBeenCalledTimes(2);
-      const input = state.start.mock.calls[0]![0].input;
-      expect(input.bootstrap.createThread.codespaceName).toBe("saved-space");
-      expect(input.bootstrap.createThread.worktreePath).toBeNull();
-      expect(input.bootstrap.createThread.branch).toBe("feature/saved");
-      expect(input.bootstrap.prepareWorktree).toMatchObject({
-        projectCwd: "/repo/.git/t3-codespaces/saved-space",
-        baseBranch: "feature/saved",
-        startFromOrigin: true,
-      });
-      expect(remaining()).toEqual([]);
-    },
-  );
-  it("keeps creation queued after failed binding reads and retries with current status", async () => {
-    setOperateGrant("secondary", true);
-    state.config.environment.capabilities = { codespaces: true };
-    const queued = message({
-      threadId: ThreadId.make("new-thread"),
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-      creation: {
-        projectId: ProjectId.make("project"),
-        projectCwd: "/repo",
-        workspaceMode: "local",
-        branch: null,
-        worktreePath: null,
-      },
-    });
-    await state.manager.enqueue(queued);
-    state.binding.mockRejectedValueOnce(new Error("Binding read failed"));
-    await runDrain();
-    expect(state.start).not.toHaveBeenCalled();
-    expect(remaining()).toEqual([queued]);
-    state.binding.mockResolvedValue({ name: "now-bound" });
-    state.cleanups.splice(0).forEach((cleanup) => cleanup());
-    await runDrain();
-    expect(state.start).toHaveBeenCalledOnce();
-    expect(remaining()).toEqual([]);
-  });
 });
 
 describe("queued task operation access", () => {

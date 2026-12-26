@@ -409,27 +409,12 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
         const id = `fake-codex-thread-${++threadCounter}`;
         const cwd = stringField(params, "cwd", process.cwd());
         return Effect.succeed({
-          thread: {
-            id,
-            preview: "",
-            cwd,
-            createdAt: 1,
-            updatedAt: 1,
-            turns: [],
-            cliVersion: "0.200.0",
-            ephemeral: false,
-            modelProvider: "openai",
-            projectId: null,
-            sessionId: id,
-            source: "cli",
-            status: { type: "idle" },
-          },
+          thread: { id, preview: "", cwd, createdAt: 1, updatedAt: 1, turns: [] },
           model: "gpt-5.4",
           modelProvider: "openai",
           cwd,
           approvalPolicy: "on-request",
-          approvalsReviewer: "user",
-          sandbox: { type: "dangerFullAccess" },
+          sandbox: { type: "workspaceWrite" },
         });
       }
       case "thread/resume": {

@@ -1,19 +1,18 @@
-import { MenuItem } from "../ui/menu";
 import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import {
-  DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
-  ProviderDriverKind,
-  type ServerProvider,
-  type UnifiedSettings,
   ScheduledTaskId,
   ThreadId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -63,9 +62,9 @@ const threadFamilyRead = {
 
 const state = vi.hoisted(() => ({
   connected: true,
+  pendingPhase: null as "connecting" | "connected" | null,
   tasksLoaded: true,
   remove: vi.fn(),
-  codespaces: false,
   tasks: [] as ScheduledTask[],
   secondary: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
@@ -87,11 +86,11 @@ function taskList(id: string) {
 
 function setup() {
   state.connected = true;
+  state.pendingPhase = null;
   state.tasksLoaded = true;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
   state.secondary = false;
-  state.codespaces = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
@@ -103,12 +102,7 @@ function setup() {
 }
 
 function secondaryEnvironment() {
-  return {
-    ...environment(),
-    environmentId: secondaryId,
-    label: "Secondary",
-    serverConfig: { environment: { platform: "linux", capabilities: { codespaces: false } } },
-  };
+  return { ...environment(), environmentId: secondaryId, label: "Secondary" };
 }
 
 vi.mock(import("../../state/session"), async (original) => ({
@@ -121,26 +115,12 @@ function environment() {
     environmentId,
     label: "Laptop",
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
-    connection: { phase: state.connected ? "connected" : "disconnected" },
+    connection: { phase: state.pendingPhase ?? (state.connected ? "connected" : "disconnected") },
     serverConfig: state.connected
-      ? {
-          environment: {
-            platform: "linux",
-            capabilities: { codespaces: state.codespaces, oneTimeSchedules: true },
-          },
-        }
+      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
       : null,
   };
 }
-
-vi.mock(import("../ProjectCodespacesControl"), () => ({
-  CodespacesMenuItems: ({
-    onCodespaceChange,
-  }: {
-    onCodespaceChange?: ((name: string | null) => void) | undefined;
-  }) => <MenuItem onClick={() => onCodespaceChange?.("cloud")}>Cloud</MenuItem>,
-}));
-vi.mock(import("../WorktreeBaseBranchPicker"), () => ({ WorktreeBaseBranchPicker: () => <></> }));
 
 vi.mock(import("./SettingsScopeContext"), async (original) => {
   const scope = () => {
@@ -199,7 +179,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     data:
       request === null || request === threadFamilyRead
         ? request
-        : { tasks: state.tasksLoaded ? state.tasks : [], refs: [] },
+        : { tasks: state.tasksLoaded ? state.tasks : [] },
     error: null,
     isPending: false,
     refresh: vi.fn(),
@@ -212,9 +192,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useProjects: (() => [
-    { id: projectId, environmentId, title: "Project", workspaceRoot: "/repo" },
-  ]) as never,
+  useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -364,6 +342,46 @@ describe("ScheduledTasksSettings", () => {
       }),
     );
   });
+
+  it.each([
+    { runs: "in new threads", threadId: null, hidden: "gpt-5.4", name: "GPT-5.4" },
+    { runs: "in one thread", threadId: task.threadId, hidden: "gpt-5.5", name: "Bound model" },
+  ])("names the hidden model of a task that runs $runs", async ({ threadId, hidden, name }) => {
+    const selection = setupEffortTask();
+    state.tasks = [{ ...task, threadId, modelSelection: selection }];
+    state.settings = {
+      ...state.settings,
+      providerModelPreferences: {
+        [selection.instanceId]: { hiddenModels: [hidden], modelOrder: [] },
+      },
+    };
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await expect.element(page.getByRole("button", { name: "Save task" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name, exact: true }), { timeout: 3_000 })
+      .toBeVisible();
+  });
+
+  it("shows loading instead of disconnected while a machine's config is pending", async () => {
+    setup();
+    state.connected = false;
+    await using screen = await render(<ScheduledTasksSettings />);
+    for (const phase of ["connecting", "connected"] as const) {
+      state.pendingPhase = phase;
+      await screen.rerender(<ScheduledTasksSettings key={phase} />);
+      await expect
+        .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
+        .toBeVisible();
+      await expect.element(screen.getByText("Environment disconnected")).not.toBeInTheDocument();
+    }
+    state.secondary = true;
+    await screen.rerender(<ScheduledTasksSettings key="multi" />);
+    await expect.element(screen.getByText(/Not connected/)).not.toBeInTheDocument();
+    state.pendingPhase = null;
+    await screen.rerender(<ScheduledTasksSettings key="disconnected" />);
+    await expect.element(screen.getByText(/Not connected: Laptop/)).toBeVisible();
+  });
+
   it("creates on a permitted secondary and reacts to permission changes", async () => {
     setup();
     state.secondary = true;
@@ -383,124 +401,5 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(create).toBeEnabled();
     await create.click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
-  });
-
-  it("waits for every machine before saying there are no tasks", async () => {
-    setup();
-    state.secondary = true;
-    const registry = AtomRegistry.make();
-    using _registry = { [Symbol.dispose]: () => registry.dispose() };
-    registry.set(taskList(secondaryId), AsyncResult.success({ tasks: [], timeZone: "UTC" }));
-    await using screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <ScheduledTasksSettings />
-      </RegistryContext.Provider>,
-    );
-    await expect
-      .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
-      .toBeVisible();
-    await expect.element(screen.getByText("No scheduled tasks")).not.toBeInTheDocument();
-
-    await act(() =>
-      registry.set(
-        taskList(environmentId),
-        AsyncResult.success({ tasks: [task], timeZone: "UTC" }),
-      ),
-    );
-    await expect.element(screen.getByText("Review issues")).toBeVisible();
-    await expect.element(screen.getByText("No scheduled tasks")).not.toBeInTheDocument();
-    await expect
-      .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
-      .not.toBeInTheDocument();
-  });
-
-  it("keeps the permitted representative as the creation target", async () => {
-    setup();
-    state.secondary = true;
-    state.codespaces = true;
-    await using screen = await render(<ScheduledTasksSettings />);
-    await screen.getByRole("button", { name: "New task" }).click();
-    await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Laptop");
-    await page.getByRole("button", { name: "Host", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Cloud", exact: true }).click();
-    await expect.element(page.getByRole("button", { name: "cloud", exact: true })).toBeVisible();
-    await page.getByLabelText("Runs on").click();
-    await page.getByRole("option", { name: /Secondary/ }).click();
-    await expect
-      .element(page.getByRole("button", { name: "cloud", exact: true }))
-      .not.toBeInTheDocument();
-    await page.getByLabelText("Runs on").click();
-    await page.getByRole("option", { name: /Laptop/ }).click();
-    await expect.element(page.getByRole("button", { name: "Host", exact: true })).toBeVisible();
-  });
-
-  it("disables creation without a connected target", async () => {
-    setup();
-    state.connected = false;
-    await using screen = await render(<ScheduledTasksSettings />);
-    await expect.element(screen.getByRole("button", { name: "New task" })).toBeDisabled();
-  });
-
-  it("keeps a linked task's unsaved edits across a disconnect and reconnect", async () => {
-    setup();
-    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await expect.element(page.getByRole("dialog").getByText("Fix login bug")).toBeVisible();
-    const name = page.getByRole("dialog").getByRole("textbox", { name: "Name" });
-    await expect.element(name).toHaveValue("Review issues");
-    await userEvent.fill(name, "Review stale issues");
-
-    state.connected = false;
-    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-
-    await expect.element(name).toHaveValue("Review stale issues");
-
-    state.connected = true;
-    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-    await expect.element(name).toHaveValue("Review stale issues");
-  });
-
-  it("offers no model choice for a task bound to a thread, whose runs use the thread's model", async () => {
-    setupEffortTask();
-    state.tasks = [{ ...state.tasks[0]!, threadId: task.threadId }];
-    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await expect.element(page.getByRole("dialog").getByText("Fix login bug")).toBeVisible();
-    const enabledPicker = document.querySelector(
-      '[role="dialog"] [data-chat-provider-model-picker]:not(:disabled)',
-    );
-    expect(enabledPicker).toBeNull();
-    expect(page.getByRole("button", { name: "High", exact: true }).query()).toBeNull();
-    await expect
-      .element(page.getByRole("dialog").getByRole("button", { name: "Bound model", exact: true }))
-      .toBeDisabled();
-  });
-
-  it("keeps an editor the user opened when the linked task loads later", async () => {
-    setup();
-    state.tasksLoaded = false;
-    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
-    const dialog = page.getByRole("dialog");
-    const name = dialog.getByRole("textbox", { name: "Name" });
-    await userEvent.fill(name, "My draft");
-
-    state.tasksLoaded = true;
-    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
-
-    await expect.element(dialog.getByRole("heading", { name: "New task" })).toBeInTheDocument();
-    await expect.element(name).toHaveValue("My draft");
-  });
-
-  it("keeps a new task's draft when the user clicks outside the editor", async () => {
-    setup();
-    await using _screen = await render(<ScheduledTasksSettings />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
-    const dialog = page.getByRole("dialog");
-    const name = dialog.getByRole("textbox", { name: "Name" });
-    await userEvent.fill(name, "My draft");
-
-    await userEvent.click(document.body, { position: { x: 1, y: 1 } });
-
-    await expect.element(dialog).toHaveAttribute("data-open");
-    await expect.element(name).toHaveValue("My draft");
   });
 });

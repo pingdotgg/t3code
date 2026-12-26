@@ -1,8 +1,7 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -17,37 +16,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
-import {
-  listen,
-  resolveStartupRecoveryOffer,
-  resolveStartupRecoveryReleasesUrl,
-} from "./DesktopStartupRecovery.ts";
-
-it.each([
-  [
-    "provider: github\nowner: Saikrishna1876\nrepo: t3code\n",
-    "https://github.com/Saikrishna1876/t3code/releases",
-  ],
-  [
-    "provider: github\nowner: another-owner\nrepo: custom-builds\n",
-    "https://github.com/another-owner/custom-builds/releases",
-  ],
-  [
-    "provider: 'github'\nowner: \"pingdotgg\"\nrepo: 't3code'\n",
-    "https://github.com/pingdotgg/t3code/releases",
-  ],
-  ["", "https://github.com/Saikrishna1876/t3code/releases"],
-  [
-    "provider: generic\nurl: https://example.com\n",
-    "https://github.com/Saikrishna1876/t3code/releases",
-  ],
-  [
-    "provider: github\nowner: ../wrong\nrepo: t3code\n",
-    "https://github.com/Saikrishna1876/t3code/releases",
-  ],
-] as const)("uses the packaged update repository from %j", (config, expected) => {
-  expect(resolveStartupRecoveryReleasesUrl(config)).toBe(expected);
-});
+import { listen, resolveStartupRecoveryOffer } from "./DesktopStartupRecovery.ts";
 
 const updateState = (patch: Partial<DesktopUpdateState>): DesktopUpdateState => ({
   ...createInitialDesktopUpdateState(
@@ -94,7 +63,6 @@ it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (st
       yield* listen.pipe(
         Effect.provide(
           Layer.mergeAll(
-            FileSystem.layerNoop({ readFileString: () => Effect.succeed("") }),
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               appVersion: "0.1.3",
               logDir: "/task/logs",
@@ -171,7 +139,6 @@ it.effect("installs the build the update action downloaded, not the one it offer
       yield* listen.pipe(
         Effect.provide(
           Layer.mergeAll(
-            FileSystem.layerNoop({ readFileString: () => Effect.succeed("") }),
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               appVersion: "0.1.3",
               logDir: "/task/logs",

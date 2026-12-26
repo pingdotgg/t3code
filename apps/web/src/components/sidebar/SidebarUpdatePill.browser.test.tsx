@@ -1,9 +1,14 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import { getMessages } from "gt-react";
+import type { CSSProperties } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { Sidebar, SidebarProvider } from "../ui/sidebar";
+import { SidebarChromeFooter } from "./SidebarChrome";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -38,6 +43,11 @@ vi.mock("../../env", async (importOriginal) => ({
   get isElectron() {
     return mocks.isElectron;
   },
+}));
+vi.mock("../../state/environments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/environments")>()),
+  usePullRequestsSupported: () => true,
+  useIssuesSupported: () => true,
 }));
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
@@ -97,37 +107,6 @@ function setup(
 }
 
 describe("SidebarUpdatePill update everything", () => {
-  it("does not refocus the update button after a pointer cancel", async () => {
-    for (const upstreamAvailable of [false, true]) {
-      setup(
-        upstreamAvailable
-          ? {
-              ...nightlyUpdate([]),
-              status: "up-to-date",
-              availableVersion: null,
-              upstreamRelease: {
-                version: "0.1.10",
-                url: "https://github.com/pingdotgg/t3code/releases/tag/v0.1.10",
-              },
-            }
-          : null,
-        { hasUpdates: true },
-      );
-      await using screen = await render(<SidebarUpdatePill />);
-      if (upstreamAvailable) {
-        await expect
-          .element(screen.getByRole("button", { name: /missing from fork/ }))
-          .toBeVisible();
-      }
-      const button = screen.getByRole("button", { name: "Update everything" });
-      await userEvent.click(button);
-      const cancel = page.getByRole("button", { name: "Cancel" });
-      await expect.element(cancel).toBeVisible();
-      await userEvent.click(cancel);
-      await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
-      expect(document.activeElement).not.toBe(button.element());
-    }
-  });
   it("checks this app too when it has no update on offer", async () => {
     const upToDate: DesktopUpdateState = {
       ...nightlyUpdate([]),
@@ -186,5 +165,76 @@ describe("SidebarUpdatePill update everything", () => {
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("SidebarUpdatePill install", () => {
+  it("moves the release notes into the install dialog when a screen reader opens it", async () => {
+    using _bridge = stubGlobal("desktopBridge", { getLocalEnvironmentBootstraps: () => [] });
+    setup({
+      ...nightlyUpdate([
+        { version: "0.0.50-nightly.2", items: ["Faster sidebar scrolling."], totalItems: 1 },
+      ]),
+      status: "downloaded",
+      downloadedVersion: "0.0.50-nightly.2",
+    });
+    await using screen = await render(
+      <>
+        <SidebarUpdatePill />
+        <ConfirmDialogHost />
+      </>,
+    );
+    // Already loaded in the running app, where the dialog takes focus right after the press.
+    await getMessages();
+    await userEvent.tab();
+    await expect.element(page.getByText("Faster sidebar scrolling.")).toBeVisible();
+
+    // Screen readers turn Enter into a whole pointer press. Base UI ignores focus moves until its
+    // 0 ms pointerdown timer fires, and in the app the dialog takes focus before that.
+    const setTimeout = window.setTimeout;
+    using _timers = vi
+      .spyOn(window, "setTimeout")
+      .mockImplementation(((run: () => void, ms?: number) =>
+        setTimeout(run, ms || 250)) as typeof window.setTimeout);
+    const button = screen.getByRole("button", { name: /restart and install/ }).element();
+    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
+    button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+
+    await expect.element(page.getByRole("button", { name: "Confirm" })).toHaveFocus();
+    const notes = page.getByText("Faster sidebar scrolling.");
+    await expect
+      .element(
+        page
+          .getByRole("region", { name: "Update release notes" })
+          .getByText("Faster sidebar scrolling."),
+      )
+      .toBeVisible();
+    await expect.element(notes).toHaveLength(1);
+  });
+});
+
+describe("SidebarChromeFooter at the narrowest sidebar", () => {
+  it.each([
+    ["one update button", "up-to-date", 6],
+    ["the manual update notice and Update everything", "manual", 7],
+  ] as const)("keeps every button inside with %s", async (_, status, count) => {
+    await page.viewport(1280, 800);
+    setup({ ...nightlyUpdate([]), status }, { hasUpdates: true });
+    await using screen = await render(
+      <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
+        <Sidebar>
+          <SidebarChromeFooter isElectron />
+        </Sidebar>
+      </SidebarProvider>,
+    );
+    const last = screen.getByRole("button", { name: "Update everything" });
+    await expect.element(last).toBeVisible();
+    const footer = last.element().closest('[data-sidebar="footer"]')!;
+    expect(footer.querySelectorAll("button")).toHaveLength(count);
+    expect(last.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      footer.getBoundingClientRect().right,
+    );
   });
 });

@@ -3,7 +3,7 @@ import type {
   DesktopUpdateChannel,
   DesktopUpdateReleaseNote,
   DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 function nextStatusAfterDownloadFailure(
   currentState: DesktopUpdateState,
@@ -56,7 +56,6 @@ export function reduceDesktopUpdateStateOnCheckStart(
   return {
     ...withoutTrackMismatch(state),
     status: "checking",
-    upstreamRelease: undefined,
     checkedAt,
     releaseNotes: hasDownloadedUpdate ? state.releaseNotes : [],
     omittedReleaseCount: hasDownloadedUpdate ? state.omittedReleaseCount : 0,
@@ -109,7 +108,6 @@ export function reduceDesktopUpdateStateOnUpdateAvailable(
   return {
     ...withoutTrackMismatch(state),
     status: isDownloadedVersion ? "downloaded" : "available",
-    upstreamRelease: undefined,
     availableVersion: version,
     downloadedVersion: isDownloadedVersion ? version : null,
     releaseNotes: preserveReleaseNotes ? state.releaseNotes : releaseNotes,
@@ -142,7 +140,6 @@ export function reduceDesktopUpdateStateOnNoUpdate(
   return {
     ...withoutTrackMismatch(state),
     status: "up-to-date",
-    upstreamRelease: undefined,
     availableVersion: null,
     downloadedVersion: null,
     releaseNotes: [],

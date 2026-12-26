@@ -1,29 +1,20 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
+import { CommandId, MessageId, type ProjectId, type RunId } from "@t3tools/contracts/baseSchemas";
+import type { GitCommandError, VcsListRefsInput, VcsListRefsResult } from "@t3tools/contracts/git";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import {
-  CommandId,
-  type GitCommandError,
-  type CodespacesError,
-  type VcsError,
-  type TaskFolderError,
-  MessageId,
-  type ProjectId,
-  type RunId,
   WorktreeMcpFailure,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
   type WorktreeMcpSetupScriptStatus,
   type WorktreeMcpStatusResult,
-  type VcsListRefsInput,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeMcp";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import { makeWorkspacePathExists } from "../codespaces/CodespacesWorkspace.ts";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
@@ -55,10 +46,7 @@ export class WorktreeMcpService extends Context.Service<
         readonly worktreePath: string | null;
         readonly workspaceRoot: string;
       },
-    ) => Effect.Effect<
-      VcsListRefsResult,
-      GitCommandError | PlatformError.PlatformError | CodespacesError | VcsError
-    >;
+    ) => Effect.Effect<VcsListRefsResult, GitCommandError | PlatformError.PlatformError>;
   }
 >()("t3/mcp/WorktreeMcpService") {}
 
@@ -81,7 +69,7 @@ const asOperationFailed = (prefix: string) =>
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
-  const workspacePathExists = yield* makeWorkspacePathExists;
+  const fileSystem = yield* FileSystem.FileSystem;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -192,7 +180,7 @@ const make = Effect.gen(function* () {
     }
 
     const project = yield* loadProject(scope, projection.thread.projectId);
-    const projectCwd = threadWorkspaceRoot(projection.thread, project.workspaceRoot);
+    const projectCwd = project.workspaceRoot;
     // The agent asks, so its thread's modes decide what of the project's own code runs for it:
     // as they are when each piece is about to run, since the fetch in between can take a while.
     const projectCommandsNow = loadThread(scope).pipe(
@@ -213,23 +201,21 @@ const make = Effect.gen(function* () {
     );
 
     // A project that tracks repositories moves into a task folder: its own folder, which need
-    // not be a repository, and a worktree of each tracked one.
-    const taskPlan =
-      projection.thread.codespaceName != null
-        ? null
-        : yield* taskFolders
-            .plan({ projectId: project.id, uncapped: true })
-            .pipe(asOperationFailed("Unable to read the project's repositories"));
-    if (taskPlan !== null) {
-      yield* TaskFolders.requireSomeRepository(taskPlan).pipe(
-        Effect.mapError((error) => failure("invalid_request", error.detail)),
-      );
-    }
+    // not be a repository, and a worktree of each tracked one. The agent cannot pick repositories.
+    const taskPlan = yield* taskFolders
+      .plan({ projectId: project.id, uncapped: true })
+      .pipe(asOperationFailed("Unable to read the project's repositories"));
+    yield* TaskFolders.requireSomeRepository(taskPlan).pipe(
+      Effect.mapError((error) => failure("invalid_request", error.detail)),
+    );
     const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
-    const localStatus = yield* gitWorkflow
-      .localStatus({ cwd: projectCwd })
-      .pipe(asOperationFailed("Unable to read git status"));
-    if (projectIsRepository && !localStatus.isRepo) {
+    // Not the full status, which scans the whole checkout.
+    if (
+      projectIsRepository &&
+      (yield* gitWorkflow
+        .repositoryRoot(projectCwd)
+        .pipe(asOperationFailed("Unable to read the project's repository"))) === null
+    ) {
       return yield* failure(
         "invalid_request",
         `Project workspace '${projectCwd}' is not a git repository.`,
@@ -266,13 +252,16 @@ const make = Effect.gen(function* () {
       // Each repository starts from its own default branch.
       baseRef = "HEAD";
     } else if (baseRef === undefined) {
-      if (localStatus.refName === null) {
+      const currentBranch = yield* gitWorkflow
+        .currentBranch(projectCwd)
+        .pipe(asOperationFailed("Unable to read the current branch"));
+      if (currentBranch === null) {
         return yield* failure(
           "invalid_request",
           "Could not determine the current branch of the project workspace (detached HEAD?). Pass baseRef explicitly.",
         );
       }
-      baseRef = localStatus.refName;
+      baseRef = currentBranch;
     }
 
     const startFromOrigin =
@@ -283,7 +272,13 @@ const make = Effect.gen(function* () {
     let startedFromOrigin = false;
     // Set when a repository the project only contains could not get its worktree.
     let leftOutDetail: string | undefined;
+    let preparedCheckout: GitVcsDriver.CreateWorktreeOptions["preparedCheckout"];
     if (startFromOrigin && projectIsRepository) {
+      if (taskPlan === null) {
+        preparedCheckout = yield* gitWorkflow
+          .prepareWorktreeCheckout(projectCwd, baseRef)
+          .pipe(withRepositoryHooksNow);
+      }
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
         .pipe(
@@ -314,13 +309,16 @@ const make = Effect.gen(function* () {
             > =>
               taskPlan === null
                 ? gitWorkflow
-                    .createWorktree({
-                      cwd: projectCwd,
-                      refName: worktreeBaseRef,
-                      newRefName: input.branch,
-                      baseRefName,
-                      path: null,
-                    })
+                    .createWorktree(
+                      {
+                        cwd: projectCwd,
+                        refName: worktreeBaseRef,
+                        newRefName: input.branch,
+                        baseRefName,
+                        path: null,
+                      },
+                      { preparedCheckout },
+                    )
                     .pipe(Effect.map((created) => ({ ...created.worktree, taskFolder: null })))
                 : taskFolders
                     .create({
@@ -408,16 +406,9 @@ const make = Effect.gen(function* () {
               worktreePath,
               expectedWorktreePath: null,
               // Binding detaches the session and ends the caller; a later send could lose the race.
-              ...(input.continuationPrompt !== undefined
-                ? {
-                    continuation: {
-                      messageId: ids.continuationMessageId,
-                      text: input.continuationPrompt,
-                    },
-                  }
-                : resumeRunId === null
-                  ? {}
-                  : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
+              ...(resumeRunId === null
+                ? {}
+                : { continuation: { messageId: ids.continuationMessageId, resumeRunId } }),
             })
             .pipe(
               Effect.catchCause((cause) => {
@@ -475,7 +466,7 @@ const make = Effect.gen(function* () {
               ),
               project: {
                 id: project.id,
-                workspaceRoot: projectCwd,
+                workspaceRoot: project.workspaceRoot,
                 scripts: project.scripts,
               },
             })
@@ -515,7 +506,7 @@ const make = Effect.gen(function* () {
         return result;
       }),
     );
-  });
+  }, Effect.scoped);
 
   const handoff: WorktreeMcpService["Service"]["handoff"] = Effect.fn("WorktreeMcpService.handoff")(
     function* (callerScope, input, activeRunId) {
@@ -570,7 +561,7 @@ const make = Effect.gen(function* () {
         attached: worktreePath !== null,
         worktreePath,
         branch: checkedOutBranch ?? recordedBranch,
-        projectWorkspaceRoot: threadWorkspaceRoot(projection.thread, project.workspaceRoot),
+        projectWorkspaceRoot: project.workspaceRoot,
         defaultStartFromOrigin,
       };
       return result;
@@ -580,12 +571,18 @@ const make = Effect.gen(function* () {
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
-    // Storage cleanup removes a worktree but keeps its path on the thread.
-    const cwd =
-      worktreePath !== null && (yield* workspacePathExists(worktreePath))
-        ? worktreePath
-        : workspaceRoot;
-    return yield* gitWorkflow.listRefs({ ...refs, cwd });
+    // Storage cleanup removes a worktree but keeps its path on the thread; leftovers can keep the folder.
+    if (
+      worktreePath !== null &&
+      worktreePath !== workspaceRoot &&
+      (yield* fileSystem.exists(worktreePath))
+    ) {
+      const worktreeRefs = yield* gitWorkflow.listRefs({ ...refs, cwd: worktreePath });
+      if (worktreeRefs.isRepo) {
+        return worktreeRefs;
+      }
+    }
+    return yield* gitWorkflow.listRefs({ ...refs, cwd: workspaceRoot });
   });
 
   return WorktreeMcpService.of({ handoff, status, listRefs });

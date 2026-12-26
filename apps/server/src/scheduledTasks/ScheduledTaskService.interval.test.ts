@@ -1,11 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import {
-  EventId,
-  ProjectId,
-  ProviderInstanceId,
-  ScheduledTaskUpsertInput,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,7 +15,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
@@ -461,65 +456,4 @@ it.effect("a gate that fails after the clock steps back does not reopen its slot
       );
     }).pipe(Effect.provide(gatedLayer));
   }),
-);
-
-it.effect.each([{ bound: false }, { bound: true }])(
-  "rejects enabled Codespace gates and never runs a stored one on the host (bound: $bound)",
-  ({ bound }) =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
-      const hostRuns = yield* Ref.make(0);
-
-      const sql = yield* SqlClient.SqlClient;
-      const gatedLayer = makeScheduledTaskServiceLayer({
-        sql,
-        decorateThreadManagement: (real) => ({
-          ...real,
-          getThreadShell: () =>
-            Effect.succeed({
-              projectId: input.projectId,
-              codespaceName: "space",
-              worktreePath: null,
-              deletedAt: null,
-              archivedAt: null,
-            } as never),
-          getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
-        }),
-        processRunner: ProcessRunner.ProcessRunner.of({
-          run: () =>
-            Ref.update(hostRuns, (count) => count + 1).pipe(Effect.as(processRunOutput(1))),
-        }),
-      });
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const service = yield* ScheduledTaskService.ScheduledTaskService;
-        const destination = {
-          ...input,
-          ...(bound ? { threadId: "thread-gated" } : { codespaceName: "space" }),
-          schedule: { type: "interval", everyMs: 60_000 },
-        };
-        const gateScript = "test -f ready";
-        const rejection = yield* service
-          .upsert(yield* decodeInput({ ...destination, gateScript }))
-          .pipe(Effect.flip);
-        expect(rejection.message).toContain("Gate scripts require a host workspace");
-
-        const { task } = yield* service.upsert(yield* decodeInput(destination));
-        // Simulate a persisted task from before save validation.
-        yield* sql`UPDATE scheduled_tasks SET gate_script = ${gateScript} WHERE task_id = ${task.id}`;
-        const recorded = yield* Effect.forkChild(
-          service.subscribeList().pipe(
-            Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "failed"),
-            Stream.runHead,
-          ),
-        );
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("66 seconds");
-        yield* Fiber.join(recorded);
-        expect((yield* service.list()).tasks[0]?.lastRunError).toContain(
-          "Gate scripts require a host workspace",
-        );
-        expect(yield* Ref.get(hostRuns)).toBe(0);
-      }).pipe(Effect.provide(gatedLayer));
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

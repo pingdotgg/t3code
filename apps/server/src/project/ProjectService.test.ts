@@ -1,4 +1,3 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -7,14 +6,10 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CommandId,
-  type Project,
-  ProjectId,
-  type ProjectTrackedFolder,
-  ProviderInstanceId,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,7 +21,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -104,7 +99,6 @@ const layerTestFor = (
     | ProjectFaviconResolver.ProjectFaviconResolver
     | RepositoryIdentityResolver.RepositoryIdentityResolver
   >,
-  singleProject?: true,
 ) =>
   RuntimeLayer.layerProjectService.pipe(
     Layer.provideMerge(ProjectEnrichmentService.layer),
@@ -112,56 +106,12 @@ const layerTestFor = (
     Layer.provideMerge(projectMetadataLayer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerSettings.layerTest()),
-    Layer.provide(
-      ServerConfig.ServerConfig.pipe(
-        Effect.map((config) => ({ ...config, ...(singleProject ? { singleProject } : {}) })),
-        Layer.effect(ServerConfig.ServerConfig),
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-test-" })),
-      ),
-    ),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-test-" })),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provideMerge(layerEnrichmentCompletions),
   );
 
 const layerTest = layerTestFor(layerMetadata);
-
-it.effect("limits a single-project host to its original checkout and project", () =>
-  Effect.gen(function* () {
-    const projects = yield* ProjectService.ProjectService;
-    const cwd = yield* HostProcess.WorkingDirectory;
-    const path = yield* Path.Path;
-    const other = path.join(cwd, "unrelated");
-    const input = {
-      commandId: CommandId.make("start-project"),
-      projectId: ProjectId.make("startup-project"),
-      title: "Startup",
-      workspaceRoot: cwd,
-    };
-    const wrongProject = yield* Effect.flip(
-      projects.create({ ...input, workspaceRoot: other, createWorkspaceRootIfMissing: true }),
-    );
-    assert.instanceOf(wrongProject, ProjectService.ProjectInvalidError);
-    const trackedFolder = yield* Effect.flip(
-      projects.create({ ...input, trackedFolders: [{ name: "Unrelated", path: other }] }),
-    );
-    assert.instanceOf(trackedFolder, ProjectService.ProjectInvalidError);
-    const first = yield* projects.bootstrap(input);
-    const second = yield* projects.bootstrap({
-      ...input,
-      projectId: ProjectId.make("retry-project"),
-    });
-    assert.equal(second.project.id, first.project.id);
-    assert.isFalse(second.created);
-    const moved = yield* Effect.flip(
-      projects.update({
-        commandId: CommandId.make("move-project"),
-        projectId: first.project.id,
-        workspaceRoot: other,
-      }),
-    );
-    assert.instanceOf(moved, ProjectService.ProjectInvalidError);
-  }).pipe(Effect.provide(Layer.merge(layerTestFor(layerMetadata, true), NodeServices.layer))),
-);
 
 it.effect("resolves only the requested active project page in creation order", () =>
   Effect.gen(function* () {
@@ -281,7 +231,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
     const service = yield* ProjectService.make.pipe(
       Effect.provideService(ServerSettings.ServerSettingsService, {
         ...settings,
-        updateSettings: (patch) =>
+        updateProjectSettingsOverrides: (id, update, patch) =>
           Effect.suspend(() => {
             if (failWrite) {
               failWrite = false;
@@ -293,7 +243,7 @@ it.effect("a retry finishes saving project actions after a settings write failur
                 }),
               );
             }
-            return settings.updateSettings(patch);
+            return settings.updateProjectSettingsOverrides(id, update, patch);
           }),
       }),
     );
@@ -330,6 +280,29 @@ it.effect("a retry finishes saving project actions after a settings write failur
       ),
     ),
   ),
+);
+
+it.effect("preserves a concurrent MCP override when saving project settings", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = ProjectId.make("project:mcp-race");
+    const addMcp = settings.updateProjectMcpServer(projectId, "docs", { enabled: false });
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getSettings: settings.getSettings.pipe(Effect.tap(() => addMcp)),
+        updateProjectSettingsOverrides: (id, update, patch) =>
+          addMcp.pipe(Effect.andThen(settings.updateProjectSettingsOverrides(id, update, patch))),
+      }),
+    );
+    const cmd = (suffix: string) => CommandId.make(`command:mcp-race:${suffix}`);
+    yield* service.create({ commandId: cmd("c"), projectId, title: "MCP", workspaceRoot: "/w" });
+    yield* service.update({ commandId: cmd("u"), projectId, autoPull: true });
+    assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+      defaultAutoPull: true,
+      mcpServers: { docs: { enabled: false } },
+    });
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
@@ -1030,7 +1003,7 @@ it.effect(
       const service = yield* ProjectService.make.pipe(
         Effect.provideService(ServerSettings.ServerSettingsService, {
           ...settings,
-          updateSettings: (patch) =>
+          updateProjectSettingsOverrides: (id, update, patch) =>
             Effect.gen(function* () {
               if (serviceRef !== null) {
                 observedDuringBeforeCommit.push(yield* serviceRef.topologyRevision);
@@ -1043,7 +1016,7 @@ it.effect(
                   cause: new Error("Temporary settings write failure"),
                 });
               }
-              return yield* settings.updateSettings(patch);
+              return yield* settings.updateProjectSettingsOverrides(id, update, patch);
             }),
         }),
         Effect.provideService(EventSink.EventSinkV2, {

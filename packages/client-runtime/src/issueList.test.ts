@@ -1,14 +1,12 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueListEntry,
   IssueListResult,
   IssueTrackerKind,
   IssueTrackerSummary,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { EnvironmentProject } from "./state/shell.ts";
 import {
   applyIssueContinuations,
   continueIssuePage,
@@ -244,15 +242,16 @@ describe("issueFilterScopes", () => {
 });
 
 describe("groupIssues", () => {
+  const github = {
+    tracker: "github",
+    host: "github.com",
+    projectCount: 1,
+    capabilities: { labels: true, assignees: true },
+    configured: true,
+    detail: null,
+  } as IssueTrackerSummary;
+
   it("lists an issue once when two environments hold the same repository", () => {
-    const github = {
-      tracker: "github",
-      host: "github.com",
-      projectCount: 1,
-      capabilities: { labels: true, assignees: true },
-      configured: true,
-      detail: null,
-    } as IssueTrackerSummary;
     const page = answer({
       trackers: [github],
       entries: [entry({ key: "1" }), entry({ key: "2" })],
@@ -274,99 +273,32 @@ describe("groupIssues", () => {
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
 
-  it("keeps same-keyed issues from two Linear workspaces apart", () => {
-    const linear = {
-      tracker: "linear",
-      host: "linear.app",
-      projectCount: 1,
-      capabilities: { labels: true, assignees: true },
-      configured: true,
-      detail: null,
-    } as IssueTrackerSummary;
-    const inWorkspace = (workspace: string) =>
-      answer({
-        trackers: [linear],
+  it("takes from a saved list only what no other environment has answered", () => {
+    const own = { scope: "acme/own", url: "https://github.com/acme/own/issues/5" };
+    const saved = {
+      ...answer({
+        trackers: [github],
         entries: [
-          entry({
-            tracker: "linear" as IssueTrackerKind,
-            host: "linear.app",
-            scope: "ENG",
-            key: "ENG-1",
-            url: `https://linear.app/${workspace}/issue/ENG-1`,
-          }),
+          entry({ key: "1", title: "Old title" }),
+          entry({ key: "2", title: "Closed since" }),
+          entry({ key: "5", ...own }),
         ],
-      });
-    const held = holdIssuePages(
-      [
-        [environmentId, inWorkspace("acme")],
-        ["env-2" as EnvironmentId, inWorkspace("globex")],
-      ],
-      new Map(),
-    );
+      }),
+      saved: true,
+    };
+    const { projectId, tracker, host, scope } = entry({ key: "1" });
+    const fresh = answer({
+      trackers: [github],
+      entries: [entry({ key: "1" })],
+      scopes: [{ projectId, tracker, host, scope }],
+    });
+    const answers = [
+      [environmentId, saved],
+      ["env-2" as EnvironmentId, fresh],
+    ] as const;
+    const held = holdIssuePages(answers, new Map());
     const [group] = groupIssues(held, "", []);
-    expect(group!.rows.map((row) => row.url)).toEqual([
-      "https://linear.app/acme/issue/ENG-1",
-      "https://linear.app/globex/issue/ENG-1",
-    ]);
-  });
-
-  const githubSummary = {
-    tracker: "github",
-    host: "github.com",
-    projectCount: 1,
-    capabilities: { labels: true, assignees: true },
-    configured: true,
-    detail: null,
-  } as IssueTrackerSummary;
-  const linearSummary = {
-    tracker: "linear",
-    host: "linear.app",
-    projectCount: 1,
-    capabilities: { labels: true, assignees: true },
-    configured: true,
-    detail: null,
-  } as IssueTrackerSummary;
-
-  it("groups a Linear failure under Linear, not the project's git host", () => {
-    const githubProject = {
-      environmentId,
-      id: api,
-      repositoryIdentity: { provider: "github" },
-    } as unknown as EnvironmentProject;
-    const error = {
-      projectId: api,
-      projectTitle: "api",
-      message: "Linear refused",
-      tracker: "linear" as IssueTrackerKind,
-      host: "linear.app",
-    };
-    const held = holdIssuePages(
-      [[environmentId, answer({ trackers: [githubSummary, linearSummary], errors: [error] })]],
-      new Map(),
-    );
-    const groups = groupIssues(held, "", [githubProject]);
-    expect(groups.find((group) => group.tracker.tracker === "linear")!.errors).toEqual([
-      { ...error, environmentId },
-    ]);
-    expect(groups.find((group) => group.tracker.tracker === "github")!.errors).toEqual([]);
-  });
-
-  it("keeps a failure with no matching group off an unrelated tracker", () => {
-    const error = {
-      projectId: api,
-      projectTitle: "api",
-      message: "Linear refused",
-      tracker: "linear" as IssueTrackerKind,
-      host: "linear.app",
-    };
-    const held = holdIssuePages(
-      [[environmentId, answer({ trackers: [githubSummary], errors: [error] })]],
-      new Map(),
-    );
-    const groups = groupIssues(held, "", []);
-    expect(groups.find((group) => group.tracker.tracker === "github")!.errors).toEqual([]);
-    expect(groups.find((group) => group.tracker.tracker === "linear")!.errors).toEqual([
-      { ...error, environmentId },
-    ]);
+    expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
+    expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
   });
 });

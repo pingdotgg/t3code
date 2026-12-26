@@ -1,10 +1,5 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
-import { useProjects, useServerConfigs } from "../../state/entities";
-import { useWorkspaceEnvironments } from "../../state/workspace";
-import { isPickableProjectMember } from "@t3tools/client-runtime/state/project-grouping";
-import { CodespacesPickerRows } from "../connection/CodespacesSettings";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -12,11 +7,9 @@ import { SelectionRow } from "../../components/ui/SelectionRow";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { shouldCheckoutNewTaskBranch } from "./new-task-context-presentation";
 import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
-import {
-  AuthSourceControlWriteScope,
-  resolveEnvironmentMachineKind,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { LegendList } from "@legendapp/list/react-native";
 import {
   isAtomCommandInterrupted,
@@ -47,7 +40,6 @@ import type { AppBarSearch } from "../../components/ui/AppBar";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
 import { checkoutNewTaskBranch } from "./checkout-new-task-branch";
 import { filterNewTaskBranches } from "./new-task-context-presentation";
-import { isSameRepository } from "./new-task-project-selection";
 import { useDebouncedValue, usePaginatedBranches } from "../../state/queries";
 import { setPendingConnectionError } from "../../state/use-remote-environment-registry";
 
@@ -217,47 +209,9 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const serverConfigs = useServerConfigs();
-  const projects = useProjects();
-  const workspaceEnvironments = useWorkspaceEnvironments();
-  const project = flow.selectedProject;
-  const selectedCapabilities =
-    project && serverConfigs.get(project.environmentId)?.environment.capabilities;
-  const environments = flow.environments
-    .map((entry) => {
-      const { environmentId } = entry;
-      if (
-        environmentId === flow.selectedEnvironmentId ||
-        !serverConfigs.get(environmentId)?.environment.capabilities.dedicatedCodespaceHost
-      ) {
-        return { ...entry, dedicatedProjectId: null };
-      }
-      if (
-        !selectedCapabilities?.dedicatedCodespaceHost ||
-        !workspaceEnvironments.some(
-          (environment) =>
-            environment.environmentId === environmentId &&
-            environment.isEnabled &&
-            environment.connectionState === "connected",
-        )
-      ) {
-        return null;
-      }
-      // Use the paired host's own project and check its repository before retargeting.
-      const [target, extra] = projects.filter(
-        (candidate) => candidate.environmentId === environmentId,
-      );
-      return target &&
-        !extra &&
-        isPickableProjectMember(target) &&
-        isSameRepository(target, project)
-        ? { ...entry, dedicatedProjectId: target.id }
-        : null;
-    })
-    .filter((entry) => entry !== null);
-  const pinnedEnvironments = environments.filter((environment) => environment.isPinned);
-  const otherEnvironments = environments.filter((environment) => !environment.isPinned);
-  const renderRows = (environments: typeof pinnedEnvironments) => (
+  const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
+  const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
+  const renderRows = (environments: typeof flow.environments) => (
     <PickerSurface>
       {environments.map((environment, index) => (
         <EnvironmentPickerRow
@@ -268,19 +222,6 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           disabled={flow.switchingToEnvironmentId !== null}
           onPress={() => {
             void Haptics.selectionAsync();
-            if (environment.environmentId === flow.selectedEnvironmentId) {
-              flow.selectCodespace(null);
-              navigation.goBack();
-              return;
-            }
-            if (environment.dedicatedProjectId !== null) {
-              if (
-                flow.selectProjectHost(environment.environmentId, environment.dedicatedProjectId)
-              ) {
-                navigation.goBack();
-              }
-              return;
-            }
             void flow.switchEnvironment(environment.environmentId).then((switched) => {
               if (switched) navigation.goBack();
             });
@@ -289,9 +230,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
             void Haptics.selectionAsync();
             void onSetEnvironmentPinned(environment.environmentId, !environment.isPinned);
           }}
-          selected={
-            flow.codespaceName === null && flow.selectedEnvironmentId === environment.environmentId
-          }
+          selected={flow.selectedEnvironmentId === environment.environmentId}
           title={environment.environmentLabel}
         />
       ))}
@@ -314,38 +253,25 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
-                  <T context="section heading for pinned environments">Pinned</T>
+                <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
+                  {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
                 </Text>
                 {renderRows(pinnedEnvironments)}
               </View>
               {otherEnvironments.length > 0 ? (
                 <View className="gap-2">
-                  <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
-                    <T context="section heading for unpinned environments">Other environments</T>
+                  <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
+                    {gt({
+                      context: "section heading for unpinned environments",
+                    })`Other environments`.toUpperCase()}
                   </Text>
                   {renderRows(otherEnvironments)}
                 </View>
               ) : null}
             </>
           ) : (
-            renderRows(environments)
+            renderRows(flow.environments)
           )}
-          {selectedCapabilities?.codespaces && project ? (
-            <View className="pt-5">
-              <CodespacesPickerRows
-                key={`${project.environmentId}:${project.id}`}
-                environmentId={project.environmentId}
-                projectId={project.id}
-                codespaceName={flow.codespaceName}
-                onCodespaceChange={flow.selectCodespace}
-                onProjectHostChange={(environmentId, projectId) => {
-                  if (flow.selectProjectHost(environmentId, projectId)) navigation.goBack();
-                }}
-                allowCreate
-              />
-            </View>
-          ) : null}
         </ScrollView>
       </ScreenContent>
     </View>
@@ -370,9 +296,7 @@ export function NewTaskBranchPickerRouteScreen() {
   const debouncedBranchQuery = useDebouncedValue(branchSearchQuery, BRANCH_SEARCH_DEBOUNCE_MS);
   const branchState = usePaginatedBranches({
     environmentId: flow.selectedProject?.environmentId ?? null,
-    cwd: flow.selectedProject
-      ? threadWorkspaceRoot(flow, flow.selectedProject.workspaceRoot)
-      : null,
+    cwd: flow.selectedProject?.workspaceRoot || null,
     query: debouncedBranchQuery,
   });
   const branchesLoading =
@@ -409,7 +333,7 @@ export function NewTaskBranchPickerRouteScreen() {
     });
     const result = await checkoutNewTaskBranch({
       branch,
-      project: { ...project, workspaceRoot: threadWorkspaceRoot(flow, project.workspaceRoot) },
+      project,
       workspaceMode: flow.workspaceMode,
       readRefs,
       switchRef,
@@ -421,7 +345,9 @@ export function NewTaskBranchPickerRouteScreen() {
         const error = squashAtomCommandFailure(result);
         Dialog.alert(
           gt`Could not switch branch`,
-          errorDisplayMessage(error, m) ?? gt`The branch could not be checked out.`,
+          gitCommandErrorDetail(error) ??
+            errorDisplayMessage(error, m) ??
+            gt`The branch could not be checked out.`,
         );
       }
       return;
@@ -716,7 +642,7 @@ export function BranchPickerScreen(props: {
         onBack={() => navigation.goBack()}
         search={search}
       />
-      <ScreenContent>{branchContent}</ScreenContent>
+      <ScreenContent avoidsKeyboard>{branchContent}</ScreenContent>
     </View>
   );
 }

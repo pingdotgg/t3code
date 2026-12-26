@@ -1,13 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-  type ModelSelection,
-  type ProviderUserInputAnswers,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import { AcpRegistryAdapterDriver } from "@t3tools/provider-acp-registry/server";
@@ -480,6 +475,62 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not wake for the late end of tools a steering restart cancelled", () =>
+    Effect.gen(function* () {
+      const promptCancelled = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: AGY_INIT,
+          onCancel: () => Deferred.succeed(promptCancelled, undefined).pipe(Effect.asVoid),
+          onPrompt: Effect.fn("cancelledTools.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.toolCall("sched-1", { title: "schedule", kind: "other", status: "in_progress" }),
+              u.toolCall("sched-2", { title: "schedule", kind: "other", status: "in_progress" }),
+              u.toolCall("sched-3", { title: "sleep", kind: "execute", status: "in_progress" }),
+            );
+            yield* Deferred.await(promptCancelled);
+            // agy ends a cancelled command before its prompt returns, then again after.
+            yield* emit(ctrl, u.tool("sched-3", { status: "failed" }));
+            return { stopReason: "cancelled" as const };
+          }),
+        },
+      });
+
+      const first = yield* reg.thread.startTurn("initial prompt");
+      yield* reg.awaitMarker("tools started");
+      yield* first.interrupt();
+      assert.equal((yield* first.awaitTerminal()).status, "interrupted");
+
+      yield* emit(
+        reg.controller(),
+        u.tool("sched-1", { status: "cancelled" }),
+        u.tool("sched-2", { status: "completed" }),
+        u.tool("sched-3", { status: "failed", rawOutput: { stdout: "cancelled" } }),
+      );
+      yield* reg.awaitMarker("late cancelled updates received");
+      assert.lengthOf(reg.offers, 0, "cancelled tools must not trigger a wake");
+
+      // A new tool reusing the same id still wakes when it completes.
+      yield* emit(
+        reg.controller(),
+        u.toolCall("sched-1", { title: "fresh tool", kind: "other", status: "in_progress" }),
+        u.tool("sched-1", { status: "completed" }),
+      );
+      yield* reg.awaitMarker("reused tool completed");
+      assert.lengthOf(reg.offers, 1);
+
+      yield* emit(reg.controller(), u.chunk("Background work finished."), u.usage(100, 1000));
+      yield* reg.awaitMarker("background reply finished");
+      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const cont = yield* reg.thread.startTurn("initial prompt", reg.continuation);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* cont.awaitTerminal()).status, "completed");
+      assert.include(reg.harness.assistantText(cont), "Background work finished.");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   describe("the agent's own pickers", () => {
     const modelOpt = (
       id: string,
@@ -516,6 +567,7 @@ describe("AcpRegistryAdapter", () => {
     }) {
       const configurations: Array<AcpRegistryLiveConfiguration | undefined> = [];
       let controller: FakeAcpRuntimeController | undefined;
+      let modelChanges: ReadonlyArray<unknown> = [];
       yield* Effect.gen(function* () {
         const reg = yield* openRegistryHarness({
           settings: {
@@ -561,6 +613,9 @@ describe("AcpRegistryAdapter", () => {
           configurations.push(reg.latestPublished());
           current = target;
         }
+        modelChanges = reg.harness
+          .eventsOf("thread_model_selection.updated")
+          .flatMap((e) => (e.modelChange === undefined ? [] : [e.modelChange]));
       }).pipe(
         Effect.match({
           onFailure: (error) => {
@@ -574,7 +629,7 @@ describe("AcpRegistryAdapter", () => {
         }),
         Effect.scoped,
       );
-      return { configurations, controller: controller! };
+      return { configurations, controller: controller!, modelChanges };
     });
 
     it.effect.each([
@@ -767,6 +822,58 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    it.effect.each(["config", "legacy"] as const)(
+      "keeps the current model when a %s catalog omits it",
+      (catalog) =>
+        Effect.gen(function* () {
+          const model = "current";
+          const { controller } = yield* openPicks({
+            storedModel: model,
+            turnModels: [model, model],
+            runtime:
+              catalog === "legacy"
+                ? { models: { currentModelId: model, availableModels: [] } }
+                : {
+                    configOptions: [modelOpt("model", model, false, [model])],
+                    onPrompt: (_p, _o, ctrl) =>
+                      ctrl
+                        .emitSessionUpdate({
+                          sessionUpdate: "config_option_update",
+                          configOptions: [modelOpt("model", model, false, [])],
+                        })
+                        .pipe(Effect.as(END_TURN)),
+                  },
+          });
+          assert.lengthOf(controller.prompts(), 2);
+          assert.isEmpty([...controller.configWrites(), ...controller.modelWrites()]);
+        }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect.each(["initial", "changed"] as const)(
+      "checks %s against the last picker model after the agent withdraws the picker",
+      (next) =>
+        Effect.gen(function* () {
+          const { controller } = yield* openPicks({
+            storedModel: "initial",
+            turnModels: ["initial", next],
+            ...(next === "initial" ? { rejectedModel: next } : {}),
+            runtime: {
+              models: { currentModelId: "initial", availableModels: [] },
+              onPrompt: Effect.fn("pickers.onPrompt")(function* (_p, _o, ctrl) {
+                for (const configOptions of [[modelOpt("model", "changed")], []]) {
+                  yield* ctrl.emitSessionUpdate({
+                    sessionUpdate: "config_option_update",
+                    configOptions,
+                  });
+                }
+                return END_TURN;
+              }),
+            },
+          });
+          assert.lengthOf(controller.prompts(), next === "initial" ? 1 : 2);
+        }).pipe(Effect.provide(layerTest)),
+    );
+
     it.effect.each(["config", "legacy", "updated-config"] as const)(
       "rejects an unavailable explicit model in a %s catalog before inference",
       (catalog) => {
@@ -805,7 +912,7 @@ describe("AcpRegistryAdapter", () => {
     it.effect("keeps unadvertised default and auto selections agent-controlled", () =>
       Effect.gen(function* () {
         let turn = 0;
-        const { configurations, controller } = yield* openPicks({
+        const { configurations, controller, modelChanges } = yield* openPicks({
           runtime: {
             models: {
               currentModelId: "hermes",
@@ -834,6 +941,7 @@ describe("AcpRegistryAdapter", () => {
           configurations.map((c) => c?.currentModelId),
           ["hermes", "hermes", "hermes", "other", "other", "other", "other", "other"],
         );
+        assert.deepEqual(modelChanges, []);
       }).pipe(Effect.provide(layerTest)),
     );
   });
@@ -1345,6 +1453,49 @@ describe("AcpRegistryAdapter", () => {
       const second = yield* reg.thread.startTurn("test prompt 2");
       assert.equal((yield* second.awaitTerminal()).runOrdinal, 2);
       assert.equal(reg.harness.assistantText(second), "two");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("a late Copilot reply cannot replace a newer turn's delivered instructions", () =>
+    Effect.gen(function* () {
+      const replies = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const prompts: Array<string> = [];
+      const reg = yield* openRegistryHarness({
+        settings: "github-copilot-cli",
+        continuationEnabled: false,
+        runtime: {
+          sessionId: "copilot-session",
+          initializeResult: COPILOT_INIT,
+          onPrompt: Effect.fn("lateReply.onPrompt")(function* (payload, _o, ctrl) {
+            const reply = replies[prompts.length];
+            prompts.push(JSON.stringify(payload.prompt));
+            yield* copilotEvt(ctrl, "assistant.turn_start");
+            yield* emit(ctrl, u.chunk("ok"));
+            yield* copilotEvt(ctrl, "assistant.idle");
+            if (reply !== undefined) yield* Deferred.await(reply);
+            return END_TURN;
+          }),
+        },
+      });
+      const planMode = "T3 Code interaction mode: Plan";
+      const defaultMode = "T3 Code interaction mode: Default";
+      yield* reg.thread.turn("one");
+      yield* reg.thread.turn("two", { runtimePolicy: { interactionMode: "plan" } });
+      assert.include(prompts[0], defaultMode);
+      assert.include(prompts[1], planMode);
+      const settled = reg.thread.currentProviderThread().nativeMetadata?.deliveredInstructions;
+      assert.isDefined(settled?.instructions);
+
+      yield* Deferred.succeed(replies[1]!, undefined);
+      yield* Deferred.succeed(replies[0]!, undefined);
+      yield* reg.awaitMarker("late replies");
+      const stored = reg.thread.currentProviderThread().nativeMetadata?.deliveredInstructions;
+      assert.deepEqual(stored, settled);
+
+      yield* reg.thread.turn("three", { runtimePolicy: { interactionMode: "plan" } });
+      assert.notInclude(prompts[2], planMode);
+      yield* reg.thread.turn("four");
+      assert.include(prompts[3], defaultMode);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -2279,6 +2430,34 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps the reset time when an ACP agent rejects a prompt for exceeding quota", () =>
+    Effect.gen(function* () {
+      const reg = yield* openRegistryHarness({
+        settings: "test-agent",
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            Effect.fail(
+              acpRequestError({
+                code: -32003,
+                message: "Weekly limit reached",
+                data: { resetsAt: "2026-10-09T09:00:00Z" },
+              }),
+            ),
+        },
+      });
+      const { terminal } = yield* reg.thread.turn("test prompt");
+      assert.equal(terminal.status, "failed");
+      assert.deepEqual(terminal.failure, {
+        class: "usage_limit",
+        code: "-32003",
+        message: "Weekly limit reached",
+        retryable: null,
+        resetAt: "2026-10-09T09:00:00.000Z",
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       failure: "a lost session reported in the message",
@@ -2552,4 +2731,175 @@ describe("AcpRegistryAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
     );
   });
+
+  it.effect(
+    "records per-turn PromptResponse.usage for any local ACP agent without an allowlist",
+    () =>
+      Effect.gen(function* () {
+        let promptOrdinal = 0;
+        const responses = [
+          {
+            ...END_TURN,
+            usage: {
+              inputTokens: 1_200,
+              outputTokens: 80,
+              totalTokens: 1_280,
+              cachedReadTokens: 1_000,
+              cachedWriteTokens: 50,
+              thoughtTokens: 20,
+            },
+          },
+          END_TURN,
+        ];
+        const reg = yield* openRegistryHarness({
+          settings: {
+            source: "local",
+            commandPath: "custom-acp-agent",
+            commandArgs: ["--acp"],
+          },
+          continuationEnabled: false,
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentInfo: { name: "custom-acp-agent", version: "1.0.0" },
+              agentCapabilities: {},
+            }),
+            onPrompt: () => {
+              const response = responses[promptOrdinal++];
+              return response === undefined
+                ? Effect.die("Unexpected prompt")
+                : Effect.succeed(response);
+            },
+          },
+        });
+        const turnUsage = Effect.fn("turnUsage")(function* (text: string) {
+          const { turn } = yield* reg.thread.turn(text);
+          const id = yield* turn.providerTurnId;
+          return (
+            reg.harness
+              .eventsOf("provider_turn.updated")
+              .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+              ?.providerTurn.turnTokenUsage ?? null
+          );
+        });
+
+        assert.deepEqual(yield* turnUsage("turn with usage"), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 1_200,
+          outputTokens: 80,
+          cachedInputTokens: 1_000,
+          cacheCreationTokens: 50,
+          reasoningTokens: 20,
+        });
+        assert.deepEqual(yield* turnUsage("turn without usage"), {
+          usageScope: "main_agent",
+          usageStatus: "unavailable",
+          hasSubagents: false,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "records ACP v2 state_update idle usage once regardless of prompt-response ordering",
+    () =>
+      Effect.gen(function* () {
+        const firstUsage = {
+          inputTokens: 900,
+          outputTokens: 60,
+          totalTokens: 960,
+          cachedReadTokens: 700,
+          cachedWriteTokens: 40,
+          thoughtTokens: 15,
+        };
+        const secondUsage = {
+          inputTokens: 500,
+          outputTokens: 30,
+          totalTokens: 530,
+        };
+        let promptOrdinal = 0;
+        const secondPromptReturned = yield* Deferred.make<void>();
+        const reg = yield* openRegistryHarness({
+          settings: {
+            source: "local",
+            commandPath: "custom-acp-v2-agent",
+            commandArgs: ["--acp"],
+          },
+          runtime: {
+            initializeResult: CLAUDE_V2_INIT,
+            onPrompt: (_p, _o, ctrl) => {
+              const ordinal = ++promptOrdinal;
+              if (ordinal === 1) {
+                // Idle notification arrives before onPrompt resolves (and carries matching usage).
+                return emit(
+                  ctrl,
+                  ...claudeAccept(1),
+                  u.chunk("first reply"),
+                  u.idle("end_turn", { usage: firstUsage }),
+                ).pipe(Effect.as({ ...END_TURN, usage: firstUsage }));
+              }
+              if (ordinal === 2) {
+                // onPrompt resolves with usage before the matching idle notification settles the turn.
+                return emit(ctrl, ...claudeAccept(2), u.chunk("second reply")).pipe(
+                  Effect.andThen(Deferred.succeed(secondPromptReturned, undefined)),
+                  Effect.as({ ...END_TURN, usage: secondUsage }),
+                );
+              }
+              return emit(
+                ctrl,
+                ...claudeAccept(3),
+                u.chunk("third reply"),
+                u.idle("end_turn"),
+              ).pipe(Effect.as(END_TURN));
+            },
+          },
+        });
+
+        const readTurnUsage = (id: string | undefined) =>
+          reg.harness
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage ?? null;
+
+        const first = yield* reg.thread.turn("v2 idle before prompt return");
+        assert.deepEqual(readTurnUsage(yield* first.turn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 900,
+          outputTokens: 60,
+          cachedInputTokens: 700,
+          cacheCreationTokens: 40,
+          reasoningTokens: 15,
+        });
+
+        const secondTurn = yield* reg.thread.startTurn("v2 prompt return before idle", {
+          runOrdinal: 2,
+          providerTurnOrdinal: 2,
+        });
+        yield* Deferred.await(secondPromptReturned);
+        // Yield so followPrompt's Effect.tap runs before the idle notification arrives.
+        yield* Effect.yieldNow;
+        yield* emit(reg.controller(), u.idle("end_turn", { usage: secondUsage }));
+        assert.equal((yield* secondTurn.awaitTerminal()).status, "completed");
+        assert.deepEqual(readTurnUsage(yield* secondTurn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 500,
+          outputTokens: 30,
+        });
+
+        const third = yield* reg.thread.turn("v2 idle without usage", {
+          runOrdinal: 3,
+          providerTurnOrdinal: 3,
+        });
+        assert.deepEqual(readTurnUsage(yield* third.turn.providerTurnId), {
+          usageScope: "main_agent",
+          usageStatus: "unavailable",
+          hasSubagents: false,
+        });
+      }).pipe(Effect.provide(layerTest)),
+  );
 });

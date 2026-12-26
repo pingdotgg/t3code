@@ -1,12 +1,7 @@
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type {
-  EnvironmentId,
-  ThreadId,
-  ProjectId,
-  ModelSelection,
-  RuntimeMode,
-  ProviderInteractionMode,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg } from "gt-react-native";
 
@@ -17,7 +12,6 @@ export function draftThreadShell(
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly projectId: ProjectId;
-    readonly codespaceName?: string | null;
     readonly modelSelection: ModelSelection;
     readonly runtimeMode: RuntimeMode;
     readonly interactionMode: ProviderInteractionMode;
@@ -31,7 +25,6 @@ export function draftThreadShell(
   return presentThreadShell(input.environmentId, {
     id: input.threadId,
     projectId: input.projectId,
-    codespaceName: input.codespaceName ?? null,
     title: resolve(msg("New thread")),
     providerInstanceId: input.modelSelection.instanceId,
     modelSelection: input.modelSelection,

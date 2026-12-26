@@ -29,7 +29,7 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name != github.repository &&
       github.event.label.name == '🚀 Mobile Continuous Deployment'
-    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
       contents: read
       pull-requests: write
@@ -123,7 +123,7 @@ jobs:
     name: EAS Preview
     needs: request
     if: needs.request.outputs.sha != ''
-    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     environment:
       name: mobile-preview-fork
     concurrency:
@@ -323,7 +323,7 @@ jobs:
     name: Android preview client
     needs: [request, preview]
     if: needs.preview.outputs.build == 'true'
-    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-32vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 60
     environment:
       name: mobile-preview-fork
@@ -402,7 +402,7 @@ jobs:
     name: iOS preview client
     needs: [request, preview]
     if: needs.preview.outputs.ios_build == 'true'
-    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-12vcpu-macos-27' || 'macos-26' }}
+    runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 60
     environment:
       name: mobile-preview-fork
@@ -479,11 +479,10 @@ jobs:
     name: Mobile preview comment
     needs: [request, preview, android-build, ios-build]
     if: always() && !cancelled() && needs.preview.result == 'success'
-    runs-on: ${{ github.repository == 'pingdotgg/t3code' && 'blacksmith-2vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     concurrency:
       group: mobile-preview-comment-${{ github.event.pull_request.number }}
       cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
       pull-requests: write
@@ -491,7 +490,6 @@ jobs:
       - name: Checkout comment script
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: .github/scripts
 
       - name: Comment

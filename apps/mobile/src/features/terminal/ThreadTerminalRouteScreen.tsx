@@ -1,16 +1,12 @@
 import * as Dialog from "../../components/ui/Dialog";
-import { terminalMatchesWorkspace } from "@t3tools/client-runtime/state/terminal";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
-  type TerminalWriteInput,
-  DEFAULT_TERMINAL_ID,
-  EnvironmentId,
-  ThreadId,
   sessionGrantsScope,
-  threadWorkspaceRoot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type TerminalWriteInput, DEFAULT_TERMINAL_ID } from "@t3tools/contracts/terminal";
 import {
   createTerminalPasteSession,
   hostPlatformFromOs,
@@ -18,6 +14,7 @@ import {
   type HostPlatform,
   type PendingModifier,
 } from "@t3tools/client-runtime/mobile-terminal-input";
+import { type KnownTerminalSession } from "@t3tools/client-runtime/state/terminal";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppBar } from "../../components/ui/AppBar";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -33,7 +30,7 @@ import { TerminalContextSheet } from "./TerminalContextSheet";
 import { hasNativeTerminalSurface, supportsNativeTerminalOutput } from "./nativeTerminalModule";
 import * as Clipboard from "expo-clipboard";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   KeyboardController,
   KeyboardStickyView,
@@ -88,7 +85,6 @@ import {
   buildTerminalMenuSessions,
   getTerminalStatusLabel,
   nextOpenTerminalId,
-  pickTerminalIdForBootstrap,
   previousLiveTerminalId,
   resolveTerminalSessionLabel,
   type TerminalMenuSession,
@@ -278,6 +274,22 @@ function inferHostPlatform(environmentLabel: string | null): HostPlatform {
   return "unknown";
 }
 
+function pickRunningTerminalSessionForBootstrap(
+  sessions: ReadonlyArray<KnownTerminalSession>,
+): KnownTerminalSession | null {
+  const running = sessions.filter(
+    (session) => session.state.status === "running" || session.state.status === "starting",
+  );
+  if (running.length === 0) {
+    return null;
+  }
+  return (
+    running.find((session) => session.target.terminalId === DEFAULT_TERMINAL_ID) ??
+    running[0] ??
+    null
+  );
+}
+
 type ThreadTerminalRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
   readonly threadId: string;
@@ -324,24 +336,17 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
   // made once, from the first session list that has one, so the terminal shown
   // does not change under the user as sessions come and go.
   const [bootstrapTerminalId, setBootstrapTerminalId] = useState<string | null>(null);
-  const workspaceRoot = selection.selectedThreadProject
-    ? threadWorkspaceRoot(selectedThread ?? {}, selection.selectedThreadProject.workspaceRoot)
+  const runningSession = knownSessions.sessions
+    ? (pickRunningTerminalSessionForBootstrap(knownSessions.sessions) ??
+      (access.canOperate ? null : (knownSessions.sessions[0] ?? null)))
     : null;
-  const initialTerminalId =
-    access.isAuthenticated && knownSessions.sessions && workspaceRoot
-      ? pickTerminalIdForBootstrap({
-          sessions: knownSessions.sessions,
-          workspaceRoot,
-          canOperate: access.canOperate,
-        })
-      : null;
   if (
     requestedTerminalId === null &&
     bootstrapTerminalId === null &&
-    initialTerminalId !== null &&
-    initialTerminalId !== DEFAULT_TERMINAL_ID
+    runningSession !== null &&
+    runningSession.target.terminalId !== DEFAULT_TERMINAL_ID
   ) {
-    setBootstrapTerminalId(initialTerminalId);
+    setBootstrapTerminalId(runningSession.target.terminalId);
   }
   const explicitTerminalId = requestedTerminalId ?? bootstrapTerminalId;
   const terminalId = explicitTerminalId ?? DEFAULT_TERMINAL_ID;
@@ -455,18 +460,8 @@ function ThreadTerminal(props: {
   } = useAppearancePreferences();
   const fontSize = appearance.terminalFontSize;
   const terminalKey = `${selectedThread.environmentId}:${selectedThread.id}:${terminalId}`;
-  const workspaceRoot = selectedThreadProject
-    ? threadWorkspaceRoot(selectedThread, selectedThreadProject.workspaceRoot)
-    : null;
   const activeKnownSession =
-    knownSessions?.find(
-      (session) =>
-        session.target.terminalId === terminalId &&
-        (props.hasExplicitTerminalId ||
-          (workspaceRoot !== null &&
-            session.state.summary !== null &&
-            terminalMatchesWorkspace(session.state.summary.cwd, workspaceRoot))),
-    ) ?? null;
+    knownSessions?.find((session) => session.target.terminalId === terminalId) ?? null;
   const hasTerminalTarget = props.hasExplicitTerminalId || activeKnownSession !== null;
   const [pendingLaunch] = useState<PendingTerminalLaunch | null>(() =>
     takePendingTerminalLaunch({
@@ -527,11 +522,11 @@ function ThreadTerminal(props: {
     canRead: canReadTerminal,
     canOperate: canOperateTerminal,
     hasLoadedSessions: knownSessions !== null,
-    location: workspaceRoot
+    location: selectedThreadProject?.workspaceRoot
       ? {
           terminalLocation: activeKnownSession?.state.summary ?? null,
           activeSessionLocation: activeKnownSession?.state.summary ?? null,
-          workspaceRoot,
+          workspaceRoot: selectedThreadProject.workspaceRoot,
           threadShellWorktreePath: selectedThread.worktreePath ?? null,
           threadDetailWorktreePath: selectedThreadDetailWorktreePath,
         }
@@ -586,7 +581,7 @@ function ThreadTerminal(props: {
   );
   const isRunning = terminal.status === "running" || terminal.status === "starting";
 
-  const cwd = terminal.summary?.cwd ?? workspaceRoot;
+  const cwd = terminal.summary?.cwd ?? selectedThreadProject?.workspaceRoot ?? null;
   const serverConfigs = useServerConfigs();
   const hostOs =
     routeEnvironmentId === null
@@ -651,7 +646,7 @@ function ThreadTerminal(props: {
   const terminalMenuSessions: ReadonlyArray<TerminalMenuSession> = buildTerminalMenuSessions(
     {
       knownSessions: knownSessions ?? [],
-      workspaceRoot,
+      workspaceRoot: selectedThreadProject?.workspaceRoot ?? null,
       currentSession: {
         terminalId,
         cwd: cwd ?? null,
@@ -868,7 +863,7 @@ function ThreadTerminal(props: {
     }
   };
 
-  if (!workspaceRoot) {
+  if (!selectedThreadProject?.workspaceRoot) {
     return (
       <View className="flex-1 bg-screen">
         <EmptyState
@@ -910,7 +905,7 @@ function ThreadTerminal(props: {
           status: terminal.status,
           hasRunningSubprocess: terminal.hasRunningSubprocess,
         }}
-        workspaceRoot={workspaceRoot}
+        workspaceRoot={selectedThreadProject.workspaceRoot}
         onBack={handleBack}
         onCloseTerminal={handleCloseTerminal}
         onDecreaseFontSize={handleDecreaseFontSize}

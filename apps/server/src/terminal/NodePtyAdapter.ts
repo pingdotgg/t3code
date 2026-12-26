@@ -1,7 +1,3 @@
-import * as CodespacesWorkspace from "../codespaces/CodespacesWorkspace.ts";
-import * as GitHubCredentials from "@t3tools/source-control-github/server/GitHubCredentials";
-import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 
@@ -50,6 +46,8 @@ export const NodePtyModuleLoaderRef = Context.Reference<NodePtyModuleLoader>(
   { defaultValue: () => loadNodePty },
 );
 
+let didEnsureSpawnHelperExecutable = false;
+
 const resolveNodePtySpawnHelperPath = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -71,6 +69,20 @@ const resolveNodePtySpawnHelperPath = Effect.gen(function* () {
   }
   return null;
 }).pipe(Effect.orElseSucceed(() => null));
+
+const ensureNodePtySpawnHelperExecutable = Effect.fn(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const platform = yield* HostProcess.Platform;
+  if (platform === "win32") return;
+  if (didEnsureSpawnHelperExecutable) return;
+
+  const helperPath = yield* resolveNodePtySpawnHelperPath;
+  if (helperPath && (yield* fs.exists(helperPath))) {
+    yield* fs.chmod(helperPath, 0o755).pipe(Effect.orElseSucceed(() => undefined));
+  }
+  // Set only after the repair finishes, so a check cut off by the spawn deadline runs again.
+  didEnsureSpawnHelperExecutable = true;
+});
 
 // node-pty has no public readiness event; ready_datapipe sets pid before our listener.
 // Deferred pipe creation: https://github.com/microsoft/node-pty/pull/885
@@ -323,17 +335,7 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
       }),
   }).pipe(Effect.orDie);
 
-  let didEnsureSpawnHelperExecutable = false;
-  const ensureSpawnHelperExecutable = Effect.gen(function* () {
-    if (platform === "win32" || didEnsureSpawnHelperExecutable) return;
-
-    const helperPath = yield* resolveNodePtySpawnHelperPath;
-    if (helperPath && (yield* fs.exists(helperPath))) {
-      yield* fs.chmod(helperPath, 0o755).pipe(Effect.orElseSucceed(() => undefined));
-    }
-    // A repair interrupted by the spawn deadline must run again on the next spawn.
-    didEnsureSpawnHelperExecutable = true;
-  }).pipe(
+  const ensureSpawnHelperExecutable = ensureNodePtySpawnHelperExecutable().pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
     Effect.provideService(HostProcess.Platform, platform),
@@ -344,87 +346,8 @@ const make = Effect.fn("NodePtyAdapter.make")(function* () {
     Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.void }),
   );
 
-  const credentialService = Option.getOrUndefined(
-    yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials),
-  );
   return PtyAdapter.PtyAdapter.of({
     spawn: Effect.fn("NodePtyAdapter.spawn")(function* (input) {
-      const service = Option.getOrUndefined(
-        yield* Effect.serviceOption(CodespacesWorkspace.CodespacesWorkspace),
-      );
-      const target = service ? yield* service.lookup(input.cwd) : null;
-      if (target) {
-        if (!target.executor || !target.remoteCwd)
-          return yield* new PtyAdapter.PtySpawnError({
-            adapter: "Codespace disconnected",
-            shell: "gh codespace ssh",
-          });
-        if (!credentialService)
-          return yield* new PtyAdapter.PtySpawnError({
-            adapter: "Codespace GitHub credentials unavailable",
-          });
-        const credential = yield* credentialService
-          .get("github.com")
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new PtyAdapter.PtySpawnError({ adapter: "Codespace GitHub authentication", cause }),
-            ),
-          );
-        const remoteRoot = target.executor.remoteRoot;
-        const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-        const remoteEnvironment = [
-          ...new Set([
-            "T3CODE_PROJECT_ROOT",
-            "T3CODE_WORKTREE_PATH",
-            "COLORTERM",
-            "NO_COLOR",
-            "FORCE_COLOR",
-            ...Object.keys(input.envOverrides ?? {}),
-          ]),
-        ].flatMap((key) => {
-          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return [];
-          const value = input.envOverrides?.[key] ?? input.env[key];
-          if (value === undefined) return [];
-          const remoteValue = key.startsWith("T3CODE_")
-            ? CodespacesWorkspace.mapWorkspacePath(value, target.localRoot, remoteRoot)
-            : value;
-          return [`export ${key}=${quote(remoteValue)}`];
-        });
-        // Codespaces startup files can change directories; select the worktree after login setup.
-        const startup = [
-          "[[ ! -f /etc/profile ]] || . /etc/profile",
-          "if [[ -f ~/.bash_profile ]]; then . ~/.bash_profile; elif [[ -f ~/.bash_login ]]; then . ~/.bash_login; elif [[ -f ~/.profile ]]; then . ~/.profile; elif [[ -f ~/.bashrc ]]; then . ~/.bashrc; fi",
-          ...remoteEnvironment,
-          `cd -- ${quote(target.remoteCwd)}`,
-        ];
-        const identity = [
-          ["T3CODE_THREAD_ID", input.threadId],
-          ["T3CODE_TERMINAL_ID", input.terminalId],
-        ].flatMap(([key, value]) => (value === undefined ? [] : [`export ${key}=${quote(value)}`]));
-        const bash = `${identity.length > 0 ? identity.join("; ") + "; " : ""}exec bash --rcfile <(printf '%s\\n' ${startup.map(quote).join(" ")}) -i`;
-        input = {
-          ...input,
-          cwd: target.hostRoot ?? target.localRoot,
-          shell: "gh",
-          args: [
-            "codespace",
-            "ssh",
-            "--codespace",
-            target.name,
-            "--",
-            "-t",
-            `exec bash -c ${quote(bash)}`,
-          ],
-          env: {
-            ...input.env,
-            GH_TOKEN: Redacted.value(credential.token),
-            GH_HOST: "github.com",
-            GH_DEBUG: "",
-            GH_PROMPT_DISABLED: "1",
-          },
-        };
-      }
       yield* ensureSpawnHelperExecutable;
       // ConPTY ignores node-pty's name option for TERM; set it explicitly to avoid missing/16-color values.
       const env =

@@ -1,38 +1,37 @@
 import {
-  AuthStandardClientScopes,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProjectId,
-  IssueTrackerKind,
-  SecretProviderId,
-  ThreadId,
-  TurnItemId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
-  CommandId,
   mcpClientScopes,
+} from "@t3tools/contracts/auth";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  TurnItemId,
+  CommandId,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
   RunId,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as RpcTest from "effect/rpc/RpcTest";
 import * as Stream from "effect/Stream";
+import * as RpcTest from "effect/rpc/RpcTest";
 
 import { projectCommandsForScopes } from "../ws.ts";
 import {
@@ -42,29 +41,7 @@ import {
 } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
-const limitedTaskClientScopes = AuthStandardClientScopes.filter(
-  (scope) => scope !== AuthAccessWriteScope,
-);
-
 describe("RPC authorization scopes", () => {
-  it("lets task clients without account management observe bindings", () => {
-    for (const method of [WS_METHODS.codespacesProject, WS_METHODS.codespacesSubscribe]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
-      expect(limitedTaskClientScopes).toContain(requiredScopeForRpcMethod(method));
-    }
-    for (const method of [
-      WS_METHODS.codespacesAuthorize,
-      WS_METHODS.codespacesBind,
-      WS_METHODS.codespacesList,
-      WS_METHODS.codespacesOptions,
-      WS_METHODS.codespacesConfigure,
-      WS_METHODS.codespacesRun,
-      WS_METHODS.codespacesPair,
-    ]) {
-      expect(requiredScopeForRpcMethod(method)).toBe(AuthAccessWriteScope);
-      expect(limitedTaskClientScopes).not.toContain(requiredScopeForRpcMethod(method));
-    }
-  });
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
@@ -141,76 +118,6 @@ describe("RPC authorization scopes", () => {
     }
   });
 });
-
-it.effect("paired clients without account management read bindings but cannot change targets", () =>
-  Effect.gen(function* () {
-    const tested = [
-      WS_METHODS.codespacesProject,
-      WS_METHODS.codespacesSubscribe,
-      WS_METHODS.codespacesBind,
-      WS_METHODS.codespacesRun,
-    ] as const;
-    const group = WsRpcGroup.omit(
-      ...[...WsRpcGroup.requests.keys()].filter(
-        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
-          !(tested as ReadonlyArray<string>).includes(tag),
-      ),
-    );
-    const projectId = ProjectId.make("project");
-    const project = {
-      projectId,
-      eligible: true,
-      reason: "",
-      repository: "example/project",
-      ref: "main",
-      devcontainerPaths: [".devcontainer/devcontainer.json"],
-      name: "space",
-      connected: true,
-    };
-    const snapshot = {
-      bindingRevision: 1,
-      configuration: {
-        releaseBaseUrl: "",
-        archiveVersion: "",
-        remoteScriptPath: "",
-        publicUrlTemplate: "",
-        networkAccess: false,
-        agentAccessEnabled: false,
-      },
-      operations: [],
-      environments: [],
-    };
-    let mutations = 0;
-    const mutation = Effect.sync(() => mutations++).pipe(Effect.andThen(Effect.never));
-    const client = yield* RpcTest.makeClient(group).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          group.toLayerHandler(WS_METHODS.codespacesProject, () => Effect.succeed(project)),
-          group.toLayerHandler(WS_METHODS.codespacesSubscribe, () => Stream.make(snapshot)),
-          group.toLayerHandler(WS_METHODS.codespacesBind, () => mutation),
-          group.toLayerHandler(WS_METHODS.codespacesRun, () => mutation),
-          RpcAuthorization.layer(limitedTaskClientScopes),
-        ),
-      ),
-    );
-    expect(yield* client[WS_METHODS.codespacesProject]({ projectId })).toEqual(project);
-    expect(yield* client[WS_METHODS.codespacesSubscribe]().pipe(Stream.runCollect)).toEqual([
-      snapshot,
-    ]);
-    expect(
-      yield* client[WS_METHODS.codespacesBind]({ projectId, name: null }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
-    expect(
-      yield* client[WS_METHODS.codespacesRun]({
-        action: "stop",
-        projectId,
-        name: "space",
-        clientRequestId: "stop-test",
-      }).pipe(Effect.flip),
-    ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
-    expect(mutations).toBe(0);
-  }).pipe(Effect.scoped),
-);
 
 it("requires operate permission for host retry while preserving read-only listing", () => {
   expect(requiredScopeForDeviceList({})).toBe(AuthOrchestrationReadScope);
@@ -639,6 +546,20 @@ describe("settings mutation authorization", () => {
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({
+            patch: {
+              setProjectMcpServer: {
+                projectId: ProjectId.make("project"),
+                name: "docs",
+                server: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+                },
+              },
+            },
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({
             patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
@@ -839,6 +760,49 @@ it.effect("answering a secret request with a reference needs provider management
         Effect.flip,
       ),
     ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+  }),
+);
+
+it.effect("storing a pasted secret from a reference needs provider management", () =>
+  Effect.gen(function* () {
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.secretsStorePasted> =>
+          tag !== WS_METHODS.secretsStorePasted,
+      ),
+    );
+    const handled: string[] = [];
+    const handler = group.toLayerHandler(WS_METHODS.secretsStorePasted, (input) =>
+      Effect.sync(() => {
+        handled.push("reference" in input ? "reference" : "value");
+        return { file: "/secrets/files/0" };
+      }),
+    );
+    const clientWith = (...scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
+      RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handler, RpcAuthorization.layer(scopes))),
+      );
+    const threadId = ThreadId.make("thread");
+    const reference = {
+      threadId,
+      reference: {
+        provider: SecretProviderId.make("personal"),
+        reference: "op://Private/OpenAI/credential",
+      },
+    };
+
+    const operate = yield* clientWith(AuthOrchestrationOperateScope);
+    expect(
+      yield* operate[WS_METHODS.secretsStorePasted](reference).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+    yield* operate[WS_METHODS.secretsStorePasted]({ threadId, value: "typed-value" });
+    expect(handled).toEqual(["value"]);
+
+    const manage = yield* clientWith(AuthOrchestrationOperateScope, AuthProvidersManageScope);
+    yield* manage[WS_METHODS.secretsStorePasted](reference);
+    expect(handled).toEqual(["value", "reference"]);
   }),
 );
 

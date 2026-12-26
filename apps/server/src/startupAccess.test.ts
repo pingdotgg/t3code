@@ -6,12 +6,12 @@ import type * as NodeOS from "node:os";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerDirectEndpoint } from "@t3tools/contracts";
+import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
@@ -411,14 +411,5 @@ describe("headlessServeOutput", () => {
       const { text } = yield* output(true, { baseDir: "/srv/t3 home" });
       expect(text).toContain("Run `t3 pair --base-dir '/srv/t3 home'` on this machine");
     }).pipe(Effect.provideService(HostProcess.HomeDirectory, "/home/tester")),
-  );
-
-  it.effect("never issues a startup credential for a detached single-project host", () =>
-    Effect.gen(function* () {
-      const { text, issued } = yield* output(false, { singleProject: true });
-      expect(issued).toBe(0);
-      expect(text).not.toContain("/pair#token=");
-      expect(text).toMatch(/Run `t3 pair(?: --base-dir [^`]+)?`/);
-    }),
   );
 });

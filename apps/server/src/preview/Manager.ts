@@ -2,26 +2,23 @@ import {
   type PreviewCloseInput,
   type PreviewEvent,
   type PreviewError,
-  PreviewInvalidUrlError,
   type PreviewListInput,
   type PreviewListResult,
-  type PreviewNavigateInput,
-  type PreviewResolveUrlInput,
   type PreviewOpenInput,
   type PreviewReportStatusInput,
   type PreviewResizeInput,
   type PreviewAdjustInput,
+  type PreviewSessionSnapshot,
+  PreviewInvalidUrlError,
   FILL_PREVIEW_VIEWPORT,
   PreviewSessionLookupError,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+  PreviewControlRequiredError,
+} from "@t3tools/contracts/preview";
 import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
   normalizePreviewUrl,
 } from "@t3tools/shared/preview";
-import * as CodespacesPreview from "../codespaces/CodespacesPreview.ts";
-import * as Option from "effect/Option";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -31,7 +28,6 @@ import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import { PreviewControlRequiredError } from "@t3tools/contracts";
 
 export class PreviewManager extends Context.Service<
   PreviewManager,
@@ -43,10 +39,6 @@ export class PreviewManager extends Context.Service<
         /** Runs before the `opened` event publishes, so subscribers find state keyed by the tab. */
         readonly beforePublish?: (snapshot: PreviewSessionSnapshot) => void;
       },
-    ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
-    readonly resolveUrl: (input: PreviewResolveUrlInput) => Effect.Effect<string, PreviewError>;
-    readonly navigate: (
-      input: PreviewNavigateInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly reportStatus: (
       input: PreviewReportStatusInput & { readonly serverControlled?: boolean },
@@ -68,9 +60,6 @@ export class PreviewManager extends Context.Service<
     readonly adjust: (
       input: PreviewAdjustInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
-    readonly refresh: (
-      input: PreviewCloseInput & { readonly tabId: string },
-    ) => Effect.Effect<void, PreviewError>;
     readonly close: (input: PreviewCloseInput) => Effect.Effect<void, PreviewError>;
     /** Runs before closed events publish, while clients still own their page surfaces. */
     readonly registerBeforeClose: (
@@ -82,15 +71,8 @@ export class PreviewManager extends Context.Service<
   }
 >()("t3/preview/Manager/PreviewManager") {}
 
-interface PreviewSessionState {
-  readonly threadId: string;
-  readonly tabId: string;
-  readonly snapshot: PreviewSessionSnapshot;
-  readonly statusReport?: symbol;
-}
-
 interface ManagerState {
-  readonly sessions: ReadonlyMap<string, PreviewSessionState>;
+  readonly sessions: ReadonlyMap<string, PreviewSessionSnapshot>;
   readonly revision: number;
 }
 
@@ -107,8 +89,8 @@ const compositeKey = (threadId: string, tabId: string): string => `${threadId}\u
 const sessionsForThread = (
   state: ManagerState,
   threadId: string,
-): ReadonlyArray<PreviewSessionState> => {
-  const out: PreviewSessionState[] = [];
+): ReadonlyArray<PreviewSessionSnapshot> => {
+  const out: PreviewSessionSnapshot[] = [];
   for (const session of state.sessions.values()) {
     if (session.threadId === threadId) out.push(session);
   }
@@ -141,26 +123,6 @@ const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {
   const random = yield* SecureRandom.SecureRandom;
-  const remotePreview = Option.getOrUndefined(
-    yield* Effect.serviceOption(CodespacesPreview.CodespacesPreview),
-  );
-  const projectUrl = (threadId: PreviewOpenInput["threadId"], url: string) =>
-    remotePreview
-      ? remotePreview.resolve(threadId, url).pipe(
-          Effect.mapError(
-            (cause) =>
-              new PreviewInvalidUrlError({
-                inputLength: url.length,
-                reason: "unexpected",
-                cause,
-              }),
-          ),
-        )
-      : Effect.succeed(url);
-  const resolveUrl: PreviewManager["Service"]["resolveUrl"] = (input) =>
-    normalizeUrl(input.url).pipe(Effect.flatMap((url) => projectUrl(input.threadId, url)));
-  const sourceUrl = (threadId: PreviewOpenInput["threadId"], url: string) =>
-    remotePreview ? remotePreview.workspaceUrl(threadId, url) : Effect.succeed(url);
   const serverEpoch = yield* random.uuidV4();
   const stateRef = yield* SynchronizedRef.make<ManagerState>(initialState);
   const eventsPubSub = yield* PubSub.unbounded<PreviewEvent>();
@@ -179,20 +141,18 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     threadId: string,
     tabId: string,
     mutator: (
-      session: PreviewSessionState,
-    ) => Effect.Effect<{ next: PreviewSessionState; emit: PreviewEventDraft | null; result: R }, E>,
-  ): Effect.Effect<R, E | PreviewSessionLookupError> => {
-    type ModifyResult =
-      | { kind: "fail"; error: PreviewSessionLookupError }
-      | { kind: "ok"; result: R };
-
-    return SynchronizedRef.modifyEffect(stateRef, (state) => {
+      session: PreviewSessionSnapshot,
+    ) => Effect.Effect<
+      { next: PreviewSessionSnapshot; emit: PreviewEventDraft | null; result: R },
+      E
+    >,
+  ): Effect.Effect<R, E | PreviewSessionLookupError> =>
+    SynchronizedRef.modifyEffect(stateRef, (state) => {
       const session = state.sessions.get(compositeKey(threadId, tabId));
       if (!session) {
-        return Effect.succeed([
-          { kind: "fail", error: new PreviewSessionLookupError({ threadId, tabId }) },
-          state,
-        ] as readonly [ModifyResult, ManagerState]);
+        return Effect.fail<E | PreviewSessionLookupError>(
+          new PreviewSessionLookupError({ threadId, tabId }),
+        );
       }
       return mutator(session).pipe(
         Effect.flatMap(
@@ -207,19 +167,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             }
             const sessions = new Map(state.sessions);
             sessions.set(compositeKey(threadId, tabId), next);
-            return [{ kind: "ok", result } as ModifyResult, { sessions, revision }] as readonly [
-              ModifyResult,
-              ManagerState,
-            ];
+            return [result, { sessions, revision }] as const;
           }),
         ),
       );
-    }).pipe(
-      Effect.flatMap((modify) =>
-        modify.kind === "fail" ? Effect.fail(modify.error) : Effect.succeed(modify.result),
-      ),
-    );
-  };
+    });
 
   const open: PreviewManager["Service"]["open"] = Effect.fn("PreviewManager.open")(
     function* (input) {
@@ -227,22 +179,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       // Persisted client surfaces must not bind to a different tab after a server restart.
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const updatedAt = yield* currentIsoTimestamp;
-      const resolved = input.url
-        ? yield* resolveUrl({ threadId: input.threadId, url: input.url })
-        : undefined;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
         tabId,
         navStatus: input.url
-          ? {
-              _tag: "Loading",
-              url: resolved!,
-              title: "",
-            }
+          ? { _tag: "Loading", url: yield* normalizeUrl(input.url), title: "" }
           : { _tag: "Idle" },
-        ...(resolved === undefined
-          ? {}
-          : { sourceUrl: yield* sourceUrl(input.threadId, resolved) }),
         canGoBack: false,
         canGoForward: false,
         viewport: input.viewport ?? FILL_PREVIEW_VIEWPORT,
@@ -261,11 +203,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         Effect.gen(function* () {
           const revision = state.revision + 1;
           const sessions = new Map(state.sessions);
-          sessions.set(compositeKey(input.threadId, tabId), {
-            threadId: input.threadId,
-            tabId,
-            snapshot,
-          });
+          sessions.set(compositeKey(input.threadId, tabId), snapshot);
           input.beforePublish?.(snapshot);
           yield* PubSub.publish(eventsPubSub, {
             type: "opened",
@@ -283,82 +221,22 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     },
   );
 
-  const navigate: PreviewManager["Service"]["navigate"] = Effect.fn("PreviewManager.navigate")(
-    function* (input) {
-      const url = yield* resolveUrl(input);
-      const original = yield* sourceUrl(input.threadId, url);
-      return yield* mutateExistingSession(
-        input.threadId,
-        input.tabId,
-        Effect.fn("PreviewManager.navigateSession")(function* (session) {
-          if (session.snapshot.runtime === "server")
-            return yield* new PreviewControlRequiredError({ tabId: input.tabId });
-          const updatedAt = yield* currentIsoTimestamp;
-          const previousTitle =
-            session.snapshot.navStatus._tag === "Idle" ? "" : session.snapshot.navStatus.title;
-          const resolvedTitle = input.resolvedTitle ?? previousTitle;
-          const snapshot: PreviewSessionSnapshot = {
-            ...session.snapshot,
-            navStatus: { _tag: "Success", url, title: resolvedTitle },
-            sourceUrl: original,
-            viewport: session.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
-            updatedAt,
-          };
-          return {
-            next: { ...session, snapshot },
-            emit: {
-              type: "navigated",
-              threadId: session.threadId,
-              tabId: session.tabId,
-              createdAt: snapshot.updatedAt,
-              snapshot,
-            },
-            result: snapshot,
-          };
-        }),
-      );
-    },
-  );
-
   const reportStatus: PreviewManager["Service"]["reportStatus"] = Effect.fn(
     "PreviewManager.reportStatus",
   )(function* (input) {
-    const statusReport = Symbol();
-    const previousNavStatus = yield* mutateExistingSession(
-      input.threadId,
-      input.tabId,
-      Effect.fn("PreviewManager.beginStatusReport")(function* (session) {
-        if (session.snapshot.runtime === "server" && !input.serverControlled)
-          return yield* new PreviewControlRequiredError({ tabId: input.tabId });
-        return {
-          next: { ...session, statusReport },
-          emit: null,
-          result: session.snapshot.navStatus,
-        };
-      }),
-    );
-    const reportedSourceUrl =
-      input.navStatus._tag === "Idle"
-        ? undefined
-        : yield* sourceUrl(input.threadId, input.navStatus.url);
     yield* mutateExistingSession(
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.reportSessionStatus")(function* (session) {
-        // A newer report or navigation wins while the remote URL lookup is pending.
-        if (
-          session.statusReport !== statusReport ||
-          session.snapshot.navStatus !== previousNavStatus
-        )
-          return { next: session, emit: null, result: undefined as void };
+        if (session.runtime === "server" && !input.serverControlled)
+          return yield* new PreviewControlRequiredError({ tabId: input.tabId });
         const updatedAt = yield* currentIsoTimestamp;
         const snapshot: PreviewSessionSnapshot = {
-          ...session.snapshot,
+          ...session,
           navStatus: input.navStatus,
-          ...(reportedSourceUrl === undefined ? {} : { sourceUrl: reportedSourceUrl }),
           canGoBack: input.canGoBack,
           canGoForward: input.canGoForward,
-          viewport: session.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+          viewport: session.viewport ?? FILL_PREVIEW_VIEWPORT,
           updatedAt,
         };
         const emit: PreviewEventDraft =
@@ -386,7 +264,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
                 snapshot,
               };
         return {
-          next: { ...session, snapshot },
+          next: snapshot,
           emit,
           result: undefined as void,
         };
@@ -401,14 +279,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.markSessionHeadless")(function* (session) {
-        if (session.snapshot.headless) return { next: session, emit: null, result: undefined };
+        if (session.headless) return { next: session, emit: null, result: undefined };
         const snapshot: PreviewSessionSnapshot = {
-          ...session.snapshot,
+          ...session,
           headless: true,
           updatedAt: yield* currentIsoTimestamp,
         };
         return {
-          next: { ...session, snapshot },
+          next: snapshot,
           emit: {
             type: "resized",
             threadId: session.threadId,
@@ -435,7 +313,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
               threadId: session.threadId,
               tabId: session.tabId,
               createdAt: yield* currentIsoTimestamp,
-              snapshot: session.snapshot,
+              snapshot: session,
             },
             result: undefined,
           };
@@ -452,12 +330,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         Effect.fn("PreviewManager.resizeSession")(function* (session) {
           const updatedAt = yield* currentIsoTimestamp;
           const snapshot: PreviewSessionSnapshot = {
-            ...session.snapshot,
+            ...session,
             viewport: input.viewport,
             updatedAt,
           };
           return {
-            next: { ...session, snapshot },
+            next: snapshot,
             emit: {
               type: "resized",
               threadId: session.threadId,
@@ -480,7 +358,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         Effect.fn("PreviewManager.adjustSession")(function* (session) {
           const updatedAt = yield* currentIsoTimestamp;
           const snapshot: PreviewSessionSnapshot = {
-            ...session.snapshot,
+            ...session,
             ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
             ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
             updatedAt,
@@ -495,7 +373,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
                 }
               : {};
           return {
-            next: { ...session, snapshot },
+            next: snapshot,
             emit: {
               ...request,
               type: "resized",
@@ -511,68 +389,16 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     },
   );
 
-  const refresh: PreviewManager["Service"]["refresh"] = Effect.fn("PreviewManager.refresh")(
-    function* (input) {
-      // Reconnects replace SSH forwards. Re-resolve the application address before reloading.
-      const current = (yield* SynchronizedRef.get(stateRef)).sessions.get(
-        compositeKey(input.threadId, input.tabId),
-      );
-      if (!current)
-        return yield* new PreviewSessionLookupError({
-          threadId: input.threadId,
-          tabId: input.tabId,
-        });
-      const previousSnapshot = current.snapshot;
-      if (previousSnapshot.navStatus._tag === "Idle" || !previousSnapshot.sourceUrl) return;
-      const url = yield* resolveUrl({
-        threadId: input.threadId,
-        url: previousSnapshot.sourceUrl,
-      });
-      yield* mutateExistingSession(input.threadId, input.tabId, (session) =>
-        Effect.gen(function* () {
-          const previous = session.snapshot.navStatus;
-          if (
-            previous._tag === "Idle" ||
-            previous !== previousSnapshot.navStatus ||
-            session.snapshot.sourceUrl !== previousSnapshot.sourceUrl ||
-            url === previous.url
-          )
-            return { next: session, emit: null, result: undefined as void };
-          const snapshot: PreviewSessionSnapshot = {
-            ...session.snapshot,
-            navStatus: { _tag: "Loading", url, title: previous.title },
-            updatedAt: yield* currentIsoTimestamp,
-          };
-          return {
-            next: { ...session, snapshot },
-            emit: {
-              type: "navigated" as const,
-              threadId: session.threadId,
-              tabId: session.tabId,
-              createdAt: snapshot.updatedAt,
-              snapshot,
-            },
-            result: undefined as void,
-          };
-        }),
-      );
-    },
-  );
-
   const close: PreviewManager["Service"]["close"] = Effect.fn("PreviewManager.close")(
     function* (input) {
       // Unload runs outside the state lock; tabs opened meanwhile belong to a later close.
       const current = yield* SynchronizedRef.get(stateRef);
       const targets = input.tabId
         ? [current.sessions.get(compositeKey(input.threadId, input.tabId))].filter(
-            (entry): entry is PreviewSessionState => entry !== undefined,
+            (entry): entry is PreviewSessionSnapshot => entry !== undefined,
           )
         : sessionsForThread(current, input.threadId);
-      yield* Effect.forEach(
-        [...beforeClose],
-        (handler) => handler(targets.map((target) => target.snapshot)),
-        { discard: true },
-      );
+      yield* Effect.forEach([...beforeClose], (handler) => handler(targets), { discard: true });
       const createdAt = yield* currentIsoTimestamp;
       yield* SynchronizedRef.modifyEffect(stateRef, (state) => {
         const eventsToEmit: PreviewEvent[] = [];
@@ -607,9 +433,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     function* (input) {
       return yield* SynchronizedRef.get(stateRef).pipe(
         Effect.map((state): PreviewListResult => ({
-          sessions: sessionsForThread(state, input.threadId)
-            .map((s) => s.snapshot)
-            .toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt)),
+          sessions: sessionsForThread(state, input.threadId).toSorted((a, b) =>
+            a.updatedAt.localeCompare(b.updatedAt),
+          ),
           serverEpoch,
           revision: state.revision,
         })),
@@ -625,7 +451,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       input.tabId,
       Effect.fn("PreviewManager.revealSession")(function* (session) {
         const snapshot = {
-          ...session.snapshot,
+          ...session,
           reveal: true,
           revealRequest: {
             id: yield* random.uuidV4(),
@@ -634,7 +460,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           updatedAt: yield* currentIsoTimestamp,
         };
         return {
-          next: { ...session, snapshot },
+          next: snapshot,
           emit: {
             type: "navigated" as const,
             threadId: session.threadId,
@@ -651,14 +477,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   return PreviewManager.of({
     open,
     requestReveal,
-    navigate,
-    resolveUrl,
     reportStatus,
     markHeadless,
     announce,
     resize,
     adjust,
-    refresh,
     close,
     registerBeforeClose,
     list,

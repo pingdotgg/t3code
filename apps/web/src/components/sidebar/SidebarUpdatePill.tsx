@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
@@ -9,8 +9,8 @@ import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
-import { useForkUpdateAction } from "../../hooks/useForkUpdateAction";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
@@ -120,9 +120,7 @@ function resolveSidebarUpdatePresentation({
             ? "downloaded"
             : action === "download"
               ? "available"
-              : action === "update-fork"
-                ? "update-fork"
-                : "idle";
+              : "idle";
 
   return {
     iconStatus,
@@ -218,9 +216,17 @@ export async function confirmAndInstallLocalUpdate(
   if (!version) return;
   const m = await getMessages();
   try {
-    const confirmed = await ensureLocalApi().dialogs.confirm(
+    const confirmed = await requestConfirmDialog(
       getDesktopUpdateInstallConfirmationMessage(state, m),
-      { initialFocus: "confirm" },
+      {
+        initialFocus: "confirm",
+        details:
+          state.releaseNotes.length > 0 ? (
+            <section aria-label={m(msg("Update release notes"))} className="border-t pt-3">
+              <SidebarUpdateReleaseNotes embedded shell={bridge} state={state} />
+            </section>
+          ) : null,
+      },
     );
     if (!confirmed) return;
   } catch (error) {
@@ -285,7 +291,6 @@ export function SidebarUpdatePill() {
 
 function SidebarUpdateControl() {
   const state = useDesktopUpdateState();
-  const updateFork = useForkUpdateAction();
   const gt = useGT();
   const messages = useMessages();
   // The desktop updates this machine, whose policy the primary environment reports.
@@ -321,9 +326,7 @@ function SidebarUpdateControl() {
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
   const localUpdateVersion =
-    state && (action === "download" || action === "install")
-      ? getDesktopUpdateDownloadedVersion(state)
-      : null;
+    state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   // A ready installer stays on the version the user confirmed. Only a download refreshes the feed.
   const everything = useUpdateEverything(
     localUpdateVersion,
@@ -333,7 +336,6 @@ function SidebarUpdateControl() {
   const checkProviderUpdates = useCheckProviderUpdates();
   const providerCheckFailed = useAtomValue(providerUpdateCheckFailedAtom);
   const runsEverything = everything.hasUpdates && !isDownloading;
-  const showsForkUpdate = action === "update-fork";
   // A local update alone still confirms through the dialog when it would leave servers behind.
   const confirmsEverything =
     runsEverything ||
@@ -349,7 +351,7 @@ function SidebarUpdateControl() {
   });
   const { iconStatus, showUpdateDetails, showUpdateIconState } = resolveSidebarUpdatePresentation({
     action,
-    showsEverything: runsEverything && !showsForkUpdate,
+    showsEverything: runsEverything,
     run,
     isDownloading,
     showCheckIcon,
@@ -358,16 +360,15 @@ function SidebarUpdateControl() {
     !showUpdateDetails && !showCheckIcon
       ? getDesktopUpdateIdleTooltip(state, updatesDenial, messages)
       : null;
-  const tooltip =
-    runsEverything && !showsForkUpdate
-      ? everything.summary
-      : showUpdateDetails
-        ? state
-          ? getDesktopUpdateButtonTooltip(state, messages)
-          : gt`Update available`
-        : showCheckIcon
-          ? gt`Checking for updates…`
-          : (idleTooltip?.title ?? gt`Check for updates`);
+  const tooltip = runsEverything
+    ? everything.summary
+    : showUpdateDetails
+      ? state
+        ? getDesktopUpdateButtonTooltip(state, messages)
+        : gt`Update available`
+      : showCheckIcon
+        ? gt`Checking for updates…`
+        : (idleTooltip?.title ?? gt`Check for updates`);
   const disabled = showCheckIcon
     ? true
     : runsEverything
@@ -389,17 +390,13 @@ function SidebarUpdateControl() {
     setReleaseNotesOpen(showReleaseNotesPopover && releaseNotesTriggerFocusVisible);
   }
 
-  const confirmEverything = () => {
-    setIsConfirmingEverything(true);
-    setProviderCheck("dialog");
-    void checkProviderUpdates({ quiet: true }).finally(() => setProviderCheck(null));
-  };
-
   const handleAction = async () => {
     const bridge = window.desktopBridge;
     if (isInteractionDisabled) return;
 
-    if (confirmsEverything && !showsForkUpdate) {
+    if (confirmsEverything) {
+      // A screen reader's press can move focus to the dialog without Base UI closing the popover.
+      setReleaseNotesOpen(false);
       setIsConfirmingEverything(true);
       // Machines that still cache an older latest version add their rows while the dialog is open.
       setProviderCheck("dialog");
@@ -417,12 +414,6 @@ function SidebarUpdateControl() {
     if (!bridge || !state) return;
     setIsActionPending(true);
 
-    if (action === "update-fork") {
-      await updateFork();
-      setIsActionPending(false);
-      return;
-    }
-
     if (action === "download") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
         setIsActionPending(false),
@@ -431,6 +422,7 @@ function SidebarUpdateControl() {
     }
 
     if (action === "install") {
+      setReleaseNotesOpen(false);
       void confirmAndInstallLocalUpdate(bridge, state).finally(() => setIsActionPending(false));
       return;
     }
@@ -481,7 +473,7 @@ function SidebarUpdateControl() {
                 downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
             }
           : {}),
-        ...(bridge && (action === "download" || action === "install")
+        ...(bridge && action !== "none"
           ? {
               installLocal: (reportError, version) =>
                 installLocalUpdate(bridge, version, reportError),
@@ -525,6 +517,11 @@ function SidebarUpdateControl() {
         manualVersion
           ? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]
           : []
+      }
+      releaseNotes={
+        localUpdateVersion !== null && state && state.releaseNotes.length > 0 ? (
+          <SidebarUpdateReleaseNotes embedded shell={window.desktopBridge} state={state} />
+        ) : null
       }
       restarts={everything.restarts}
       checking={providerCheck === "dialog"}
@@ -727,24 +724,6 @@ function SidebarUpdateControl() {
         <ManualUpdateNotice version={manualVersion} channel={state.channel} />
       ) : null}
       {control}
-      {showsForkUpdate && runsEverything ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={everything.summary}
-                disabled={isActionPending || isRunningEverything}
-                className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full text-(--sidebar-icon-color) outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset disabled:cursor-not-allowed"
-                onClick={confirmEverything}
-              >
-                <DesktopUpdateStatusIcon status="everything" />
-              </button>
-            }
-          />
-          <TooltipPopup>{everything.summary}</TooltipPopup>
-        </Tooltip>
-      ) : null}
       {confirmDialog}
     </>
   );

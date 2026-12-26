@@ -4,11 +4,15 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## T3 Connect (recommended)
 
-T3 Connect links your host to your other devices without router port-forwarding.
+T3 Connect links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup. On Windows, allow T3 Code when Windows Firewall asks.
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
+- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect**. Closing the desktop app's last window stops its local server unless you turn on **Settings → Labs → Keep running in tray** on Windows or Linux; then T3 Code keeps running in the system tray until you choose **Quit** from the tray icon. Use the [background service](./background-service.md) for unattended access.
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
 - **Other devices**: Sign in to the same T3 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+
+On Linux, **Keep running in tray** needs a desktop with a system tray. Without one, closing the window quits T3 Code.
+
+While T3 Code is hidden in the tray, it can still notify you when a thread finishes or needs you. If notifications are off, choose **Turn on notifications** next to the setting.
 
 ### Add a machine without signing in on it
 
@@ -18,7 +22,11 @@ On the machine you want to add, run this command with a verified email address o
 t3 connect --for you@example.com
 ```
 
-Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **T3 Connect** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
+Save the code the command prints. You can close the terminal. In the T3 Code desktop app, click the T3 Connect notification to review the request. The machine supplies its own name. Only select **Add machine** if the code matches the one you saved. The background service connects it automatically.
+
+Closing the notification, selecting **Not now**, or rejecting a request mutes join notifications for this account on this desktop for 24 hours. Requests made during that time stay silent. To turn off these notifications, go to **Settings → General → Notifications → T3 Connect join requests**.
+
+To review pending requests on any signed-in device, open your account menu → **T3 Connect**. Requests last up to 7 days and can expire earlier if the list fills up. If your request disappears before you approve it, run the command again and compare the new code.
 
 Run `t3 connect request status` to check progress or `t3 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
 
@@ -43,9 +51,9 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above T3 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, T3 Connect). T3 Code learns LAN and Tailscale routes from any host that has T3 Connect or network access on. It reconnects over the route that worked last, then moves to a higher-priority route once that one is connected, so switching never interrupts your session. Reorder or add routes in **Settings → Environments** (**Add route**).
 
-Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
+Routes T3 Code finds for a machine you added through T3 Connect still sign in through T3 Connect, so they stop working within an hour if T3 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through T3 Connect. The button appears only when the machine runs a T3 Code version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of T3 Connect, or switching accounts, removes these routes from the device.
 
 ### Tailscale HTTPS
 
@@ -70,115 +78,6 @@ In the desktop app, open **Settings → Environments → Add environment → SSH
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `t3 auth session revoke <id>`.
 - If you open the T3 Code app on the host itself while a server started over SSH uses the host's default T3 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer T3 Code version is left running, and the app explains how to stop it.
-
-## GitHub Codespaces
-
-### Run a project in a dedicated GitHub Codespace
-
-1. Sign in under **Settings → Environments → Codespaces**. From the project's composer, choose **Run on → Add GitHub Codespace**. Choose a machine and confirm. GitHub checks out the repository's default branch. Each Codespace belongs to one T3 project.
-2. Choose **Pair with Tailscale**. Authorize the new node on your existing tailnet, then return to T3 and choose **Pair with Tailscale** again. Your device needs to be on the same tailnet with access to the node. MagicDNS and HTTPS certificates must be enabled.
-3. In **Settings → Providers**, choose the **GitHub Codespace** environment and sign in to the providers you want. Set up MCP on that environment using the provider's native authorization or a supported repository-scoped Codespaces secret.
-4. Choose **GitHub Codespace** in the composer, then choose **Current checkout** or **New worktree**. If you have more than one, T3 numbers them. Wait for the thread to appear on the remote environment before closing the laptop.
-
-To pair your phone, open **Settings → Sharing & access**, select the **GitHub Codespace**, and create a pairing link. Scan its QR code from the phone while Tailscale is connected. With the Mac off, the phone connects directly over Tailscale while the Codespace is running. To leave work running, close T3 and keep the Codespace running. To pause compute, finish active turns and choose **Stop** in Codespaces settings. Restart the same Codespace from a reachable T3 controller with GitHub access. GitHub's idle timeout and 12-hour runtime limit still apply. [GitHub Codespace lifecycle](https://docs.github.com/en/codespaces/about-codespaces/understanding-the-codespace-lifecycle)
-
-Threads and worktrees survive a stop or rebuild under `/workspaces`. A stop interrupts active work. Reconnect to the same thread and check its status before resuming. Deletion or expiry removes the saved data.
-
-T3 loads repository skills and nonsecret tool configuration from the Codespace checkout. Reference API keys by environment variable name and grant access only to the project repository. Provider and MCP OAuth grants follow their native stores. A grant that expires or a credential store outside `/workspaces` can require sign-in again. [Repository-scoped Codespaces secrets](https://docs.github.com/en/codespaces/managing-your-codespaces/managing-your-account-specific-secrets-for-github-codespaces)
-
-### Run project tools on a workspace computer
-
-In **Settings → Environments → Codespaces**, create a blank computer or connect an existing one, then attach your project. Select it under **Cloud computers** in **Run on** before sending the first message. Previously shared computers still open their existing projects. In browser VS Code, find the project's files under `/workspaces/{project_name}`.
-Rename, rebuild, or change a computer's machine size from the same settings
-section. Stop the computer before changing its machine size. Rebuilding can
-remove files outside `/workspaces` and affects every project on the computer.
-
-Choose a project in the same settings section, then choose **Prepare project**.
-The first connection copies the project's current committed branch and Git
-history from your T3 host. Commit local changes first. A GitHub origin is optional.
-Reconnecting preserves the remote checkout and any uncommitted remote changes.
-If you removed a project from T3, add the same local folder again and select
-its Codespace in **Run on** to reconnect to the existing checkout.
-Choose **New worktree** to give a thread its own branch and checkout on the
-selected computer. Worktrees, file edits, terminals and checkpoints stay there;
-your host's worktree directory setting applies only to local work.
-Worktree setup and settle scripts run there too. Automatic cleanup follows the
-same rules for local changes and submodules as local projects.
-To open a remote worktree in an external editor, use VS Code or VS Code Insiders
-with the GitHub Codespaces extension.
-
-The **Run on** picker lists the project's computers and unassigned computers
-added in settings. Stopped computers stay
-visible with a **Start** button. Start resumes the existing computer and its
-files. Choose the host or a Codespace before creating a thread. That choice stays
-fixed for the thread. The same project can have host and Codespace threads running
-at once. Switching a draft between prepared computers does not move existing threads.
-Scheduled and webhook tasks that create fresh threads have their own **Run on**
-choice. Tasks that post into an existing thread keep that thread's computer.
-
-A devcontainer is optional. When present, T3 attempts its lifecycle setup commands
-with memory, process and CPU limits. If the computer cannot enforce those limits,
-or setup fails, your project files remain available and T3 reports what needs
-manual setup. Container images and features need manual setup.
-Choose **Don't warn again for this project** to hide setup notices. Restore them
-with **Show setup warnings** in the project's settings.
-
-Use **Prepare cloud setup** in project settings to open instructions for your
-agent. Review and send the draft when ready. It preserves existing draft text
-and asks the agent to prepare setup without rebuilding the Codespace or
-running an unrestricted dependency installation.
-
-Your T3 host keeps thread history, the agent and provider login. It must stay
-online with GitHub CLI signed in:
-
-```sh
-gh auth refresh -h github.com -s codespace
-```
-
-You can also choose **Sign in for Codespaces access** in Codespaces settings,
-then enter the displayed code on GitHub. Existing GitHub permissions are retained.
-If your host uses a token from Settings or its environment, add Codespaces
-permission to that token instead.
-
-Remote execution supports Claude Code and Codex 0.160.1 or later in the main
-checkout or a worktree. No provider sign-in is required in the Codespace.
-Commands, file browsing, terminals, Git and checkpoints use its filesystem.
-Preview URLs are forwarded privately through your T3 host. Other providers are
-not supported for this execution target.
-The thread's **Servers** section shows the Codespace's CPU and memory usage and
-servers running in its checkout. Open or stop those servers there. Servers
-without a known thread owner appear as workspace servers.
-
-Claude uses remote tools for reading, searching, editing and shell commands.
-The agent reads skills and their text references from your T3 host through
-`host_skills_list` and `host_skills_read`. Host skill paths do not exist in the
-Codespace. A skill's scripts still need the runtime and accounts they use.
-Native Claude subagents and background shell commands are unavailable.
-Use the project terminal for persistent commands such as development servers.
-
-For an MCP tool that needs your host, ask the agent to use `host_mcp_list` and
-`host_mcp_call` with that server and tool. Each call uses the host connection;
-other MCP tools keep their existing execution location. This bridge currently
-requires an active Codex or Claude session. Claude may omit tool descriptions and input schemas; provide known arguments
-when requesting a call. Other providers keep their native MCP tools.
-Host MCP calls require a full-access thread in Default mode.
-
-Finish or stop active turns on a Codespace before stopping, rebuilding or deleting it.
-Host threads can keep running.
-Stopping affects every project on that computer. Agents cannot stop, rebuild or
-delete a computer shared with other projects; use Settings for those actions.
-Local and remote edits are not
-copied back automatically. Commit and push changes to use them in another checkout. Checkpoint refs belong to the checkout where they were captured.
-Private repository pushes may require granting that Codespace access to the
-repository through GitHub.
-
-GitHub may charge for compute and retained storage. Deleting a computer removes
-all its projects and unpushed files. Local thread history remains. Creation uses
-a 30-minute idle timeout and one-day retention.
-
-Web, desktop and mobile control computers through your T3 host's normal
-connection. No separate pairing is needed. Agent management must be enabled in
-Codespaces settings and is available only to full-access agents.
 
 ## Browser on a remote environment
 
@@ -246,6 +145,12 @@ Over a link with less than full access, the thread arrives limited the way that 
 ## Manage or revoke access
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.
+
+The page covers every environment at once. It lists each client once, with when it last connected to each environment, followed by the pairing links still open. Pick one environment at the top on web and desktop, or in the filter on mobile, to see only that one; on web and desktop this also shows what belongs to that computer, such as network access and its MCP address.
+
+The switches below, such as **Require approval** and the managed tunnel, change every environment shown that allows it. A switch is off and says "Mixed" while environments differ; turning it on turns it on everywhere. Most phones can turn a tunnel off but not on again, so the app asks first.
+
+Open a device to revoke it on every environment shown that lists it and that you can manage. **Sign out all other clients** signs out every client except this one, ends unused pairing links, and breaks the links other machines have to these environments. The app names any environment where a client may still have access, so you can try again there. Clients that only look alike stay separate sessions, because T3 Code can't tell whether they are the same device. If a device you revoke is also listed as a separate client, revoke that one too.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `t3 pair`, `t3 auth pairing create`, or `t3 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
 - **Deregister from T3 Connect**: Open your account menu → **T3 Connect → Deregister** (or `t3 connect unlink` / `t3 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).

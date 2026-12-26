@@ -1,4 +1,3 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
 import { useSelectedThreadWorktreePath } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { resolvePreferredThreadWorktreePath } from "../features/terminal/terminalLaunchContext";
@@ -14,10 +13,6 @@ export function useSelectedThreadWorktree() {
 
   return {
     selectedThreadWorktreePath,
-    selectedThreadCwd:
-      selectedThreadWorktreePath ??
-      (selectedThreadProject
-        ? threadWorkspaceRoot(selectedThread ?? {}, selectedThreadProject.workspaceRoot)
-        : null),
+    selectedThreadCwd: selectedThreadWorktreePath ?? selectedThreadProject?.workspaceRoot ?? null,
   };
 }

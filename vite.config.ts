@@ -4,6 +4,7 @@ import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
+import { testWorkerLimit } from "./packages/shared/src/testing/workerLimit.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
@@ -56,6 +57,11 @@ const RESTRICTED_IMPORT_PATHS = [
     name: "@t3tools/client-runtime",
     message:
       "Import from an explicit @t3tools/client-runtime/* subpath. The package has no root export.",
+  },
+  {
+    name: "@t3tools/contracts",
+    message:
+      "Import from an explicit @t3tools/contracts/* subpath. The package has no root export: a barrel loads every schema.",
   },
   {
     name: "@pierre/diffs/react",
@@ -221,7 +227,7 @@ const EFFECT_RULES = {
   "effecttsgo/prefer-effect-number": "off",
   "effecttsgo/prefer-effect-record": "off",
   "effecttsgo/prefer-effect-string": "off",
-  "effecttsgo/prefer-namespace-import": "off",
+  "effecttsgo/prefer-namespace-import": "error",
   "effecttsgo/prefer-schema-over-json": "off",
   "effecttsgo/prefer-schema-tagged-error": "error",
   "effecttsgo/prefer-schema-type-property": "error",
@@ -327,6 +333,7 @@ export default defineConfig({
     },
   },
   test: {
+    ...testWorkerLimit(),
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.
     env: { VP_REMOTE_CACHE: "off", VP_REMOTE_CACHE_URL: "", T3_CACHED_TEST_INCLUDE: "" },
@@ -423,6 +430,14 @@ export default defineConfig({
         files: [".devcontainer/devcontainer.json"],
         options: {
           trailingComma: "none",
+        },
+      },
+      {
+        // Short messages on one line. Collapsing also undoes the indentation `gt generate` writes.
+        files: ["apps/*/src/i18n/translations/*.json"],
+        options: {
+          printWidth: 320,
+          objectWrap: "collapse",
         },
       },
     ],
@@ -605,59 +620,6 @@ export default defineConfig({
         excludeFiles: legacyMockSoupAllowlist,
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
-      // Bound legacy fork fixtures at their current mock count while they migrate to Story.
-      // ProviderTurnStartWorkspace carries the two Codespace fixtures from ProviderTurnStartService.
-      ...Object.entries({
-        "apps/mobile/src/features/browser/browserTabs.test.ts": 1,
-        "apps/mobile/src/features/connection/CodespacesSettings.test.tsx": 16,
-        "apps/server/src/codespaces/ClaudeWorkspaceExecution.test.ts": 3,
-        "apps/server/src/codespaces/Codespaces.test.ts": 5,
-        "apps/server/src/codespaces/CodespacesAuthorization.test.ts": 3,
-        "apps/server/src/codespaces/CodespacesHost.test.ts": 4,
-        "apps/server/src/codespaces/CodespacesPreview.test.ts": 3,
-        "apps/server/src/codespaces/CodespacesWorkspace.test.ts": 2,
-        "apps/server/src/codespaces/CodexWorkspaceExecution.test.ts": 4,
-        "apps/server/src/codespaces/worker.test.ts": 5,
-        "apps/server/src/assets/AssetAccess.test.ts": 1,
-        "apps/server/src/mcp/HostTools.test.ts": 5,
-        "apps/server/src/mcp/WorktreeMcpService.test.ts": 1,
-        "apps/server/src/mcp/toolkits/environment/handlers.test.ts": 13,
-        "apps/server/src/mcp/toolkits/host/handlers.test.ts": 2,
-        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts": 1,
-        "apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts": 1,
-        "apps/server/src/orchestration-v2/Orchestrator.control-reads.test.ts": 1,
-        "apps/server/src/orchestration-v2/ProviderSessionManager.test.ts": 3,
-        "apps/server/src/orchestration-v2/ProviderTurnStartWorkspace.test.ts": 2,
-        "apps/server/src/provider/AgentContextBudget.test.ts": 2,
-        "apps/server/src/provider/ProviderRegistry.test.ts": 1,
-        "apps/server/src/preview/Manager.test.ts": 5,
-        "apps/server/src/preview/WorkspaceDiscovery.test.ts": 4,
-        "apps/server/src/process/externalLauncher.test.ts": 1,
-        "apps/server/src/sourceControl/ServerSourceControlHost.test.ts": 5,
-        "apps/server/src/storageCleanup.test.ts": 1,
-        "apps/server/src/terminal/Manager.test.ts": 1,
-        "apps/server/src/terminal/NodePtyAdapter.test.ts": 2,
-        "apps/server/src/textGeneration/TextGeneration.test.ts": 1,
-        "apps/server/src/workspace/WorkspaceEntries.test.ts": 1,
-        "apps/server/src/workspace/WorkspaceFileSystem.test.ts": 1,
-        "apps/web/src/browser/previewRuntime.test.ts": 5,
-        "apps/web/src/components/BranchToolbar.panel.browser.test.tsx": 12,
-        "apps/web/src/components/ProjectCodespacesControl.browser.test.tsx": 8,
-        "apps/web/src/components/chat/useDraftEnvironmentRouting.codespaces.browser.test.tsx": 3,
-        "apps/web/src/components/terminal/useThreadTerminalActions.browser.test.tsx": 6,
-        "apps/web/src/hooks/useForkUpdateAction.browser.test.tsx": 5,
-        "apps/web/src/portDiscoveryState.browser.test.tsx": 2,
-        "packages/client-runtime/src/state/codespaces.test.ts": 4,
-        "packages/client-runtime/src/state/commandPermissions.test.ts": 1,
-      }).map(([file, maxOccurrences]) => ({
-        files: [file],
-        rules: {
-          "t3code/no-mock-soup-in-tests": ["error", { maxOccurrences }] as [
-            "error",
-            { maxOccurrences: number },
-          ],
-        },
-      })),
       {
         files: ["apps/web/src/**", "apps/mobile/src/**", "apps/desktop/src/**"],
         // Users still pick their own project icon from the full Lucide set.
@@ -809,6 +771,11 @@ export default defineConfig({
                   ],
                   message:
                     "A forge's client entry is UI-only; the server reads its `shared/definition`.",
+                },
+                {
+                  group: ["@t3tools/shared/*Copy"],
+                  message:
+                    "The server stays English without gt-i18n; import the non-Copy sibling from @t3tools/shared.",
                 },
               ],
             },

@@ -115,10 +115,10 @@ jobs:
         if: steps.meta.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          node -e "if (require('./apps/desktop/package.json').dependencies.electron !== '44.12.2') throw Error('Compatibility Electron pin changed')"
+          node -e "if (require('./apps/desktop/package.json').dependencies.electron !== '44.13.3') throw Error('Compatibility Electron pin changed')"
           vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
           vp run --filter @t3tools/desktop ensure:electron
-          node -e "if (require('./apps/desktop/node_modules/electron/package.json').version !== '44.12.2') throw Error('Installed Electron pin changed')"
+          node -e "if (require('./apps/desktop/node_modules/electron/package.json').version !== '44.13.3') throw Error('Installed Electron pin changed')"
           node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
           # Run from each package so the root config does not load uninstalled mobile projects.
           (cd apps/desktop && ../../node_modules/.bin/vp test run src/preview/Manager.test.ts src/electron/ElectronShell.test.ts src/preview/DesktopBrowserHost.test.ts src/window/ContextMenuImage.test.ts)
@@ -269,11 +269,11 @@ jobs:
           with zipfile.ZipFile(f'release/T3-Code-{version}-x64.zip') as archive:
               names = archive.namelist()
               plist = next(n for n in names if n.endswith('/Electron Framework.framework/Versions/A/Resources/Info.plist'))
-              assert plistlib.loads(archive.read(plist))['CFBundleVersion'] == '44.12.2'
+              assert plistlib.loads(archive.read(plist))['CFBundleVersion'] == '44.13.3'
               # Signing changes file hashes but preserves Mach-O UUIDs.
               root = plist.removesuffix('Resources/Info.plist')
               binaries = {
-                  'Electron Framework': '4C4C44B0-5555-3144-A1C8-515C711ED11C',
+                  'Electron Framework': '4C4C44D6-5555-3144-A1FB-21C135B44F92',
                   'Libraries/libEGL.dylib': '4C4C44F3-5555-3144-A1A9-AD56608CC06D',
                   'Libraries/libGLESv2.dylib': '4C4C4413-5555-3144-A1B1-698B63B7BC86',
               }
@@ -377,7 +377,7 @@ jobs:
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/fork-release-notes.md"
-          printf 'Intel Mac build with stock Electron 44.12.2 and separate ANGLE Metal libraries.\n\nFork source: %s\n\nSigning: %s\n' "$SOURCE_SHA" "$SIGNING" > "$notes"
+          printf 'Intel Mac build with stock Electron 44.13.3 and separate ANGLE Metal libraries.\n\nFork source: %s\n\nSigning: %s\n' "$SOURCE_SHA" "$SIGNING" > "$notes"
           if [[ "$SIGNING" == private ]]; then
             printf '\nPrivately signed, not Apple-notarized. First installation and screenshot permission migration require manual setup. Automatic installation remains unverified.\n' >> "$notes"
           elif [[ "$SIGNING" == unsigned ]]; then

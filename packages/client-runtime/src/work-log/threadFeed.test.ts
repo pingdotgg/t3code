@@ -5,21 +5,23 @@ import {
   MessageId,
   RuntimeRequestId,
   NodeId,
-  ProviderInstanceId,
-  ProviderDriverKind,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RunAttemptId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2RunAttempt,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
+import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -32,6 +34,7 @@ import {
   workEntryRowLabel,
   threadFeedCompactionLabels,
   createThreadFeedCache,
+  feedReplyIsInProgress,
   deriveThreadFeedPresentation,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
@@ -160,6 +163,52 @@ it("finds text an agent sent with send_to_user by its item id", () => {
   const feed = buildThreadFeed([projected(item, 0)]);
   expect(feed).toMatchObject([{ type: "sent-message", itemId: item.id, text: "Draft plan" }]);
   expect(feed.some((entry) => threadFeedEntryMatchesSource(entry, item.id))).toBe(true);
+});
+
+it("finds a cited HTML preview by its tool item id", () => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("chart", "2026-08-29T00:00:00.000Z", 1),
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__html_render",
+    input: {},
+    output: { htmlRender: { attachmentId: "report", title: "Chart", height: 240 } },
+  };
+  const feed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(command(), 1),
+    projected(item, 2),
+    projected(assistantMessage(), 3),
+  ]);
+  expect(feed.some((entry) => threadFeedEntryMatchesSource(entry, item.id))).toBe(true);
+
+  const step = (sourceId: string) =>
+    threadMessageJumpStep({
+      sourceId,
+      feed,
+      presented: deriveThreadFeedPresentation(feed, null, new Set()),
+      latestRun: null,
+    });
+  expect(step(item.id)).toMatchObject({ _tag: "show", entry: { itemId: item.id } });
+  expect(step("not-loaded")).toEqual({ _tag: "load" });
+  const early = {
+    ...assistantMessage(),
+    id: TurnItemId.make("early"),
+    messageId: MessageId.make("early"),
+  };
+  const longFeed = buildThreadFeed([
+    projected(userMessage(), 0),
+    projected(early, 1),
+    projected(command(), 2),
+    projected(assistantMessage(), 3),
+  ]);
+  expect(
+    threadMessageJumpStep({
+      sourceId: "early",
+      feed: longFeed,
+      presented: deriveThreadFeedPresentation(longFeed, null, new Set()),
+      latestRun: null,
+    }),
+  ).toMatchObject({ _tag: "unfold", fold: { runId } });
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
@@ -450,6 +499,70 @@ it("folds settled subagent wakes into the response that launched them", () => {
   expect(rows.some((row) => row.id.includes("final"))).toBe(true);
 });
 
+it("keeps a long answer visible when a delegated task wakes the run after it", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const reply = (id: string, run: string, second: number, ordinal: number, text: string) =>
+    inRun(run, {
+      ...assistantMessage(at(second)),
+      ...base(id, at(second), ordinal),
+      messageId: MessageId.make(id),
+      text,
+    });
+  const work = (id: string, second: number, ordinal: number) =>
+    inRun("wake", { ...command(at(second)), ...base(id, at(second), ordinal) });
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      command(at(2)),
+      {
+        ...base("child-review", at(2), 2),
+        type: "subagent",
+        subagentId: NodeId.make("review"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: ThreadId.make("thread-review"),
+        prompt: "review",
+        result: null,
+      } satisfies OrchestrationV2TurnItem,
+      reply(
+        "summary",
+        "run-1",
+        3,
+        3,
+        "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
+      ),
+      inRun("wake", {
+        ...base("review-done", at(10), 4),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("review")] },
+        outcome: "completed",
+        summary: "Subagent finished",
+      }),
+      work("check-size", 11, 5),
+      work("read-logs", 12, 6),
+      reply("status", "wake", 13, 7, "The review approved the PR. Checking the test logs now."),
+    ].map((item, index) => projected(item, index)),
+  );
+  const ids = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId: RunId.make("wake"),
+      status: "completed",
+      startedAt: at(10),
+      completedAt: at(13),
+    },
+    new Set(),
+  ).map((entry) => entry.id);
+  expect(ids.some((id) => id.includes("summary"))).toBe(true);
+  expect(ids.some((id) => id.includes("status"))).toBe(true);
+  expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {
@@ -529,6 +642,56 @@ it("keeps only the latest compaction divider visible when a turn that compacted 
   expect(compactionsIn(collapsed)).toEqual([90_000]);
   expect(compactionsIn(deriveThreadFeedPresentation(feed, latestRun, new Set([runId])))).toEqual([
     100_000, 90_000,
+  ]);
+});
+
+it("collapses adjacent non-failed compaction rows in the same run", () => {
+  const compact = (id: string, ordinal: number, status: "completed" | "running" | "failed") =>
+    projected(
+      {
+        ...base(id, "2026-06-20T00:00:03.000Z", ordinal),
+        type: "compaction" as const,
+        driver: ProviderDriverKind.make("claude"),
+        status,
+      },
+      ordinal,
+    );
+  const run = {
+    runId,
+    status: "running" as const,
+    startedAt: "2026-06-20T00:00:01.000Z",
+    completedAt: null,
+  };
+  const statuses = (items: Parameters<typeof buildThreadFeed>[0], zen = false) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), ...items]),
+      run,
+      new Set(),
+      new Set(),
+      run.startedAt,
+      false,
+      undefined,
+      zen ? { toolCallVisibility: "zen", revealedMessageId: null } : undefined,
+    ).flatMap((entry) =>
+      entry.type === "activity-group"
+        ? entry.activities.flatMap(({ projectedItem: { item } }) =>
+            item.type === "compaction" ? [item.status] : [],
+          )
+        : [],
+    );
+
+  expect(statuses([compact("c1", 1, "completed"), compact("c2", 2, "running")])).toEqual([
+    "running",
+  ]);
+  expect(
+    statuses(
+      [compact("c1", 1, "completed"), projected(command(), 2), compact("c2", 3, "running")],
+      true,
+    ),
+  ).toEqual(["running"]);
+  expect(statuses([compact("c1", 1, "failed"), compact("c2", 2, "running")])).toEqual([
+    "failed",
+    "running",
   ]);
 });
 
@@ -1098,6 +1261,32 @@ describe("buildThreadFeed", () => {
       expect(activity.getFullDetail()).toContain(threadId);
     },
   );
+
+  it("labels a retry row by its attempt and outcome instead of its stale message", () => {
+    const message = "You've used today's free messages.";
+    const activityFor = (status: "running" | "completed") =>
+      buildThreadFeed([
+        projected(
+          {
+            ...base("item-retry", "2026-06-20T00:00:03.000Z", 2),
+            type: "error",
+            status,
+            title: status === "running" ? "Provider retry" : "Provider recovered",
+            failure: { class: "usage_limit", message, code: null, retryable: true },
+            retry: { attempt: 2, maxAttempts: null, retryDelayMs: 3_600_000 },
+          },
+          0,
+        ),
+      ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))[0]!;
+
+    const running = activityFor("running");
+    expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(
+      `${message} Waiting 3600s before retry.`,
+    );
+    const recovered = activityFor("completed");
+    expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
+  });
 
   it("names the fold that hides a progress message, with or without a run", () => {
     const middle = {
@@ -1854,7 +2043,7 @@ describe("buildThreadFeed", () => {
       );
     const thinkingLabel = (rows: ReadonlyArray<ThreadFeedEntry>) => {
       const row = rows.find((entry) => entry.type === "thinking");
-      return row?.type === "thinking" ? row.label : undefined;
+      return row?.type === "thinking" && row.waitingOnSubagents ? row.label : undefined;
     };
     expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
     expect(thinkingLabel(present([], "zen"))).toBe("Waiting on 2 subagents");
@@ -3910,3 +4099,48 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it("names the running command while a Read sent with it waits its turn", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const running = { status: "running" as const, completedAt: null };
+  const runningCommand: OrchestrationV2TurnItem = {
+    ...base("item-command", at, 1),
+    ...running,
+    type: "command_execution",
+    input: "vp check",
+  };
+  const queuedRead: OrchestrationV2TurnItem = {
+    ...base("item-read", at, 2),
+    ...running,
+    type: "dynamic_tool",
+    toolName: "Read",
+    viewedImagePath: "/repo/shot.png",
+    input: { file_path: "/repo/shot.png" },
+  };
+  const feed = deriveThreadFeedPresentation(
+    buildThreadFeed(
+      [userMessage(), runningCommand, queuedRead].map((item, position) =>
+        projected(item, position),
+      ),
+    ),
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set(),
+    new Set(),
+    at,
+  );
+
+  expect(feed.find((entry) => entry.type === "work-toggle")).toMatchObject({
+    live: true,
+    summary: "Running vp",
+  });
+});
+
+it("holds back a run-less reply's footer only while run-less work is active", () => {
+  const imported = { runId: null, streaming: false };
+  const idle = { unsettledRunId: null, runlessWorkActive: false };
+  expect(feedReplyIsInProgress(imported, idle)).toBe(false);
+  expect(feedReplyIsInProgress(imported, { ...idle, unsettledRunId: RunId.make("run") })).toBe(
+    false,
+  );
+  expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
+});

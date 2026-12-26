@@ -1,5 +1,6 @@
 import { T } from "gt-react";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { parseUrl } from "@t3tools/shared/url";
 import { Globe, History, RadioTower } from "lucide-react";
 
@@ -30,7 +31,6 @@ export function PreviewEmptyState({
 }: Props) {
   const servers = useDiscoveredLocalServers({
     environmentId,
-    threadId: threadRef.threadId,
     configuredUrls,
   });
   const recents: BrowserHistoryEntry[] = [];

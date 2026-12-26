@@ -1,12 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  openDiffFilePrimaryAction,
-  resolveDiffPathForWorkspace,
-  resolveDiffWorkspace,
-} from "./diffFileActions";
+import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "./diffFileActions";
 import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 
 const THREAD_REF = scopeThreadRef(
@@ -19,36 +15,25 @@ describe("openDiffFilePrimaryAction", () => {
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
   });
 
-  it.each([
-    { codespaceName: null, filePath: "frontend/Dockerfile" },
-    { codespaceName: "space", filePath: "Dockerfile" },
-  ])(
-    "opens diff files in the selected workspace: $codespaceName",
-    ({ codespaceName, filePath }) => {
-      const openInEditor = vi.fn();
+  it("opens repository-relative diff files from a nested project", () => {
+    const openInEditor = vi.fn();
 
-      openDiffFilePrimaryAction({
-        threadRef: THREAD_REF,
-        filePath,
-        ...resolveDiffWorkspace(
-          { codespaceName },
-          {
-            workspaceRoot: "/repo/frontend",
-            repositoryIdentity: { rootPath: "/repo" },
-          },
-        ),
-        openInEditor,
-      });
+    openDiffFilePrimaryAction({
+      threadRef: THREAD_REF,
+      filePath: "frontend/Dockerfile",
+      activeCwd: "/repo/frontend",
+      repositoryRoot: "/repo",
+      openInEditor,
+    });
 
-      expect(
-        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
-      ).toMatchObject({
-        isOpen: true,
-        activeSurfaceId: "file:Dockerfile",
-      });
-      expect(openInEditor).not.toHaveBeenCalled();
-    },
-  );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "file:Dockerfile",
+    });
+    expect(openInEditor).not.toHaveBeenCalled();
+  });
 
   it("opens a file outside the thread's folder by its exact name in the editor", () => {
     const openInEditor = vi.fn();
@@ -82,12 +67,43 @@ describe("openDiffFilePrimaryAction", () => {
       repositoryRoot: "C:\\repo",
       expected: "src/index.ts",
     },
+    {
+      filePath: "a:1.ts",
+      workspaceRoot: "/repo",
+      repositoryRoot: "/repo",
+      expected: "a:1.ts",
+    },
+    {
+      filePath: "a:frontend/a:1.ts",
+      workspaceRoot: "/repo/a:frontend",
+      repositoryRoot: "/repo",
+      expected: "a:1.ts",
+    },
+    {
+      filePath: "/repo/a:1.ts",
+      workspaceRoot: "/repo",
+      repositoryRoot: "/repo",
+      expected: "a:1.ts",
+    },
   ])(
     "resolves $filePath in $workspaceRoot",
     ({ filePath, workspaceRoot, repositoryRoot, expected }) => {
       expect(resolveDiffPathForWorkspace({ filePath, workspaceRoot, repositoryRoot })).toBe(
         expected,
       );
+    },
+  );
+
+  it.each([
+    { filePath: "C:\\foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+    { filePath: "C:/foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+    { filePath: "a:1.ts", workspaceRoot: "C:\\repo", repositoryRoot: "C:\\repo" },
+    { filePath: "a:1.ts", workspaceRoot: undefined, repositoryRoot: "/repo" },
+    { filePath: "a:dir/../secret.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
+  ])(
+    "rejects drive-prefixed or escaping path $filePath in $workspaceRoot",
+    ({ filePath, workspaceRoot, repositoryRoot }) => {
+      expect(resolveDiffPathForWorkspace({ filePath, workspaceRoot, repositoryRoot })).toBeNull();
     },
   );
 

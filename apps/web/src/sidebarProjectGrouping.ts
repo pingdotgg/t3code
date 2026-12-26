@@ -1,8 +1,6 @@
-import type {
-  EnvironmentId,
-  ScopedProjectRef,
-  SidebarProjectGroupingMode,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
@@ -12,6 +10,7 @@ import {
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { selectProjectWithProvider } from "@t3tools/client-runtime/state/new-thread-project";
 import { msg, mSource, type Msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
@@ -294,48 +293,41 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
-  separateEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  /** Moves an entry off a machine that has no provider when another of its machines has one. */
+  hasReadyProvider?: (project: SidebarProjectGroupMember) => boolean | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
-  const matchesPreferred = (project: SidebarProjectGroupMember) =>
-    preferredProjectRef !== null &&
-    project.environmentId === preferredProjectRef.environmentId &&
-    project.id === preferredProjectRef.projectId;
-  const isSeparate = (project: SidebarProjectGroupMember) =>
-    input.separateEnvironmentIds?.has(project.environmentId) ?? false;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
-    const pickableMembers = group.memberProjects.filter(isPickableProjectMember);
-    const separate = pickableMembers.filter(isSeparate);
-    const members = pickableMembers.filter((project) => !isSeparate(project));
-    const isPreferred =
-      preferredProjectRef && !separate.some(matchesPreferred)
-        ? group.memberProjectRefs.some(
-            (projectRef) =>
-              projectRef.environmentId === preferredProjectRef.environmentId &&
-              projectRef.projectId === preferredProjectRef.projectId,
-          )
-        : false;
+    const members = group.memberProjects.filter(isPickableProjectMember);
+    const isPreferred = preferredProjectRef
+      ? group.memberProjectRefs.some(
+          (projectRef) =>
+            projectRef.environmentId === preferredProjectRef.environmentId &&
+            projectRef.projectId === preferredProjectRef.projectId,
+        )
+      : false;
     const preferredProject = preferredProjectRef
-      ? (members.find(matchesPreferred) ??
+      ? (members.find(
+          (project) =>
+            project.environmentId === preferredProjectRef.environmentId &&
+            project.id === preferredProjectRef.projectId,
+        ) ??
         selectGroupDefaultProject(
           members.filter((project) => project.environmentId === preferredProjectRef.environmentId),
         ))
       : null;
-    const targetProject =
+    const defaultProject =
       preferredProject ??
       members.find(
         (project) => project.environmentId === group.environmentId && project.id === group.id,
       ) ??
       members[0];
+    if (!defaultProject) return [];
+    const targetProject = input.hasReadyProvider
+      ? selectProjectWithProvider(defaultProject, members, input.hasReadyProvider)
+      : defaultProject;
 
-    return [
-      ...(targetProject ? [{ group, targetProject, isPreferred }] : []),
-      ...separate.map((targetProject) => ({
-        group,
-        targetProject,
-        isPreferred: matchesPreferred(targetProject),
-      })),
-    ];
+    return [{ group, targetProject, isPreferred }];
   });
   // The current project leads, even ahead of pinned projects.
   const preferred = entries.find((entry) => entry.isPreferred);

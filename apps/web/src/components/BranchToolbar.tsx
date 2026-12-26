@@ -1,5 +1,3 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
-import { CodespacesMenuItems } from "./ProjectCodespacesControl";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -8,25 +6,15 @@ import {
   writeTextToClipboard,
 } from "../hooks/useCopyToClipboard";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
-import { codespacesEnvironment } from "~/state/codespaces";
-import { useEnvironmentQuery } from "~/state/query";
-import { useEnvironment } from "~/state/environments";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
-import {
-  CloudIcon,
-  FolderGit2Icon,
-  FolderGitIcon,
-  FolderIcon,
-  PlusIcon,
-  ScaleIcon,
-} from "lucide-react";
+import { FolderGit2Icon, FolderGitIcon, FolderIcon, PlusIcon, ScaleIcon } from "lucide-react";
 import {
   Fragment,
   type Ref,
@@ -55,7 +43,7 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
-import { useProject, useThreadShell } from "../state/entities";
+import { useProject } from "../state/entities";
 import { environmentThreadShells } from "../state/threads";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
@@ -117,18 +105,15 @@ const isClipboardWriteError = Schema.is(ClipboardWriteError);
 const EMPTY_PREVIOUS_WORKTREE_SEED_ATOM = Atom.make<PreviousWorktreeSeed | null>(null);
 
 const previousWorktreeSeedAtomFamily = Atom.family((key: string) => {
-  const [environmentId, projectId, currentWorktreePath, codespaceName] = JSON.parse(key) as [
+  const [environmentId, projectId, currentWorktreePath] = JSON.parse(key) as [
     EnvironmentId,
     ProjectId,
-    string | null,
     string | null,
   ];
   const projectRefs = [scopeProjectRef(environmentId, projectId)];
   return Atom.make((get) =>
     resolvePreviousWorktreeSeed({
-      threads: get(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs)).filter(
-        (thread) => (thread.codespaceName ?? null) === codespaceName,
-      ),
+      threads: get(environmentThreadShells.threadShellsForProjectRefsAtom(projectRefs)),
       currentWorktreePath,
     }),
   ).pipe(
@@ -224,7 +209,7 @@ function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string,
 interface RunContextSelectorProps {
   mode?: "toolbar" | "machine" | "workspace";
   badgeWorkspaceMode?: boolean;
-  workspaceRoot?: string | undefined;
+  workspaceRoot?: string;
   forceNewWorktree: boolean;
   /** False when the folder has no repository a worktree could come from. */
   offersWorkspaceModes: boolean;
@@ -232,15 +217,10 @@ interface RunContextSelectorProps {
   onAutoEnvironment?: (() => void) | undefined;
   envLocked: boolean;
   envModeLocked: boolean;
-  locationLocked: boolean;
   environmentId: EnvironmentId;
   availableEnvironments: readonly EnvironmentOption[] | undefined;
   showEnvironmentPicker: boolean;
   showEnvironmentIndicator: boolean;
-  codespacesProjectId?: ProjectId | undefined;
-  codespaceLabel?: string | undefined;
-  codespaceName?: string | null | undefined;
-  onCodespaceChange?: ((name: string | null) => void) | undefined;
   onEnvironmentChange: ((environmentId: EnvironmentId) => void) | undefined;
   effectiveEnvMode: EnvMode;
   activeWorktreePath: string | null;
@@ -262,15 +242,10 @@ const RunContextSelector = memo(function RunContextSelector({
   onAutoEnvironment,
   envLocked,
   envModeLocked,
-  locationLocked,
   environmentId,
   availableEnvironments,
   showEnvironmentPicker,
   showEnvironmentIndicator: showToolbarMachine,
-  codespacesProjectId,
-  codespaceLabel,
-  codespaceName,
-  onCodespaceChange,
   onEnvironmentChange,
   effectiveEnvMode: requestedEnvMode,
   activeWorktreePath,
@@ -318,8 +293,7 @@ const RunContextSelector = memo(function RunContextSelector({
   const isLocked =
     envLocked || (mode === "machine" ? !showMachineMenu : envModeLocked || !showWorkspaceMenu);
   const showEnvironmentIndicator = mode === "machine" || (mode === "toolbar" && showToolbarMachine);
-  const machineLabel =
-    codespaceLabel ?? autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
+  const machineLabel = autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`;
   const context = showEnvironmentIndicator ? machineLabel : workspaceLabel;
   const panelLabel = isPanel ? gt`Run context: ${{ context }}` : undefined;
   const workspacePath =
@@ -335,11 +309,17 @@ const RunContextSelector = memo(function RunContextSelector({
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
       label={
-        isPanel
-          ? forceNewWorktree
-            ? gt`Each model starts in its own worktree.`
-            : (workspacePath ?? workspaceLabel)
-          : workspaceLabel
+        isPanel ? (
+          forceNewWorktree ? (
+            gt`Each model starts in its own worktree.`
+          ) : workspacePath ? (
+            <bdi dir="ltr">{workspacePath}</bdi>
+          ) : (
+            workspaceLabel
+          )
+        ) : (
+          workspaceLabel
+        )
       }
     >
       <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
@@ -350,12 +330,7 @@ const RunContextSelector = memo(function RunContextSelector({
       render={<span className="relative inline-flex shrink-0" />}
       label={badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
     >
-      {codespaceLabel ? (
-        <CloudIcon
-          className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0 mx-0!"}
-          aria-hidden="true"
-        />
-      ) : autoEnvironmentLabel ? (
+      {autoEnvironmentLabel ? (
         <ScaleIcon
           className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"}
           aria-hidden="true"
@@ -462,21 +437,17 @@ const RunContextSelector = memo(function RunContextSelector({
                 <T>Run on</T>
               </MenuGroupLabel>
               <MenuRadioGroup
-                value={codespaceName ? "" : autoEnvironmentLabel ? "auto" : environmentId}
-                onValueChange={(value) => {
-                  if (value === "auto") {
-                    onAutoEnvironment?.();
-                  } else if (value === environmentId) {
-                    onCodespaceChange?.(null);
-                  } else {
-                    onEnvironmentChange?.(value as EnvironmentId);
-                  }
-                }}
+                value={autoEnvironmentLabel ? "auto" : environmentId}
+                onValueChange={(value) =>
+                  value === "auto"
+                    ? onAutoEnvironment?.()
+                    : onEnvironmentChange?.(value as EnvironmentId)
+                }
               >
                 {onAutoEnvironment && (
                   <MenuRadioItem
                     value="auto"
-                    disabled={locationLocked}
+                    disabled={envLocked}
                     closeOnClick
                     onClick={() => {
                       if (autoEnvironmentLabel) onAutoEnvironment?.();
@@ -502,8 +473,7 @@ const RunContextSelector = memo(function RunContextSelector({
                       <MenuRadioItem
                         data-pin-item-id={env.environmentId}
                         disabled={
-                          locationLocked ||
-                          (!onEnvironmentChange && env.environmentId !== environmentId)
+                          envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
                         }
                         value={env.environmentId}
                         closeOnClick
@@ -555,16 +525,6 @@ const RunContextSelector = memo(function RunContextSelector({
             </MenuGroup>
             {showWorkspaceMenu ? <MenuSeparator /> : null}
           </>
-        ) : null}
-        {mode !== "workspace" && codespacesProjectId ? (
-          <CodespacesMenuItems
-            environmentId={environmentId}
-            projectId={codespacesProjectId}
-            codespaceName={codespaceName}
-            onCodespaceChange={onCodespaceChange}
-            locked={locationLocked}
-            allowCreate
-          />
         ) : null}
         {showWorkspaceMenu ? (
           <MenuGroup>
@@ -810,56 +770,10 @@ export const BranchToolbar = memo(function BranchToolbar({
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
   const threadRef = scopeThreadRef(environmentId, threadId);
-  const serverThread = useThreadShell(isServerThread ? threadRef : null);
-  const draftThread = useComposerDraftStore((store) => store.getDraftThread(draftId ?? threadRef));
-  const codespaceName =
-    (isServerThread ? serverThread?.codespaceName : draftThread?.codespaceName) ?? null;
-  const onCodespaceChange = (name: string | null) => {
-    if (isServerThread) return;
-    setDraftThreadContext(draftId ?? threadRef, {
-      codespaceName: name,
-      environmentSelection: "manual",
-      loadBalancedEnvironmentId: null,
-    });
-  };
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   // The composer retains resolved thread details while bootstrap cleanup can remove its shell.
   const activeProjectRef = scopeProjectRef(environmentId, projectId);
   const activeProject = useProject(activeProjectRef);
-  const environment = useEnvironment(environmentId);
-  const canRunCodespaces = useAtomValue(codespacesEnvironment.run.permissionAtom(environmentId));
-  const codespace = useEnvironmentQuery(
-    activeProjectRef &&
-      codespaceName &&
-      environment?.serverConfig?.environment.capabilities.codespaces
-      ? codespacesEnvironment.project({
-          environmentId,
-          input: { projectId: activeProjectRef.projectId, name: codespaceName },
-        })
-      : null,
-  );
-  const codespacesInventory = useEnvironmentQuery(
-    codespaceName && environment?.serverConfig?.environment.capabilities.codespaces
-      ? codespacesEnvironment.list({ environmentId, input: {} })
-      : null,
-  );
-  const canManageCodespaces = Boolean(
-    canRunCodespaces &&
-    activeProjectRef &&
-    environment?.serverConfig?.environment.capabilities.codespaces,
-  );
-  const computerName =
-    codespacesInventory.data?.codespaces.find((entry) => entry.name === codespaceName)
-      ?.displayName || codespaceName;
-  const codespaceLabel = computerName
-    ? codespace.data?.connected === false
-      ? `${computerName} unavailable`
-      : computerName
-    : undefined;
-  const workspaceRoot = activeProject
-    ? threadWorkspaceRoot({ codespaceName }, activeProject.workspaceRoot)
-    : undefined;
-
   const activeWorktreePath = forceNewWorktree ? null : worktreePath;
   const effectiveEnvMode = forceNewWorktree ? "worktree" : envMode;
   const envModeLocked = envLocked || (isServerThread && activeWorktreePath !== null);
@@ -868,7 +782,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   const previousWorktreeSeed = useAtomValue(
     canUsePreviousWorktree
       ? previousWorktreeSeedAtomFamily(
-          JSON.stringify([environmentId, projectId, activeWorktreePath, codespaceName]),
+          JSON.stringify([environmentId, projectId, activeWorktreePath]),
         )
       : EMPTY_PREVIOUS_WORKTREE_SEED_ATOM,
   );
@@ -911,16 +825,15 @@ export const BranchToolbar = memo(function BranchToolbar({
   // A project on one machine still gets the picker when it can be added to another.
   const hasMultipleEnvironments = (availableEnvironments?.length ?? 0) > 1 || addTargets.length > 0;
   const showEnvironmentPicker =
-    canManageCodespaces ||
-    (!machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined);
+    !machineLocked && hasMultipleEnvironments && onEnvironmentChange !== undefined;
   const activeEnvironmentOption =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
-  const showEnvironmentIndicator =
-    canManageCodespaces ||
-    shouldShowEnvironmentIndicator({
-      activeEnvironment: activeEnvironmentOption,
-      canPickEnvironment: hasMultipleEnvironments,
-    });
+  // Started threads get no handler but still show which machine they run on,
+  // matching the strip visibility ChatView computes from the same inputs.
+  const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
+    activeEnvironment: activeEnvironmentOption,
+    canPickEnvironment: hasMultipleEnvironments,
+  });
   const [attachStrip, labelsOverflow] = useLabelsOverflow();
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
 
@@ -929,7 +842,6 @@ export const BranchToolbar = memo(function BranchToolbar({
   const startsNewWorktree =
     showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
   const offersRepositoryChoice =
-    codespaceName === null &&
     startsNewWorktree &&
     !isServerThread &&
     !envModeLocked &&
@@ -938,12 +850,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   const runContextProps = {
     forceNewWorktree,
     offersWorkspaceModes: showGitControls,
-    workspaceRoot,
-    locationLocked: machineLocked || isServerThread,
-    codespacesProjectId: canManageCodespaces ? projectId : undefined,
-    codespaceLabel,
-    codespaceName,
-    onCodespaceChange,
+    workspaceRoot: activeProject.workspaceRoot,
     autoEnvironmentLabel,
     onAutoEnvironment,
     envLocked,
@@ -1031,10 +938,6 @@ export const BranchToolbar = memo(function BranchToolbar({
           {showEnvironmentIndicator && availableEnvironments && (
             <>
               <BranchToolbarEnvironmentSelector
-                codespacesProjectId={canManageCodespaces ? projectId : undefined}
-                codespaceLabel={codespaceLabel}
-                codespaceName={codespaceName}
-                onCodespaceChange={onCodespaceChange}
                 autoEnvironmentLabel={autoEnvironmentLabel}
                 onAutoEnvironment={onAutoEnvironment}
                 envLocked={machineLocked}

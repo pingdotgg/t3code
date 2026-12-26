@@ -96,16 +96,9 @@ async function main({ env = process.env, request = github } = {}) {
     throw new Error("GITHUB_REPOSITORY, PR and GH_TOKEN are required.");
   }
   if (!env.ANDROID_FINGERPRINT && !env.IOS_FINGERPRINT) return;
-  const hasUpdate = Boolean(env.ANDROID_GROUP || env.IOS_GROUP);
-  if (!hasUpdate && !env.ANDROID_CLIENT && !env.IOS_CLIENT) return;
-  if (hasUpdate && !env.PR_HEAD_SHA)
-    throw new Error("PR_HEAD_SHA is required for update comments.");
-  if (hasUpdate) {
+  if (env.PR_HEAD_SHA) {
     const pull = await request(`/repos/${repository}/pulls/${pr}`);
-    if (pull.head.sha !== env.PR_HEAD_SHA) {
-      if (!env.ANDROID_CLIENT && !env.IOS_CLIENT) return;
-      env = { ...env, ANDROID_GROUP: "", IOS_GROUP: "" };
-    }
+    if (pull.head.sha !== env.PR_HEAD_SHA) return;
   }
   const runUrl = `${env.GITHUB_SERVER_URL}/${repository}/actions/runs/${env.GITHUB_RUN_ID}`;
   const previews = [];
@@ -148,7 +141,7 @@ async function main({ env = process.env, request = github } = {}) {
     await request(`/repos/${repository}/issues/${pr}/comments`, { method: "POST", body });
   }
   for (const comment of previews) {
-    if (comment.id !== existing?.id) {
+    if (comment.id !== existing.id) {
       await request(`/repos/${repository}/issues/comments/${comment.id}`, { method: "DELETE" });
     }
   }

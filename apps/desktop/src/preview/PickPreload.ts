@@ -15,7 +15,7 @@ import type {
   PreviewAnnotationStrokeTarget,
   PreviewAnnotationStyleChange,
   PreviewAnnotationSubmission,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
@@ -395,16 +395,19 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
-      const bounds = ancestor.getBoundingClientRect();
-      const clipLeft = bounds.left + ancestor.clientLeft;
-      const clipTop = bounds.top + ancestor.clientTop;
-      if (style.overflowX !== "visible") {
-        left = Math.max(left, clipLeft);
-        right = Math.min(right, clipLeft + ancestor.clientWidth);
-      }
-      if (style.overflowY !== "visible") {
-        top = Math.max(top, clipTop);
-        bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+      // A display:contents ancestor has no box, so it clips nothing, though its overflow still reads.
+      if (style.display !== "contents") {
+        const bounds = ancestor.getBoundingClientRect();
+        const clipLeft = bounds.left + ancestor.clientLeft;
+        const clipTop = bounds.top + ancestor.clientTop;
+        if (style.overflowX !== "visible") {
+          left = Math.max(left, clipLeft);
+          right = Math.min(right, clipLeft + ancestor.clientWidth);
+        }
+        if (style.overflowY !== "visible") {
+          top = Math.max(top, clipTop);
+          bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+        }
       }
       if (isTopLayer(ancestor)) break;
     }
@@ -1862,7 +1865,16 @@ function startAnnotation(
     event.stopImmediatePropagation();
     sendVoice("key", event);
   };
+  let composingIn: EventTarget | null = null;
+  shadowRoot.addEventListener("compositionstart", (event) => {
+    composingIn = event.target;
+  });
+  shadowRoot.addEventListener("compositionend", () => {
+    composingIn = null;
+  });
   const onKeyDown = (event: KeyboardEvent): void => {
+    // Some browsers drop isComposing on an Escape the input method still owns.
+    if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
     if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
       if (event.key === "Escape" && voiceBusy) {

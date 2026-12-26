@@ -13,8 +13,12 @@ export const angleFiles = Object.keys(checksums).map((name) => ({
   to: `${name.endsWith(".dylib") ? libraries : "Resources"}/${name}`,
 }));
 
+export function verifyIntelElectron(version: string) {
+  if (version !== "44.13.3") throw new Error(`Unverified ANGLE for Electron ${version}`);
+}
+
 export async function downloadIntelAngle(version: string) {
-  if (version !== "44.12.2") throw new Error(`Unverified ANGLE for Electron ${version}`);
+  verifyIntelElectron(version);
   return Promise.all(
     angleFiles.map(async ({ name, to }) => ({
       to,

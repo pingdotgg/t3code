@@ -285,212 +285,268 @@ const migrationEntries = [
     "ProjectionProjectsPinArchive",
     () => import("./Migrations/076_ProjectionProjectsPinArchive.ts"),
   ],
-  [77, "ScheduledTaskCodespace", () => import("./Migrations/077_ScheduledTaskCodespace.ts")],
+  [
+    77,
+    "RepairBooleanSettledOverride",
+    () => import("./Migrations/077_RepairBooleanSettledOverride.ts"),
+  ],
   [
     78,
-    "RepairBooleanSettledOverride",
-    () => import("./Migrations/078_RepairBooleanSettledOverride.ts"),
-  ],
-  [
-    79,
     "DropOrchestrationEventCorrelationIndex",
-    () => import("./Migrations/079_DropOrchestrationEventCorrelationIndex.ts"),
+    () => import("./Migrations/078_DropOrchestrationEventCorrelationIndex.ts"),
   ],
-  [80, "DelegatedRecoveryIndexes", () => import("./Migrations/080_DelegatedRecoveryIndexes.ts")],
-  [81, "ScheduledTaskThreadMode", () => import("./Migrations/081_ScheduledTaskThreadMode.ts")],
+  [79, "DelegatedRecoveryIndexes", () => import("./Migrations/079_DelegatedRecoveryIndexes.ts")],
+  [80, "ScheduledTaskThreadMode", () => import("./Migrations/080_ScheduledTaskThreadMode.ts")],
   [
-    82,
+    81,
     "ProjectionMessageSearchText",
-    () => import("./Migrations/082_ProjectionMessageSearchText.ts"),
+    () => import("./Migrations/081_ProjectionMessageSearchText.ts"),
   ],
-  [83, "TurnItemConversationIndex", () => import("./Migrations/083_TurnItemConversationIndex.ts")],
-  [84, "CommandReadIndexes", () => import("./Migrations/084_CommandReadIndexes.ts")],
-  [85, "LastExecutedRunIndex", () => import("./Migrations/085_LastExecutedRunIndex.ts")],
-  [86, "TurnItemCounts", () => import("./Migrations/086_TurnItemCounts.ts")],
-  [87, "QueuedTurnInputIndex", () => import("./Migrations/087_QueuedTurnInputIndex.ts")],
+  [82, "TurnItemConversationIndex", () => import("./Migrations/082_TurnItemConversationIndex.ts")],
+  [83, "CommandReadIndexes", () => import("./Migrations/083_CommandReadIndexes.ts")],
+  [84, "LastExecutedRunIndex", () => import("./Migrations/084_LastExecutedRunIndex.ts")],
+  [85, "TurnItemCounts", () => import("./Migrations/085_TurnItemCounts.ts")],
+  [86, "QueuedTurnInputIndex", () => import("./Migrations/086_QueuedTurnInputIndex.ts")],
   [
-    88,
+    87,
     "ProjectionProjectsCustomTitle",
-    () => import("./Migrations/088_ProjectionProjectsCustomTitle.ts"),
+    () => import("./Migrations/087_ProjectionProjectsCustomTitle.ts"),
   ],
-  [89, "TurnItemTypeStatusIndex", () => import("./Migrations/089_TurnItemTypeStatusIndex.ts")],
-  [90, "ShellThreadReadIndexes", () => import("./Migrations/090_ShellThreadReadIndexes.ts")],
-  [91, "AuthConnectDevices", () => import("./Migrations/091_AuthConnectDevices.ts")],
-  [92, "AuthConnectDeniedRequests", () => import("./Migrations/092_AuthConnectDeniedRequests.ts")],
+  [88, "TurnItemTypeStatusIndex", () => import("./Migrations/088_TurnItemTypeStatusIndex.ts")],
+  [89, "ShellThreadReadIndexes", () => import("./Migrations/089_ShellThreadReadIndexes.ts")],
+  [90, "AuthConnectDevices", () => import("./Migrations/090_AuthConnectDevices.ts")],
+  [91, "AuthConnectDeniedRequests", () => import("./Migrations/091_AuthConnectDeniedRequests.ts")],
   [
-    93,
+    92,
     "QueuedTurnInputIndexJsonValid",
-    () => import("./Migrations/093_QueuedTurnInputIndexJsonValid.ts"),
+    () => import("./Migrations/092_QueuedTurnInputIndexJsonValid.ts"),
   ],
-  [94, "ProviderTurnAttemptIndex", () => import("./Migrations/094_ProviderTurnAttemptIndex.ts")],
+  [93, "ProviderTurnAttemptIndex", () => import("./Migrations/093_ProviderTurnAttemptIndex.ts")],
   [
-    95,
+    94,
     "TurnItemMessageOrdinalIndex",
-    () => import("./Migrations/095_TurnItemMessageOrdinalIndex.ts"),
+    () => import("./Migrations/094_TurnItemMessageOrdinalIndex.ts"),
   ],
-  [96, "TurnItemInlineWorkOutput", () => import("./Migrations/096_TurnItemInlineWorkOutput.ts")],
+  [95, "TurnItemInlineWorkOutput", () => import("./Migrations/095_TurnItemInlineWorkOutput.ts")],
   [
-    97,
+    96,
     "RepairStaleTitleRegeneration",
-    () => import("./Migrations/097_RepairStaleTitleRegeneration.ts"),
+    () => import("./Migrations/096_RepairStaleTitleRegeneration.ts"),
   ],
-  [98, "IssueTrackerBindings", () => import("./Migrations/098_IssueTrackerBindings.ts")],
-  [99, "ActiveShellIndexIndexes", () => import("./Migrations/099_ActiveShellIndexIndexes.ts")],
-  [100, "BackgroundRecoveryIndexes", () => import("./Migrations/100_BackgroundRecoveryIndexes.ts")],
-  [101, "TurnStartReadIndexes", () => import("./Migrations/101_TurnStartReadIndexes.ts")],
-  [102, "DelegatedTaskReadIndexes", () => import("./Migrations/102_DelegatedTaskReadIndexes.ts")],
-  [103, "ThreadItemCounts", () => import("./Migrations/103_ThreadItemCounts.ts")],
+  [97, "IssueTrackerBindings", () => import("./Migrations/097_IssueTrackerBindings.ts")],
+  [98, "ActiveShellIndexIndexes", () => import("./Migrations/098_ActiveShellIndexIndexes.ts")],
+  [99, "BackgroundRecoveryIndexes", () => import("./Migrations/099_BackgroundRecoveryIndexes.ts")],
+  [100, "TurnStartReadIndexes", () => import("./Migrations/100_TurnStartReadIndexes.ts")],
+  [101, "DelegatedTaskReadIndexes", () => import("./Migrations/101_DelegatedTaskReadIndexes.ts")],
+  [102, "ThreadItemCounts", () => import("./Migrations/102_ThreadItemCounts.ts")],
+  [
+    103,
+    "IssueTrackerAdditionalScopes",
+    () => import("./Migrations/103_IssueTrackerAdditionalScopes.ts"),
+  ],
   [
     104,
-    "IssueTrackerAdditionalScopes",
-    () => import("./Migrations/104_IssueTrackerAdditionalScopes.ts"),
-  ],
-  [
-    105,
     "ProjectionProjectsTrackedFolders",
-    () => import("./Migrations/105_ProjectionProjectsTrackedFolders.ts"),
+    () => import("./Migrations/104_ProjectionProjectsTrackedFolders.ts"),
   ],
-  [106, "TaskFolders", () => import("./Migrations/106_TaskFolders.ts")],
-  [107, "WorktreePathKeyIndex", () => import("./Migrations/107_WorktreePathKeyIndex.ts")],
-  [108, "DeferredSlashCommandIndex", () => import("./Migrations/108_DeferredSlashCommandIndex.ts")],
-  [109, "AgentFeedback", () => import("./Migrations/109_AgentFeedback.ts")],
-  [110, "IssueTrackerAccounts", () => import("./Migrations/110_IssueTrackerAccounts.ts")],
-  [111, "Workflows", () => import("./Migrations/111_Workflows.ts")],
-  [112, "SupersededRunAttemptIndex", () => import("./Migrations/112_SupersededRunAttemptIndex.ts")],
-  [113, "LayoutCommandApprovals", () => import("./Migrations/113_LayoutCommandApprovals.ts")],
-  [114, "WorkflowSkippedRuns", () => import("./Migrations/114_WorkflowSkippedRuns.ts")],
-  [115, "WorkflowRunIndexes", () => import("./Migrations/115_WorkflowRunIndexes.ts")],
-  [116, "WorkflowRunTags", () => import("./Migrations/116_WorkflowRunTags.ts")],
-  [117, "ForkHistoryMembership", () => import("./Migrations/117_ForkHistoryMembership.ts")],
-  [118, "WorkflowMailSender", () => import("./Migrations/118_WorkflowMailSender.ts")],
-  [119, "WorkflowPools", () => import("./Migrations/119_WorkflowPools.ts")],
-  [120, "WorkflowRunSubject", () => import("./Migrations/120_WorkflowRunSubject.ts")],
+  [105, "TaskFolders", () => import("./Migrations/105_TaskFolders.ts")],
+  [106, "WorktreePathKeyIndex", () => import("./Migrations/106_WorktreePathKeyIndex.ts")],
+  [107, "DeferredSlashCommandIndex", () => import("./Migrations/107_DeferredSlashCommandIndex.ts")],
+  [108, "AgentFeedback", () => import("./Migrations/108_AgentFeedback.ts")],
+  [109, "IssueTrackerAccounts", () => import("./Migrations/109_IssueTrackerAccounts.ts")],
+  [110, "Workflows", () => import("./Migrations/110_Workflows.ts")],
+  [111, "SupersededRunAttemptIndex", () => import("./Migrations/111_SupersededRunAttemptIndex.ts")],
+  [112, "LayoutCommandApprovals", () => import("./Migrations/112_LayoutCommandApprovals.ts")],
+  [113, "WorkflowSkippedRuns", () => import("./Migrations/113_WorkflowSkippedRuns.ts")],
+  [114, "WorkflowRunIndexes", () => import("./Migrations/114_WorkflowRunIndexes.ts")],
+  [115, "WorkflowRunTags", () => import("./Migrations/115_WorkflowRunTags.ts")],
+  [116, "ForkHistoryMembership", () => import("./Migrations/116_ForkHistoryMembership.ts")],
+  [117, "WorkflowMailSender", () => import("./Migrations/117_WorkflowMailSender.ts")],
+  [118, "WorkflowPools", () => import("./Migrations/118_WorkflowPools.ts")],
+  [119, "WorkflowRunSubject", () => import("./Migrations/119_WorkflowRunSubject.ts")],
   [
-    121,
+    120,
     "PeerLinkReachabilityErrors",
-    () => import("./Migrations/121_PeerLinkReachabilityErrors.ts"),
+    () => import("./Migrations/120_PeerLinkReachabilityErrors.ts"),
   ],
-  [122, "AgentFeedbackErrorCode", () => import("./Migrations/122_AgentFeedbackErrorCode.ts")],
-  [123, "WorkflowOpenedRunReceipts", () => import("./Migrations/123_WorkflowOpenedRunReceipts.ts")],
-  [124, "WorkflowRunTagIndex", () => import("./Migrations/124_WorkflowRunTagIndex.ts")],
-  [125, "PullRequestThreadIndex", () => import("./Migrations/125_PullRequestThreadIndex.ts")],
+  [121, "AgentFeedbackErrorCode", () => import("./Migrations/121_AgentFeedbackErrorCode.ts")],
+  [122, "WorkflowOpenedRunReceipts", () => import("./Migrations/122_WorkflowOpenedRunReceipts.ts")],
+  [123, "WorkflowRunTagIndex", () => import("./Migrations/123_WorkflowRunTagIndex.ts")],
+  [124, "PullRequestThreadIndex", () => import("./Migrations/124_PullRequestThreadIndex.ts")],
+  [
+    125,
+    "WorkflowRunReferenceLookup",
+    () => import("./Migrations/125_WorkflowRunReferenceLookup.ts"),
+  ],
   [
     126,
-    "WorkflowRunReferenceLookup",
-    () => import("./Migrations/126_WorkflowRunReferenceLookup.ts"),
-  ],
-  [
-    127,
     "ScheduledTaskPendingOutcome",
-    () => import("./Migrations/127_ScheduledTaskPendingOutcome.ts"),
+    () => import("./Migrations/126_ScheduledTaskPendingOutcome.ts"),
   ],
-  [128, "ScheduledRunPromptIndex", () => import("./Migrations/128_ScheduledRunPromptIndex.ts")],
+  [127, "ScheduledRunPromptIndex", () => import("./Migrations/127_ScheduledRunPromptIndex.ts")],
   [
-    129,
+    128,
     "RunRestartContinuationIndex",
-    () => import("./Migrations/129_RunRestartContinuationIndex.ts"),
+    () => import("./Migrations/128_RunRestartContinuationIndex.ts"),
   ],
-  [130, "PendingSettleScripts", () => import("./Migrations/130_PendingSettleScripts.ts")],
-  [131, "CleanMessageSearchIndex", () => import("./Migrations/131_CleanMessageSearchIndex.ts")],
-  [132, "WorkflowRunResultPreviews", () => import("./Migrations/132_WorkflowRunResultPreviews.ts")],
+  [129, "PendingSettleScripts", () => import("./Migrations/129_PendingSettleScripts.ts")],
+  [130, "CleanMessageSearchIndex", () => import("./Migrations/130_CleanMessageSearchIndex.ts")],
+  [131, "WorkflowRunResultPreviews", () => import("./Migrations/131_WorkflowRunResultPreviews.ts")],
+  [
+    132,
+    "DropCommandReceiptSequenceIndex",
+    () => import("./Migrations/132_DropCommandReceiptSequenceIndex.ts"),
+  ],
   [
     133,
-    "DropCommandReceiptSequenceIndex",
-    () => import("./Migrations/133_DropCommandReceiptSequenceIndex.ts"),
+    "StripStoredToolOutputImageBytes",
+    () => import("./Migrations/133_StripStoredToolOutputImageBytes.ts"),
   ],
   [
     134,
-    "StripStoredToolOutputImageBytes",
-    () => import("./Migrations/134_StripStoredToolOutputImageBytes.ts"),
-  ],
-  [
-    135,
     "RefreshLinkLabelSearchText",
-    () => import("./Migrations/135_RefreshLinkLabelSearchText.ts"),
+    () => import("./Migrations/134_RefreshLinkLabelSearchText.ts"),
   ],
-  [136, "ScheduledTaskGateScript", () => import("./Migrations/136_ScheduledTaskGateScript.ts")],
+  [135, "ScheduledTaskGateScript", () => import("./Migrations/135_ScheduledTaskGateScript.ts")],
   [
-    137,
+    136,
     "DropUnusedNodeAndTurnItemIndexes",
-    () => import("./Migrations/137_DropUnusedNodeAndTurnItemIndexes.ts"),
+    () => import("./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts"),
   ],
-  [138, "EffectClaimIndex", () => import("./Migrations/138_EffectClaimIndex.ts")],
+  [137, "EffectClaimIndex", () => import("./Migrations/137_EffectClaimIndex.ts")],
+  [
+    138,
+    "ActiveShellIndexDelegatedFrom",
+    () => import("./Migrations/138_ActiveShellIndexDelegatedFrom.ts"),
+  ],
   [
     139,
-    "ActiveShellIndexDelegatedFrom",
-    () => import("./Migrations/139_ActiveShellIndexDelegatedFrom.ts"),
-  ],
-  [
-    140,
     "TurnItemFoldPlanningIndexes",
-    () => import("./Migrations/140_TurnItemFoldPlanningIndexes.ts"),
+    () => import("./Migrations/139_TurnItemFoldPlanningIndexes.ts"),
   ],
-  [141, "LimitRecoveryWakeIndex", () => import("./Migrations/141_LimitRecoveryWakeIndex.ts")],
-  [142, "PendingHandoffIndex", () => import("./Migrations/142_PendingHandoffIndex.ts")],
-  [143, "ThreadWorktreeLookupIndex", () => import("./Migrations/143_ThreadWorktreeLookupIndex.ts")],
-  [144, "IssueThreadIndex", () => import("./Migrations/144_IssueThreadIndex.ts")],
-  [145, "ScheduledTaskSendMode", () => import("./Migrations/145_ScheduledTaskSendMode.ts")],
+  [140, "LimitRecoveryWakeIndex", () => import("./Migrations/140_LimitRecoveryWakeIndex.ts")],
+  [141, "PendingHandoffIndex", () => import("./Migrations/141_PendingHandoffIndex.ts")],
+  [142, "ThreadWorktreeLookupIndex", () => import("./Migrations/142_ThreadWorktreeLookupIndex.ts")],
+  [143, "IssueThreadIndex", () => import("./Migrations/143_IssueThreadIndex.ts")],
+  [144, "ScheduledTaskSendMode", () => import("./Migrations/144_ScheduledTaskSendMode.ts")],
   [
-    146,
+    145,
     "SubagentResultTransferIndex",
-    () => import("./Migrations/146_SubagentResultTransferIndex.ts"),
+    () => import("./Migrations/145_SubagentResultTransferIndex.ts"),
   ],
-  [147, "EffectOutboxPruneIndex", () => import("./Migrations/147_EffectOutboxPruneIndex.ts")],
-  [148, "WorkflowStepThreadIndex", () => import("./Migrations/148_WorkflowStepThreadIndex.ts")],
-  [149, "HomeWidgets", () => import("./Migrations/149_HomeWidgets.ts")],
+  [146, "EffectOutboxPruneIndex", () => import("./Migrations/146_EffectOutboxPruneIndex.ts")],
+  [147, "WorkflowStepThreadIndex", () => import("./Migrations/147_WorkflowStepThreadIndex.ts")],
+  [148, "HomeWidgets", () => import("./Migrations/148_HomeWidgets.ts")],
   [
-    150,
+    149,
     "HomeWidgetInlineWorkOutput",
-    () => import("./Migrations/150_HomeWidgetInlineWorkOutput.ts"),
+    () => import("./Migrations/149_HomeWidgetInlineWorkOutput.ts"),
   ],
-  [151, "ActiveThreadGroupIndex", () => import("./Migrations/151_ActiveThreadGroupIndex.ts")],
-  [152, "WebhookTaskDueIndex", () => import("./Migrations/152_WebhookTaskDueIndex.ts")],
-  [153, "GuestShareLookupIndex", () => import("./Migrations/153_GuestShareLookupIndex.ts")],
-  [154, "RunUpdatedEventIndex", () => import("./Migrations/154_RunUpdatedEventIndex.ts")],
+  [150, "ActiveThreadGroupIndex", () => import("./Migrations/150_ActiveThreadGroupIndex.ts")],
+  [151, "WebhookTaskDueIndex", () => import("./Migrations/151_WebhookTaskDueIndex.ts")],
+  [152, "GuestShareLookupIndex", () => import("./Migrations/152_GuestShareLookupIndex.ts")],
+  [153, "RunUpdatedEventIndex", () => import("./Migrations/153_RunUpdatedEventIndex.ts")],
   [
-    155,
+    154,
     "WorkflowRunsByWorkflowIndex",
-    () => import("./Migrations/155_WorkflowRunsByWorkflowIndex.ts"),
+    () => import("./Migrations/154_WorkflowRunsByWorkflowIndex.ts"),
   ],
-  [156, "WorkflowExpiryIndexes", () => import("./Migrations/156_WorkflowExpiryIndexes.ts")],
-  [157, "WorkflowRunningStepIndex", () => import("./Migrations/157_WorkflowRunningStepIndex.ts")],
-  [158, "FreshContextRunIndex", () => import("./Migrations/158_FreshContextRunIndex.ts")],
+  [155, "WorkflowExpiryIndexes", () => import("./Migrations/155_WorkflowExpiryIndexes.ts")],
+  [156, "WorkflowRunningStepIndex", () => import("./Migrations/156_WorkflowRunningStepIndex.ts")],
+  [157, "FreshContextRunIndex", () => import("./Migrations/157_FreshContextRunIndex.ts")],
   [
-    159,
+    158,
     "WorkflowRunsParentWaitIndex",
-    () => import("./Migrations/159_WorkflowRunsParentWaitIndex.ts"),
+    () => import("./Migrations/158_WorkflowRunsParentWaitIndex.ts"),
   ],
-  [160, "LiveRunForkIndex", () => import("./Migrations/160_LiveRunForkIndex.ts")],
+  [159, "LiveRunForkIndex", () => import("./Migrations/159_LiveRunForkIndex.ts")],
+  [
+    160,
+    "ProjectSettledThreadsIndex",
+    () => import("./Migrations/160_ProjectSettledThreadsIndex.ts"),
+  ],
   [
     161,
-    "ProjectSettledThreadsIndex",
-    () => import("./Migrations/161_ProjectSettledThreadsIndex.ts"),
+    "TimelineHistoryReadIndexes",
+    () => import("./Migrations/161_TimelineHistoryReadIndexes.ts"),
   ],
   [
     162,
-    "TimelineHistoryReadIndexes",
-    () => import("./Migrations/162_TimelineHistoryReadIndexes.ts"),
-  ],
-  [
-    163,
     "LegacyCommandReceiptsIndex",
-    () => import("./Migrations/163_LegacyCommandReceiptsIndex.ts"),
+    () => import("./Migrations/162_LegacyCommandReceiptsIndex.ts"),
   ],
-  [164, "ThreadMessageCjkSearch", () => import("./Migrations/164_ThreadMessageCjkSearch.ts")],
+  [163, "ThreadMessageCjkSearch", () => import("./Migrations/163_ThreadMessageCjkSearch.ts")],
   [
-    165,
+    164,
     "ProviderThreadNativeIdIndex",
-    () => import("./Migrations/165_ProviderThreadNativeIdIndex.ts"),
+    () => import("./Migrations/164_ProviderThreadNativeIdIndex.ts"),
   ],
+  [165, "ProviderTurnUsageIndex", () => import("./Migrations/165_ProviderTurnUsageIndex.ts")],
+  [
+    166,
+    "PendingMergeBackTransferIndex",
+    () => import("./Migrations/166_PendingMergeBackTransferIndex.ts"),
+  ],
+  [167, "RemoteDelegatedTaskIndex", () => import("./Migrations/167_RemoteDelegatedTaskIndex.ts")],
+  [168, "TurnPlanningIndexes", () => import("./Migrations/168_TurnPlanningIndexes.ts")],
+  [169, "LiveWindowReadIndexes", () => import("./Migrations/169_LiveWindowReadIndexes.ts")],
+  [170, "TaskFolderBaseBranch", () => import("./Migrations/170_TaskFolderBaseBranch.ts")],
+  [
+    171,
+    "DeletedThreadWorktreeIndex",
+    () => import("./Migrations/171_DeletedThreadWorktreeIndex.ts"),
+  ],
+  [
+    172,
+    "PullRequestWatchCandidateIndex",
+    () => import("./Migrations/172_PullRequestWatchCandidateIndex.ts"),
+  ],
+  [173, "RemoteResultIndex", () => import("./Migrations/173_RemoteResultIndex.ts")],
+  [174, "DeletedThreadIndex", () => import("./Migrations/174_DeletedThreadIndex.ts")],
+  [175, "RunProviderInstanceIndex", () => import("./Migrations/175_RunProviderInstanceIndex.ts")],
+  [176, "WorkflowStepThreadIndexes", () => import("./Migrations/176_WorkflowStepThreadIndexes.ts")],
+  [
+    177,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/177_ProviderAutoUpdateReleases.ts"),
+  ],
+  [178, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
+  [179, "ContextHandoffWindowIndex", () => import("./Migrations/179_ContextHandoffWindowIndex.ts")],
+  [
+    180,
+    "ScopedMessageSearchThreadTriggers",
+    () => import("./Migrations/180_ScopedMessageSearchThreadTriggers.ts"),
+  ],
+  [181, "RefreshEscapeSearchText", () => import("./Migrations/181_RefreshEscapeSearchText.ts")],
+  [182, "WorkflowStepMessage", () => import("./Migrations/182_WorkflowStepMessage.ts")],
+  [
+    183,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/183_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
+    184,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/184_LatestAuthoredMessageIndex.ts"),
+  ],
+  [185, "FewerEventIndexWrites", () => import("./Migrations/185_FewerEventIndexWrites.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
 // Startup screens warn before steps that scan or rewrite every turn item, event, or message.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
-  60, 62, 64, 66, 68, 69, 72, 73, 82, 83, 86, 87, 89, 93, 95, 96, 100, 131, 134, 135, 140, 150, 154,
-  162, 164,
+  60, 62, 64, 66, 68, 69, 72, 73, 81, 82, 85, 86, 88, 92, 94, 95, 99, 130, 133, 134, 139, 149, 153,
+  161, 163, 165, 168, 181, 184, 185,
 ]);
+
+// The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
+// a large database. Under one, a remote update refuses a large database with it pending. Move this
+// to a newer migration that rebuilds indexes over every turn item, event, or message.
+export const LATEST_DEADLINE_BREAKING_MIGRATION_ID = 139;
+
+// Node accounts for the process's cgroup limit. Leave room for the WAL and other allocations.
+export const migrationPrefetchBytes = (availableBytes: number) => Math.floor(availableBytes * 0.75);
 
 // SQLite skips overflow pages during index builds, defeating filesystem read-ahead.
 // Closing another descriptor here would drop SQLite's POSIX locks. Only a child opens the file.
@@ -526,11 +582,10 @@ const migrationPrefetch = Effect.fn("migrationPrefetch")(
       return;
     }
 
-    // Node accounts for the process's cgroup limit. Leave room for the WAL and other allocations.
     const available = yield* HostProcess.AvailableMemoryBytes;
     const count = Math.min(
       Math.ceil(db.bytes / (4 * MiB)),
-      Math.floor((available() * 0.75) / (4 * MiB)),
+      Math.floor(migrationPrefetchBytes(available()) / (4 * MiB)),
     );
     if (count < 1) return;
     // exitCode scopes each child to its read so a failure stops the other readers before migrations run.
@@ -564,6 +619,19 @@ export function checkMigrationHistory(
   recorded: ReadonlyArray<MigrationRow>,
   throughId = BUILD_MIGRATION_HEAD,
 ) {
+  // The Intel fork shipped one extra migration at 77 through v0.1.17.
+  const fork =
+    (recorded.at(-1)?.id ?? 0) <= 165 &&
+    recorded.some(({ id, name }) => id === 77 && name === "ScheduledTaskCodespace");
+  if (fork) {
+    recorded = recorded
+      .filter(({ id }) => id !== 77)
+      .map(({ id, name }) => ({
+        id: id > 77 ? id - 1 : id,
+        name,
+      }));
+    throughId = BUILD_MIGRATION_HEAD;
+  }
   const unknown = recorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
@@ -593,7 +661,7 @@ export function checkMigrationHistory(
       };
     }
   }
-  return { history, latest, preview: history !== recorded };
+  return { history, latest, preview: history !== recorded, fork };
 }
 
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
@@ -618,7 +686,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
       "Database migration history diverges from this build; recorded migration ids are skipped, not reconciled by name.",
     ).pipe(Effect.annotateLogs({ divergent }));
   }
-  return { latest: result.latest, preview: result.preview };
+  return { latest: result.latest, preview: result.preview, fork: result.fork };
 });
 
 export const isDatabaseBusy = (cause: unknown) =>
@@ -654,7 +722,22 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  let state = yield* checkMigrations(toMigrationInclusive);
+  if (state.fork) {
+    const sql = yield* SqlClient.SqlClient;
+    state = yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const current = yield* checkMigrations();
+        if (!current.fork) return current;
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 77 AND name = 'ScheduledTaskCodespace'`;
+        for (let id = 78; id <= current.latest + 1; id++) {
+          yield* sql`UPDATE effect_sql_migrations SET migration_id = ${id - 1} WHERE migration_id = ${id}`;
+        }
+        return yield* checkMigrations();
+      }),
+    );
+  }
+  const { latest: latestRecordedId, preview } = state;
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
@@ -669,7 +752,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const executedMigrations: Array<readonly [id: number, name: string]> = [...previewMigrations];
   yield* Effect.gen(function* () {
     const prefetch =
-      latestRecordedId > 0 && pending.some(([id]) => id === 140 || id === 150 || id === 154)
+      latestRecordedId > 0 &&
+      pending.some(([id]) => id === 139 || id === 149 || id === 153 || id === 185)
         ? yield* migrationPrefetch()
         : undefined;
     for (const [index, [id, name]] of pending.entries()) {

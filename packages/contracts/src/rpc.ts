@@ -5,23 +5,6 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
-import {
-  CodespacesAuthorizeInput,
-  CodespacesAuthorization,
-  CodespacesProjectInput,
-  CodespacesBindInput,
-  CodespacesProject,
-  CodespacesError,
-  CodespacesConfiguration,
-  CodespacesRunInput,
-  CodespacesOperation,
-  CodespacesSnapshot,
-  CodespacesListResult,
-  CodespacesOptionsInput,
-  CodespacesOptions,
-  CodespacesPairInput,
-  CodespacesPairResult,
-} from "./codespaces.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -387,8 +370,6 @@ import {
   PreviewClearProfileError,
   PreviewClearProfileInput,
   PreviewReportProfilesInput,
-  PreviewNavigateInput,
-  PreviewResolveUrlInput,
   PreviewStopLocalServerError,
   PreviewStopLocalServerInput,
   PreviewOpenInput,
@@ -448,6 +429,10 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerSetTelemetryTierInput,
+  ServerReportClientErrorInput,
+  ServerTelemetryStatus,
+  TelemetryLockedError,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -464,6 +449,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -558,19 +544,6 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
-  codespacesProject: "codespaces.project",
-  codespacesBind: "codespaces.bind",
-  codespacesAuthorize: "codespaces.authorize",
-  codespacesList: "codespaces.list",
-  codespacesOptions: "codespaces.options",
-  codespacesConfigure: "codespaces.configure",
-  codespacesRun: "codespaces.run",
-  codespacesPair: "codespaces.pair",
-  codespacesSubscribe: "codespaces.subscribe",
-  // Project registry methods
-  projectsList: "projects.list",
-  projectsAdd: "projects.add",
-  projectsRemove: "projects.remove",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -655,8 +628,6 @@ export const WS_METHODS = {
   terminalClose: "terminal.close",
 
   previewOpen: "preview.open",
-  previewNavigate: "preview.navigate",
-  previewResolveUrl: "preview.resolveUrl",
   previewResize: "preview.resize",
   previewAdjust: "preview.adjust",
   previewClose: "preview.close",
@@ -730,12 +701,15 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+  serverSetTelemetryTier: "server.setTelemetryTier",
+  serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverGetWrappedHistory: "server.getWrappedHistory",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -1365,6 +1339,19 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerSetTelemetryTierRpc = Rpc.make(WS_METHODS.serverSetTelemetryTier, {
+  payload: ServerSetTelemetryTierInput,
+  success: ServerTelemetryStatus,
+  error: Schema.Union([TelemetryLockedError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** Answers whether the report was queued; false below Full or when throttled. */
+const WsServerReportClientErrorRpc = Rpc.make(WS_METHODS.serverReportClientError, {
+  payload: ServerReportClientErrorInput,
+  success: Schema.Boolean,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
   payload: ListTextGeneratorModelsInput,
   success: ListTextGeneratorModelsResult,
@@ -1387,6 +1374,12 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   payload: Schema.Struct({}),
   success: UsagePricing,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetWrappedHistoryRpc = Rpc.make(WS_METHODS.serverGetWrappedHistory, {
+  payload: Schema.Struct({}),
+  success: WrappedHistory,
+  error: Schema.Union([EnvironmentAuthorizationError, WrappedReadError]),
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -2259,18 +2252,6 @@ const WsPreviewOpenRpc = Rpc.make(WS_METHODS.previewOpen, {
   error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
 });
 
-const WsPreviewResolveUrlRpc = Rpc.make(WS_METHODS.previewResolveUrl, {
-  payload: PreviewResolveUrlInput,
-  success: Schema.String,
-  error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
-});
-
-const WsPreviewNavigateRpc = Rpc.make(WS_METHODS.previewNavigate, {
-  payload: PreviewNavigateInput,
-  success: PreviewSessionSnapshot,
-  error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
-});
-
 const WsPreviewResizeRpc = Rpc.make(WS_METHODS.previewResize, {
   payload: PreviewResizeInput,
   success: PreviewSessionSnapshot,
@@ -2331,7 +2312,6 @@ const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, 
 const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscoveredLocalServers, {
   payload: Schema.Struct({
     configuredUrls: Schema.optional(ConfiguredLocalServerUrls),
-    threadId: Schema.optionalKey(ThreadId),
   }),
   success: DiscoveredLocalServerList,
   error: EnvironmentAuthorizationError,
@@ -2627,6 +2607,12 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     discoveryDeltas: Schema.optional(Schema.Boolean),
     /** Send checkedAt-only provider and usage-limit polls as `checkStampsUpdated`; older clients reject the event type. */
     checkStampDeltas: Schema.optional(Schema.Boolean),
+    /**
+     * Digest from `serverConfigSnapshotDigest` of the `ServerConfig` this client already holds.
+     * When it matches, the server replies with `snapshotUnchanged` instead of resending the
+     * snapshot; older servers ignore it and send the full snapshot.
+     */
+    knownConfigDigest: Schema.optional(TrimmedNonEmptyString),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),
@@ -2817,63 +2803,6 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
-const WsCodespacesAuthorizeRpc = Rpc.make(WS_METHODS.codespacesAuthorize, {
-  payload: CodespacesAuthorizeInput,
-  success: CodespacesAuthorization,
-  error: CodespacesError,
-});
-const WsCodespacesProjectRpc = Rpc.make(WS_METHODS.codespacesProject, {
-  payload: CodespacesProjectInput,
-  success: CodespacesProject,
-  error: CodespacesError,
-});
-const WsCodespacesBindRpc = Rpc.make(WS_METHODS.codespacesBind, {
-  payload: CodespacesBindInput,
-  success: CodespacesProject,
-  error: CodespacesError,
-});
-const WsCodespacesListRpc = Rpc.make(WS_METHODS.codespacesList, {
-  payload: Schema.Struct({}),
-  success: CodespacesListResult,
-  error: CodespacesError,
-});
-const WsCodespacesOptionsRpc = Rpc.make(WS_METHODS.codespacesOptions, {
-  payload: CodespacesOptionsInput,
-  success: CodespacesOptions,
-  error: CodespacesError,
-});
-const WsCodespacesConfigureRpc = Rpc.make(WS_METHODS.codespacesConfigure, {
-  payload: CodespacesConfiguration,
-  success: CodespacesSnapshot,
-  error: CodespacesError,
-});
-const WsCodespacesRunRpc = Rpc.make(WS_METHODS.codespacesRun, {
-  payload: CodespacesRunInput,
-  success: CodespacesOperation,
-  error: CodespacesError,
-});
-const WsCodespacesPairRpc = Rpc.make(WS_METHODS.codespacesPair, {
-  payload: CodespacesPairInput,
-  success: CodespacesPairResult,
-  error: CodespacesError,
-});
-const WsCodespacesSubscribeRpc = Rpc.make(WS_METHODS.codespacesSubscribe, {
-  success: CodespacesSnapshot,
-  error: CodespacesError,
-  stream: true,
-});
-const CodespacesRpcGroup = RpcGroup.make(
-  WsCodespacesAuthorizeRpc,
-  WsCodespacesProjectRpc,
-  WsCodespacesBindRpc,
-  WsCodespacesListRpc,
-  WsCodespacesOptionsRpc,
-  WsCodespacesConfigureRpc,
-  WsCodespacesRunRpc,
-  WsCodespacesPairRpc,
-  WsCodespacesSubscribeRpc,
-).middleware(RpcScopeAuthorization);
-
 export const WsRpcGroup = RpcGroup.make(
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
@@ -2959,10 +2888,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsServerSetTelemetryTierRpc,
+  WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
+  WsServerGetWrappedHistoryRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
@@ -3107,8 +3039,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsTerminalCloseRpc,
   WsSubscribeTerminalMetadataRpc,
   WsPreviewOpenRpc,
-  WsPreviewNavigateRpc,
-  WsPreviewResolveUrlRpc,
   WsPreviewResizeRpc,
   WsPreviewAdjustRpc,
   WsPreviewCloseRpc,
@@ -3158,6 +3088,4 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
-)
-  .middleware(RpcScopeAuthorization)
-  .merge(CodespacesRpcGroup);
+).middleware(RpcScopeAuthorization);

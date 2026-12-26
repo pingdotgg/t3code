@@ -1,13 +1,9 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
 import { useMessages, msg, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import {
-  type EnvironmentId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -124,9 +120,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
   }) => {
-    const executionTarget = useComposerDraftStore
-      .getState()
-      .getDraftThread(composerDraftTarget) ?? { codespaceName: null };
     const { attachments: attachmentsSnapshot } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
     let clearedDraft = false;
@@ -203,7 +196,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   bootstrap: {
                     createThread: {
                       projectId: project.id,
-                      codespaceName: executionTarget.codespaceName ?? null,
                       title,
                       modelSelection: target.selection,
                       runtimeMode,
@@ -214,7 +206,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       ...(group ? { group } : {}),
                     },
                     prepareWorktree: {
-                      projectCwd: threadWorkspaceRoot(executionTarget, project.workspaceRoot),
+                      projectCwd: project.workspaceRoot,
                       baseBranch: branch,
                       requireWorktree: true,
                       ...(startFromOrigin ? { startFromOrigin: true } : {}),

@@ -1,19 +1,22 @@
+import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import * as CodespacesWorkspace from "../codespaces/CodespacesWorkspace.ts";
-import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -126,6 +129,30 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("classifies extensionless scripts with versioned Ruby shebangs", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const fixtures = {
+          direct: "#!/usr/bin/ruby3.3\nputs 1\n",
+          env: "#!/usr/bin/env ruby3.2\nputs 1\n",
+          other: "#!/usr/bin/env rubyist\nputs 1\n",
+        };
+        for (const [name, contents] of Object.entries(fixtures)) {
+          yield* writeTextFile(cwd, name, contents);
+        }
+        const result = yield* service.getMetadata({
+          paths: Object.keys(fixtures).map((name) => path.join(cwd, name)),
+        });
+        expect(result.entries).toEqual([
+          { kind: "file", byteLength: fixtures.direct.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.env.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.other.length },
+        ]);
+      }),
+    );
+
     // A file chip for `file://attacker.test/s/a.ts` in an agent's message sent
     // the Windows user's NTLM credentials to attacker.test as it rendered.
     it.effect("never stats a network path", () =>
@@ -157,135 +184,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("readFile", () => {
-    it.effect(
-      "keeps outside host reports local while bound workspace reads use the executor",
-      () => {
-        const requests: unknown[] = [];
-        const remoteLayer = CodespacesWorkspace.layer.pipe(
-          Layer.provide(
-            Layer.mock(ServerSecretStore.ServerSecretStore)({
-              get: () => Effect.succeedNone,
-              set: () => Effect.void,
-            }),
-          ),
-          Layer.provide(
-            Layer.succeed(
-              HttpClient.HttpClient,
-              HttpClient.make((request) => {
-                if (request.body._tag === "Uint8Array")
-                  requests.push(JSON.parse(new TextDecoder().decode(request.body.body)));
-                const payload = requests.at(-1) as { method?: string } | undefined;
-                return Effect.succeed(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    new Response(
-                      JSON.stringify({
-                        value:
-                          payload?.method === "getMetadata"
-                            ? { kind: "file", byteLength: 6 }
-                            : {
-                                relativePath: "proof.txt",
-                                contents: "remote",
-                                byteLength: 6,
-                                truncated: false,
-                              },
-                      }),
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ),
-        );
-        return Effect.gen(function* () {
-          const remote = yield* CodespacesWorkspace.CodespacesWorkspace;
-          const service = yield* WorkspaceFileSystem.make;
-          const path = yield* Path.Path;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          const outside = yield* makeTempDir;
-          const executorRoot = yield* makeTempDir;
-          const executorPath = path.join(executorRoot, "proof.txt");
-          yield* writeTextFile(executorRoot, "proof.txt", "unrelated host bytes");
-          const report = path.join(outside, "report.md");
-          yield* writeTextFile(outside, "report.md", "host report");
-          yield* writeTextFile(cwd, "proof.txt", "stale local copy");
-          yield* remote.bind({ projectId: "files", localRoot: cwd, name: "space" });
-          yield* remote.register({
-            name: "space",
-            remoteRoot: executorRoot,
-            workerUrl: "http://localhost:1",
-            execServerUrl: "ws://localhost:2",
-            token: "private",
-          });
-          expect((yield* service.readFile({ cwd, relativePath: report })).contents).toBe(
-            "host report",
-          );
-          expect(
-            (yield* service
-              .readFile({ cwd, relativePath: "~/report.md" })
-              .pipe(Effect.provideService(HostProcess.HomeDirectory, outside))).contents,
-          ).toBe("host report");
-          expect(requests).toHaveLength(0);
-          for (const relativePath of ["proof.txt", path.join(cwd, "proof.txt"), executorPath])
-            expect((yield* service.readFile({ cwd, relativePath })).contents).toBe("remote");
-          const canonical = yield* fs.realPath(path.join(cwd, "proof.txt"));
-          expect((yield* service.readFile({ cwd, relativePath: canonical })).contents).toBe(
-            "remote",
-          );
-          expect(
-            (yield* service
-              .readFile({ cwd, relativePath: "~/proof.txt" })
-              .pipe(Effect.provideService(HostProcess.HomeDirectory, cwd))).contents,
-          ).toBe("remote");
-          expect(requests).toHaveLength(5);
-          expect(requests).toContainEqual({
-            group: "files",
-            method: "readFile",
-            args: [{ cwd: executorRoot, relativePath: executorPath }],
-          });
-          expect(
-            (yield* service.getMetadata({
-              paths: [path.join(cwd, "proof.txt"), executorPath, report],
-            })).entries,
-          ).toEqual([
-            { kind: "file", byteLength: 6 },
-            { kind: "file", byteLength: 6 },
-            { kind: "file", byteLength: 11 },
-          ]);
-          yield* remote.disconnect("space");
-          expect(
-            (yield* service.getMetadata({
-              paths: [path.join(cwd, "proof.txt"), executorPath, report],
-            })).entries,
-          ).toEqual([null, null, { kind: "file", byteLength: 11 }]);
-          expect((yield* service.readFile({ cwd, relativePath: report })).contents).toBe(
-            "host report",
-          );
-          for (const relativePath of [
-            "proof.txt",
-            path.join(cwd, "proof.txt"),
-            canonical,
-            executorPath,
-          ]) {
-            const failed = yield* service.readFile({ cwd, relativePath }).pipe(Effect.flip);
-            expect(failed._tag).toBe("WorkspaceFileSystemOperationError");
-          }
-          // Outside writes and relative traversal still take the remote path, never the host escape hatch.
-          expect(
-            yield* service
-              .writeFile({ cwd, relativePath: report, contents: "overwrite" })
-              .pipe(Effect.result),
-          ).toMatchObject({ _tag: "Failure" });
-          expect(
-            yield* service.readFile({ cwd, relativePath: "../report.md" }).pipe(Effect.result),
-          ).toMatchObject({ _tag: "Failure" });
-          expect(requests).toHaveLength(7);
-          expect(yield* fs.readFileString(report)).toBe("host report");
-        }).pipe(Effect.provide(Layer.merge(remoteLayer, layerKnownWorkspacesTest)));
-      },
-    );
-
     it.effect("reads UTF-8 files relative to the workspace root", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -523,7 +421,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     it.effect.each([
       { name: "a NUL byte", bytes: [0x61, 0, 0x62] },
       { name: "invalid UTF-8", bytes: [0x63, 0x61, 0x66, 0xe9] },
-    ])("rejects files with $name without leaking their contents", ({ bytes }) =>
+    ])("rejects files with $name as text and copies them as base64", ({ bytes }) =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const fileSystem = yield* FileSystem.FileSystem;
@@ -545,6 +443,21 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         });
         expect("cause" in error).toBe(false);
         expect("contents" in error).toBe(false);
+
+        const { contents } = yield* workspaceFileSystem.readFile({
+          cwd,
+          relativePath: "asset.bin",
+          encoding: "base64",
+        });
+        yield* writeTextFile(cwd, "copy.bin", "\uFEFFold");
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "copy.bin",
+          contents,
+          encoding: "base64",
+        });
+        const copy = yield* fileSystem.readFile(path.join(cwd, "copy.bin"));
+        expect(Array.from(copy)).toEqual(bytes);
       }),
     );
   });
@@ -630,6 +543,175 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect(written.relativePath).toBe(relativePath);
         }
         expect(refreshCalls).toBe(0);
+      }),
+    );
+
+    it.effect("replaces only the text that a save was made from", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        const save = (contents: string, madeFrom: string, relativePath = "notes.md") =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath,
+            contents,
+            ifRevisions: [fileContentRevision(madeFrom)],
+          });
+
+        yield* writeTextFile(cwd, "notes.md", "\uFEFFone\n");
+        const read = yield* workspaceFileSystem.readFile({ cwd, relativePath: "notes.md" });
+        yield* save("two\n", read.contents);
+        expect(yield* fileSystem.readFileString(file)).toBe("two\n");
+
+        yield* writeTextFile(cwd, "notes.md", "from an agent\n");
+        const changed = yield* Effect.flip(save("three\n", "two\n"));
+        expect(changed._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
+
+        // Somebody else, or a save whose answer got lost, already wrote this text.
+        yield* save("from an agent\n", "two\n");
+
+        // Two clients save at once, both from the text on disk.
+        const saves = yield* Effect.forEach(
+          ["a\n", "b\n"],
+          (contents) => Effect.exit(save(contents, "from an agent\n")),
+          { concurrency: "unbounded" },
+        );
+        expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
+        );
+
+        // The same through two hard links, which are one file under two paths.
+        yield* writeTextFile(cwd, "notes.md", "shared\n");
+        yield* fileSystem.link(file, path.join(cwd, "linked.md"));
+        const linkedSaves = yield* Effect.all(
+          [Effect.exit(save("a\n", "shared\n")), Effect.exit(save("b\n", "shared\n", "linked.md"))],
+          { concurrency: "unbounded" },
+        );
+        expect(linkedSaves.filter(Exit.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Exit.isSuccess(linkedSaves[0]) ? "a\n" : "b\n",
+        );
+
+        // The editor opens at most 1 MiB, but a file can grow over that while somebody types.
+        const large = "x".repeat(1024 * 1024 + 1);
+        yield* writeTextFile(cwd, "notes.md", large);
+        yield* save(`${large}y`, large);
+        expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
+
+        // A deleted file reads as empty, which is not the same as an empty file.
+        yield* fileSystem.remove(file);
+        const deleted = yield* Effect.flip(save("three\n", ""));
+        expect(deleted._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.exists(file)).toBe(false);
+      }),
+    );
+
+    // A file size limit makes the kernel stop a write partway, as a full disk does.
+    it.effect.runIf(HostProcess.Platform.defaultValue() === "linux")(
+      "keeps the old text when a save fails partway, and lets the next save through",
+      () =>
+        Effect.gen(function* () {
+          const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const before = "// old line\n".repeat(250);
+          const after = "// new line\n".repeat(550);
+          const file = path.join(cwd, "a.ts");
+          // Unlike readFileString, this keeps the BOM.
+          const readText = Effect.map(fileSystem.readFile(file), (bytes) =>
+            Buffer.from(bytes).toString("utf8"),
+          );
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const limitFileSize = (soft: string) =>
+            spawner
+              .exitCode(ChildProcess.make("prlimit", [`--pid=${process.pid}`, `--fsize=${soft}:`]))
+              .pipe(Effect.orDie);
+
+          // An autosave names the text it replaces; "Save" over a changed file names none.
+          for (const ifRevisions of [[fileContentRevision(before)], undefined]) {
+            yield* writeTextFile(cwd, "a.ts", `\uFEFF${before}`);
+            const save = workspaceFileSystem.writeFile({
+              cwd,
+              relativePath: "a.ts",
+              contents: after,
+              ...(ifRevisions && { ifRevisions }),
+            });
+            const failed = yield* Effect.acquireUseRelease(
+              limitFileSize("4096"),
+              () => Effect.flip(save),
+              () => limitFileSize("unlimited"),
+            );
+            expect(failed).toMatchObject({ operation: "write-file", cause: { code: "EFBIG" } });
+            expect.soft(yield* readText).toBe(`\uFEFF${before}`);
+
+            expect.soft(Exit.isSuccess(yield* Effect.exit(save))).toBe(true);
+            expect.soft(yield* readText).toBe(`\uFEFF${after}`);
+          }
+        }),
+    );
+
+    it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "one\n");
+        yield* writeTextFile(cwd, "other.md", "one\n");
+        const save = (relativePath: string, contents: string) =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath,
+            contents,
+            ifRevisions: [fileContentRevision("one\n")],
+          });
+
+        // The service writes through node:fs/promises, whose ESM exports follow this object.
+        const fsPromises: {
+          writeFile: (target: string, contents: string, ...rest: Array<never>) => Promise<void>;
+        } = NodeModule.createRequire(import.meta.url)("node:fs/promises");
+        const { writeFile } = fsPromises;
+        const writes: string[] = [];
+        const started = Promise.withResolvers<void>();
+        const disk = Promise.withResolvers<void>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            fsPromises.writeFile = async (target, contents, ...rest) => {
+              writes.push(contents);
+              if (contents === "first\n") {
+                started.resolve();
+                await disk.promise;
+              }
+              await writeFile(target, contents, ...rest);
+            };
+            NodeModule.syncBuiltinESMExports();
+          }),
+          () =>
+            Effect.sync(() => {
+              disk.resolve();
+              fsPromises.writeFile = writeFile;
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const first = yield* Effect.forkChild(save("notes.md", "first\n"));
+        yield* Effect.promise(() => started.promise);
+        yield* Fiber.interrupt(first);
+        const next = yield* Effect.forkChild(Effect.flip(save("notes.md", "next\n")));
+        // Two whole saves of another file take longer than the way to the disk that `next` has.
+        yield* save("other.md", "two\n");
+        yield* save("other.md", "two\n");
+        expect(writes).toEqual(["first\n", "two\n", "two\n"]);
+
+        disk.resolve();
+        expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("first\n");
       }),
     );
 

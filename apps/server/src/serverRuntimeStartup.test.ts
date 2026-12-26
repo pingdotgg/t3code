@@ -3,16 +3,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
-  EventId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  GitCommandError,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   TrimmedNonEmptyString,
-  VcsProcessSpawnError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -23,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
@@ -65,6 +63,7 @@ import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
+import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -77,7 +76,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
-import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
@@ -365,6 +364,10 @@ const layerStartupDependencies = (options: {
   return Layer.mergeAll(
     layerCoreBase,
     layerProjectService,
+    ManagedProjectFolders.layer.pipe(
+      Layer.provide(Layer.mergeAll(layerProjectService, layerWorkflow, layerGit)),
+      Layer.provide(layerCoreBase),
+    ),
     layerAuth,
     layerServerEnvironment,
     ServerLifecycleEvents.layer,
@@ -428,16 +431,7 @@ const layerStartupDependencies = (options: {
           prepareTrial: () => Effect.undefined,
         }),
     ),
-    AnalyticsService.layer.pipe(
-      Layer.provide(
-        ManagedPolicy.layerTest({
-          schemaVersion: 1,
-          organization: "Test",
-          limits: { telemetry: false },
-        }),
-      ),
-      Layer.provide(layerCoreBase),
-    ),
+    layerTestAnalytics,
     ExternalLauncher.layer.pipe(Layer.provide(layerCoreBase)),
     Layer.succeed(
       HttpServer.HttpServer,
@@ -455,11 +449,8 @@ it.effect.each([
   "launch-failure",
   "project-failure",
   "project-refused",
-  "foreign-project",
 ] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
   Effect.gen(function* () {
-    const foreignProject = scenario === "foreign-project";
-    const startupFails = scenario === "project-failure" || foreignProject;
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = yield* fs.makeTempDirectoryScoped({
       prefix: "t3code-startup-bootstrap-",
@@ -471,10 +462,7 @@ it.effect.each([
 
     const dependencies = layerStartupDependencies({
       cwd: workspaceRoot,
-      config: {
-        autoBootstrapProjectFromCwd: true,
-        ...(foreignProject ? { singleProject: true } : {}),
-      },
+      config: { autoBootstrapProjectFromCwd: true },
       settings: {
         defaultModelSelection:
           scenario === "disabled-default" ? { instanceId, model: "custom-model" } : null,
@@ -532,38 +520,12 @@ it.effect.each([
     yield* Effect.gen(function* () {
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
-      if (foreignProject) {
-        const store = yield* ProjectStore.ProjectStoreV2;
-        const foreignId = ProjectId.make("foreign-project");
-        const at = "2026-01-01T00:00:00.000Z";
-        yield* store.apply({
-          sequence: 1,
-          eventId: EventId.make("seed-foreign-project"),
-          aggregateKind: "project",
-          aggregateId: foreignId,
-          occurredAt: at,
-          commandId: null,
-          causationEventId: null,
-          correlationId: null,
-          metadata: {},
-          type: "project.created",
-          payload: {
-            projectId: foreignId,
-            title: "Foreign project",
-            workspaceRoot: `${workspaceRoot}-different`,
-            defaultModelSelection: null,
-            scripts: [],
-            createdAt: at,
-            updatedAt: at,
-          },
-        });
-      }
       yield* startup.markHttpListening;
       const ready = yield* Effect.exit(startup.awaitCommandReady);
-      assert.equal(Exit.isSuccess(ready), !startupFails);
+      assert.equal(Exit.isSuccess(ready), scenario !== "project-failure");
       const { events } = yield* lifecycleEvents.snapshot;
       const welcome = events.find((event) => event.type === "welcome");
-      if (startupFails) {
+      if (scenario === "project-failure") {
         assert.isUndefined(welcome);
       } else {
         assert.isDefined(welcome);
@@ -773,6 +735,52 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
   }),
 );
 
+it.effect("automatic pull backs off a project folder that is gone or not a repository", () =>
+  Effect.gen(function* () {
+    const attempts: string[] = [];
+    // What the Git driver returns when the project folder was deleted: a success, not a failure.
+    const git = layerGitVcsDriver({
+      statusDetailsRemote: (cwd: string) =>
+        Effect.sync(() => {
+          attempts.push(cwd);
+          return remoteStatusDetails({
+            isRepo: false,
+            hasPrimaryRemote: false,
+            defaultBranch: null,
+            isDefaultBranch: false,
+            branch: null,
+            upstreamRef: null,
+            hasUpstream: false,
+          });
+        }),
+    });
+    const workflow = GitWorkflowService.layerGitOnly.pipe(
+      Layer.provide([
+        git,
+        layerStubVcsDriverRegistry,
+        FileSystem.layerNoop({ realPath: Effect.succeed }),
+      ]),
+    );
+    const pacing: ServerRuntimeStartup.AutoPullPacing = {
+      interval: Duration.seconds(30),
+      roots: new Map(),
+    };
+    const pass = ServerRuntimeStartup.autoPullProjects(
+      [{ id: ProjectId.make("/gone"), workspaceRoot: "/gone" }],
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
+
+    yield* pass;
+    for (let i = 0; i < 5; i++) {
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* pass;
+    }
+    // Six passes over three minutes: a missing folder must not spawn Git on every one of them.
+    assert.isBelow(attempts.length, 6);
+  }),
+);
+
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
@@ -853,7 +861,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
+    // Roots are checked concurrently, so the read order is not fixed.
+    assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

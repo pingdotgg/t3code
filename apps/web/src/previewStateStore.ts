@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  type DesktopPreviewColorScheme,
-  type DesktopPreviewFavicon,
-  type PreviewEvent,
-  type PreviewListResult,
-  type PreviewSessionSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DesktopPreviewColorScheme, DesktopPreviewFavicon } from "@t3tools/contracts/ipc";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t3tools/contracts/preview";
+import * as Atom from "effect/reactivity/Atom";
 
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -140,7 +139,7 @@ const rememberSnapshotUrl = (
 ): string[] =>
   snapshot.navStatus._tag === "Idle"
     ? recentlySeenUrls
-    : dedupeRecentUrls(recentlySeenUrls, snapshot.sourceUrl ?? snapshot.navStatus.url);
+    : dedupeRecentUrls(recentlySeenUrls, snapshot.navStatus.url);
 
 const latestSnapshot = (
   sessions: Record<string, PreviewSessionSnapshot>,
@@ -199,10 +198,7 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
           const recentlySeenUrls =
             snapshot.navStatus._tag === "Idle"
               ? current.recentlySeenUrls
-              : dedupeRecentUrls(
-                  current.recentlySeenUrls,
-                  snapshot.sourceUrl ?? snapshot.navStatus.url,
-                );
+              : dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url);
           const sessions = { ...current.sessions, [snapshot.tabId]: snapshot };
           const activeTabId = event.type === "opened" ? snapshot.tabId : current.activeTabId;
           const activeSnapshot = sessions[activeTabId ?? snapshot.tabId] ?? snapshot;

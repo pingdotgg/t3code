@@ -1,8 +1,5 @@
-import { getDesktopUpdateReleaseUrl } from "./desktopUpdate.logic";
-import { getDesktopUpdateReleaseHistoryUrl } from "./desktopUpdate.logic";
-import { canCheckForUpdate } from "./desktopUpdate.logic";
 import { describe, expect, it } from "vite-plus/test";
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import {
   getDesktopUpdateButtonTooltip,
@@ -102,71 +99,5 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-  });
-
-  it("opens fork updates only when no fork installer is available", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "up-to-date",
-      upstreamRelease: {
-        version: "1.2.0",
-        url: "https://github.com/pingdotgg/t3code/releases/tag/v1.2.0",
-      },
-    };
-    expect(resolveDesktopUpdateButtonAction(state)).toBe("update-fork");
-    expect(getDesktopUpdateButtonTooltip(state)).toContain("missing from fork");
-    expect(
-      resolveDesktopUpdateButtonAction({
-        ...state,
-        status: "available",
-        availableVersion: "1.1.1",
-      }),
-    ).toBe("download");
-    expect(
-      resolveDesktopUpdateButtonAction({
-        ...state,
-        status: "downloaded",
-        downloadedVersion: "1.1.1",
-      }),
-    ).toBe("install");
-    expect(resolveDesktopUpdateButtonAction({ ...state, enabled: false })).toBe("none");
-  });
-
-  it("hides the install action while checking for a newer release", () => {
-    const state: DesktopUpdateState = {
-      ...baseState,
-      status: "checking",
-      availableVersion: "1.1.0",
-      downloadedVersion: "1.1.0",
-      downloadPercent: 100,
-    };
-    expect(resolveDesktopUpdateButtonAction(state)).toBe("none");
-  });
-});
-
-describe("desktop update UI helpers", () => {
-  it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
-    "falls back to upstream for an invalid configured repository: %s",
-    (repository) => {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/pingdotgg/t3code/releases/tag/v1.2.3",
-      );
-    },
-  );
-});
-
-describe("canCheckForUpdate", () => {
-  it("returns true once an update has been downloaded so newer releases can be found", () => {
-    expect(
-      canCheckForUpdate({
-        ...baseState,
-        status: "downloaded",
-        availableVersion: "1.1.0",
-        downloadedVersion: "1.1.0",
-      }),
-    ).toBe(true);
   });
 });

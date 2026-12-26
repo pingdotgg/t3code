@@ -1,4 +1,7 @@
-import { SourceControlSignInError, type SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  SourceControlSignInError,
+  type SourceControlProviderKind,
+} from "@t3tools/contracts/sourceControl";
 import {
   defineSourceControlDriver,
   withOwnServices,
@@ -6,7 +9,7 @@ import {
 } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { definition } from "../shared/definition.ts";
 
@@ -99,31 +102,23 @@ export const makeStarRepository = Effect.gen(function* () {
   );
 });
 
-const makeWithServices = (mediaHttpClient: HttpClient.HttpClient) =>
-  Effect.all({
-    sourceControl: GitHubSourceControlProvider.make,
-    discovery: GitHubSourceControlProvider.makeDiscovery,
-    pullRequests: GitHubPullRequestProvider.make,
-    issues: GitHubIssueTracker.make,
-    fetchMedia: GitHubMediaFetch.make.pipe(
-      Effect.provideService(HttpClient.HttpClient, mediaHttpClient),
-    ),
-    signIn: makeSignIn,
-    isRepositoryStarred: makeIsRepositoryStarred,
-    starRepository: makeStarRepository,
-    agentEnvironment: GitHubAgentEnvironment.make,
-  });
-
 const makeInstance = Effect.gen(function* () {
   const mediaHttpClient = yield* HttpClient.HttpClient;
-  return yield* withOwnServices(makeWithServices(mediaHttpClient), services);
-});
-
-// Codespaces and source control must share the same credential cache and quota reserve.
-export const makeWithSharedServices = Effect.gen(function* () {
-  const mediaHttpClient = yield* HttpClient.HttpClient;
-  return yield* makeWithServices(mediaHttpClient).pipe(
-    Effect.provide(GitHubPullRequestApi.layer.pipe(Layer.provideMerge(GitHubAppAccess.layer))),
+  return yield* withOwnServices(
+    Effect.all({
+      sourceControl: GitHubSourceControlProvider.make,
+      discovery: GitHubSourceControlProvider.makeDiscovery,
+      pullRequests: GitHubPullRequestProvider.make,
+      issues: GitHubIssueTracker.make,
+      fetchMedia: GitHubMediaFetch.make.pipe(
+        Effect.provideService(HttpClient.HttpClient, mediaHttpClient),
+      ),
+      signIn: makeSignIn,
+      isRepositoryStarred: makeIsRepositoryStarred,
+      starRepository: makeStarRepository,
+      agentEnvironment: GitHubAgentEnvironment.make,
+    }),
+    services,
   );
 });
 

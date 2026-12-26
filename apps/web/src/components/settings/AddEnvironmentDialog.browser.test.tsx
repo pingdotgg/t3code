@@ -1,5 +1,5 @@
-import * as Cause from "effect/Cause";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -45,7 +45,7 @@ vi.mock(import("~/state/server"), async (original) => ({
   primaryServerKeybindingsAtom: Atom.make([]) as never,
 }));
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
@@ -56,7 +56,6 @@ function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | 
     <AppAtomRegistryProvider>
       <AddEnvironmentDialog
         open={open}
-        supportsCodespaces={true}
         prefill={prefill}
         routeTarget={null}
         error={error}
@@ -140,51 +139,4 @@ describe("AddEnvironmentDialog", () => {
 
     await expectDefaultModeAfterReopen();
   });
-
-  it.each(["escape", "codespaces"] as const)(
-    "clears the form and ignores stale SSH errors after dismissal through %s",
-    async (dismissal) => {
-      const dismiss = () =>
-        dismissal === "escape"
-          ? userEvent.keyboard("{Escape}")
-          : userEvent.click(page.getByRole("button", { name: "GitHub Codespaces" }));
-      using _bridge = setup();
-      await using _screen = await render(<Owner />);
-
-      await openDialogOnSsh();
-      await userEvent.click(remoteCard());
-      await userEvent.type(page.getByPlaceholder("backend.example.com"), "devbox.example.com");
-      await userEvent.type(page.getByPlaceholder("PAIRCODE"), "PAIRCODE");
-      await userEvent.click(sshCard());
-      await userEvent.type(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
-      await userEvent.type(page.getByPlaceholder("root"), "maria");
-      await userEvent.type(page.getByPlaceholder("22"), "2222");
-      await dismiss();
-
-      await expectDefaultModeAfterReopen();
-      await expect.element(page.getByPlaceholder("backend.example.com")).toHaveValue("");
-      await expect.element(page.getByPlaceholder("PAIRCODE")).toHaveValue("");
-      await userEvent.click(sshCard());
-      await expect.element(page.getByPlaceholder("Search hosts or type devbox")).toHaveValue("");
-      await expect.element(page.getByPlaceholder("root")).toHaveValue("");
-      await expect.element(page.getByPlaceholder("22")).toHaveValue("");
-
-      let finishConnection!: (result: AtomCommandResult<void, Error>) => void;
-      const pending = new Promise<AtomCommandResult<void, Error>>((resolve) => {
-        finishConnection = resolve;
-      });
-      mocks.connectSshEnvironment.mockImplementationOnce(() => pending);
-      await userEvent.type(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
-      await userEvent.click(
-        page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
-      );
-      await dismiss();
-      await expectDefaultModeAfterReopen();
-      finishConnection(AsyncResult.failure(Cause.fail(new Error("dismissed SSH attempt"))));
-      await expect
-        .element(page.getByRole("dialog").getByRole("button", { name: "Add environment" }))
-        .toBeEnabled();
-      await expect.element(page.getByText(/dismissed SSH attempt/)).not.toBeInTheDocument();
-    },
-  );
 });

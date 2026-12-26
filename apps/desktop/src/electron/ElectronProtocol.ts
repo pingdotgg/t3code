@@ -164,9 +164,10 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
     return new Response(null, { status: 404 });
   }
+  // Only app routes fall back to index.html; bundled chunks can skip stat and rely on readFile.
   const mayFallbackToIndex = path.extname(assetPath) === "" || isDocumentRequest(request);
   let filePath = assetPath;
-  if (local && mayFallbackToIndex) {
+  if (mayFallbackToIndex) {
     const stat = yield* fileSystem.stat(assetPath).pipe(Effect.orElseSucceed(() => null));
     if (stat?.type !== "File") filePath = path.join(root, "index.html");
   }
@@ -178,12 +179,7 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
     }
     readPath = resolved;
   }
-  // Electron 43 ASAR stats return numbers, which Effect cannot decode as bigint.
-  let contents = yield* fileSystem.readFile(readPath).pipe(Effect.orElseSucceed(() => null));
-  if (!local && contents === null && mayFallbackToIndex) {
-    filePath = path.join(root, "index.html");
-    contents = yield* fileSystem.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
-  }
+  const contents = yield* fileSystem.readFile(readPath).pipe(Effect.orElseSucceed(() => null));
   if (contents === null) return new Response(null, { status: 404 });
   // Slice the exact view instead of copying, without exposing the rest of a pooled Buffer slab.
   const body =

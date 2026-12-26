@@ -3,7 +3,7 @@ import {
   createAtomCommandScheduler,
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "./runtime";
@@ -23,14 +23,6 @@ export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
     readonly pairingUrl: string;
     readonly expectedEnvironmentId?: EnvironmentId;
   }) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
-    ),
-});
-
-export const connectProjectHost = createRuntimeCommand(connectionAtomRuntime, {
-  label: "mobile:connection:connect-project-host",
-  execute: (input: ConnectionOnboarding.PairingConnectionInput) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
     ),

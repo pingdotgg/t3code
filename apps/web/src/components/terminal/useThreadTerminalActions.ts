@@ -1,12 +1,7 @@
-import {
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  threadWorkspaceRoot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { terminalMatchesWorkspace } from "@t3tools/client-runtime/state/terminal";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -20,7 +15,7 @@ import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { closingTerminalIds, holdTerminalIdWhileClosing } from "./closingTerminals";
-import { terminalInputWriter } from "./terminalInputWriter";
+import { isLegacyPlainWriteAbort, terminalInputWriter } from "./terminalInputWriter";
 
 /** Where a new terminal starts. Omitted fields fall back to the thread's project and worktree. */
 export interface TerminalLaunchLocation {
@@ -44,8 +39,6 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
         : null;
   const project = useProject(projectRef);
-  const thread = serverWorkspace ?? draftThread;
-  const projectRoot = project ? threadWorkspaceRoot(thread ?? {}, project.workspaceRoot) : null;
   const threadWorktreePath = serverWorkspace?.worktreePath ?? draftThread?.worktreePath ?? null;
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,
@@ -62,7 +55,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     threadRef !== null && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
 
   // Server lists lag and colliding ids share a PTY; without read access, suffix ids to avoid unseen sessions.
-  const allocateTerminalId = (excludedId?: string) => {
+  const allocateTerminalId = () => {
     const ids = new Set([
       ...(knownSessions ?? []).map((session) => session.target.terminalId),
       ...drawerTerminalIds,
@@ -71,7 +64,6 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       ),
       ...(threadRef ? closingTerminalIds(threadRef) : []),
     ]);
-    if (excludedId) ids.add(excludedId);
     const canReuse =
       knownSessions !== null &&
       threadRef !== null &&
@@ -80,10 +72,10 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   };
 
   const defaultLaunchLocation = (): TerminalLaunchLocation | null =>
-    projectRoot !== null
+    project
       ? {
           cwd: projectScriptCwd({
-            project: { cwd: projectRoot },
+            project: { cwd: project.workspaceRoot },
             worktreePath: threadWorktreePath,
           }),
           worktreePath: threadWorktreePath,
@@ -99,18 +91,10 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     readonly stopOnSettle?: boolean;
     readonly size?: { readonly cols: number; readonly rows: number };
   }) => {
-    if (!threadRef || !canWrite() || projectRoot === null) return null;
+    if (!threadRef || !canWrite() || !project) return null;
     const location = input.location ?? defaultLaunchLocation();
     if (!location) return null;
-    const requestedSession = knownSessions?.find(
-      (session) => session.target.terminalId === input.terminalId,
-    );
-    const terminalId =
-      input.terminalId &&
-      requestedSession?.state.summary &&
-      terminalMatchesWorkspace(requestedSession.state.summary.cwd, projectRoot)
-        ? input.terminalId
-        : allocateTerminalId(input.terminalId);
+    const terminalId = input.terminalId ?? allocateTerminalId();
     input.place(terminalId);
     const result = openTerminalCommand({
       environmentId: threadRef.environmentId,
@@ -120,7 +104,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         cwd: location.cwd,
         ...(location.worktreePath !== null ? { worktreePath: location.worktreePath } : {}),
         env: projectScriptRuntimeEnv({
-          project: { cwd: projectRoot },
+          project: { cwd: project.workspaceRoot },
           worktreePath: location.worktreePath,
           ...(input.extraEnv ? { extraEnv: input.extraEnv } : {}),
         }),
@@ -152,7 +136,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   };
 
   /** Splits input longer than one `terminal.write`, queued behind input typed into the drawer. */
-  const writeToTerminal = async (terminalId: string, data: string) => {
+  const writeToTerminal = async (terminalId: string, data: string, onBlocked: () => void) => {
     if (!threadRef || !canWrite()) return null;
     const { environmentId, threadId } = threadRef;
     const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
@@ -163,11 +147,19 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
           environmentId,
           input: { threadId, terminalId, data: chunk, ...framing },
         });
-        results.push(result);
+        if (framing?.plainWrite === "abort" && isLegacyPlainWriteAbort(result)) return true;
+        const phase = framing?.plainWrite ?? framing?.bracketedPaste;
+        if (phase === undefined || phase === "end" || result._tag === "Failure") {
+          results.push(result);
+        }
         return result._tag === "Success";
       },
+      undefined,
+      () => {
+        if (results.length === 0) onBlocked();
+      },
     );
-    return results.find((result) => result._tag === "Failure") ?? results.at(-1) ?? null;
+    return results[0] ?? null;
   };
 
   return {

@@ -1,10 +1,9 @@
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type {
   SourceControlDriver,
   SourceControlDriverInstance,
 } from "@t3tools/source-control-core/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import * as GitHubRest from "@t3tools/source-control-github/server/GitHubRest";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -43,27 +42,19 @@ export function fromInstances(
   };
 }
 
-type GitHubMake =
-  typeof import("@t3tools/source-control-github/server/driver").makeWithSharedServices;
-type DriverMake = Effect.Effect<
-  SourceControlDriverInstance,
-  never,
-  Effect.Services<SourceControlDriver["make"] | GitHubMake>
->;
-type DriverImport = () => Promise<{ readonly driver: { readonly make: DriverMake } }>;
+type DriverImport = () => Promise<{ readonly driver: Pick<SourceControlDriver, "make"> }>;
 
 // Each driver is a large module graph, and most servers only ever talk to one host.
 const DRIVERS: Readonly<Record<string, DriverImport>> = {
-  github: async () => {
-    const { makeWithSharedServices } = await import("@t3tools/source-control-github/server/driver");
-    return { driver: { make: makeWithSharedServices } };
-  },
+  github: () => import("@t3tools/source-control-github/server/driver"),
   "cursor-origin": () => import("@t3tools/source-control-cursor-origin/server/driver"),
   gitlab: () => import("@t3tools/source-control-gitlab/server/driver"),
   gitcafe: () => import("@t3tools/source-control-gitcafe/server/driver"),
   "tanstack-source": () => import("@t3tools/source-control-tanstack-source/server/driver"),
   forgejo: () => import("@t3tools/source-control-forgejo/server/driver"),
   bitbucket: () => import("@t3tools/source-control-bitbucket/server/driver"),
+  "bitbucket-data-center": () =>
+    import("@t3tools/source-control-bitbucket-data-center/server/driver"),
   "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
 };
 
@@ -122,7 +113,6 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(SourceControlDrivers, make).pipe(
-  Layer.provideMerge(GitHubRest.layerWithDependencies),
   Layer.provideMerge(ServerSourceControlHost.layer),
   Layer.provideMerge(SourceControlRateLimit.layer),
 );

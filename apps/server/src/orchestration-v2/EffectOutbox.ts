@@ -3,20 +3,22 @@ import {
   CheckpointScopeId,
   CommandId,
   MessageId,
-  ModelSelection,
   NodeId,
   NonNegativeInt,
-  OrchestrationV2ProviderThread,
   ProviderSessionId,
   RunAttemptId,
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -69,6 +71,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     subagent: Schema.optional(Schema.Struct({ id: NodeId, nativeTaskId: Schema.String })),
+    keepDelegatedTasks: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
@@ -91,6 +94,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
         Schema.Struct({
           type: Schema.Literal("replace"),
           replacementProviderSessionId: ProviderSessionId,
+          handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
         }),
         Schema.Struct({ type: Schema.Literal("detach") }),
       ]),
@@ -299,6 +303,9 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasPendingRestartContinuation: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   /** With a message id, only the steers that deliver that message. */
   readonly listUnsettledSteerEffectIds: (
     threadId: ThreadId,
@@ -323,6 +330,10 @@ export interface EffectOutboxV2Shape {
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
+  /** Resolves once the thread's interrupted turns have been resumed or declined. */
+  readonly awaitRestartContinuations: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -584,6 +595,21 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             `,
             { concurrency: 1, discard: true },
           );
+          // A purge runs only after the thread's earlier jobs, so the mark holds until they are done.
+          yield* Effect.forEach(
+            effects.filter((effect) => effect.request.type === "thread-content.purge"),
+            (purge) => sql`
+              UPDATE orchestration_v2_effect_outbox
+              SET deleted_thread_cleanup = 1
+              WHERE thread_id = ${purge.threadId}
+                AND status IN ('pending', 'running')
+                AND effect_type IN (
+                  'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
+                  'attachment.cleanup', 'thread-content.purge'
+                )
+            `,
+            { concurrency: 1, discard: true },
+          );
           // EventSink owns the corresponding post-commit notification.
         },
         Effect.mapError((cause) => new EffectOutboxError({ operation: "enqueue", cause })),
@@ -619,6 +645,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.mapError(
               (cause) =>
                 new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      hasPendingRestartContinuation: Effect.fn("EffectOutbox.hasPendingRestartContinuation")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-pending-restart-continuation", cause }),
             ),
           ),
       ),
@@ -742,6 +788,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         yield* signalSettled([effectId]);
       }),
+      awaitRestartContinuations: Effect.fn("EffectOutbox.awaitRestartContinuations")(
+        function* (threadId) {
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+          `.pipe(NodeSqliteClient.readOnly);
+          yield* Effect.forEach(rows, ({ effect_id }) => service.awaitSettled(effect_id), {
+            discard: true,
+          });
+        },
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "await-restart-continuations", cause }),
+        ),
+      ),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`
@@ -788,19 +853,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
-          const demoteDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
-          const deletedThreadCleanup = sql`
-            candidate.effect_type IN (
-              'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
-              'attachment.cleanup', 'thread-content.purge'
-            )
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_effect_outbox AS purge
-              WHERE purge.thread_id = candidate.thread_id
-                AND purge.status IN ('pending', 'running')
-                AND purge.effect_type = 'thread-content.purge'
-            )
-          `;
+          const canClaimDeletedThreadCleanup = lane === undefined || lane === "housekeeping";
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
           const claimStatement = sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
@@ -810,24 +863,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = ${workerId},
               updated_at = ${nowIso},
               last_error = NULL
-            -- Only look past the first eligible job when this lane can contain deletion cleanup.
-            -- Sorting by this priority would scan the entire backlog on every claim.
-            WHERE effect_id = (
-              ${
-                demoteDeletedThreadCleanup
-                  ? sql`
-                      SELECT COALESCE((
-                        SELECT candidate.effect_id ${eligible}
-                          AND oldest.cleanup AND NOT (${deletedThreadCleanup})
-                        ${first}
-                      ), oldest.effect_id)
-                      FROM (
-                        SELECT candidate.effect_id, (${deletedThreadCleanup}) AS cleanup
-                        ${eligible} ${first}
-                      ) AS oldest
-                    `
-                  : sql`SELECT candidate.effect_id ${eligible} ${first}`
-              }
+            -- Other threads' work goes ahead of deletion cleanup. Two indexed lookups, because
+            -- sorting by that priority would scan the entire backlog on every claim.
+            WHERE effect_id = COALESCE(
+              (SELECT candidate.effect_id ${eligible} AND candidate.deleted_thread_cleanup = 0 ${first}),
+              ${canClaimDeletedThreadCleanup ? sql`(SELECT candidate.effect_id ${eligible} ${first})` : sql`NULL`}
             )
             RETURNING *
           `;

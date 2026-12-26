@@ -4,7 +4,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeChildProcess from "node:child_process";
-import { angleFiles, angleRelease, downloadIntelAngle } from "./intel-electron.ts";
+import {
+  angleFiles,
+  angleRelease,
+  downloadIntelAngle,
+  verifyIntelElectron,
+} from "./intel-electron.ts";
 
 const require = NodeModule.createRequire(import.meta.url);
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone repair script has no Effect runtime.
@@ -186,6 +191,7 @@ function resetRuntime(electronDir) {
 export async function ensureElectronRuntime() {
   const electronPackageJsonPath = require.resolve("electron/package.json");
   const electronPackageJson = JSON.parse(NodeFS.readFileSync(electronPackageJsonPath, "utf8"));
+  if (isIntelMac) verifyIntelElectron(electronPackageJson.version);
   const electronDir = NodePath.dirname(electronPackageJsonPath);
   const platformPath = getPlatformPath();
   const electronPath = NodePath.join(electronDir, "dist", platformPath);

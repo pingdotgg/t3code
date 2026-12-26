@@ -1,44 +1,23 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import {
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
-  EnvironmentId,
-  type PreviewAdjustInput,
   FILL_PREVIEW_VIEWPORT,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
-  supportsCodespaces: false,
-  sourceUrl: undefined as string | undefined,
-  hardReload: vi.fn(async () => undefined),
-  refresh: vi.fn(async () => undefined),
-  canResolveUrl: true,
-  primaryEnvironmentId: "environment-1" as EnvironmentId,
-  openPreviewSession: vi.fn(),
-  closePreviewSession: vi.fn(),
-  openBrowser: vi.fn(),
-  adjust: vi.fn(async ({ input }: { environmentId: EnvironmentId; input: PreviewAdjustInput }) => ({
-    _tag: "Success" as const,
-    value: {
-      threadId: input.threadId,
-      tabId: input.tabId,
-      navStatus: { _tag: "Idle" as const },
-      canGoBack: false,
-      canGoForward: false,
-      updatedAt: "2026-07-13T00:00:00.000Z",
-    },
-  })),
-  resolveUrl: vi.fn(async () => ({ _tag: "Success", value: "http://localhost:14528/app" })),
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
   rememberPreviewUrl: vi.fn(),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
@@ -89,10 +68,10 @@ vi.mock(import("./previewBridge"), async (original) => ({
     annotationVoice: { onEvent: () => () => {}, update: async () => {} },
     setAnnotationSendEnabled: mocks.setAnnotationSendEnabled,
     cancelPickElement: mocks.cancelPickElement,
-    refresh: mocks.refresh,
+    refresh: vi.fn(async () => undefined),
     goBack: vi.fn(async () => undefined),
     goForward: vi.fn(async () => undefined),
-    hardReload: mocks.hardReload,
+    hardReload: vi.fn(async () => undefined),
     openDevTools: vi.fn(async () => undefined),
     setColorScheme: vi.fn(async () => undefined),
     zoomIn: vi.fn(async () => undefined),
@@ -153,7 +132,6 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
       : mocks.idleServerTab || mocks.idleDesktopTab
         ? {
             "tab-1": {
-              sourceUrl: mocks.sourceUrl,
               threadId: "thread-1",
               tabId: "tab-1",
               runtime: mocks.idleDesktopTab ? "desktop" : "server",
@@ -165,7 +143,6 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
           }
         : {
             "tab-1": {
-              sourceUrl: mocks.sourceUrl,
               threadId: "thread-1",
               tabId: "tab-1",
               runtime: mocks.nativeServerTab || mocks.streamedServerTab ? "server" : "desktop",
@@ -177,14 +154,25 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
           },
   })) as never,
 }));
+vi.mock(import("~/connection/catalog"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const catalogValueAtom = Atom.make({
+    isReady: true,
+    entries: new Map([[EnvironmentId.make("environment-1"), { target: { label: "WSL" } }]]),
+  });
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: catalogValueAtom as never,
+    },
+  };
+});
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: (() => ({
-    label: "WSL",
-    serverConfig: { environment: { capabilities: { codespaces: mocks.supportsCodespaces } } },
-  })) as never,
   useEnvironmentHttpBaseUrl: () => "http://172.25.85.75:3773",
-  usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
+  usePrimaryEnvironmentId: () => null,
 }));
 vi.mock(import("~/browser/browserRecording"), async (original) => ({
   ...(await original()),
@@ -228,50 +216,6 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useBrowserPointerStore } from "~/browser/browserPointerStore";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
-  useEnvironmentSupportsServerBrowser: () => false,
-}));
-vi.mock(import("~/state/preview"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
-  const allowed = Atom.make(true);
-  const denied = Atom.make(false);
-  return {
-    ...(await original()),
-    previewEnvironment: {
-      open: {},
-      close: {},
-      adjust: { id: "adjust" },
-      resize: {},
-      resolveUrl: {
-        id: "resolveUrl",
-        permissionAtom: () => (mocks.canResolveUrl ? allowed : denied),
-      },
-    } as never,
-  };
-});
-
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: ((command: { id?: string } | undefined) =>
-    command?.id === "resolveUrl"
-      ? mocks.resolveUrl
-      : command?.id === "adjust"
-        ? mocks.adjust
-        : vi.fn()) as never,
-}));
-
-vi.mock(import("./openPreviewSession"), async (original) => ({
-  ...(await original()),
-  openPreviewSession: mocks.openPreviewSession,
-}));
-vi.mock(import("./closePreviewSession"), async (original) => ({
-  ...(await original()),
-  closePreviewSession: mocks.closePreviewSession,
-}));
-
-import { useRightPanelStore } from "~/rightPanelStore";
-import { dispatchPreviewAction } from "./previewActionBus";
 import { PreviewView } from "./PreviewView";
 import { ToastProvider } from "~/components/ui/toast";
 import { ComposerHandleContext } from "~/composerHandleContext";
@@ -298,13 +242,6 @@ function view(onSendAnnotation?: ComponentProps<typeof PreviewView>["onSendAnnot
 // resetting them.
 function setup() {
   vi.clearAllMocks();
-  mocks.supportsCodespaces = false;
-  mocks.sourceUrl = undefined;
-  mocks.canResolveUrl = true;
-  mocks.primaryEnvironmentId = EnvironmentId.make("environment-1");
-  mocks.openPreviewSession.mockReset();
-  mocks.closePreviewSession.mockReset();
-  useRightPanelStore.setState({ openBrowser: mocks.openBrowser });
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
@@ -328,28 +265,6 @@ function setup() {
   useBrowserPointerStore.setState({ byTabId: {} });
 }
 
-async function submitAddress(text: string) {
-  const input = page.getByPlaceholder("Search or enter URL");
-  await userEvent.click(input);
-  await userEvent.fill(input, text);
-  await userEvent.keyboard("{Enter}");
-}
-
-function annotation(id: string, screenshot: unknown = null) {
-  return {
-    id,
-    pageUrl: "https://example.com/dashboard",
-    pageTitle: "Dashboard",
-    comment: "Tighten this spacing",
-    elements: [],
-    regions: [],
-    strokes: [],
-    styleChanges: [],
-    screenshot,
-    createdAt: "2026-07-27T00:00:00.000Z",
-  };
-}
-
 describe("PreviewView", () => {
   const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
     const artifact =
@@ -364,240 +279,6 @@ describe("PreviewView", () => {
     }
     return artifact;
   };
-  it("does not resolve or navigate when the destination preview grant is missing", async () => {
-    setup();
-    mocks.supportsCodespaces = true;
-    mocks.canResolveUrl = false;
-    mocks.sourceUrl = "http://localhost:4173/page";
-    await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
-    await expect.element(page.getByPlaceholder("Search or enter URL")).toBeDisabled();
-    expect(mocks.resolveUrl).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(mocks.openPreviewSession).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: "Refresh", exact: true }));
-    await expect.element(page.getByText("Workspace URL access is unavailable.")).toBeVisible();
-    expect(mocks.refresh).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
-    await expect
-      .element(page.getByText("Workspace URL access is unavailable."))
-      .not.toBeInTheDocument();
-  });
-  it("resolves workspace URLs only when the host advertises Codespaces", async () => {
-    setup();
-    mocks.supportsCodespaces = true;
-    await using _screen = await render(view());
-    await submitAddress("localhost:3000/app");
-    expect(mocks.navigate).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, "http://localhost:14528/app");
-    expect(mocks.resolveUrl).toHaveBeenCalledWith({
-      environmentId: TEST_THREAD_REF.environmentId,
-      input: { threadId: TEST_THREAD_REF.threadId, url: "http://localhost:3000/app" },
-    });
-    expect(mocks.rememberPreviewUrl).toHaveBeenCalledWith(
-      TEST_THREAD_REF,
-      "http://localhost:3000/app",
-    );
-  });
-
-  it.each(["button", "desktop shortcut", "hard reload"])(
-    "%s refresh uses the application address after a forwarded URL expires",
-    async (trigger) => {
-      setup();
-      mocks.supportsCodespaces = true;
-      mocks.sourceUrl = "http://localhost:4173/page";
-      mocks.resolveUrl.mockResolvedValueOnce({
-        _tag: "Success",
-        value: "http://127.0.0.1:61000/page",
-      });
-      await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
-      if (trigger === "button") {
-        await userEvent.click(page.getByRole("button", { name: "Refresh", exact: true }));
-      } else if (trigger === "desktop shortcut") {
-        await act(async () => dispatchPreviewAction("refresh"));
-      } else {
-        await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
-        await userEvent.click(page.getByRole("menuitem", { name: "Hard reload" }));
-      }
-      expect(mocks.resolveUrl).toHaveBeenCalledWith({
-        environmentId: TEST_THREAD_REF.environmentId,
-        input: { threadId: TEST_THREAD_REF.threadId, url: mocks.sourceUrl },
-      });
-      expect(mocks.navigate).toHaveBeenCalledWith(
-        TEST_RUNTIME_TAB_ID,
-        "http://127.0.0.1:61000/page",
-      );
-      expect(mocks.refresh).not.toHaveBeenCalled();
-      mocks.navigate.mockRejectedValueOnce(new Error("Navigation failed"));
-      if (trigger === "button") {
-        await userEvent.click(page.getByRole("button", { name: "Refresh", exact: true }));
-      } else if (trigger === "desktop shortcut") {
-        await act(async () => dispatchPreviewAction("refresh"));
-      } else {
-        await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
-        await userEvent.click(page.getByRole("menuitem", { name: "Hard reload" }));
-      }
-      await expect.element(page.getByText("Navigation failed")).toBeVisible();
-      await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
-      await expect.element(page.getByText("Navigation failed")).not.toBeInTheDocument();
-    },
-  );
-
-  it("hard reloads the replacement tab after moving to the remote host browser", async () => {
-    setup();
-    mocks.supportsCodespaces = true;
-    mocks.sourceUrl = "http://localhost:4173/page";
-    mocks.primaryEnvironmentId = EnvironmentId.make("local-host");
-    mocks.openPreviewSession.mockResolvedValue({ _tag: "Success", value: { tabId: "host-tab" } });
-    await using _screen = await render(view());
-    await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Hard reload" }));
-    await vi.waitFor(() =>
-      expect(mocks.adjust).toHaveBeenCalledWith({
-        environmentId: TEST_THREAD_REF.environmentId,
-        input: { threadId: TEST_THREAD_REF.threadId, tabId: "host-tab", hardReload: true },
-      }),
-    );
-    expect(mocks.hardReload).not.toHaveBeenCalled();
-  });
-  it.each(["localhost:3000/app", "http://localhost:14528/app"])(
-    "opens %s in the remote host browser, then replaces the desktop tab",
-    async (requestedUrl) => {
-      setup();
-      mocks.supportsCodespaces = true;
-      mocks.primaryEnvironmentId = EnvironmentId.make("local-host");
-      mocks.openPreviewSession.mockResolvedValue({ _tag: "Success", value: { tabId: "host-tab" } });
-      await using _screen = await render(view());
-      await submitAddress(requestedUrl);
-      expect(mocks.navigate).not.toHaveBeenCalled();
-      expect(mocks.openPreviewSession).toHaveBeenCalledWith(
-        expect.objectContaining({
-          threadRef: TEST_THREAD_REF,
-          url: requestedUrl.startsWith("http") ? requestedUrl : "http://" + requestedUrl,
-          runtime: "server",
-        }),
-      );
-      expect(mocks.openBrowser).toHaveBeenCalledWith(TEST_THREAD_REF, "host-tab");
-      expect(mocks.closePreviewSession).toHaveBeenCalledWith(
-        expect.objectContaining({ tabId: "tab-1" }),
-      );
-    },
-  );
-  it("keeps an unchanged external URL in the desktop browser of a remote host", async () => {
-    setup();
-    mocks.supportsCodespaces = true;
-    mocks.primaryEnvironmentId = EnvironmentId.make("local-host");
-    mocks.resolveUrl.mockResolvedValueOnce({ _tag: "Success", value: "https://example.com/" });
-    await using _screen = await render(view());
-    await submitAddress("https://example.com/");
-    expect(mocks.navigate).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, "https://example.com/");
-    expect(mocks.openPreviewSession).not.toHaveBeenCalled();
-  });
-  it("keeps bridge navigation when a custom host returns a non-absolute URL", async () => {
-    setup();
-    mocks.supportsCodespaces = true;
-    mocks.primaryEnvironmentId = EnvironmentId.make("local-host");
-    mocks.resolveUrl.mockResolvedValueOnce({ _tag: "Success", value: "/app" });
-    await using _screen = await render(view());
-    await submitAddress("localhost:3000/app");
-    expect(mocks.navigate).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, "/app");
-    expect(mocks.openPreviewSession).not.toHaveBeenCalled();
-  });
-  it.each(["mailto:alice@example.com", "http://"])(
-    "reports rejected address %s without navigating or recording it",
-    async (address) => {
-      setup();
-      await using _screen = await render(<ToastProvider timeout={0}>{view()}</ToastProvider>);
-      const input = page.getByPlaceholder("Search or enter URL");
-      await input.fill(address);
-      await userEvent.keyboard("{Enter}");
-
-      await expect.element(page.getByText("Could not open this address")).toBeVisible();
-      await expect.element(page.getByText("Enter an http or https URL.")).toBeVisible();
-      expect(mocks.navigate).not.toHaveBeenCalled();
-      expect(mocks.recordVisitForThread).not.toHaveBeenCalled();
-      await userEvent.click(page.getByRole("button", { name: "Dismiss notification" }));
-      await expect.element(page.getByText("Could not open this address")).not.toBeInTheDocument();
-    },
-  );
-
-  it("shows a desktop navigation before its backend status echo arrives", async () => {
-    setup();
-    mocks.idleDesktopTab = true;
-    await using _screen = await render(view());
-    await expect
-      .element(page.getByPlaceholder("Search or enter URL"))
-      .toHaveValue("http://example.com/");
-    await expect.element(page.getByText("No preview yet")).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Annotate preview" })).toBeVisible();
-  });
-
-  it("keeps the server navigation while the new desktop tab is still idle", async () => {
-    setup();
-    mocks.idleDesktopOverlay = true;
-    await using _screen = await render(view());
-    await expect
-      .element(page.getByPlaceholder("Search or enter URL"))
-      .toHaveValue("http://example.com/");
-    await expect.element(page.getByText("No preview yet")).not.toBeInTheDocument();
-  });
-
-  it("keeps the address in the bar when Enter commits an IME composition", async () => {
-    setup();
-    await using _screen = await render(view());
-    const input = page.getByPlaceholder("Search or enter URL");
-    await input.fill("https://example.com/pinyin");
-
-    const enter = new KeyboardEvent("keydown", {
-      key: "Enter",
-      code: "Enter",
-      isComposing: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(enter, "keyCode", { value: 229 });
-    act(() => {
-      input.element().dispatchEvent(enter);
-    });
-
-    await expect.element(input).toHaveFocus();
-    await expect.element(input).toHaveValue("https://example.com/pinyin");
-    expect(mocks.navigate).not.toHaveBeenCalled();
-    expect(enter.defaultPrevented).toBe(true);
-  });
-
-  it("retains the annotation locally when its own environment loses access during capture", async () => {
-    setup();
-    const picked = annotation("annotation-revoked");
-    const onSendAnnotation = vi.fn();
-    let submitPick: (() => void) | undefined;
-    mocks.pickElement.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          submitPick = () => resolve({ annotation: picked, submission: "send" });
-        }),
-    );
-    await using screen = await render(view(onSendAnnotation));
-    await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
-    await vi.waitFor(() => expect(submitPick).toBeDefined());
-    expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, true);
-
-    mocks.readEnvironmentScope.mockImplementation(
-      (environmentId?: unknown) => environmentId !== TEST_THREAD_REF.environmentId,
-    );
-    await screen.rerender(view(onSendAnnotation));
-    expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, false);
-    await act(async () => submitPick!());
-    await vi.waitFor(() =>
-      expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, picked),
-    );
-    expect(onSendAnnotation).not.toHaveBeenCalled();
-
-    mocks.readEnvironmentScope.mockReturnValue(true);
-    mocks.pickElement.mockResolvedValue({ annotation: picked, submission: "send" });
-    await screen.rerender(view(onSendAnnotation));
-    await userEvent.click(page.getByRole("button", { name: "Annotate preview" }));
-    await vi.waitFor(() => expect(onSendAnnotation).toHaveBeenCalledWith(picked, null));
-    expect(mocks.setAnnotationSendEnabled).toHaveBeenLastCalledWith(TEST_RUNTIME_TAB_ID, true);
-  });
 
   const renderWithComposer = (handle: Partial<ChatComposerHandle>) =>
     render(
@@ -612,7 +293,7 @@ describe("PreviewView", () => {
     setup();
     const artifact = savedCapture(capture.kind);
     const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
-    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024, indirectRoute: null }));
     await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
     await userEvent.click(page.getByRole("button", { name: capture.capture }));
     await expect.element(page.getByText(capture.saved)).toBeVisible();
@@ -636,5 +317,21 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("disables Float preview over chat on an idle server tab until a page loads", async () => {
+    setup();
+    mocks.idleServerTab = true;
+    await using screen = await render(view());
+    await expect
+      .element(page.getByRole("button", { name: "Float preview over chat" }))
+      .toBeDisabled();
+
+    mocks.idleServerTab = false;
+    mocks.streamedServerTab = true;
+    await screen.rerender(view());
+    await expect
+      .element(page.getByRole("button", { name: "Float preview over chat" }))
+      .toBeEnabled();
   });
 });

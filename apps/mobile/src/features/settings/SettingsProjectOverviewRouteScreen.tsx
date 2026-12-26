@@ -1,4 +1,3 @@
-import { ProjectCodespacesControl } from "../connection/CodespacesSettings";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -6,7 +5,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -387,13 +386,6 @@ function ProjectOverviewContent(props: {
         </View>
       </SettingsSection>
 
-      {props.members.map((member) => (
-        <ProjectCodespacesControl
-          key={`${member.environmentId}:${member.id}`}
-          environmentId={member.environmentId}
-          projectId={member.id}
-        />
-      ))}
       {canOrganize ? (
         <SettingsSection title={gt`Organize`}>
           <SettingsSwitchRow

@@ -1,10 +1,10 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
@@ -30,7 +30,11 @@ export type RunStatusSpec = OrchestrationV2Run["status"] | `${OrchestrationV2Run
 export type RejectionTag = Orchestrator.OrchestratorV2Error["_tag"];
 
 export type Step =
-  | { readonly _tag: "When"; readonly commands: ReadonlyArray<CommandBuilder> }
+  | {
+      readonly _tag: "When";
+      readonly commands: ReadonlyArray<CommandBuilder>;
+      readonly beforeEffects?: ProviderEventBuilder;
+    }
   | { readonly _tag: "Rejected"; readonly errorTag: RejectionTag; readonly message?: RegExp }
   | { readonly _tag: "Call"; readonly op: ProviderOp; readonly args?: unknown }
   | {
@@ -67,6 +71,7 @@ export type Step =
       readonly expected: boolean;
     }
   | { readonly _tag: "ResumeQueuedRuns" }
+  | { readonly _tag: "FailWrites"; readonly failing: boolean }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -83,6 +88,13 @@ export const anyProvider = makeProviderOps();
 export const when = (...commands: readonly [CommandBuilder, ...Array<CommandBuilder>]): Step => ({
   _tag: "When",
   commands,
+});
+
+/** Emits `event` after `command` commits and before any effect it queued, such as a turn start, runs. */
+export const whenBeforeEffects = (command: CommandBuilder, event: ProviderEventBuilder): Step => ({
+  _tag: "When",
+  commands: [command],
+  beforeEffects: event,
 });
 
 /** Dispatch errors only differ by cause, so they need a message pattern. */
@@ -162,6 +174,9 @@ export const browserFocus = (threadId: ThreadId, expected: boolean): Step => ({
 });
 
 export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
+
+/** While `failing`, every event write fails with SQLITE_FULL. */
+export const failWrites = (failing: boolean): Step => ({ _tag: "FailWrites", failing });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 

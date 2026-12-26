@@ -50,5 +50,4 @@ node_modules/
 # pnpm content-addressable store; never belongs in the repo.
 .pnpm-store/
 
-apps/server/dist-workspace/
 /packages/ssh/.ssh-launcher-test-*/

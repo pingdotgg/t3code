@@ -4,10 +4,7 @@ import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-re
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import {
-  type DesktopDiscoveredSshHost,
-  type DesktopSshEnvironmentTarget,
-} from "@t3tools/contracts";
+import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
@@ -81,12 +78,10 @@ export function AddEnvironmentDialog({
   routeTarget,
   error,
   savedEnvironments,
-  supportsCodespaces,
   onOpenChange,
   onErrorChange,
 }: {
   readonly open: boolean;
-  readonly supportsCodespaces: boolean;
   /** A machine the user chose elsewhere to pair with; they supply only the pairing code. */
   readonly prefill?: AddEnvironmentPrefill | null;
   readonly routeTarget: EnvironmentPresentation | null;
@@ -440,6 +435,7 @@ export function AddEnvironmentDialog({
             <T>Host</T>
           </span>
           <Input
+            dir="ltr"
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
             placeholder="backend.example.com"
@@ -723,19 +719,6 @@ export function AddEnvironmentDialog({
                   })
                 : null}
             </div>
-            {!routeTarget && supportsCodespaces ? (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  handleOpenChange(false);
-                  document
-                    .getElementById("connections-codespaces")
-                    ?.scrollIntoView({ block: "start" });
-                }}
-              >
-                <T>GitHub Codespaces</T>
-              </Button>
-            ) : null}
             <AnimatedHeight>
               {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
             </AnimatedHeight>

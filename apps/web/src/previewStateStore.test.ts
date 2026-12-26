@@ -1,10 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentId,
-  type PreviewEvent,
-  type PreviewSessionSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -57,43 +53,6 @@ beforeEach(() => {
 });
 
 describe("previewStateStore (single-tab)", () => {
-  it("retains application URLs through snapshot events, refreshes and tab closure", () => {
-    const snapshot = makeSnapshot({
-      sourceUrl: "http://localhost:3000/app",
-      navStatus: {
-        _tag: "Loading",
-        url: "http://127.0.0.1:60000/app",
-        title: "",
-      },
-    });
-    applyPreviewServerSnapshot(ref, snapshot);
-    applyPreviewServerEvent(ref, {
-      type: "navigated",
-      threadId: snapshot.threadId,
-      tabId: snapshot.tabId,
-      createdAt: snapshot.updatedAt,
-      snapshot: {
-        ...snapshot,
-        sourceUrl: "http://localhost:3000/login",
-        navStatus: {
-          _tag: "Success",
-          url: "http://127.0.0.1:60000/login",
-          title: "Login",
-        },
-      },
-    });
-    applyPreviewServerEvent(ref, {
-      type: "closed",
-      threadId: snapshot.threadId,
-      tabId: snapshot.tabId,
-      createdAt: snapshot.updatedAt,
-    });
-    expect(readThreadPreviewState(ref).recentlySeenUrls).toEqual([
-      "http://localhost:3000/login",
-      "http://localhost:3000/app",
-    ]);
-  });
-
   it("resized event updates tab viewport without changing the active tab", () => {
     const active = makeSnapshot({ tabId: "tab_a" });
     const background = makeSnapshot({ tabId: "tab_b" });

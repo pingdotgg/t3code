@@ -4,7 +4,8 @@ import * as NodeOS from "node:os";
 
 import { assert, it } from "vite-plus/test";
 
-import { devAppPattern } from "./dev-app-discovery.ts";
+import { devAppPattern } from "./dev-app-cleanup.ts";
+import { makeDevelopmentEnvironmentScript } from "./electron-launcher.mjs";
 
 it
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Native pgrep is unavailable on Windows.
@@ -12,7 +13,7 @@ it
   .each([
     "/tmp/t3-feature.one/apps/desktop",
     "/tmp/t3-feature.one [two](three)+?^${four}|back\\slash*/apps/desktop",
-  ])("dev app discovery matches only the literal root argument: %s", async (desktopDir) => {
+  ])("dev cleanup matches only the literal root argument: %s", async (desktopDir) => {
   const pattern = devAppPattern(desktopDir);
   const flag = `--t3code-dev-root=${desktopDir}`;
   const argvCases = [
@@ -39,7 +40,7 @@ it
         }),
       ]);
     }
-    // Use the native ERE engine and restrict discovery to children of this test.
+    // Use the native ERE engine, but never execute the launcher's signal-producing command.
     const result = NodeChildProcess.spawnSync(
       "pgrep",
       ["-P", String(process.pid), "-f", "--", pattern],
@@ -61,4 +62,15 @@ it
       }),
     );
   }
+});
+
+it("dev environment script carries the desktop user data override into link cold starts", () => {
+  const script = makeDevelopmentEnvironmentScript({
+    VITE_DEV_SERVER_URL: "http://127.0.0.1:5733",
+    T3CODE_DESKTOP_USER_DATA_DIR: "/tmp/side-by-side-profile",
+  });
+  assert.include(
+    script,
+    `if [ -z "\${T3CODE_DESKTOP_USER_DATA_DIR:-}" ]; then export T3CODE_DESKTOP_USER_DATA_DIR='/tmp/side-by-side-profile'; fi`,
+  );
 });

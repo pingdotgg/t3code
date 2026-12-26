@@ -1,24 +1,19 @@
 import * as Electron from "electron";
-import { writePng } from "../electron/ClipboardImage.ts";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
+import decodeImageScript from "./decodeContextMenuImage.js?raw";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
 let latestCopy = 0;
-let pendingWrite: Promise<void> | undefined;
 
 export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
+  writePng: (png: Uint8Array) => Promise<void>,
 ): Promise<void> {
   const frame = params.frame;
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   const copy = ++latestCopy;
-  if (pendingWrite) {
-    // Electron 44 resolves the PNG Blob before committing. The first caller reports its own errors.
-    await pendingWrite.catch(() => undefined);
-    if (copy !== latestCopy || contents.isDestroyed() || frame.isDestroyed()) return;
-  }
   if (frame === contents.mainFrame) {
     contents.copyImageAt(params.x, params.y);
     return;
@@ -79,39 +74,17 @@ export async function copyContextMenuImage(
   if (image.isEmpty()) {
     const decoded: unknown = await contents.executeJavaScriptInIsolatedWorld(1002, [
       {
-        code: `(async () => {
-          const source = Uint8Array.from(atob("${bytes.toString("base64")}"), char => char.charCodeAt(0));
-          const bitmap = await createImageBitmap(new Blob([source]));
-          try {
-            if (bitmap.width <= 0 || bitmap.height <= 0 || bitmap.width * bitmap.height > ${MAX_IMAGE_BYTES / 4}) {
-              throw new Error("Image dimensions exceed the size limit");
-            }
-            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-            const context = canvas.getContext("2d");
-            if (!context) throw new Error("Image could not be decoded");
-            context.drawImage(bitmap, 0, 0);
-            const output = await canvas.convertToBlob({ type: "image/png" });
-            if (output.size > ${MAX_IMAGE_BYTES}) throw new Error("PNG exceeded the size limit");
-            return await output.arrayBuffer();
-          } finally {
-            bitmap.close();
-          }
-        })()`,
+        code: decodeImageScript
+          .replace("__maxBytes__", String(MAX_IMAGE_BYTES))
+          .replace("__base64__", bytes.toString("base64")),
       },
     ]);
     if (!(decoded instanceof ArrayBuffer)) throw new Error("Image could not be decoded");
     png = Buffer.from(decoded);
-    if (Electron.nativeImage.createFromBuffer(png).isEmpty())
-      throw new Error("Image could not be decoded");
   } else {
     png = image.toPNG();
   }
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
   if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  pendingWrite = writePng(png);
-  try {
-    await pendingWrite;
-  } finally {
-    pendingWrite = undefined;
-  }
+  await writePng(png);
 }

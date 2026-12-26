@@ -1,3 +1,4 @@
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   IssueCapabilities,
   IssueCommentAudience,
@@ -6,13 +7,10 @@ import {
   IssueState,
   IssueTrackerKind,
   IssueUnavailableError,
-  McpCapabilityUnavailableError,
-  OrchestratorMcpFailure,
-  ProjectId,
-  ThreadId,
   ThreadIssueLinkSource,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { McpCapabilityUnavailableError } from "@t3tools/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -242,7 +240,8 @@ export const ListThreadIssuesResult = Schema.Struct({
 export type ListThreadIssuesResult = typeof ListThreadIssuesResult.Type;
 
 const ListIssuesTool = Tool.make("list_issues", {
-  description: "Project issues, newest first. cursors=nextCursors.",
+  description:
+    "List issues in a project's tracker, newest updated first. Pass the returned nextCursors as cursors for the next page.",
   parameters: Schema.Struct({
     projectId: Schema.optional(
       ProjectId.annotate({ description: "Defaults to this thread's project." }),
@@ -267,7 +266,8 @@ const ListIssuesTool = Tool.make("list_issues", {
   .annotate(Tool.OpenWorld, true);
 
 const ReadIssueTool = Tool.make("read_issue", {
-  description: "Read issue, comments, PRs by URL/key.",
+  description:
+    "Read an issue: body, state, labels, assignees, recent comments and linked pull requests. Pass its url, or its key.",
   parameters: IssueTargetInput,
   success: ReadIssueResult,
   failure: IssueToolError,
@@ -280,7 +280,7 @@ const ReadIssueTool = Tool.make("read_issue", {
   .annotate(Tool.OpenWorld, true);
 
 const CreateIssueTool = Tool.make("create_issue", {
-  description: "File an issue in a project tracker.",
+  description: "File an issue in a project's tracker.",
   parameters: Schema.Struct({
     projectId: Schema.optional(
       ProjectId.annotate({ description: "Defaults to this thread's project." }),
@@ -307,7 +307,7 @@ const CreateIssueTool = Tool.make("create_issue", {
 
 const CommentOnIssueTool = Tool.make("comment_on_issue", {
   description:
-    "Comment on an issue. Jira Service Management defaults to internal unless audience is public. Never retry a refused internal note as public.",
+    "Post a comment on an issue. On a Jira Service Management issue it is an internal note the customer never sees unless audience is public. Never resend a refused internal note as public.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
     body: Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536)),
@@ -329,7 +329,7 @@ const CommentOnIssueTool = Tool.make("comment_on_issue", {
   .annotate(Tool.OpenWorld, true);
 
 const SetIssueStateTool = Tool.make("set_issue_state", {
-  description: "Move an issue to a state listed by `read_issue`.",
+  description: "Move an issue to one of its states. read_issue lists them under states.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
     state: TrimmedNonEmptyString.annotate({
@@ -347,7 +347,8 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
   .annotate(Tool.OpenWorld, true);
 
 const LinkIssueTool = Tool.make("link_issue", {
-  description: "Link each issue you work on or file to its thread.",
+  description:
+    "Link an issue to a thread so T3 Code shows it beside the thread. Link every issue you work on or file.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: LinkIssueResult,
   failure: IssueToolError,
@@ -360,7 +361,7 @@ const LinkIssueTool = Tool.make("link_issue", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkIssueTool = Tool.make("unlink_issue", {
-  description: "Remove issue link only.",
+  description: "Remove an issue link from a thread. The issue itself is not changed.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: UnlinkIssueResult,
   failure: IssueToolError,
@@ -373,7 +374,7 @@ const UnlinkIssueTool = Tool.make("unlink_issue", {
   .annotate(Tool.OpenWorld, false);
 
 const ListThreadIssuesTool = Tool.make("list_thread_issues", {
-  description: "List issues linked to a thread.",
+  description: "List the issues linked to a thread.",
   parameters: ThreadTargetInput,
   success: ListThreadIssuesResult,
   failure: IssueToolError,

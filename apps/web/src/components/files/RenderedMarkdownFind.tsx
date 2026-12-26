@@ -1,4 +1,3 @@
-import { MARKDOWN_FIND_OPEN_EVENT } from "./markdownFindActionBus";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
@@ -476,17 +475,6 @@ export function RenderedMarkdownFind(props: {
     );
   }, [surface, view]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bridge the chat find key to the active file surface.
-  useEffect(() => {
-    if (!surface) return;
-    const openFind = (event: Event) => {
-      event.preventDefault();
-      openFromShortcut();
-    };
-    surface.addEventListener(MARKDOWN_FIND_OPEN_EVENT, openFind);
-    return () => surface.removeEventListener(MARKDOWN_FIND_OPEN_EVENT, openFind);
-  }, [surface]);
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!open || event.key !== "Escape" || event.defaultPrevented) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -599,7 +587,6 @@ export function RenderedMarkdownFind(props: {
         ref={setSurface}
         className="flex min-h-0 min-w-0 flex-1 flex-col"
         // Turns on the file find highlight styles under this surface only; see index.css.
-        data-markdown-preview
         data-file-find-highlights={searching ? "" : undefined}
       >
         <MarkdownFindContext value={searching}>{props.children}</MarkdownFindContext>

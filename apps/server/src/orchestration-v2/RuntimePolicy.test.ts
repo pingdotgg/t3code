@@ -1,18 +1,13 @@
-import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  EventId,
-  type ManagedPolicySummary,
-  type ModelSelection,
-  type OrchestrationV2AppThread,
-  ProjectId,
-  ProviderInstanceId,
-  type RuntimeMode,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -282,42 +277,6 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
 );
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
-  it.effect("keeps host and Codespace threads in the same project on separate workspaces", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const now = yield* DateTime.now;
-      const host = makeThread({ now, worktreePath: null });
-      const cloud = { ...host, codespaceName: "cloud-computer" };
-      assert.equal((yield* policy.resolve({ thread: host, modelSelection })).cwd, "/project-root");
-      assert.equal(
-        (yield* policy.resolve({ thread: cloud, modelSelection })).cwd,
-        "/project-root/.git/t3-codespaces/cloud-computer",
-      );
-      assert.equal((yield* policy.resolve({ thread: host, modelSelection })).cwd, "/project-root");
-    }),
-  );
-  it.effect("asks for Antigravity command approval when a stored Auto thread falls back", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const now = yield* DateTime.now;
-      const resolve = (runtimeMode: RuntimeMode) =>
-        policy.resolve({
-          thread: makeThread({ now, worktreePath: null, runtimeMode }),
-          modelSelection: { instanceId: antigravityInstanceId, model: "test-model" },
-        });
-      const request = {
-        sessionId: "session-1",
-        toolCall: { toolCallId: "command-1", title: "Run command", kind: "execute" as const },
-        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }],
-      };
-      const auto = yield* resolve("auto");
-      assert.equal(auto.runtimeMode, "approval-required");
-      assert.equal(acpPermissionDisposition(auto, request), "ask");
-      assert.equal(acpPermissionDisposition(yield* resolve("auto-accept-edits"), request), "ask");
-      assert.equal(acpPermissionDisposition(yield* resolve("full-access"), request), "allow");
-    }),
-  );
-
   it.effect("runs a mode the provider does not offer in Supervised", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

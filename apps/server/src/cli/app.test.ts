@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import type { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -18,29 +18,6 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe, expect } from "vite-plus/test";
 
 import { runCliWith } from "../binCli.ts";
-import * as NodeChildProcess from "node:child_process";
-import * as NodeEvents from "node:events";
-import * as Schema from "effect/Schema";
-import * as TestConsole from "effect/testing/TestConsole";
-import { PersistedServerRuntimeState } from "../serverRuntimeState.ts";
-
-const liveProcess = Effect.acquireRelease(
-  Effect.promise(async () => {
-    const child = NodeChildProcess.spawn(process.execPath, ["-e", "process.stdin.resume()"], {
-      stdio: ["pipe", "ignore", "ignore"],
-    });
-    await NodeEvents.EventEmitter.once(child, "spawn");
-    return child;
-  }),
-  (child) =>
-    Effect.promise(async () => {
-      const exited = NodeEvents.EventEmitter.once(child, "exit");
-      child.kill();
-      await exited;
-    }),
-);
-
-const encodeRuntimeState = Schema.encodeEffect(Schema.fromJsonString(PersistedServerRuntimeState));
 
 // Node reads this variable itself, so the test must set the real process environment.
 const setProcessEnv = (name: string, value: string) => {
@@ -75,13 +52,11 @@ const pathExists = (path: string) =>
 
 async function startFakeDesktop(input: {
   readonly baseDir: string;
-  readonly stateSubdirectory?: "userdata" | "dev";
   readonly platform: NodeJS.Platform;
   readonly userId: number | undefined;
-  readonly reply?: (request: DesktopAppActivationRequest) => unknown;
 }) {
   const target = resolveDesktopAppControlAddress({
-    stateDir: NodePath.join(input.baseDir, input.stateSubdirectory ?? "userdata"),
+    stateDir: NodePath.join(input.baseDir, "userdata"),
     platform: input.platform,
     tempDir: NodeOS.tmpdir(),
     userId: input.userId,
@@ -104,15 +79,13 @@ async function startFakeDesktop(input: {
       if (newline === -1) return;
       const request = JSON.parse(buffer.slice(0, newline)) as DesktopAppActivationRequest;
       received.push(request);
-      const response = input.reply
-        ? input.reply(request)
-        : {
-            version: 1,
-            requestId: request.requestId,
-            ok: true,
-            projectId: "project-1",
-            threadId: `thread-${received.length}`,
-          };
+      const response = {
+        version: 1,
+        requestId: request.requestId,
+        ok: true,
+        projectId: "project-1",
+        threadId: `thread-${received.length}`,
+      };
       socket.end(`${JSON.stringify(response)}\n`);
     });
   });
@@ -177,63 +150,6 @@ describe("t3 server command safety", () => {
           expect(String(error)).toContain(`Unknown command "${word}"`);
           expect(yield* pathExists(word)).toBe(word === "package.json");
           expect(yield* pathExists(baseDir)).toBe(false);
-        }
-      }),
-    ),
-  );
-
-  it.effect("offers single-project hosting explicitly in serve help", () =>
-    Effect.gen(function* () {
-      yield* runCli(["serve", "--help"]);
-      const help = (yield* TestConsole.logLines).join("\n");
-      expect(help).toContain("--no-browser");
-      expect(help).toContain("--single-project");
-      expect(help).not.toContain("--auto-bootstrap-project-from-cwd");
-    }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
-  );
-
-  it.effect("refuses manual startup over a live server before creating directories", () =>
-    withTempDirectory("t3-cli-running-", (root) =>
-      Effect.gen(function* () {
-        const baseDir = NodePath.join(root, "home");
-        const stateDir = NodePath.join(baseDir, "userdata");
-        const statePath = NodePath.join(stateDir, "server-runtime.json");
-        const child = yield* liveProcess;
-        assert(child.pid !== undefined);
-        const record = yield* encodeRuntimeState({
-          version: 1,
-          pid: child.pid,
-          port: 3773,
-          origin: "http://127.0.0.1:3773",
-          startedAt: "2026-10-01T00:00:00.000Z",
-          serviceManaged: true,
-        });
-        yield* Effect.promise(() => NodeFSP.mkdir(stateDir, { recursive: true }));
-        yield* Effect.promise(() => NodeFSP.writeFile(statePath, record));
-        const newDirectory = NodePath.join(root, "new-project");
-        const platform = yield* HostProcess.Platform;
-        for (const args of [
-          [],
-          ["start"],
-          ["."],
-          ["node_modules"],
-          ["C:new-project"],
-          [newDirectory],
-          ["start", newDirectory],
-        ]) {
-          const error = yield* runCli(args, { T3CODE_HOME: baseDir }).pipe(
-            Effect.provideService(
-              HostProcess.Platform,
-              args[0] === "C:new-project" ? "win32" : platform,
-            ),
-            Effect.flip,
-          );
-          expect(String(error)).toContain("A T3 Code server is already running");
-          expect(yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8"))).toBe(record);
-          expect(yield* pathExists(newDirectory)).toBe(false);
-          expect(yield* Effect.promise(() => NodeFSP.readdir(stateDir))).toEqual([
-            "server-runtime.json",
-          ]);
         }
       }),
     ),

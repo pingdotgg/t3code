@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
   DESKTOP_FRONTEND_HEADER,
+  DESKTOP_FRONTEND_HEARTBEAT_MS,
   DESKTOP_FRONTEND_KEY,
   DESKTOP_FRONTEND_PROOF,
   DESKTOP_FRONTEND_WATCH_PATH,
@@ -13,7 +14,7 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as PlatformError from "effect/PlatformError";
+import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, vi } from "vite-plus/test";
 
 const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
@@ -95,61 +96,6 @@ describe("ElectronProtocol", () => {
       assert.equal((yield* request("/", { method: "POST" })).status, 405);
       assert.equal(netFetchMock.mock.calls.length, 0);
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
-  );
-
-  it.effect("serves packaged assets when Electron archive metadata cannot be decoded", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped();
-      yield* fileSystem.writeFileString(`${directory}/index.html`, "<html>app</html>");
-      yield* fileSystem.writeFileString(`${directory}/app.js`, "export default 1;");
-      const image = new Uint8Array([137, 80, 78, 71]);
-      yield* fileSystem.writeFile(`${directory}/logo.png`, image);
-      const archiveFileSystem = FileSystem.make({
-        ...fileSystem,
-        stat: () =>
-          Effect.fail(
-            PlatformError.badArgument({
-              module: "FileSystem",
-              method: "stat",
-              description: "Cannot convert 1 to a BigInt",
-            }),
-          ),
-      });
-      const protocolLayer = ElectronProtocol.layer.pipe(
-        Layer.provide(Layer.succeed(FileSystem.FileSystem, archiveFileSystem)),
-      );
-      yield* Effect.gen(function* () {
-        let handler: ((request: Request) => Promise<Response>) | undefined;
-        handleMock.mockImplementation((_scheme, nextHandler) => {
-          handler = nextHandler;
-        });
-        const protocol = yield* ElectronProtocol.ElectronProtocol;
-        yield* protocol.registerDesktopProtocol({
-          scheme: "t3code",
-          assetDirectory: directory,
-          custom: () => undefined,
-          clerkFrontendApiHostname: undefined,
-        });
-        const request = (pathname: string, init?: RequestInit) =>
-          Effect.promise(() => handler!(new Request(`t3code://app${pathname}`, init)));
-        const script = yield* request("/app.js?v=1");
-        assert.equal(script.status, 200);
-        assert.include(script.headers.get("content-type") ?? "", "javascript");
-        assert.equal(yield* Effect.promise(() => script.text()), "export default 1;");
-        const logo = yield* request("/logo.png");
-        assert.equal(logo.status, 200);
-        assert.equal(logo.headers.get("content-type"), "image/png");
-        assert.deepEqual(new Uint8Array(yield* Effect.promise(() => logo.arrayBuffer())), image);
-        const head = yield* request("/app.js", { method: "HEAD" });
-        assert.equal(head.status, 200);
-        assert.equal(yield* Effect.promise(() => head.text()), "");
-        const page = yield* request("/settings/connections");
-        assert.equal(yield* Effect.promise(() => page.text()), "<html>app</html>");
-        assert.equal((yield* request("/missing.js")).status, 404);
-        assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);
-      }).pipe(Effect.provide(protocolLayer));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("recovers during a missing build even if clearing the saved preference fails", () =>
@@ -247,6 +193,8 @@ describe("ElectronProtocol", () => {
         }
         assert.equal(netFetchMock.mock.calls.length, 0);
 
+        const signals: AbortSignal[] = [];
+        const openRequests = () => signals.filter((signal) => !signal.aborted);
         let stream = new TransformStream<Uint8Array, Uint8Array>();
         const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ml-dsa-44");
         const pin = publicKey.export({ format: "der", type: "spki" }).toString("base64url");
@@ -259,6 +207,7 @@ describe("ElectronProtocol", () => {
           });
           const path = new URL(url).pathname;
           const watch = path === DESKTOP_FRONTEND_WATCH_PATH;
+          signals.push(init.signal!);
           const body = 'new URL(import.meta.url); const directSocketHost = "127.0.0.1:5733/";';
           const digest = NodeCrypto.createHash("sha256").update(body).digest("hex");
           const proof = watch
@@ -284,6 +233,7 @@ describe("ElectronProtocol", () => {
           assert.isUndefined(frontend.current());
         }
         assert.equal(netFetchMock.mock.calls.length, 3);
+        assert.lengthOf(openRequests(), 0);
 
         const server = "https://dev.example.ts.net";
         yield* settings.setCustomFrontend({ server, publicKey: pin });
@@ -291,12 +241,18 @@ describe("ElectronProtocol", () => {
         assert.isDefined(frontend.current());
         yield* frontend.choose({ server: "http://192.168.1.2:5733" }, () => Effect.succeed(false));
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
+        assert.lengthOf(openRequests(), 1);
         for (const path of ["/@vite/client", "/bundledDevClient.mjs"]) {
           const client = yield* request(path);
           const code = yield* Effect.promise(() => client.text());
           assert.include(code, server + path);
           assert.notInclude(code, "127.0.0.1");
         }
+        // Only the new watch stays open: Chromium allows six connections per host.
+        stream = new TransformStream<Uint8Array, Uint8Array>();
+        yield* TestClock.adjust(DESKTOP_FRONTEND_HEARTBEAT_MS * 3);
+        yield* Deferred.await(changed);
+        assert.deepEqual(openRequests(), signals.slice(-1));
         assert.equal((yield* request("/api/health")).status, 404);
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
@@ -311,6 +267,8 @@ describe("ElectronProtocol", () => {
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
         const client = yield* request("/@vite/client");
         assert.include(yield* Effect.promise(() => client.text()), server + "/@vite/client");
+        yield* frontend.restore;
+        assert.lengthOf(openRequests(), 0);
       }).pipe(Effect.provide(frontendLayer())),
   );
 

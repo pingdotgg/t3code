@@ -1,17 +1,19 @@
-import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
+import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as CliError from "effect/cli/CliError";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
   type CliServerFlags,
@@ -19,6 +21,7 @@ import {
   resolveServerConfig,
   sharedServerCommandFlags,
 } from "./config.ts";
+import { markServerRunning } from "./serverStop.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
@@ -39,23 +42,23 @@ const runServerCommand = Effect.fnUntraced(function* (
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
-    readonly singleProject?: boolean;
   },
 ) {
-  // Before config resolution, which claims a port and creates directories.
-  const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
-    Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
+  // First: a supervisor can also stop the server while it is still starting.
+  yield* markServerRunning;
+  const platform = yield* HostProcess.Platform;
+  // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
+  // the application later, while the login shell runs. Windows has no login shell to wait for, and
+  // loading modules beside its registry PATH read can use up that read's timeout.
+  const [DatabaseMaintenance] = yield* Effect.promise(() =>
+    Promise.all([
+      import("../persistence/DatabaseMaintenance.ts"),
+      platform === "win32" ? import("../server.ts") : undefined,
+    ]),
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const resolved = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
-  const config = options?.singleProject
-    ? {
-        ...resolved,
-        cwd: yield* (yield* FileSystem.FileSystem).realPath(resolved.cwd),
-        singleProject: true,
-      }
-    : resolved;
+  const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
   // Stored project roots are trimmed, so bootstrapping here could open a sibling instead.
   if (config.autoBootstrapProjectFromCwd && config.cwd !== config.cwd.trimEnd()) {
     return yield* new CliError.UserError({
@@ -106,18 +109,10 @@ export const startCommand = Command.make("start", { ...sharedServerCommandFlags 
   Command.withHandler((flags) => runServerCommand(flags, { rejectRunningServer: true })),
 );
 
-// Unrestricted headless servers start without adding the current directory.
+// Serve never bootstraps a project, so it does not offer the flag that asks for one.
 const { autoBootstrapProjectFromCwd: _, ...serveCommandFlags } = sharedServerCommandFlags;
 
-export const serveCommand = Command.make("serve", {
-  ...serveCommandFlags,
-  singleProject: Flag.Boolean("single-project").pipe(
-    Flag.withDescription(
-      "Serve only the working directory as a project. Issue pairing links on demand.",
-    ),
-    Flag.withDefault(false),
-  ),
-}).pipe(
+export const serveCommand = Command.make("serve", serveCommandFlags).pipe(
   Command.withShortDescription("Run T3 Code in this terminal, with no browser."),
   Command.withDescription(
     "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`.",
@@ -127,8 +122,7 @@ export const serveCommand = Command.make("serve", {
       { ...flags, autoBootstrapProjectFromCwd: Option.none() },
       {
         startupPresentation: "headless",
-        forceAutoBootstrapProjectFromCwd: flags.singleProject,
-        singleProject: flags.singleProject,
+        forceAutoBootstrapProjectFromCwd: false,
       },
     ),
   ),

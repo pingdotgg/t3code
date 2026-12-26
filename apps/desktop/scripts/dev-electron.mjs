@@ -8,7 +8,7 @@ import {
   resolveDevProtocolClient,
   resolveElectronLaunchCommand,
 } from "./electron-launcher.mjs";
-import * as DevAppDiscovery from "./dev-app-discovery.ts";
+import * as DevAppCleanup from "./dev-app-cleanup.ts";
 import { waitForResources } from "./wait-for-resources.mjs";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -117,11 +117,17 @@ function log(message) {
 // Side-by-side dev windows (each with its own T3CODE_DESKTOP_USER_DATA_DIR) keep each other.
 const keepOtherDevApps = process.env.T3CODE_DESKTOP_KEEP_OTHER_DEV_APPS === "1";
 
-// Report checkout-scoped lock holders. Windows has no pgrep.
+// Checkout-scoped cleanup; Windows has no pgrep/pkill, as before.
 function findDevApps() {
   return hostPlatform === "win32" || keepOtherDevApps
     ? Promise.resolve([])
-    : DevAppDiscovery.runDevAppDiscovery(DevAppDiscovery.findDevApps(desktopDir));
+    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.findDevApps(desktopDir));
+}
+
+function terminateDevApps() {
+  return hostPlatform === "win32" || keepOtherDevApps
+    ? Promise.resolve()
+    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.terminateDevApps(desktopDir));
 }
 
 function startApp() {
@@ -225,16 +231,17 @@ async function stopApp() {
       : new Promise((resolve) => app.once("exit", resolve));
   app.kill("SIGTERM");
   killChildTreeByPid(app.pid, "TERM");
-  const waitForExit = () =>
-    Promise.race([
-      exited.then(() => true),
-      new Promise((resolve) => setTimeout(() => resolve(false), forcedShutdownTimeoutMs)),
-    ]);
-  if (!(await waitForExit()) && app.exitCode === null && app.signalCode === null) {
+  const timedOut = await Promise.race([
+    exited.then(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),
+  ]);
+  if (timedOut) {
     killChildTreeByPid(app.pid, "KILL");
     app.kill("SIGKILL");
-    if (!(await waitForExit())) log(`T3 Code (Dev) pid ${app.pid} did not exit`);
   }
+
+  // Also catches copies no child handle points at, such as one orphaned by an earlier supervisor.
+  await terminateDevApps();
 }
 
 function scheduleRestart(delayMs = restartDebounceMs) {
@@ -313,6 +320,9 @@ async function shutdown(exitCode) {
   process.exit(exitCode);
 }
 
+// Watchers start after the first cleanup so a rebuild meanwhile cannot run a second cleanup
+// that kills the app this one just launched.
+await terminateDevApps();
 startApp();
 startWatchers();
 

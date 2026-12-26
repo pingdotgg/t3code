@@ -1,13 +1,11 @@
-import type {
-  EnvironmentId,
-  TerminalAttachStreamEvent,
-  TerminalMetadataStreamEvent,
-  TerminalSessionSnapshot,
-  TerminalSummary,
-  ThreadId,
-} from "@t3tools/contracts";
-import { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts";
-import { isWindowsAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  type TerminalAttachStreamEvent,
+  type TerminalMetadataStreamEvent,
+  type TerminalSessionSnapshot,
+  type TerminalSummary,
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+} from "@t3tools/contracts/terminal";
 import {
   appendOutput,
   clearOutput,
@@ -25,7 +23,7 @@ export {
   type TerminalOutputState,
   type TerminalOutputUpdate,
 } from "./terminalOutput.ts";
-export { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts";
+export { DEFAULT_MAX_TERMINAL_BUFFER_BYTES } from "@t3tools/contracts/terminal";
 
 /** The PTY grid every renderer of a shared terminal draws. */
 export interface TerminalGrid {
@@ -322,17 +320,4 @@ export function applyTerminalMetadataStreamEvent(
       terminal.terminalId !== event.terminal.terminalId,
   );
   return [...next, event.terminal];
-}
-
-export function terminalMatchesWorkspace(cwd: string, workspaceRoot: string): boolean {
-  const normalizedCwd = cwd.replaceAll("\\", "/");
-  const normalizedRoot = workspaceRoot.replaceAll("\\", "/");
-  const marker = "/.git/t3-codespaces/";
-  const root = isWindowsAbsolutePath(normalizedRoot)
-    ? normalizedRoot.toLowerCase()
-    : normalizedRoot;
-  const path = isWindowsAbsolutePath(normalizedCwd) ? normalizedCwd.toLowerCase() : normalizedCwd;
-  return root.includes(marker)
-    ? workspaceRelativeFilePath(cwd, workspaceRoot) !== null
-    : !path.includes(marker);
 }

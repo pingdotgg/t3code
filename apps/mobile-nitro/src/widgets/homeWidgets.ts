@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  HomeWidgetElement,
-  HomeWidgetId,
-  ThreadId,
-  type HomeWidget,
-} from "@t3tools/contracts";
+import { EnvironmentId, HomeWidgetId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { HomeWidgetElement, type HomeWidget } from "@t3tools/contracts/homeWidget";
 import * as Schema from "effect/Schema";
 
 import { msg } from "gt-i18n";
@@ -139,7 +134,7 @@ export function unsyncedHomeWidgetEdits(
       const list = elements[element];
       const shown =
         list?.type === "list" && list.toggleable === true ? list.items[item] : undefined;
-      return shown?.text === text && !(exceptShown && shown.done === done);
+      return shown?.text === text && !(exceptShown && (shown.done ?? false) === done);
     }),
     counters: counters.filter(({ element, label, value }) => {
       const counter = elements[element];

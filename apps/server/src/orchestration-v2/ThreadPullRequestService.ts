@@ -1,20 +1,18 @@
-import { threadWorkspaceRoot } from "@t3tools/contracts";
-import { makeWorkspacePathExists } from "../codespaces/CodespacesWorkspace.ts";
-import {
-  CommandId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadShell,
-  type PullRequestSummary,
-  type ThreadId,
-  type ThreadLinkedPullRequest,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -25,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
@@ -33,6 +32,7 @@ import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
+  threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -118,6 +118,8 @@ interface RefreshRequest {
   readonly threadId: ThreadId | null;
   readonly refresh: boolean;
   readonly backfill?: boolean;
+  /** Checks only the thread's tracked repositories, not its own branch. */
+  readonly repositoriesOnly?: boolean;
 }
 
 export const make = Effect.gen(function* () {
@@ -127,7 +129,7 @@ export const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const random = yield* SecureRandom.SecureRandom;
-  const workspacePathExists = yield* makeWorkspacePathExists;
+  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
@@ -160,9 +162,9 @@ export const make = Effect.gen(function* () {
         : { threadId },
     );
 
-  // The tracked repositories a thread changed each have their own branch, so an open pull
-  // request there is linked like one the thread opened. Only a thread's own events ask: the
-  // sweep would query the host for every repository of every thread each minute.
+  // Tracked repositories checked out in a thread's own worktrees have their own branch, so an
+  // open pull request there is linked like one the thread opened. Shared project checkouts
+  // (cwd === repositoryPath) are skipped because another thread or user can move them at any time.
   const linkRepositoryPullRequests = Effect.fn(
     "ThreadPullRequestServiceV2.linkRepositoryPullRequests",
   )(function* (
@@ -181,6 +183,7 @@ export const make = Effect.gen(function* () {
     const cwds = new Set(
       checkpointScopes.flatMap((scope) =>
         typeof scope.repositoryPath === "string" &&
+        scope.cwd !== scope.repositoryPath &&
         tracked.some((folder) => folder.path === scope.repositoryPath)
           ? [scope.cwd]
           : [],
@@ -190,28 +193,29 @@ export const make = Effect.gen(function* () {
       cwds,
       (cwd) =>
         Effect.gen(function* () {
-          const local = yield* git.localStatus({ cwd });
-          if (!local.isRepo || local.refName === null || local.isDefaultRef) return;
-          // A worktree thread's repositories are on its branch. A scope recorded before the
-          // thread moved still names the shared checkout, whose branch is someone else's.
-          if (thread.worktreePath !== null && local.refName !== thread.branch) return;
+          const branch = yield* git.readNonDefaultBranch(cwd);
+          if (branch === null) return;
+          // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
+          if (thread.worktreePath !== null && branch !== thread.branch) return;
           const detected = yield* git.branchPullRequest(
-            { cwd, branch: local.refName },
+            { cwd, branch },
             { refresh, confirmTerminal: false },
           );
           if (detected === null || detected.state !== "open") return;
           const key = sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
-          // A link the user removed from a stack stays as a tombstone and is not added back.
+          // A link the user removed stays as a tombstone and is not added back.
           if (
             key === undefined ||
             threadPullRequestsOf(thread).some((link) => threadPullRequestKeysEqual(link, key))
           ) {
             return;
           }
-          const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.pull-request.link",
-            commandId: CommandId.make(`server:thread-repository-pull-request:${thread.id}:${uuid}`),
+            // Stable per thread and PR so discovery links it at most once and cannot race an unlink.
+            commandId: CommandId.make(
+              `server:thread-repository-pull-request:${thread.id}:${threadPullRequestKeyOf(key)}`,
+            ),
             threadId: thread.id,
             host: key.host,
             repository: key.repository,
@@ -267,6 +271,7 @@ export const make = Effect.gen(function* () {
     }
     const threads = snapshotThreads.filter(
       (thread) =>
+        request.repositoriesOnly !== true &&
         thread.archivedAt === null &&
         ((thread.settledOverride !== "settled" && thread.settledAt === null) ||
           request.threadId !== null ||
@@ -284,13 +289,11 @@ export const make = Effect.gen(function* () {
           const project = projects.get(thread.projectId);
           const cwd =
             thread.worktreePath !== null &&
-            (yield* workspacePathExists(path.join(thread.worktreePath, ".git")).pipe(
-              Effect.orElseSucceed(() => true),
-            ))
+            (yield* fileSystem
+              .exists(path.join(thread.worktreePath, ".git"))
+              .pipe(Effect.orElseSucceed(() => true)))
               ? thread.worktreePath
-              : project === undefined
-                ? null
-                : threadWorkspaceRoot(thread, project.workspaceRoot);
+              : (project?.workspaceRoot ?? null);
           lookupCwds.set(thread.id, cwd);
         }),
       { concurrency: 32, discard: true },
@@ -326,18 +329,13 @@ export const make = Effect.gen(function* () {
           const first = group[0]!;
           const project = projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
-          const workspaceRoot = threadWorkspaceRoot(first, project.workspaceRoot);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
           const { project: resolvedProject, repository } =
-            yield* resolveProjectForPullRequestDiscovery(
-              { ...project, workspaceRoot },
-              repositoryIdentities,
-              {
-                refresh: request.refresh,
-              },
-            );
+            yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
+              refresh: request.refresh,
+            });
           if (first.branch !== null && repository === null) return finishBackfill(group);
-          const cwd = lookupCwds.get(first.id) ?? workspaceRoot;
+          const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =
             first.branch === null
@@ -439,7 +437,7 @@ export const make = Effect.gen(function* () {
               { freshGitState: true },
             );
             const currentIdentity = yield* repositoryIdentities
-              .resolve(workspaceRoot, { refresh: true })
+              .resolve(project.workspaceRoot, { refresh: true })
               .pipe(Effect.orElseSucceed(() => null));
             if (
               current === null ||
@@ -528,7 +526,10 @@ export const make = Effect.gen(function* () {
 
   // At most one queued request per thread, so a turn end's events share one lookup.
   // A request after that lookup starts queues another, so later host changes are still read.
-  const queuedThreadRequests = new Map<ThreadId, { threadId: ThreadId; refresh: boolean }>();
+  const queuedThreadRequests = new Map<
+    ThreadId,
+    { threadId: ThreadId; refresh: boolean; repositoriesOnly: boolean }
+  >();
 
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
@@ -536,6 +537,7 @@ export const make = Effect.gen(function* () {
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(VcsProcess.Background, true),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>
@@ -546,14 +548,15 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const enqueueThread = (threadId: ThreadId, refresh: boolean) =>
+  const enqueueThread = (threadId: ThreadId, refresh: boolean, repositoriesOnly = false) =>
     Effect.suspend(() => {
       const queued = queuedThreadRequests.get(threadId);
       if (queued !== undefined) {
         queued.refresh ||= refresh;
+        queued.repositoriesOnly &&= repositoriesOnly;
         return Effect.void;
       }
-      const request = { threadId, refresh };
+      const request = { threadId, refresh, repositoriesOnly };
       queuedThreadRequests.set(threadId, request);
       return worker.enqueue(request);
     });
@@ -574,18 +577,27 @@ export const make = Effect.gen(function* () {
     }
   };
 
-  const processEvent = (event: OrchestrationV2DomainEvent) =>
-    Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
+  const processEvent = (event: OrchestrationV2DomainEvent, listeningSince: DateTime.Utc) =>
+    Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event, listeningSince));
 
-  const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
+  const refreshForEvent = (event: OrchestrationV2DomainEvent, listeningSince: DateTime.Utc) => {
     switch (event.type) {
       case "thread.created":
       case "thread.unarchived":
       case "thread.metadata-updated":
         return enqueueThread(event.threadId, false);
       case "thread.unsettled":
-      case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
+      case "checkpoint.captured":
+        // A rollback marks checkpoints stale; a turn's own capture follows its run's lookup.
+        if (event.payload.status === "stale") return enqueueThread(event.threadId, true);
+        break;
+      case "checkpoint-scope.created":
+        // Capture records a tracked repository after the run's own lookup could have read it.
+        if (typeof event.payload.repositoryPath === "string") {
+          return enqueueThread(event.threadId, true, true);
+        }
+        break;
       case "run.updated":
         if (
           event.payload.status === "completed" ||
@@ -593,6 +605,16 @@ export const make = Effect.gen(function* () {
           event.payload.status === "cancelled" ||
           event.payload.status === "interrupted"
         ) {
+          // Capture repeats a settled run's update to add its checkpoint. A run from before this
+          // server listened may settle, or be seen settled, only there. Delegated task updates
+          // carry `delegatedCompletion`; capture omits it.
+          if (
+            event.payload.checkpointId !== null &&
+            event.payload.delegatedCompletion === undefined &&
+            DateTime.isGreaterThanOrEqualTo(event.payload.requestedAt, listeningSince)
+          ) {
+            return Effect.void;
+          }
           return enqueueThread(event.threadId, true);
         }
         break;
@@ -603,7 +625,14 @@ export const make = Effect.gen(function* () {
   const start: ThreadPullRequestServiceV2["Service"]["start"] = Effect.fn(
     "ThreadPullRequestServiceV2.start",
   )(function* () {
-    yield* forkParked(Stream.runForEach(orchestrator.streamDomainEvents, processEvent));
+    yield* forkParked(
+      Effect.gen(function* () {
+        const listeningSince = yield* DateTime.now;
+        yield* Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+          processEvent(event, listeningSince),
+        );
+      }),
+    );
     yield* forkParked(
       Queue.take(linkedThreadReorders).pipe(
         Effect.andThen(pullRequests.notifyLinkedThreadsChanged),

@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
-import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -39,6 +39,8 @@ export class DesktopApplicationMenuActionError extends Schema.TaggedError<Deskto
 export class DesktopApplicationMenu extends Context.Service<
   DesktopApplicationMenu,
   {
+    /** For dialogs shown before the menu exists. */
+    readonly applySavedLanguage: Effect.Effect<void>;
     readonly configure: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopApplicationMenu") {}
@@ -108,15 +110,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     updateState = result.state;
   }
 
-  if (updateState.upstreamRelease) {
-    yield* electronDialog.showMessageBox({
-      type: "info",
-      title: "Upstream release available",
-      message: `Upstream ${updateState.upstreamRelease.version} is available. The fork has no release yet.`,
-      detail: "Use the fork update button in the sidebar or Settings to open an update thread.",
-      buttons: ["OK"],
-    });
-  } else if (updateState.status === "up-to-date") {
+  if (updateState.status === "up-to-date") {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("You're up to date!")),
@@ -506,6 +500,7 @@ export const make = Effect.gen(function* () {
   yield* frontend.onChange(() => runFork(configure));
   let rebuildsOnLocaleChange = false;
   return DesktopApplicationMenu.of({
+    applySavedLanguage,
     configure: applySavedLanguage.pipe(
       Effect.andThen(configure),
       Effect.tap(() =>

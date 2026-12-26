@@ -1,4 +1,3 @@
-import * as CodespacesWorkspace from "../codespaces/CodespacesWorkspace.ts";
 import * as NodeModule from "node:module";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as NodePath from "@effect/platform-node/NodePath";
@@ -16,7 +15,7 @@ import {
   type EditorId,
   type FileManagerRevealKind,
   type LaunchEditorInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -50,7 +49,7 @@ export {
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/editor";
 export type { LaunchEditorInput };
 interface EditorLaunch {
   readonly editor: EditorId;
@@ -565,33 +564,6 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return yield* new ExternalLauncherUnknownEditorError({ editor: input.editor });
   }
 
-  const workspace = Option.getOrUndefined(
-    yield* Effect.serviceOption(CodespacesWorkspace.CodespacesWorkspace),
-  );
-  const workspaceTarget = parseTargetPathAndPosition(input.cwd);
-  const targetPath = Option.isSome(workspaceTarget) ? workspaceTarget.value.path : input.cwd;
-  const remote = workspace ? yield* workspace.lookup(targetPath) : null;
-  let remoteArgs: ReadonlyArray<string> | undefined;
-  if (remote && workspace) {
-    const unsupported = () => new ExternalLauncherUnsupportedTargetError({ editor: input.editor });
-    if (
-      !remote.executor ||
-      !remote.remoteCwd ||
-      (input.editor !== "vscode" && input.editor !== "vscode-insiders")
-    )
-      return yield* unsupported();
-    const uri = `vscode-remote://codespaces+${encodeURIComponent(remote.name)}${remote.remoteCwd.split("/").map(encodeURIComponent).join("/")}`;
-    if (Option.isSome(workspaceTarget)) {
-      const { line, column } = workspaceTarget.value;
-      remoteArgs = ["--goto", `${uri}:${line}${Option.isSome(column) ? `:${column.value}` : ""}`];
-    } else {
-      const metadata = yield* workspace
-        .call<{ type: string } | null>(targetPath, "worktrees", "metadata", [targetPath])
-        .pipe(Effect.mapError(unsupported));
-      if (!metadata) return yield* unsupported();
-      remoteArgs = [metadata.type === "Directory" ? "--folder-uri" : "--file-uri", uri];
-    }
-  }
   const target = input.cwd;
   let position = input.position;
   if (editorDef.id === "zed" && position?.line !== undefined) {
@@ -625,8 +597,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
       command,
       args: [
         ...baseArgs,
-        ...(remoteArgs ??
-          resolveCommandEditorArgs(editorDef, target, isDirectory, input.projectRoot, position)),
+        ...resolveCommandEditorArgs(editorDef, target, isDirectory, input.projectRoot, position),
       ],
     };
   }

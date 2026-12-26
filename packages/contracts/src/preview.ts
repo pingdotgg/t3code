@@ -1,7 +1,6 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
-import { HostResourcesSnapshot } from "./hostResources.ts";
 
 export const PREVIEW_URL_MAX_LENGTH = 2_048;
 export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
@@ -178,8 +177,6 @@ export const PreviewSessionSnapshot = Schema.Struct({
   threadId: TrimmedNonEmptyString,
   tabId: PreviewTabId,
   navStatus: PreviewNavStatus,
-  /** Original workspace URL for reopening after temporary SSH ports change. */
-  sourceUrl: Schema.optional(Url),
   canGoBack: Schema.Boolean,
   canGoForward: Schema.Boolean,
   viewport: Schema.optional(PreviewViewportSetting),
@@ -210,20 +207,6 @@ export const PreviewOpenInput = Schema.Struct({
   reveal: Schema.optional(Schema.Boolean),
 });
 export type PreviewOpenInput = typeof PreviewOpenInput.Type;
-
-export const PreviewResolveUrlInput = Schema.Struct({
-  threadId: ThreadId,
-  url: Url,
-});
-export type PreviewResolveUrlInput = typeof PreviewResolveUrlInput.Type;
-
-export const PreviewNavigateInput = Schema.Struct({
-  threadId: ThreadId,
-  tabId: PreviewTabId,
-  url: Url,
-  resolvedTitle: Schema.optional(Title),
-});
-export type PreviewNavigateInput = typeof PreviewNavigateInput.Type;
 
 export const PreviewReportStatusInput = Schema.Struct({
   threadId: ThreadId,
@@ -357,7 +340,6 @@ export const DiscoveredLocalServer = Schema.Struct({
   url: Url,
   processName: Schema.NullOr(TrimmedNonEmptyString),
   pid: Schema.NullOr(Schema.Int.check(Schema.isGreaterThan(0))),
-  processStartTime: Schema.optionalKey(TrimmedNonEmptyString),
   terminal: Schema.NullOr(
     Schema.Struct({
       threadId: ThreadId,
@@ -372,8 +354,6 @@ export type DiscoveredLocalServer = typeof DiscoveredLocalServer.Type;
 export const PreviewStopLocalServerInput = Schema.Struct({
   pid: PositiveInt,
   port: LocalServerPort,
-  threadId: Schema.optionalKey(ThreadId),
-  processStartTime: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PreviewStopLocalServerInput = typeof PreviewStopLocalServerInput.Type;
 
@@ -402,9 +382,6 @@ export const DiscoveredLocalServerList = Schema.Struct({
   servers: Schema.Array(DiscoveredLocalServer),
   scannedAt: Schema.String,
   configuredUrlProbing: Schema.optional(Schema.Literal(true)),
-  codespaceName: Schema.optionalKey(TrimmedNonEmptyString),
-  resources: Schema.optionalKey(HostResourcesSnapshot),
-  error: Schema.optionalKey(Schema.Literal("disconnected")),
 });
 export type DiscoveredLocalServerList = typeof DiscoveredLocalServerList.Type;
 

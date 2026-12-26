@@ -1,20 +1,15 @@
-# T3 Code compatibility patches
+# T3 Code Intel Mac fork
 
-## Purpose
+## Scope as of 2026-12-26
 
-Keep hardware rendering working on MacBookPro11,5 with the Radeon R9 M370X and patched macOS 15.
+Sync the latest published stable release from [upstream](https://github.com/pingdotgg/t3code) into [the fork](https://github.com/Saikrishna1876/t3code). The v0.1.18 candidate uses upstream commit `54edf6af83e72fefa86c2977afdd762b9075101c`. Use upstream features. P002, P004 and P006 through P009 are retired. The old patch list and integration notes below are historical.
 
-Keep project Codespaces work available with the user's existing local provider login. Remote execution must not depend on maintainer-owned relay infrastructure.
+- **P001** Use stock Electron 44.13.3 with the pinned [ANGLE Metal libraries and license](https://github.com/Saikrishna1876/electron-intel-metal-build/releases/tag/angle-metal-159.0.8154.112-1) on Intel macOS. Verify the downloads, including the stock ZIP if Electron’s installer fails. Keep the GPU switches specific to MacBookPro11,5. Before release, verify the signed build loads both libraries and renders WebGL 1 and 2 on the Radeon R9 M370X.
+- **P003** Keep the signed Intel release and updater on the fork feed. Verify archive hashes, framework and library UUIDs, signing identity and update metadata. The workflow requires the current fork main SHA even for a signing trial. Never publish a trial.
+- **P005** Use GitHub-hosted CI for fork checks. Require green checks and an explicit Greptile 5/5 for the exact head.
+- **Upgrade** Existing fork databases have one extra migration at 77. Validate the shifted history, then realign only the migration ledger in a transaction. Leave scheduled tasks and their data in place.
 
-## Update policy
-
-- Canonical specification: `PATCH.md`.
-- Upstream URL: https://github.com/pingdotgg/t3code.git
-- Upstream remote: `upstream`. `origin` points to `Saikrishna1876/t3code`; `fork` remains an alias for that fork.
-- Default target: the newest upstream release that is neither draft nor prerelease, resolved live to an exact commit. Require a tag matching `^v[0-9]+\.[0-9]+\.[0-9]+$`. Never integrate upstream/main or a nightly, preview, or other prerelease. If the release API is unavailable, use the highest matching semver tag.
-- Manual releases: build locally for Intel macOS with publishing disabled. A request to create a release does not authorize GitHub publication or a publishing workflow dispatch. Publish only when the user explicitly requests publication. This preference was reaffirmed on 2026-10-18 and overrides the cloud-only build restriction for manual releases.
-- Integration: manual updates prepare with `--no-ff --no-commit` in a separate worktree. The user also authorizes the T3 scheduled cloud task to integrate in a disposable GitHub Codespace, preserve every patch, run focused checks, commit, push `Saikrishna1876/t3code` main without force, and dispatch `fork-macos-release.yml`. Scheduled integration and release builds must not run on the local Mac. See [cloud update operation](docs/operations/fork-cloud-updates.md).
-- Preserve original staged, unstaged, and untracked work. Carry the pending compatibility changes below and this specification into the review result.
+## Historical notes through v0.1.17
 
 ## Baseline
 

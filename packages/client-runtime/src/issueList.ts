@@ -1,5 +1,5 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueListCursors,
   IssueListEntry,
   IssueListProjectError,
@@ -7,9 +7,8 @@ import type {
   IssueListSort,
   IssueScopeRef,
   IssueTrackerSummary,
-  ProjectId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
@@ -238,12 +237,8 @@ export function issueOrder(sort: IssueListSort) {
   return (left: IssueListEntry, right: IssueListEntry) => date(right) - date(left);
 }
 
-interface IssueTrackerGroup {
-  tracker: IssueTrackerSummary;
-  rows: EnvironmentIssueEntry[];
-  errors: Array<IssueListProjectError & { readonly environmentId: EnvironmentId }>;
-  more: EnvironmentId[];
-}
+const issueScopeKey = ({ host, scope }: Pick<IssueScopeRef, "host" | "scope">) =>
+  `${host} ${scope}`.toLowerCase();
 
 export function groupIssues(
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
@@ -251,8 +246,22 @@ export function groupIssues(
   projects: ReadonlyArray<EnvironmentProject>,
   sort: IssueListSort = "updated",
 ) {
-  const byTracker = new Map<string, IssueTrackerGroup>();
+  const byTracker = new Map<
+    string,
+    {
+      tracker: IssueTrackerSummary;
+      rows: EnvironmentIssueEntry[];
+      errors: Array<{ projectTitle: string; message: string; environmentId: EnvironmentId }>;
+      more: EnvironmentId[];
+    }
+  >();
   const listed = new Set<string>();
+  // A saved list can be weeks old, so it adds nothing to a scope that another environment answered.
+  const answered = new Set(
+    [...held.values()].flatMap(({ answer }) =>
+      "saved" in answer ? [] : (answer.scopes ?? answer.entries).map(issueScopeKey),
+    ),
+  );
   const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
@@ -267,7 +276,7 @@ export function groupIssues(
     for (const entry of page.entries) {
       const key = issueTrackerKey(entry);
       const group = byTracker.get(key);
-      if (!group) continue;
+      if (!group || ("saved" in page.answer && answered.has(issueScopeKey(entry)))) continue;
       // A tracker that cannot search is narrowed here instead.
       if (
         needle.length > 0 &&
@@ -282,31 +291,6 @@ export function groupIssues(
       group.rows.push({ ...entry, environmentId });
     }
     for (const error of page.errors) {
-      if (error.tracker !== undefined && error.host !== undefined) {
-        const key = issueTrackerKey({ tracker: error.tracker, host: error.host });
-        let group = byTracker.get(key);
-        if (group === undefined) {
-          // No summary named this tracker, but the error still does; keep it under its own name
-          // instead of borrowing a host whose only fault was answering the listing.
-          group = {
-            tracker: {
-              tracker: error.tracker,
-              host: error.host,
-              projectCount: 1,
-              capabilities: null,
-              configured: true,
-              detail: null,
-            },
-            rows: [],
-            errors: [],
-            more: [],
-          };
-          byTracker.set(key, group);
-        }
-        group.errors.push({ ...error, environmentId });
-        continue;
-      }
-      // Older servers did not name the failing tracker; fall back to the project's git host.
       const project = projects.find(
         (p) => p.environmentId === environmentId && p.id === error.projectId,
       );
@@ -343,6 +327,8 @@ export function issueFilterScopes(
   // accounts, or two servers, may both have an ENG team, so those are deduplicated per server only.
   const fromRepository = new Set<IssueScopeRef>();
   for (const [environmentId, page] of held) {
+    // Offering a saved scope would ask its tracker before the list has answered.
+    if ("saved" in page.answer) continue;
     for (const project of projects) {
       if (project.environmentId !== environmentId) continue;
       for (const { tracker: kind, host, scope } of sourceControlClients.issueBindings(

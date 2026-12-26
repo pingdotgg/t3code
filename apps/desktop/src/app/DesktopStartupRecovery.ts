@@ -1,7 +1,6 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
@@ -20,16 +19,10 @@ import type { BackendStartupFailure } from "../backend/DesktopBackendManager.ts"
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopState from "./DesktopState.ts";
+import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
+import recoveryTemplate from "./startupRecovery.html?raw";
 
-export function resolveStartupRecoveryReleasesUrl(config: string): string {
-  const field = (name: string) =>
-    new RegExp(`^${name}:\\s*(['"]?)([a-zA-Z0-9][a-zA-Z0-9._-]*)\\1\\s*$`, "m").exec(config)?.[2];
-  const owner = field("owner");
-  const repo = field("repo");
-  return field("provider") === "github" && owner && repo
-    ? `https://github.com/${owner}/${repo}/releases`
-    : "https://github.com/Saikrishna1876/t3code/releases";
-}
+const RELEASES_URL = "https://github.com/Saikrishna1876/t3code/releases";
 // Buttons are plain links to this host; will-navigate cancels them and runs the action.
 const ACTION_ORIGIN = "https://startup-recovery.invalid";
 
@@ -82,13 +75,6 @@ export function resolveStartupRecoveryOffer(
   }
   return { _tag: "Releases" };
 }
-
-const escapeHtml = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char,
-  );
 
 const actionLink = (action: StartupRecoveryAction, label: string, primary = false) =>
   `<a class="button${primary ? " primary" : ""}" href="${ACTION_ORIGIN}/${action}">${escapeHtml(label)}</a>`;
@@ -144,24 +130,16 @@ function buildStartupRecoveryHtml(input: {
           msg`Version ${{ version: input.appVersion }}. T3 Code tries again in the background. Logs: ${{ logDir: input.logDir }}`,
         );
   const title = escapeHtml(m(msg("T3 Code could not start")));
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${title}</title><style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#111;--muted:#666;--line:#ddd;--code:#f4f4f4}
-@media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff;--muted:#999;--line:#333;--code:#111}}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg)}
-body{font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;padding:28px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}
-h1{font-size:18px;margin:0}p{margin:0}.muted{color:var(--muted)}
-.actions{display:flex;gap:8px;flex-wrap:wrap}
-.button{color:var(--fg);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:6px 12px}
-.button.primary{background:var(--fg);color:var(--bg);border-color:var(--fg)}
-pre{flex:1;min-height:60px;margin:0;overflow:auto;background:var(--code);border:1px solid var(--line);border-radius:6px;padding:10px;font:11px/1.4 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
-</style></head><body>
-<h1>${title}</h1>
-<p>${escapeHtml(input.failure.reason)}</p>
-<p>${escapeHtml(offer.text)}</p>
-<div class="actions">${offer.action}${actionLink("copy", m(msg("Copy details")))}${actionLink("quit", m(msg({ context: "button, quits the app" })`Quit`))}</div>
-<pre>${escapeHtml(output.length > 0 ? output : m(msg("The server wrote no output.")))}</pre>
-<p class="muted">${escapeHtml(footer)}</p>
-</body></html>`;
+  return renderHtml(recoveryTemplate, {
+    title,
+    reason: escapeHtml(input.failure.reason),
+    description: escapeHtml(offer.text),
+    action: offer.action,
+    copy: actionLink("copy", m(msg("Copy details"))),
+    quit: actionLink("quit", m(msg({ context: "button, quits the app" })`Quit`)),
+    output: escapeHtml(output.length > 0 ? output : m(msg("The server wrote no output."))),
+    footer: escapeHtml(footer),
+  });
 }
 
 /** Shows a self-contained error window while the primary backend fails to start, so a broken release still opens. */
@@ -169,7 +147,6 @@ export const listen: Effect.Effect<
   void,
   never,
   | DesktopState.DesktopState
-  | FileSystem.FileSystem
   | DesktopUpdates.DesktopUpdates
   | DesktopEnvironment.DesktopEnvironment
   | ElectronApp.ElectronApp
@@ -186,11 +163,6 @@ export const listen: Effect.Effect<
   const electronTheme = yield* ElectronTheme.ElectronTheme;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
-  const fileSystem = yield* FileSystem.FileSystem;
-  const releasesUrl = yield* fileSystem.readFileString(environment.appUpdateYmlPath).pipe(
-    Effect.orElseSucceed(() => ""),
-    Effect.map(resolveStartupRecoveryReleasesUrl),
-  );
 
   const windowRef = yield* Ref.make(Option.none<Electron.BrowserWindow>());
   const failureRef = yield* Ref.make(Option.none<BackendStartupFailure>());
@@ -241,7 +213,7 @@ export const listen: Effect.Effect<
         return;
       }
       case "releases":
-        yield* electronShell.openExternal(releasesUrl);
+        yield* electronShell.openExternal(RELEASES_URL);
         return;
       case "copy": {
         const failure = yield* Ref.get(failureRef);
