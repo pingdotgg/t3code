@@ -503,6 +503,14 @@ const sessionConfigKey = ({ cwd, trusted, extraRoots, systemMessage, mcp, user }
 const modelKey = (selection: ModelSelection, inference: CopilotSessionOptions["inference"]) =>
   JSON.stringify([copilotModel(selection), inference, copilotAutoTier(selection)]);
 
+/** What follows `/compact`, or undefined for any other message. */
+function compactInstructions(message: ProviderAdapter.ProviderAdapterTurnMessage) {
+  // With files it is an ordinary prompt, as it is for the server.
+  if (message.attachments.length > 0) return undefined;
+  const match = /^\s*\/compact(?:\s+([\s\S]*))?$/iu.exec(message.text);
+  return match === null ? undefined : (match[1]?.trim() ?? "");
+}
+
 /** Copilot also accepts a name in another case, and a plugin's skill without the plugin. */
 function knownCommand(known: ReadonlyArray<string>, name: string): string | undefined {
   if (known.includes(name)) return name;
@@ -2570,7 +2578,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       const beginTurn = Effect.fnUntraced(function* (
         turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-        compacting: boolean,
+        compactOnly: boolean,
       ) {
         const state = yield* register(turnInput.providerThread, turnInput.threadId, true);
         if (state.turn !== null) {
@@ -2581,6 +2589,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         const session = yield* load(state, turnInput.modelSelection, turnInput.runtimePolicy);
         const { message } = turnInput;
+        const instructions = turnInput.resume === true ? undefined : compactInstructions(message);
+        const compacting = compactOnly || instructions !== undefined;
         const adopts =
           !compacting && message.createdBy === "agent" && message.creationSource === "provider";
         yield* applySettings(state, session, turnInput.modelSelection, turnInput.runtimePolicy);
@@ -2667,7 +2677,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           yield* projection.emitNotice(turn.lane, id, message);
         }
         if (compacting) {
-          yield* copilotCall("history.compact", () => session.compact()).pipe(
+          yield* copilotCall("history.compact", () =>
+            session.compact(instructions || undefined),
+          ).pipe(
             Effect.match({
               onFailure: (cause) => ({ failure: callFailure(cause) }),
               onSuccess: (success) =>
@@ -2916,7 +2928,9 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                   session == null ||
                   turn.providerTurnId !== steer.providerTurnId ||
                   turn.interrupted ||
-                  turn.compacting
+                  turn.compacting ||
+                  // Declined, it runs as a turn of its own once this one ends.
+                  compactInstructions(steer.message) !== undefined
                 ) {
                   return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                     driver: COPILOT_PROVIDER,
