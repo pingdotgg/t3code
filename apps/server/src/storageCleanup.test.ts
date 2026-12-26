@@ -3581,20 +3581,26 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live.each([["with its Git link broken"], ["with its Git link repaired"]] as const)(
-    "keeps a worktree %s when its project folder was moved",
-    ([state]) =>
+  it.live.each([
+    ["broken", "missing"],
+    ["repaired", "missing"],
+    ["repaired", "file"],
+    ["broken", "file ancestor"],
+  ] as const)(
+    "keeps a worktree with a %s Git link when its project folder was moved (%s)",
+    ([link, replacement]) =>
       runCleanupTest(
         Effect.gen(function* () {
-          const { service, fs, repo, worktree, command } = yield* cleanupFixture({
+          const { service, fs, repo, worktree, command, setProjectRoots } = yield* cleanupFixture({
             ...DEFAULT_SERVER_SETTINGS.storageCleanup,
             worktreeOnMerge: true,
             worktreeAfterDays: null,
           });
           const moved = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-moved-" })}/repo`;
           yield* fs.rename(repo, moved);
-          if (state === "with its Git link repaired")
-            yield* command(moved, ["worktree", "repair", worktree]);
+          if (link === "repaired") yield* command(moved, ["worktree", "repair", worktree]);
+          if (replacement !== "missing") yield* fs.writeFileString(repo, "regular file");
+          if (replacement === "file ancestor") setProjectRoots([`${repo}/project`]);
           expect((yield* service.runNow).entries[0]).toMatchObject({
             kind: "worktree",
             outcome: "kept",
