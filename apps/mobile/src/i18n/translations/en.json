@@ -1141,6 +1141,7 @@
   "97129fcb236b92c2": [["count", "plural", { "one": [["count"], " check failing"], "other": [["count"], " checks failing"] }]],
   "574f50e3062ab501": "Checks need attention",
   "46c60b6d49263467": [["count", "plural", { "one": [["count"], " awaiting action"], "other": [["count"], " awaiting action"] }]],
+  "46bc0ccb5649e026": "Checks waiting",
   "8802e6b9ae8df7b9": [["count", "plural", { "one": [["count"], " pending"], "other": [["count"], " pending"] }]],
   "6ec90227c1607200": "All checks passed",
   "2e27dde274c005b2": "No checks reported",

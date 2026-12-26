@@ -1141,6 +1141,7 @@
   "97129fcb236b92c2": [["count", "plural", { "one": [["count"], " comprobación con fallos"], "other": [["count"], " comprobaciones con fallos"] }]],
   "574f50e3062ab501": "Las comprobaciones requieren atención",
   "46c60b6d49263467": [["count", "plural", { "one": [["count"], " pendiente de acción"], "other": [["count"], " pendientes de acción"] }]],
+  "46bc0ccb5649e026": "Comprobaciones en espera",
   "8802e6b9ae8df7b9": [["count", "plural", { "one": [["count"], " pendiente"], "other": [["count"], " pendientes"] }]],
   "6ec90227c1607200": "Todas las comprobaciones se superaron",
   "2e27dde274c005b2": "No se informó de ninguna comprobación",

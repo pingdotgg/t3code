@@ -30,6 +30,15 @@ export function resolvePullRequestDetailChecks(
   };
 }
 
+/** A pending check that has not started: queued for a runner or held for approval. */
+export function isWaitingCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
+  return check.status === "pending" && check.waiting === true;
+}
+
+export function isRunningCheck(check: Pick<PullRequestCheck, "status" | "waiting">): boolean {
+  return check.status === "pending" && check.waiting !== true;
+}
+
 /** Checks still running are worth a tighter poll than a settled head. */
 export function pullRequestChecksRefreshIntervalMs(
   checks: ReadonlyArray<PullRequestCheck>,

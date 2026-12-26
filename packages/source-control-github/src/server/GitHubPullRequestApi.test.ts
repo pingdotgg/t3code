@@ -3047,7 +3047,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
         "repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
       );
       expect(runs).toEqual([
-        { pullRequestNumbers: [], id: 0, name: "queued", url: null, status: "pending" },
+        {
+          pullRequestNumbers: [],
+          id: 0,
+          name: "queued",
+          url: null,
+          status: "pending",
+          waiting: true,
+        },
         { pullRequestNumbers: [], id: 1, name: "in_progress", url: null, status: "pending" },
         {
           pullRequestNumbers: [],
@@ -3055,8 +3062,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
           name: "deploy-0",
           url: "https://github.com/acme/web/actions/runs/2/job/0",
           status: "action-required",
+          waiting: true,
         },
-        { pullRequestNumbers: [], id: 3, name: "waiting", url: null, status: "pending" },
+        {
+          pullRequestNumbers: [],
+          id: 3,
+          name: "waiting",
+          url: null,
+          status: "pending",
+          waiting: true,
+        },
       ]);
     }),
   );

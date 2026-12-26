@@ -19,7 +19,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
-import { groupPullRequestChecks } from "./pullRequestDetail.logic";
+import { groupPullRequestChecks, leadingUnfinishedCheck } from "./pullRequestDetail.logic";
 import {
   PullRequestCheckStatusIcon,
   pullRequestChecksCountLabel,
@@ -96,7 +96,7 @@ function ChecksBody({
                 key={`${index}:${check.name}`}
                 className="col-span-full grid grid-cols-subgrid items-center text-xs"
               >
-                <PullRequestCheckStatusIcon status={check.status} />
+                <PullRequestCheckStatusIcon status={check.status} waiting={check.waiting} />
                 <SharedTooltipTrigger
                   render={
                     <span dir="auto" className="min-w-0 truncate">
@@ -181,6 +181,10 @@ export function PullRequestChecksPopover({
     variant === "count" && checks !== undefined
       ? pullRequestChecksCountLabel(checks, resolve)
       : null;
+  const leading =
+    checksState === "pending" && !stale && checks !== undefined
+      ? leadingUnfinishedCheck(checks)
+      : undefined;
   return (
     <Popover
       onOpenChange={(open, details) => {
@@ -220,12 +224,8 @@ export function PullRequestChecksPopover({
         }
         onClick={(event) => event.stopPropagation()}
       >
-        {variant === "count" &&
-        checksState === "pending" &&
-        !stale &&
-        checks !== undefined &&
-        !checks.some((check) => check.status === "action-required") ? (
-          <PullRequestCheckStatusIcon status="pending" />
+        {leading !== undefined ? (
+          <PullRequestCheckStatusIcon status={leading.status} waiting={leading.waiting === true} />
         ) : (
           <presentation.Icon
             aria-hidden

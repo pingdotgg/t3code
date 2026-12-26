@@ -1141,6 +1141,7 @@
   "97129fcb236b92c2": [["count", "plural", { "one": [["count"], " kontroll misslyckas"], "other": [["count"], " kontroller misslyckas"] }]],
   "574f50e3062ab501": "Kontroller behöver åtgärdas",
   "46c60b6d49263467": [["count", "plural", { "one": [["count"], " väntar på åtgärd"], "other": [["count"], " väntar på åtgärd"] }]],
+  "46bc0ccb5649e026": "Kontrollerna väntar",
   "8802e6b9ae8df7b9": [["count", "plural", { "one": [["count"], " väntande"], "other": [["count"], " väntande"] }]],
   "6ec90227c1607200": "Alla kontroller godkända",
   "2e27dde274c005b2": "Inga kontroller rapporterade",

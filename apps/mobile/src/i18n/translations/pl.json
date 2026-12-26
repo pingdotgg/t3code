@@ -1141,6 +1141,7 @@
   "97129fcb236b92c2": [["count", "plural", { "few": [["count"], " kontrole nie przechodzą"], "many": [["count"], " kontroli nie przechodzi"], "one": [["count"], " kontrola nie przechodzi"], "other": [["count"], " kontroli nie przechodzi"] }]],
   "574f50e3062ab501": "Kontrole wymagają uwagi",
   "46c60b6d49263467": [["count", "plural", { "few": ["Na akcję czekają ", ["count"]], "many": ["Na akcję czeka ", ["count"]], "one": ["Na akcję czeka ", ["count"]], "other": ["Na akcję czeka ", ["count"]] }]],
+  "46bc0ccb5649e026": "Kontrole oczekują",
   "8802e6b9ae8df7b9": [["count", "plural", { "few": [["count"], " oczekujące"], "many": [["count"], " oczekujących"], "one": [["count"], " oczekująca"], "other": [["count"], " oczekujących"] }]],
   "6ec90227c1607200": "Wszystkie kontrole przeszły",
   "2e27dde274c005b2": "Brak zgłoszonych kontroli",

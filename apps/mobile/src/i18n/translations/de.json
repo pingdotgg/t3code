@@ -1167,6 +1167,7 @@
   "97129fcb236b92c2": [["count", "plural", { "one": [["count"], " Check fehlgeschlagen"], "other": [["count"], " Checks fehlgeschlagen"] }]],
   "574f50e3062ab501": "Checks erfordern Aufmerksamkeit",
   "46c60b6d49263467": [["count", "plural", { "one": [["count"], " wartet auf Aktion"], "other": [["count"], " warten auf Aktion"] }]],
+  "46bc0ccb5649e026": "Checks warten",
   "8802e6b9ae8df7b9": [["count", "plural", { "one": [["count"], " ausstehend"], "other": [["count"], " ausstehend"] }]],
   "6ec90227c1607200": "Alle Checks bestanden",
   "2e27dde274c005b2": "Keine Checks gemeldet",

@@ -1141,6 +1141,7 @@
   "97129fcb236b92c2": [["count", "plural", { "one": [["count"], " vérification en échec"], "other": [["count"], " vérifications en échec"] }]],
   "574f50e3062ab501": "Les vérifications requièrent votre attention",
   "46c60b6d49263467": [["count", "plural", { "one": [["count"], " en attente d’action"], "other": [["count"], " en attente d’action"] }]],
+  "46bc0ccb5649e026": "Vérifications en attente",
   "8802e6b9ae8df7b9": [["count", "plural", { "one": [["count"], " en attente"], "other": [["count"], " en attente"] }]],
   "6ec90227c1607200": "Tous les checks sont passés",
   "2e27dde274c005b2": "Aucun check signalé",

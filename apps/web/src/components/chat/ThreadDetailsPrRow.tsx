@@ -41,6 +41,7 @@ import {
   classifyPullRequestChecks,
   describePullRequestChecks,
   isPullRequestConflicting,
+  leadingUnfinishedCheck,
   resolvePullRequestMergeMethod,
   resolveThreadPanelPullRequestAction,
 } from "../pullRequest/pullRequestDetail.logic";
@@ -206,6 +207,10 @@ export function ThreadDetailsPrRow({
   }
   const conflicting = isPullRequestConflicting(detail);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
+  const leadingCheck =
+    detail !== null && checksState === "pending"
+      ? leadingUnfinishedCheck(detail.checks)
+      : undefined;
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     detail ? allowedPullRequestMergeMethods(detail) : [],
@@ -382,9 +387,10 @@ export function ThreadDetailsPrRow({
                         checksState === "failing"
                           ? "failure"
                           : checksState === "pending"
-                            ? "pending"
+                            ? (leadingCheck?.status ?? "pending")
                             : "success"
                       }
+                      waiting={leadingCheck?.waiting === true}
                     />
                     <div className="min-w-0 truncate text-foreground/75">
                       {describePullRequestChecks(detail.checks, m)}

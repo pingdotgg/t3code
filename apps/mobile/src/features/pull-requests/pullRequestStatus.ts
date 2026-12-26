@@ -7,6 +7,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeability,
 } from "@t3tools/contracts/pullRequest";
+import { isRunningCheck } from "@t3tools/client-runtime/pull-request-checks";
 import { mSource, msg, plural, part, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -186,7 +187,9 @@ export function pullRequestChecksSummary(
           },
         )}`,
       ),
-      title: resolve(msg("Checks running")),
+      title: pr.checks.some(isRunningCheck)
+        ? resolve(msg("Checks running"))
+        : resolve(msg("Checks waiting")),
       count: resolve(
         msg`${plural(
           { count: pending },

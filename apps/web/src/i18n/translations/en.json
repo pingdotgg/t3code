@@ -7181,6 +7181,7 @@
   "89db2c7440f09a28": "Fix findings in this thread",
   "de362c885cc0eb94": "Fix findings in a thread",
   "1e4cf3ff5b623253": [["pending"], " of ", ["total"], " running"],
+  "e4949ab179249db6": [["waiting"], " of ", ["total"], " waiting"],
   "d9d94f6262580527": [["actionRequired"], " of ", ["total"], " awaiting action"],
   "e9b143ff56fcc911": [["failed"], " failed"],
   "65188586054eb059": [["failed"], " of ", ["total"], " failing"],

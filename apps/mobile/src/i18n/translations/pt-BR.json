@@ -1141,6 +1141,7 @@
   "97129fcb236b92c2": [["count", "plural", { "one": [["count"], " verificação falhando"], "other": [["count"], " verificações falhando"] }]],
   "574f50e3062ab501": "As verificações precisam de atenção",
   "46c60b6d49263467": [["count", "plural", { "one": [["count"], " aguardando ação"], "other": [["count"], " aguardando ação"] }]],
+  "46bc0ccb5649e026": "Verificações aguardando",
   "8802e6b9ae8df7b9": [["count", "plural", { "one": [["count"], " pendente"], "other": [["count"], " pendentes"] }]],
   "6ec90227c1607200": "Todas as verificações passaram",
   "2e27dde274c005b2": "Nenhuma verificação informada",

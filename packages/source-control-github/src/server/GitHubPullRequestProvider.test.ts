@@ -446,6 +446,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
         status: "pending",
         description: "This workflow run has not finished.",
         url: "https://github.com/acme/web/actions/runs/202",
+        waiting: true,
       },
       {
         name: "deploy",
@@ -487,6 +488,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
               name: "CI",
               url: "https://github.com/acme/web/actions/runs/202",
               status: "pending",
+              waiting: true,
             },
             {
               pullRequestNumbers: [],
