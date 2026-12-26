@@ -69,18 +69,18 @@ const make = Effect.gen(function* () {
     }
     const original = child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined;
     const taskId = run?.delegatedTaskId ?? original;
-    if (approval) {
-      if (!run) return;
-      // A background request can outlive a task. Never give it to a later task
-      // on this thread, including an ambiguous same-timestamp handoff.
-      if (runId == null) {
-        const age =
-          DateTime.toEpochMillis(request.createdAt) - DateTime.toEpochMillis(run.requestedAt);
-        if (age < 0 || (age === 0 && taskId !== original)) return;
-      }
-    }
+    if (approval && !run) return;
     return {
       taskId,
+      // Another turn can queue on the same task while this event is in flight.
+      // A follow-up can claim a background approval only if the request came
+      // strictly after that task began. Older requests can survive a handoff.
+      belongsTo: (task: OrchestrationV2Subagent) =>
+        task.id === taskId &&
+        (!approval ||
+          runId != null ||
+          taskId === original ||
+          (task.startedAt !== null && DateTime.isGreaterThan(request.createdAt, task.startedAt))),
       reportedByWait:
         !approval || (runId != null && run !== undefined && !isTerminalRunStatus(run.status)),
     };
@@ -198,7 +198,7 @@ const make = Effect.gen(function* () {
             }
             if (
               request.kind !== "user_input" &&
-              (yield* requestOwner(child.thread, request))?.taskId !== task.id
+              !(yield* requestOwner(child.thread, request))?.belongsTo(task)
             )
               continue;
             yield* wakeParent(task, request).pipe(
@@ -246,7 +246,9 @@ const make = Effect.gen(function* () {
         subagentStatuses: ["idle", "pending", "running", "waiting"],
         runStatuses: ["preparing", "starting", "running"],
       });
-      const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
+      const task = parent.subagents.find(
+        (candidate) => candidate.origin === "app_owned" && owner.belongsTo(candidate),
+      );
       if (
         task === undefined ||
         task.childThreadId !== child.id ||

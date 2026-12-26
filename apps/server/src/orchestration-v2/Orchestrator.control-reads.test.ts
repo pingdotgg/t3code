@@ -1750,6 +1750,19 @@ it.effect("wakes the parent once per delegated question or live approval", () =>
       payload: { ...ask.payload, nodeId: NodeId.make("approval:background") },
     };
     yield* eventSink.write({ events: [liveApproval] });
+    // A queued turn still belongs to this task and must not hide its earlier approval.
+    yield* TestClock.adjust("1 second");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("queue-before-approval-wake"),
+      threadId: task.childThreadId!,
+      messageId: MessageId.make("message:queue-before-approval-wake"),
+      text: "Also check the publication date.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
     yield* reactor.handle(liveApproval);
     yield* reactor.handle(liveApproval);
     const notices = (yield* projections.getThreadRecords(parentThreadId, [
