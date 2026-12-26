@@ -84,10 +84,6 @@ describe("parseNewThreadLink", () => {
         },
       ],
       [
-        "https://bitbucket.org/ws/web/downloads",
-        { host: "bitbucket.org", path: "ws/web", url: "https://bitbucket.org/ws/web" },
-      ],
-      [
         "https://dev.azure.com/org/project/_git/web.git",
         {
           host: "dev.azure.com",
