@@ -171,19 +171,21 @@ describe("sidebar collision detection", () => {
       pinnedHeader,
       divider,
       thread("source", "active"),
+      thread("last", "active"),
       marker("snoozed-header"),
       settledHeader,
       marker("settled-placeholder"),
     ];
-    const { rects, activeIndex } = layout(items, "source", "source");
+    const { rects, activeIndex, overIndex } = layout(items, "source", "last");
+    const last = rects[overIndex]!;
     const home = rects[activeIndex]!;
     const end = rects.at(-1)!.bottom;
-    const collisionRect = { ...home, top: end - home.height, bottom: end };
+    const atEnd = { ...home, top: end - home.height, bottom: end };
     const detect = createSidebarCollisionDetection(
       (id) => resolveSidebarDropTarget(items, "source", id) !== null,
       { items },
     );
-    const over = (y: number, settledTop: number) =>
+    const over = (y: number, settledTop: number, collisionRect = atEnd) =>
       detect({
         ...collisionArgs(),
         active: {
@@ -215,6 +217,8 @@ describe("sidebar collision detection", () => {
     expect(over(settledTop, settledTop)).toBe(sidebarListItemId(settledHeader));
     // While Settled is the target, its heading moves up over the place the row left.
     expect(over(home.bottom, home.top)).toBe("source");
+    // It also covers the last row's slot, which still takes the card on the way back.
+    expect(over(last.top + 41, last.top, last)).toBe("last");
   });
 
   it.each([

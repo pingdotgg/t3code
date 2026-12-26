@@ -170,19 +170,20 @@ export function createSidebarCollisionDetection(
         }
       }
     }
+    nearest ??= closestCenter(args)[0]?.id;
+    if (nearest === undefined) return [];
+    if (nearest === active.id || valid(String(nearest))) return [{ id: nearest }];
     // In a short list the card stops at the list's end with its middle still nearer to the shelf
     // above Settled, which takes no drops. The pointer reaches Settled where the card cannot.
     // Settled moves up into the row's own place while it is the target, so that place is left out.
-    if (nearest === undefined && pointer && source && source.section !== "settled") {
+    if (pointer && source && source.section !== "settled" && valid(settledId)) {
       const settledTop = liveTop(settledId);
       const home = rects.get(active.id);
       const atHome = home !== undefined && pointer.y >= home.top && pointer.y <= home.bottom;
-      if (settledTop !== undefined && pointer.y >= settledTop && !atHome) nearest = settledId;
+      if (settledTop !== undefined && pointer.y >= settledTop && !atHome)
+        return [{ id: settledId }];
     }
-    nearest ??= closestCenter(args)[0]?.id;
-    if (nearest === undefined) return [];
-    if (nearest === active.id) return [{ id: nearest }];
-    return [{ id: valid(String(nearest)) ? nearest : active.id }];
+    return [{ id: active.id }];
   };
 }
 
