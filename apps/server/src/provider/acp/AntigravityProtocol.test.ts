@@ -1218,6 +1218,7 @@ describe("Antigravity forwarded child tool updates", () => {
         hasPendingSteers: true,
         hasCompletedPreSteerReply: true,
         isKnownToolCall: false,
+        hasBackgroundWork: false,
       }),
     ).toBe("none");
     expect(
@@ -1225,7 +1226,33 @@ describe("Antigravity forwarded child tool updates", () => {
         previousPromptSettled: true,
         hasPendingSteers: false,
         hasAssistantReply: true,
+        hasBackgroundWork: false,
       }),
     ).toBe("finalize_prior_reply");
+  });
+
+  it("keeps a deferred steer's answer final when background work ends before its text", () => {
+    const boundary = createAntigravityPromptSteerBoundary();
+    const send = (
+      update: EffectAcpSchema.SessionUpdate,
+      { releasesSteer }: { readonly releasesSteer: boolean },
+    ) =>
+      boundary.onSessionUpdate({
+        notification: { sessionId: "session-root", update },
+        ingestsOutput: true,
+        hasPendingSteers: releasesSteer,
+        hasCompletedPreSteerReply: releasesSteer,
+        isKnownToolCall: false,
+        hasBackgroundWork: releasesSteer,
+      });
+    const content = { type: "text", text: "A" } as const;
+
+    expect(send({ sessionUpdate: "agent_thought_chunk", content }, { releasesSteer: true })).toBe(
+      "release_deferred",
+    );
+    send({ sessionUpdate: "agent_message_chunk", content }, { releasesSteer: false });
+    expect(
+      send({ sessionUpdate: "usage_update", used: 10, size: 1000 }, { releasesSteer: false }),
+    ).toBe("finalize_reply");
   });
 });
