@@ -75,7 +75,10 @@ import {
   summarizeNativeProtocolPayload,
 } from "@t3tools/provider-core/server/nativeProtocolLogging";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_CODE_DEFERRED_PROXY_INSTRUCTIONS,
+  t3OrchestrationSystemPrompt,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
@@ -628,6 +631,8 @@ interface PendingOpenCodeRequest {
   readonly requestKind: OpenCodePermissionRequestKind | "user_input";
   readonly createdAt: DateTime.Utc;
   readonly permission?: PermissionRequest;
+  /** The tool a `tool_call` approval is for. OpenCode names it only after asking. */
+  proxiedToolName?: string;
   readonly question?: QuestionRequest;
 }
 
@@ -798,6 +803,7 @@ const OPENCODE_ALWAYS_ALLOWED_PERMISSIONS = [
   "todowrite",
   "task",
   "skill",
+  "t3-code_tool_search",
 ] as const;
 
 const OPENCODE_RESTRICTED_PERMISSIONS = [
@@ -1028,6 +1034,23 @@ function toolStatus(part: ToolPart): {
         ? { node: "interrupted", item: "interrupted" }
         : { node: "failed", item: "failed" };
   }
+}
+
+/** T3's `tool_call`, which runs the tools OpenCode doesn't get listed. */
+const T3_TOOL_CALL = "t3-code_tool_call";
+
+/** Shows a call made through `tool_call` as the T3 tool it runs. */
+function unwrapT3ToolCall(part: ToolPart): ToolPart {
+  const { name, arguments: input } = part.state.input;
+  if (part.tool !== T3_TOOL_CALL || typeof name !== "string") return part;
+  return {
+    ...part,
+    tool: `t3-code_${name}`,
+    state: {
+      ...part.state,
+      input: typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {},
+    },
+  };
 }
 
 function toolInput(part: ToolPart): Record<string, unknown> {
@@ -1355,7 +1378,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,
-                headers: { Authorization: mcpSession.authorizationHeader },
+                headers: {
+                  Authorization: mcpSession.authorizationHeader,
+                  [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]: "deferred-proxy",
+                },
                 oauth: false,
               },
             }),
@@ -2527,14 +2553,15 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           return {
             ...base,
-            title: permission.permission,
+            title: pending.proxiedToolName ?? permission.permission,
             type: "approval_request",
             requestId: pending.requestId,
             requestKind: pending.requestKind === "user_input" ? "command" : pending.requestKind,
             prompt:
-              permission.patterns.length === 0
+              pending.proxiedToolName ??
+              (permission.patterns.length === 0
                 ? permission.permission
-                : permission.patterns.join("\n"),
+                : permission.patterns.join("\n")),
           };
         };
 
@@ -3255,7 +3282,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const handlePartUpdated = Effect.fnUntraced(function* (
           event: Extract<OpenCodeEvent, { type: "message.part.updated" }>,
         ) {
-          const part = event.properties.part;
+          const received = event.properties.part;
+          const part = received.type === "tool" ? unwrapT3ToolCall(received) : received;
           const state = threads.get(part.sessionID);
           const turn = state?.activeTurn;
           if (state === undefined || turn === null || turn === undefined || turn.finalized) return;
@@ -3284,6 +3312,22 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           if (part.type === "tool") {
             turn.toolNamesByCallId.set(part.callID, part.tool);
+            for (const pending of part === received ? [] : pendingRequests.values()) {
+              // Two sessions can use the same call ID, and other tools ask under their own name.
+              if (
+                pending.nativeSessionId !== part.sessionID ||
+                pending.permission?.permission !== T3_TOOL_CALL ||
+                pending.permission.tool?.callID !== part.callID ||
+                pending.proxiedToolName === part.tool
+              )
+                continue;
+              pending.proxiedToolName = part.tool;
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: OPENCODE_PROVIDER,
+                turnItem: runtimeRequestTurnItem(pending, "waiting", null, yield* DateTime.now),
+              });
+            }
           } else {
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
@@ -4088,6 +4132,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const turnSystemPrompt = (turn: ActiveOpenCodeTurn, variant: string | undefined) =>
           [
             orchestrationSystemPrompt,
+            hasT3Mcp ? T3_CODE_DEFERRED_PROXY_INSTRUCTIONS : undefined,
             buildRuntimeInstructions({
               harness: "OpenCode",
               model: turn.modelSelection.model,
@@ -5539,7 +5584,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   `OpenCode approval request ${requestInput.requestId} requires a decision`,
                 );
               }
-              const reply = OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
+              // Remembering tool_call would approve every T3 tool, so "always" covers this call only.
+              const reply = OpenCodeRuntime.toOpenCodePermissionReply(
+                pending.permission?.permission === T3_TOOL_CALL &&
+                  requestInput.decision === "acceptAlways"
+                  ? "accept"
+                  : requestInput.decision,
+              );
               yield* sdkCall(
                 "permission.reply",
                 { requestID: pending.nativeRequestId, reply },

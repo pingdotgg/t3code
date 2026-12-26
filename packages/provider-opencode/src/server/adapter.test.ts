@@ -1306,7 +1306,9 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             ...(owned ? { exitCode: Effect.never } : {}),
             sdk: {
               mcp: {
-                add: async ({ name }: { name: string }) => {
+                add: async ({ name, config }: { name: string; config: unknown }) => {
+                  if (name === "t3-code")
+                    assert.nestedPropertyVal(config, "headers.t3-tool-exposure", "deferred-proxy");
                   added.push(name);
                   if (name === "hangs") await new Promise<never>(() => {});
                   return ok({ [name]: { status: "connected" } });
@@ -1859,6 +1861,9 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       () =>
         Effect.gen(function* () {
           const fx = yield* openWakeFixture();
+          // Remembering tool_call would approve every T3 tool, so "always" becomes "once".
+          const proxied = ev.perm("wake-permission");
+          proxied.properties.permission = "t3-code_tool_call";
           yield* fx.push(
             ev.created("ses_held_child"),
             ev.task("held-task", "completed", "ses_held_child", {
@@ -1890,7 +1895,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
               },
             },
             ev.compacted(),
-            ev.perm("wake-permission"),
+            proxied,
             ev.question("wake-question"),
           );
           assert.equal((yield* fx.thread.readSnapshot()).runtimeRequests.length, 0);
@@ -1906,9 +1911,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             yield* turn.respond(
               r.kind === "user_input"
                 ? { requestId: r.id, answers: { "question-0-drinks": ["Tea"] } }
-                : { requestId: r.id, decision: "accept" },
+                : { requestId: r.id, decision: "acceptAlways" },
             );
           assert.equal(fx.replies.length, 2);
+          assert.nestedPropertyVal(fx.replies, "[0].reply", "once");
           yield* fx.push(ev.status("idle"));
           yield* turn.awaitTerminal();
           assert.equal(fx.promptIds.length, 1);
@@ -2284,7 +2290,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           },
         },
       });
-      yield* b.thread.startTurn("hello");
+      yield* b.thread.startTurn("hello", {
+        runtimePolicy: policyOf("approval-required", { cwd: "/workspace" }),
+      });
+      const proxied = { name: "html_render", arguments: { title: "Diagram" } };
+      const ask = ev.perm("proxied", "root", { messageID: "asst-msg", callID: "call-proxy" });
+      ask.properties.permission = "t3-code_tool_call";
       yield* b.push(
         ...(["running", "completed", "error"] as const).map((status) =>
           ev.tool(
@@ -2308,6 +2319,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ),
         ),
         ev.doneTool("ambig", "ambiguous_server_edit_document", {}, "", "Ambiguous tool"),
+        // OpenCode asks before it sends the call's input.
+        ask,
+        ev.perm("same-call-id", "root", { messageID: "asst-msg", callID: "call-proxy" }),
+        ev.doneTool("proxy", "t3-code_tool_call", proxied, "shown"),
         ev.doneTool("code", "code_search", { query: "needle" }, "done", "Native code_search"),
         ev.doneTool("patch", "apply_patch", { filePath: "local.ts" }, "done", "Native apply_patch"),
         ev.compacted(),
@@ -2335,6 +2350,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       ]);
       assert.equal(dyn[3]?.toolName, "ambiguous_server_edit_document");
       assert.isUndefined(dyn[3]?.toolSource);
+      assert.equal(dyn[4]?.toolName, "t3-code_html_render");
+      assert.deepEqual(dyn[4]?.input, { title: "Diagram" });
+      const prompts = all.flatMap((i) => (i.type === "approval_request" ? [i.prompt] : []));
+      assert.deepEqual(prompts, ["/outside/*", "/outside/*", "t3-code_html_render"]);
       assert.equal(statusReads, 1);
     }),
   );
