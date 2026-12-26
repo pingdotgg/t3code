@@ -241,27 +241,13 @@ function boxGlyph(text: string): BoxGlyph | undefined {
 }
 
 // Box glyphs are drawn over their text run, so they stay in it as blanks instead of splitting it.
-function runText(cells: readonly GhosttyCell[]): string {
-  return cells.map((cell) => (boxGlyph(cell.text) ? " " : cell.text)).join("");
-}
-
-function ghosttyTextRunEnd(
-  cells: readonly GhosttyCell[],
-  start: number,
-  sameStyle: (cell: GhosttyCell) => boolean,
-): number {
-  let end = start + 1;
-  while (end < cells.length) {
-    const next = cells[end];
-    if (!next) break;
-    if (next.wide === GHOSTTY_CELL_WIDE.spacerTail) {
-      end += 1;
-      continue;
-    }
-    if (next.text.length === 0 || POWERLINE_SHAPES.has(next.text) || !sameStyle(next)) break;
-    end += 1;
+function runText(cells: readonly GhosttyCell[], start: number, end: number): string {
+  let text = "";
+  for (let index = start; index < end; index += 1) {
+    const cellText = cells[index]?.text ?? "";
+    text += boxGlyph(cellText) ? " " : cellText;
   }
-  return end;
+  return text;
 }
 
 // Snapshots decode `wide` only for empty cells, so a wide glyph is known by its spacer tail.
@@ -276,7 +262,6 @@ function fillGhosttyRunText(
   cells: readonly GhosttyCell[],
   start: number,
   end: number,
-  text: string,
   left: number,
   baseline: number,
   cellWidth: number,
@@ -286,10 +271,8 @@ function fillGhosttyRunText(
     let segmentEnd = segment;
     while (segmentEnd < end && !isWideGlyph(cells, segmentEnd)) segmentEnd += 1;
     if (segmentEnd > segment) {
-      const segmentText =
-        segment === start && segmentEnd === end ? text : runText(cells.slice(segment, segmentEnd));
       context.fillText(
-        segmentText,
+        runText(cells, segment, segmentEnd),
         left + (segment - start) * cellWidth,
         baseline,
         (segmentEnd - segment) * cellWidth,
@@ -430,6 +413,10 @@ export function renderGhosttySnapshot(options: {
   }
 
   context.textBaseline = "alphabetic";
+  // Runs set the font outside their clip state, so it carries over until the style changes.
+  const incomingFont = context.font;
+  let runBold: boolean | undefined;
+  let runItalic: boolean | undefined;
   for (const rowIndex of rowsToDraw) {
     const row = snapshot.rowData[rowIndex];
     if (!row) continue;
@@ -495,34 +482,58 @@ export function renderGhosttySnapshot(options: {
         runStart += 1;
         continue;
       }
-      const runEnd = ghosttyTextRunEnd(row.cells, runStart, (cell) => sameTextStyle(cell, first));
-      const text = runText(row.cells.slice(runStart, runEnd));
+      let runEnd = runStart + 1;
+      let hasBox = boxGlyph(first.text) !== undefined;
+      let hasWide = false;
+      let text = hasBox ? " " : first.text;
+      while (runEnd < row.cells.length) {
+        const next = row.cells[runEnd];
+        if (!next) break;
+        if (next.wide === GHOSTTY_CELL_WIDE.spacerTail) hasWide = true;
+        else if (
+          next.text.length === 0 ||
+          POWERLINE_SHAPES.has(next.text) ||
+          !sameTextStyle(next, first)
+        ) {
+          break;
+        }
+        if (boxGlyph(next.text)) {
+          hasBox = true;
+          text += " ";
+        } else {
+          text += next.text;
+        }
+        runEnd += 1;
+      }
+      const left = padding + runStart * metrics.width;
       if (!first.invisible && text.trim().length > 0) {
+        if (first.bold !== runBold || first.italic !== runItalic) {
+          context.font = fontForCell(first, fontSize, fontFamily);
+          runBold = first.bold;
+          runItalic = first.italic;
+        }
         context.save();
         context.beginPath();
-        context.rect(
-          padding + runStart * metrics.width,
-          top,
-          (runEnd - runStart) * metrics.width,
-          height,
-        );
+        context.rect(left, top, (runEnd - runStart) * metrics.width, height);
         context.clip();
-        context.font = fontForCell(first, fontSize, fontFamily);
         context.fillStyle = cssColor(first.foreground);
-        fillGhosttyRunText(
-          context,
-          row.cells,
-          runStart,
-          runEnd,
-          text,
-          padding + runStart * metrics.width,
-          top + metrics.baseline,
-          metrics.width,
-        );
+        if (hasWide) {
+          fillGhosttyRunText(
+            context,
+            row.cells,
+            runStart,
+            runEnd,
+            left,
+            top + metrics.baseline,
+            metrics.width,
+          );
+        } else {
+          context.fillText(text, left, top + metrics.baseline, (runEnd - runStart) * metrics.width);
+        }
         context.restore();
       }
       let boxStyled = false;
-      for (let index = runStart; !first.invisible && index < runEnd; index += 1) {
+      for (let index = runStart; hasBox && !first.invisible && index < runEnd; index += 1) {
         const glyph = row.cells[index]?.text ?? "";
         const box = boxGlyph(glyph);
         if (!box) continue;
@@ -532,9 +543,9 @@ export function renderGhosttySnapshot(options: {
           while (index + 1 < runEnd && row.cells[index + 1]?.text === glyph) index += 1;
         if (!boxStyled) context.fillStyle = cssColor(first.foreground);
         boxStyled = true;
-        const left = padding + start * metrics.width;
+        const boxLeft = padding + start * metrics.width;
         const width = (index + 1 - start) * metrics.width;
-        drawBoxGlyph(context, box, left, top, width, height, metrics.height, transform);
+        drawBoxGlyph(context, box, boxLeft, top, width, height, metrics.height, transform);
       }
       runStart = runEnd;
     }
@@ -562,6 +573,8 @@ export function renderGhosttySnapshot(options: {
       );
     }
   }
+
+  if (runBold !== undefined) context.font = incomingFont;
 
   if (cursorOn && snapshot.cursorVisible && snapshot.cursorX >= 0 && snapshot.cursorY >= 0) {
     const left = padding + snapshot.cursorX * metrics.width;
