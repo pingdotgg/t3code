@@ -12,11 +12,22 @@ const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsPr
 const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
 
 /**
+ * A path as the label of a link for md4c. With `preserveWindowsPaths` it keeps the backslash of
+ * every escape inside a drive path, so `\\` would show twice; character references always decode.
+ */
+export const md4cFileLinkLabel = (path: string) =>
+  path.replace(/[\\[\]&|]/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/**
  * Writes each bare absolute file path and `file:///` URL in prose as a Markdown link, for a
  * renderer that links only what the source marks as one. Code, existing links and HTML keep
- * their text. `windowsDrivePaths: false` leaves `C:\x` as text.
+ * their text. `windowsDrivePaths: false` leaves `C:\x` as text; `md4c` is whether md4c renders it.
  */
-export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
+export function markdownWithProseFileLinks(
+  markdown: string,
+  windowsDrivePaths?: boolean,
+  md4c = false,
+): string {
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
   // text nodes below no longer hold them.
   if (
@@ -48,7 +59,8 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
         const opener = raw[index - 2];
         if (before === "(" ? opener === "]" : (before === '"' || before === "'") && opener === "=")
           continue;
-        parts.push(source.slice(cursor, start + index), `[${escaped(path)}](<${escaped(href)}>)`);
+        const label = md4c ? md4cFileLinkLabel(path) : escaped(path);
+        parts.push(source.slice(cursor, start + index), `[${label}](<${escaped(href)}>)`);
         cursor = start + index + path.length;
       }
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {

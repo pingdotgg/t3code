@@ -2,6 +2,7 @@ import type { Root, RootContent } from "mdast";
 import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { md4cFileLinkLabel } from "@t3tools/shared/markdownProseFileLinks";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
@@ -591,7 +592,7 @@ function transformNativeMarkdown(
         const edit = {
           start,
           end,
-          content: `[${escaped}](<${escaped}>)`,
+          content: `[${md4cFileLinkLabel(code)}](<${escaped}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -608,11 +609,10 @@ function transformNativeMarkdown(
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
-        const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${escape(path)}](<${escape(href)}>)`,
+          content: `[${md4cFileLinkLabel(path)}](<${href.replace(/[\\[\]&]/g, "\\$&")}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);

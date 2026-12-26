@@ -386,6 +386,10 @@ describe("markdownLinksJson", () => {
     expect(preparedMarkdown(markdown, false)).toContain(
       "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
     );
+    // md4c, on iOS, would show both backslashes of an escaped one.
+    expect(preparedMarkdown(`${markdown}\n\n\`C:\\my\ndir\\b.ts\``, true)).toMatch(
+      /\[C:&#92;src&#92;app\.ts\]\(<C:\\\\src\\\\app\.ts>\)[^]*\[C:&#92;my dir&#92;b\.ts\]\(</,
+    );
     const emphasized = "Saved **/home/user/report.md**.";
     expect(preparedMarkdown(emphasized, false, false)).toBe(
       "Saved **[/home/user/report.md](</home/user/report.md>)**.",

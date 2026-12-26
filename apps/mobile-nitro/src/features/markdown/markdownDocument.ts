@@ -18,7 +18,10 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
-import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
+import {
+  markdownWithProseFileLinks,
+  md4cFileLinkLabel,
+} from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
@@ -114,7 +117,7 @@ export function androidMathJson(markdown: string): string {
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
-const multilineFileLinksByPattern = new Map<RegExp, (markdown: string) => string>();
+const multilineFileLinksByOptions = new Map<string, (markdown: string) => string>();
 
 /**
  * Rewrites multiline inline code spans containing file paths (e.g. paths wrapped across lines or
@@ -124,12 +127,14 @@ const multilineFileLinksByPattern = new Map<RegExp, (markdown: string) => string
 export function markdownWithMultilineFileLinks(
   markdown: string,
   windowsDrivePaths?: boolean,
+  md4c = false,
 ): string {
-  const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  let compute = multilineFileLinksByPattern.get(fileLink);
+  const key = `${md4c}:${windowsDrivePaths !== false}`;
+  let compute = multilineFileLinksByOptions.get(key);
   if (compute === undefined) {
-    compute = cached((text) => multilineFileLinks(text, fileLink).markdown);
-    multilineFileLinksByPattern.set(fileLink, compute);
+    const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+    compute = cached((text) => multilineFileLinks(text, fileLink, md4c).markdown);
+    multilineFileLinksByOptions.set(key, compute);
   }
   return compute(markdown);
 }
@@ -141,6 +146,7 @@ export function markdownWithMultilineFileLinks(
 function multilineFileLinks(
   markdown: string,
   fileLink: RegExp,
+  md4c = false,
 ): { readonly markdown: string; readonly closed: boolean } {
   if (!markdown.includes("`")) return { markdown, closed: true };
   // One line has no span to rewrite, so it is not scanned for open ones either.
@@ -226,7 +232,7 @@ function multilineFileLinks(
       ) {
         const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
         out += markdown.slice(cursor, tickStart);
-        out += `[${escaped}](<${escaped}>)`;
+        out += `[${md4c ? md4cFileLinkLabel(code) : escaped}](<${escaped}>)`;
         cursor = spanEnd;
       }
     }
@@ -1089,8 +1095,12 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     const { markdown, closed } = multilineFileLinks(
       nativeAutolinks ? wrapNativeAutolinks(block) : block,
       fileLink,
+      nativeAutolinks,
     );
-    return { markdown: markdownWithProseFileLinks(markdown, windowsDrivePaths), closed };
+    return {
+      markdown: markdownWithProseFileLinks(markdown, windowsDrivePaths, nativeAutolinks),
+      closed,
+    };
   };
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
@@ -1120,8 +1130,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
         markdownWithMultilineFileLinks(
           markdownWithoutFileLinks(text, nativeAutolinks),
           windowsDrivePaths,
+          nativeAutolinks,
         ),
         windowsDrivePaths,
+        nativeAutolinks,
       );
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
