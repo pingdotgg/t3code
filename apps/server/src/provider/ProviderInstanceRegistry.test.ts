@@ -697,6 +697,18 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* claude!.snapshot.refreshUsage!();
       expect((yield* claude!.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(99);
 
+      // Past the saved copy's reuse window, only an answer without limits keeps the saved time.
+      yield* TestClock.adjust("2 minutes");
+      const agedProbeCount = yield* readProbeCount;
+      yield* claude!.snapshot.refreshUsage!();
+      expect(yield* readProbeCount).toBeGreaterThan(agedProbeCount);
+      expect((yield* claude!.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(99);
+      yield* setProbeState({ ...accountA, recentUsage: true });
+      yield* claude!.snapshot.refreshUsage!();
+      const unchanged = (yield* claude!.snapshot.getSnapshot).usageLimits;
+      expect(unchanged?.checkedAt).toBe("1970-01-01T00:02:03.000Z");
+      expect(unchanged?.windows[0]?.usedPercent).toBe(12);
+
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(
         accountConfigPath,
