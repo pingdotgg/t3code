@@ -730,15 +730,17 @@ const refuseOptionLikeRefName = (operation: string, cwd: string, refName: string
     : Effect.void;
 
 // Git expands `@{-1}` and `main@{upstream}` in a new branch's name to another branch, so the
-// created branch would differ from the name callers record. No valid branch name contains `@{`.
+// created branch would differ from the name callers record. No valid branch name contains `@{`
+// or the others here, so the error can say which one to remove.
+const REFUSED_IN_BRANCH_NAME = /@\{|\.\.|[ ~^:?*[\\]/;
 const refuseRevisionAsNewBranchName = (operation: string, cwd: string, branch: string) =>
-  branch.includes("@{")
+  REFUSED_IN_BRANCH_NAME.test(branch)
     ? Effect.fail(
         new GitCommandError({
           operation,
           command: "git branch",
           cwd,
-          detail: "Branch names cannot contain '@{'.",
+          detail: `Branch names cannot contain '${REFUSED_IN_BRANCH_NAME.exec(branch)?.[0]}'.`,
         }),
       )
     : Effect.void;
