@@ -928,6 +928,24 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     const options = { worktreesDirectory: yield* makeTmpDir() };
     const { initialBranch: refName } = yield* initRepoWithCommit(cwd);
     const driver = yield* GitVcsDriver.GitVcsDriver;
+    const hookLog = NodePath.join(cwd, ".git", "hook-log");
+    const leftover = Effect.fnUntraced(function* (name: string, hoursOld: number) {
+      const folder = NodePath.join(options.worktreesDirectory, NodePath.basename(cwd), name);
+      yield* git(cwd, ["worktree", "add", "--detach", folder]);
+      if (name === ".early-changed") yield* writeTextFile(folder, "notes.txt", "keep\n");
+      const modified = (yield* Clock.currentTimeMillis) / 1000 - hoursOld * 3600;
+      NodeFS.utimesSync(folder, modified, modified);
+      return folder;
+    });
+    yield* TestClock.setTime(NodeFS.statSync(cwd).mtimeMs);
+    const abandoned = yield* leftover(".early-abandoned", 2);
+    const kept = [yield* leftover(".early-changed", 2), yield* leftover(".early-recent", 0)];
+    yield* writeTextFile(
+      cwd,
+      ".git/hooks/post-checkout",
+      '#!/bin/sh\necho "$(git branch --show-current) $(basename "$PWD")" >> "$(git rev-parse --git-common-dir)/hook-log"\n',
+    );
+    NodeFS.chmodSync(NodePath.join(cwd, ".git/hooks/post-checkout"), 0o755);
     const createAhead = Effect.gen(function* () {
       const ready = yield* Deferred.make<string>();
       const progress = { onWorktreeClaimed: (path: string) => Deferred.succeed(ready, path) };
@@ -937,11 +955,18 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       return { fiber, path: yield* Deferred.await(ready) };
     });
     const used = yield* createAhead;
+    assert.isFalse(NodeFS.existsSync(hookLog));
     const input = { cwd, refName, newRefName: "topic", path: null };
     const { worktree } = yield* driver.createWorktree(input, options);
     assert.isFalse(NodeFS.existsSync(used.path));
     assert.equal(yield* git(worktree.path, ["status", "--porcelain", "--branch"]), "## topic");
+    assert.equal(
+      NodeFS.readFileSync(hookLog, "utf8"),
+      `topic ${NodePath.basename(worktree.path)}\n`,
+    );
     yield* Fiber.join(used.fiber);
+    assert.isFalse(NodeFS.existsSync(abandoned));
+    assert.isTrue(kept.every((folder) => NodeFS.existsSync(folder)));
 
     const unused = yield* createAhead;
     yield* Fiber.interrupt(unused.fiber);
