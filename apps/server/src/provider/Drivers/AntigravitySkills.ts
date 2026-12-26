@@ -2,6 +2,7 @@ import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { compareEntryNames, resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
@@ -25,7 +26,7 @@ export function resolveAntigravityUserHome(
   return environment.HOME || home;
 }
 
-/** Global ~/.gemini skill directories; ~/.agents/skills is ignored because .agents/skills is project-only. */
+/** Global ~/.gemini skill directories. */
 export function antigravityUserSkillDirectories(
   path: Path.Path,
   geminiHome: string,
@@ -285,6 +286,65 @@ function resolveSkillsConfigPath(
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
 }
 
+/** T3's own file in the profile: in skills.json, the entry's `exclude` would look like a user's edit. */
+export const antigravityAgentsSkillsJson = (path: Path.Path, profileDirectory: string) =>
+  path.resolve(profileDirectory, "config", "t3-agents-skills.json");
+
+/**
+ * The entry for ~/.agents/skills, which agy reads by itself but not under T3's --gemini-dir.
+ * Undefined when that is empty, or when the user's own skills.json lists it or a skill in it. agy
+ * ranks entries by path, so ~/.agents would beat ~/.gemini; `exclude` restores agy's own order.
+ */
+export const antigravityAgentsSkillsEntry = Effect.fn("antigravityAgentsSkillsEntry")(function* (
+  userHome: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = path.resolve(userHome, ".agents", "skills");
+  const list = (folder: string) =>
+    fileSystem.readDirectory(folder).pipe(Effect.orElseSucceed((): string[] => []));
+  const names = yield* list(directory);
+  if (names.length === 0) return undefined;
+
+  const geminiHome = path.join(userHome, ".gemini");
+  const configDirectory = path.join(geminiHome, "config");
+  const userConfig = yield* fileSystem
+    .readFileString(path.join(configDirectory, "skills.json"))
+    .pipe(Effect.map(decodeSkillsConfig), Effect.orElseSucceed(Option.none));
+  const listed = (Option.getOrUndefined(userConfig)?.entries ?? []).map((entry) => {
+    const target = path.resolve(
+      resolveSkillsConfigPath(path, entry.path, configDirectory, userHome),
+    );
+    // An entry may name a folder of skills, one skill's folder, or its SKILL.md.
+    return { ...entry, path: path.basename(target) === "SKILL.md" ? path.dirname(target) : target };
+  });
+  if (listed.length > 0) {
+    // Dotfile setups link ~/.agents/skills, and the user's entry may name either side of the link.
+    const realPath = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    const isInside = (folder: string, parent: string) =>
+      `${folder}${path.sep}`.startsWith(`${parent}${path.sep}`);
+    const realDirectory = yield* realPath(directory);
+    for (const entry of listed) {
+      if (isInside(entry.path, directory)) return undefined;
+      if (isInside(yield* realPath(entry.path), realDirectory)) return undefined;
+    }
+  }
+
+  const geminiSkills = antigravityUserSkillDirectories(path, geminiHome);
+  const winnersByEntry = yield* Effect.forEach(
+    [...geminiSkills.map((folder) => ({ path: folder })), ...listed],
+    Effect.fnUntraced(function* (entry) {
+      const found = yield* list(entry.path);
+      const filter = narrowSkillFilter(EMPTY_SKILL_FILTER, entry);
+      const skills = found.includes("SKILL.md") ? [path.basename(entry.path)] : found;
+      return skills.filter((name) => matchesSkillFilter(name, filter));
+    }),
+  );
+  const winners = new Set(winnersByEntry.flat());
+  return { path: directory, exclude: names.filter((name) => winners.has(name)) };
+});
+
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
 export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(function* (input: {
   readonly cwd: string;
@@ -523,7 +583,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       config.home,
       config.scope,
       EMPTY_SKILL_FILTER,
-      new Set(),
+      new Set([antigravityAgentsSkillsJson(path, input.profileDirectory)]),
       0,
     );
   }
@@ -605,6 +665,15 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
         yield* scanDirectory(skillPath, "user", "manifest", EMPTY_SKILL_FILTER, plugin);
       }
     }
+  }
+  // Read here instead of from T3's file, which is missing or out of date until the next launch.
+  // Late and optional like the built-in skills below, so the user's other skills always stay.
+  const agentsSkills = yield* antigravityAgentsSkillsEntry(input.userHome);
+  if (agentsSkills) {
+    const filter = narrowSkillFilter(EMPTY_SKILL_FILTER, agentsSkills);
+    yield* scanDirectory(agentsSkills.path, "user", "manifest", filter).pipe(
+      Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.void }),
+    );
   }
   // agy unpacks its bundled skills into GEMINI_HOME. Scanned last so a user's skill of the same name
   // wins, and optional: one it cannot read, or a budget already spent, keeps the skills found so far.

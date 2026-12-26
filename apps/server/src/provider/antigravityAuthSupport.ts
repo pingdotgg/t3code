@@ -22,6 +22,8 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityAgentsSkillsEntry,
+  antigravityAgentsSkillsJson,
   antigravityUserSkillDirectories,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
@@ -369,6 +371,7 @@ const ProfileSkillsConfigJson = Schema.fromJsonString(
 );
 const decodeProfileSkillsConfig = Schema.decodeUnknownOption(ProfileSkillsConfigJson);
 const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /**
  * agy counts each skill's configured path against its skill-list budget, so linking ~/.gemini's
@@ -390,6 +393,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
     const userSkillDirectories = antigravityUserSkillDirectories(path, userGemini);
     const userSkillsJson = path.join(userGemini, "config", "skills.json");
     const profileSkillsJson = path.join(input.profileDirectory, "config", "skills.json");
+    const agentsSkillsJson = antigravityAgentsSkillsJson(path, input.profileDirectory);
     const isType = (target: string, type: FileSystem.File.Type) =>
       fs.stat(target).pipe(
         Effect.map((info) => info.type === type),
@@ -402,7 +406,11 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
       for (const directory of userSkillDirectories) {
         if (yield* isType(directory, "Directory")) entries.push({ path: directory });
       }
-      const inherits = (yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : [];
+      const agentsSkills = yield* antigravityAgentsSkillsEntry(input.userHome);
+      const inherits = [
+        ...((yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : []),
+        ...(agentsSkills ? [{ path: agentsSkillsJson }] : []),
+      ];
       const desired =
         entries.length === 0 && inherits.length === 0
           ? undefined
@@ -436,17 +444,25 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             Effect.orElseSucceed(() => undefined),
           );
         const references = Option.getOrUndefined(decodeProfileSkillsConfig(current));
-        const hasInherits =
-          references?.inherits !== undefined &&
-          references.inherits.length === 1 &&
-          references.inherits[0]?.path === userSkillsJson;
-        const entryPaths = references?.entries?.map((entry) => entry.path);
-        // Entries must be our global roots in our order, with no extras or duplicates.
-        const hasEntries =
-          entryPaths !== undefined &&
-          entryPaths.length > 0 &&
-          entryPaths.join("\0") ===
-            userSkillDirectories.filter((directory) => entryPaths.includes(directory)).join("\0");
+        // References must be our own paths in our order, with no extras or duplicates.
+        const isOurs = (
+          list: ReadonlyArray<{ readonly path: string }> | undefined,
+          own: ReadonlyArray<string>,
+        ) => {
+          const paths = list?.map((reference) => reference.path) ?? [];
+          return (
+            paths.length > 0 &&
+            paths.join("\0") === own.filter((ownPath) => paths.includes(ownPath)).join("\0")
+          );
+        };
+        // Known by name: after T3's data folder moved, its old path must not look like a user's edit.
+        const inherited = references?.inherits?.map((reference) =>
+          path.basename(reference.path) === path.basename(agentsSkillsJson)
+            ? { path: agentsSkillsJson }
+            : reference,
+        );
+        const hasInherits = isOurs(inherited, [userSkillsJson, agentsSkillsJson]);
+        const hasEntries = isOurs(references?.entries, userSkillDirectories);
         // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
         const isGenerated =
           references !== undefined &&
@@ -457,6 +473,15 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
         if (!isGenerated && current !== legacyCopy) return "profile-owned" as const;
       }
 
+      if (agentsSkills) {
+        const contents = `${encodeJson({ entries: [agentsSkills] })}\n`;
+        const written = yield* fs
+          .readFileString(agentsSkillsJson)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (written !== contents) {
+          yield* writeFileStringAtomically({ filePath: agentsSkillsJson, contents });
+        }
+      }
       if (desired === undefined) {
         if (isLegacyLink || current !== undefined) {
           yield* fs

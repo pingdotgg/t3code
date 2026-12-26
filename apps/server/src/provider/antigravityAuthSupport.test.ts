@@ -478,6 +478,35 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
       expect(yield* fs.exists(path.join(configLink, "own-skill"))).toBe(true);
 
+      // agy would let ~/.agents/skills win a shared name here, so ~/.gemini's needs the exclude.
+      const agentsSkills = path.join(userHome, ".agents", "skills");
+      const agentsSkillsJson = path.join(profileDirectory, "config", "t3-agents-skills.json");
+      for (const name of ["review", "shared"]) {
+        yield* fs.makeDirectory(path.join(agentsSkills, name), { recursive: true });
+      }
+      // The second launch must still recognize the file as T3's own.
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        inherits: [{ path: userSkillsJson }, { path: agentsSkillsJson }],
+        entries: [{ path: configSkills }, { path: cliSkills }],
+      });
+      expect(decodeJson(yield* fs.readFileString(agentsSkillsJson))).toEqual({
+        entries: [{ path: agentsSkills, exclude: ["review"] }],
+      });
+
+      // The user's own entry keeps its filter: T3 adds no second, unfiltered one.
+      yield* fs.writeFileString(
+        userSkillsJson,
+        '{"entries":[{"path":"~/.agents/skills","exclude":["shared"]}]}',
+      );
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        inherits: [{ path: userSkillsJson }],
+        entries: [{ path: configSkills }, { path: cliSkills }],
+      });
+      yield* fs.remove(path.join(userHome, ".agents"), { recursive: true });
+
       yield* fs.remove(path.join(userHome, ".gemini"), { recursive: true });
       yield* prepareAntigravityProfile({ profileDirectory, userHome });
       expect(yield* fs.exists(profileSkillsJson)).toBe(false);
