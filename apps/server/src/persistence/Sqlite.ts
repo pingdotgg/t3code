@@ -10,6 +10,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import { ensurePrivateDatabaseFiles } from "./databaseFilePermissions.ts";
 import {
   BUILD_MIGRATION_HEAD,
   checkMigrations,
@@ -174,7 +175,9 @@ const makeLayerFromPath = <E, R>(
     if (resolved === undefined) {
       const error = missingDatabaseError(dbPath);
       if (error) return yield* error;
-    } else if (yield* fs.exists(`${resolved}-wal`)) {
+    }
+    yield* ensurePrivateDatabaseFiles(fs, dbPath);
+    if (resolved !== undefined && (yield* fs.exists(`${resolved}-wal`))) {
       yield* checkDatabaseFile(dbPath, { sqliteClientLayer }).pipe(
         // On contention the worker waits up to five seconds without blocking the event loop.
         Effect.catchIf(isDatabaseBusy, () =>
