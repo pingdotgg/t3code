@@ -51,6 +51,7 @@ export function UpdateAllProviders({
         failure.title,
         failure.reason,
         canUpdate ? () => void updateAll() : undefined,
+        { copyError: true },
       );
   };
   return (

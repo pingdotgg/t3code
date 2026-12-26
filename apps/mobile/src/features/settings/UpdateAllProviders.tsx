@@ -49,7 +49,10 @@ export function UpdateAllProviders({
   const summary = updating ?? (canUpdate ? providerUpdateSummary(machines, m) : undefined);
   const press = () => {
     if (failure === null) void updateAll();
-    else showReason(failure.title, failure.reason, canUpdate ? () => void updateAll() : undefined);
+    else
+      showReason(failure.title, failure.reason, canUpdate ? () => void updateAll() : undefined, {
+        copyError: true,
+      });
   };
   return (
     <SettingsSection footer={summary}>

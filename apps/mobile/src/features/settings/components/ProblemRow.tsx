@@ -3,13 +3,27 @@ import { useGT } from "gt-react-native";
 
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListRow } from "../../../components/ui/ListRow";
+import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 
 /** Shows all of a message that its row has only one line for, and what can be tried again. */
 export function useReasonAlert() {
   const gt = useGT();
-  return (title: string, reason: string, retry?: () => void) =>
+  return (
+    title: string,
+    reason: string,
+    retry?: () => void,
+    { copyError = false }: { readonly copyError?: boolean } = {},
+  ) =>
     Dialog.alert(title, reason, [
       { text: gt`Close`, style: "cancel" },
+      ...(copyError
+        ? [
+            {
+              text: gt`Copy error`,
+              onPress: () => copyTextWithHaptic(reason, { target: "error" }),
+            },
+          ]
+        : []),
       ...(retry === undefined ? [] : [{ text: gt`Try again`, onPress: retry }]),
     ]);
 }
