@@ -660,9 +660,10 @@ describe("readAntigravityProfileMcpNames", () => {
       });
       yield* addPlugin("on", { name: "on" });
       yield* addPlugin("shipoff", { name: "shipoff", disabled: true });
+      yield* addPlugin("shipnull", { name: "shipnull", disabled: null });
       yield* addPlugin("nomanifest");
 
-      expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv"]);
+      expect(yield* readAntigravityProfileMcpNames(profile)).toEqual(["on_srv", "shipnull_srv"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
