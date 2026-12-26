@@ -41,6 +41,9 @@ export interface AgentThread {
 }
 
 const CORRECTIONS = 2;
+// Reads of a linked turn's result that may fail in a row before the step gives the turn up. Each
+// is one round of the link's own retries, as many as it took to give up before reads were repeated.
+const LOST_READS = 4;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
@@ -127,20 +130,34 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   const { turn, startedAt } = watch;
   const threadOf = { threadId: turn.threadId, environment: turn.environment };
   // A linked machine out of reach says nothing about its turn, so a step that returns its
-  // failure does not take it for the turn's death: the read is asked once more, and a link still
-  // down pauses the run with the turn left as it is. Only a turn known to be gone has failed.
+  // failure keeps watching the same turn. Reads that fail in a row are counted, and one that saw
+  // the turn at work first starts the count again. Past the count the step has failed with its
+  // turn left alone: stopping it then would stop a healthy turn the moment the link is back.
   const outOfReach = (error: WorkflowAgentError) =>
     turn.environment !== undefined && error.final !== true;
+  let lostReads = 0;
   const resultOf = (quiet: number | undefined) =>
     agents.result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) }).pipe(
       watch.onFailure === "pause"
         ? Function.identity
         : Function.flow(
-            Effect.retry({ times: 1, while: outOfReach }),
-            Effect.catchIf(
-              (error) => !outOfReach(error),
-              (error) =>
-                Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
+            Effect.retry({
+              while: (error) => {
+                if (!outOfReach(error)) return false;
+                lostReads = error.reached === true ? 1 : lostReads + 1;
+                return lostReads < LOST_READS;
+              },
+            }),
+            Effect.catch((error) =>
+              Effect.succeed<AgentResult>(
+                outOfReach(error)
+                  ? {
+                      ending: "unreadable",
+                      detail: `${text(error)}; its turn may still be running`,
+                      reply: "",
+                    }
+                  : { ending: "failed", detail: text(error), reply: "" },
+              ),
             ),
           ),
     );
@@ -537,8 +554,9 @@ const orPause = <A = string, I = string>(
 export const agent = Object.assign(orPause, {
   /**
    * For a workflow that decides for itself what a failed agent means: another model, another
-   * machine, or stop. An agent that could not be started, died twice, ran out of time or never
-   * gave its result comes back as `failed` with the reason, and the run goes on.
+   * machine, or stop. An agent that could not be started, died twice, stayed out of reach, ran
+   * out of time or never gave its result comes back as `failed` with the reason, and the run
+   * goes on.
    */
   try: <A = string, I = string>(
     name: string,
