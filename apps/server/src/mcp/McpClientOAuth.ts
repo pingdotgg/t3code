@@ -155,6 +155,16 @@ function parsePasted(text: string): URL | undefined {
 const sameIdentifier = (left: string, right: string) =>
   left.replace(/\/$/, "") === right.replace(/\/$/, "");
 
+/**
+ * Microsoft Entra's shared `common` and `organizations` addresses serve every tenant, so their
+ * metadata names the issuer with a literal `{tenantid}` there. The rest must still match.
+ */
+const namesIssuer = (named: string, issuer: string) =>
+  sameIdentifier(named, issuer) ||
+  ["common", "organizations"].some((shared) =>
+    sameIdentifier(named.replace("/{tenantid}/", `/${shared}/`), issuer),
+  );
+
 const configuredOAuth = (server: ResolvedMcpServer) =>
   server.transport.type === "http" ? server.transport.oauth : undefined;
 const configuredSecret = (server: ResolvedMcpServer) =>
@@ -212,7 +222,7 @@ function discoveryFrom(
   // The metadata must name the issuer it was fetched for, or another server's endpoints could
   // stand in for it (RFC 8414 §3.3).
   const named = stringOf(authServer?.issuer);
-  if (named === undefined || !sameIdentifier(named, issuer)) return null;
+  if (named === undefined || !namesIssuer(named, issuer)) return null;
   // Codes, verifiers, client secrets and refresh tokens go to these, so each must pass the
   // same policy as the server itself; a discovery document can name any address.
   const endpoint = (value: unknown) => {

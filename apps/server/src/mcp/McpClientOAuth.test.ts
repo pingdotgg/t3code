@@ -33,8 +33,9 @@ const oauthServer = (
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
     /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
-     * Connect), or only in the challenge to an unauthenticated request. */
-    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+     * Connect; Microsoft Entra names a `{tenantid}` there), or only in the challenge to an
+     * unauthenticated request. */
+    readonly discovery?: "standard" | "oidc-appended" | "entra-shared" | "challenge";
     /** Metadata past the size T3 reads. */
     readonly oversizedMetadata?: boolean;
   } = {},
@@ -67,7 +68,12 @@ const oauthServer = (
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
               const issuer =
-                options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+                options.issuer ??
+                (discovery === "oidc-appended"
+                  ? `${base}/tenant`
+                  : discovery === "entra-shared"
+                    ? `${base}/common/v2.0`
+                    : base);
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
@@ -85,14 +91,16 @@ const oauthServer = (
               const metadataPath =
                 discovery === "oidc-appended"
                   ? "/tenant/.well-known/openid-configuration"
-                  : "/.well-known/oauth-authorization-server";
+                  : discovery === "entra-shared"
+                    ? "/common/v2.0/.well-known/openid-configuration"
+                    : "/.well-known/oauth-authorization-server";
               if (path === metadataPath) {
                 if (options.oversizedMetadata) {
                   response.writeHead(200, { "content-type": "application/json" });
                   return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
                 }
                 return json(200, {
-                  issuer,
+                  issuer: discovery === "entra-shared" ? `${base}/{tenantid}/v2.0` : issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
@@ -483,7 +491,7 @@ it.effect("keeps one grant per server address, even when two share a name", () =
 
 it.effect("finds metadata under an issuer's path and in a sign-in challenge", () =>
   Effect.gen(function* () {
-    for (const discovery of ["oidc-appended", "challenge"] as const) {
+    for (const discovery of ["oidc-appended", "entra-shared", "challenge"] as const) {
       const mock = yield* oauthServer({ discovery });
       const oauth = yield* McpClientOAuth.McpClientOAuth;
       const server: ResolvedMcpServer = {
