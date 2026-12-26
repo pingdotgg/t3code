@@ -1,6 +1,7 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -283,6 +284,21 @@ function VideoActionBar(props: {
   );
 }
 
+/** iOS draws its own audio-only graphic; Android's player stays black. */
+function AudioOnlyNotice() {
+  const m = useMessages();
+  return (
+    <View
+      isUserInteractionEnabled={false}
+      layout={{ position: "absolute", top: 12, left: 16, right: 16, alignItems: "center" }}
+    >
+      <Text fontSize={14} color="rgba(255, 255, 255, 0.8)" textAlign="center" numberOfLines={0}>
+        {m(msg("Audio only in this player"))}
+      </Text>
+    </View>
+  );
+}
+
 function MaybeMediaMenu(props: {
   readonly url: string;
   readonly media: UrlMediaInfo | undefined;
@@ -345,7 +361,10 @@ function VideoFile(
     if (width > 0 && height > 0) setSize((current) => current ?? { width, height });
   }, []);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
+  const [audioOnly, setAudioOnly] = useState(false);
   const radius = props.cornerRadius ?? 12;
+  const checkPicture = (width: number, height: number) =>
+    setAudioOnly(Platform.OS === "android" && !(width > 0 && height > 0));
 
   if (props.url === null) {
     return (
@@ -422,7 +441,10 @@ function VideoFile(
                   autoplay
                   showsControls
                   layout={{ flex: 1 }}
-                  onReady={measured}
+                  onReady={(width, heightPx) => {
+                    measured(width, heightPx);
+                    checkPicture(width, heightPx);
+                  }}
                   onError={(message) => setError(message || openElsewhereHint(m))}
                 />
               ) : (
@@ -438,6 +460,7 @@ function VideoFile(
                   onPlay={() => setPlaying(true)}
                 />
               )}
+              {audioOnly ? <AudioOnlyNotice /> : null}
             </View>
           )}
         </View>
@@ -477,13 +500,17 @@ function VideoFile(
           autoplay={props.autoplay ?? false}
           showsControls
           layout={{ flex: 1 }}
-          onReady={() => props.onLoaded?.(true)}
+          onReady={(width, heightPx) => {
+            props.onLoaded?.(true);
+            checkPicture(width, heightPx);
+          }}
           onError={(message) => {
             props.onLoaded?.(false);
             setError(message || openElsewhereHint(m));
           }}
         />
       )}
+      {audioOnly && error === null ? <AudioOnlyNotice /> : null}
       {props.media ? (
         <View
           layout={{

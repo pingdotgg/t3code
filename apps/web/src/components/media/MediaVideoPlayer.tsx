@@ -1,7 +1,7 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
-import { useGT } from "gt-react";
+import { AudioLinesIcon, PlayIcon, RotateCwIcon, TriangleAlertIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
 import { useState, type CSSProperties } from "react";
 
 import { observeIntersection } from "../../lib/observeIntersection";
@@ -59,12 +59,14 @@ export function MediaVideoPlayer({
   } | null>(null);
   const [playing, setPlaying] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [audioOnlySrc, setAudioOnlySrc] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
   const src = playbackSource?.src ?? latestSrc;
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
   const failed = src !== null ? failedSrc === src : sourceFailed;
+  const audioOnly = !onOpen && !failed && src !== null && audioOnlySrc === src;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
 
   // Re-signing must not reload a loaded source. Changed files load once playback pauses.
@@ -138,10 +140,23 @@ export function MediaVideoPlayer({
   const player = (
     <span
       ref={observePreload}
-      className={cn("relative inline-block align-middle", className)}
+      className={cn("relative inline-block align-middle", className, audioOnly && "flex-col gap-2")}
       style={style}
       data-markdown-copy={copyMarkdown}
     >
+      {audioOnly ? (
+        <span
+          role="status"
+          data-thread-find-ignore
+          className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <AudioLinesIcon aria-hidden className="size-4 shrink-0" />
+            <T>Audio only in this player</T>
+          </span>
+          <OpenMediaLink originalUrl={originalUrl} src={latestSrc ?? src} fileName={label} />
+        </span>
+      ) : null}
       {failed && !onOpen ? (
         <span
           role="alert"
@@ -185,15 +200,21 @@ export function MediaVideoPlayer({
             "aspect-video max-h-full w-full bg-black object-contain",
             onOpen && "pointer-events-none",
             videoClassName,
+            audioOnly && "aspect-auto h-16 w-full max-w-md bg-transparent",
           )}
           style={style}
           onLoadedMetadata={(event) => {
             const video = event.currentTarget;
+            // Chromium can play just the audio of an unsupported video without firing an error.
+            setAudioOnlySrc(video.videoWidth === 0 && video.videoHeight === 0 ? src : null);
             prepareVideoFirstFrame(video);
             if (video.videoWidth > 0 && video.videoHeight > 0) {
               onNaturalDimensions?.({ width: video.videoWidth, height: video.videoHeight });
             }
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
+          }}
+          onResize={(event) => {
+            if (event.currentTarget.videoWidth > 0) setAudioOnlySrc(null);
           }}
           onPlay={() => {
             setPlaying(true);
@@ -202,6 +223,7 @@ export function MediaVideoPlayer({
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
           onError={() => {
+            setAudioOnlySrc(null);
             setPlaying(false);
             setPlaybackSource(null);
             if (latestSrc === null || src === latestSrc) setFailedSrc(src);
