@@ -185,6 +185,43 @@ export function isPinnedManagedRelayClient(client: AvailableRelayClient): boolea
   return client.source === "managed" && client.version === CLOUDFLARED_VERSION;
 }
 
+/**
+ * The path to start a client from. Windows Firewall ties its answer to a program's path, so a
+ * managed client runs from a hard link that moves to each new release. The link can be replaced
+ * while an older release still runs from it.
+ */
+export const relayClientLaunchPath = Effect.fn("cloudflared.launchPath")(
+  function* (client: AvailableRelayClient) {
+    const { executablePath, source } = client;
+    if (source !== "managed" || (yield* HostProcess.Platform) !== "win32") return executablePath;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const managedRoot = path.dirname(path.dirname(path.dirname(executablePath)));
+    const launchPath = path.join(managedRoot, "current", path.basename(executablePath));
+    const release = yield* fileSystem.stat(executablePath);
+    const linked = yield* fileSystem.stat(launchPath).pipe(Effect.option);
+    if (
+      Option.isSome(linked) &&
+      linked.value.dev === release.dev &&
+      Option.getOrUndefined(linked.value.ino) === Option.getOrUndefined(release.ino)
+    ) {
+      return launchPath;
+    }
+    yield* fileSystem.makeDirectory(path.dirname(launchPath), { recursive: true });
+    yield* fileSystem.remove(launchPath, { force: true });
+    yield* fileSystem.link(executablePath, launchPath);
+    return launchPath;
+  },
+  (effect, { executablePath }) =>
+    effect.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Starting the relay client from its versioned path", { cause }).pipe(
+          Effect.as(executablePath),
+        ),
+      ),
+    ),
+);
+
 export class RelayClient extends Context.Service<RelayClient, RelayClientShape>()(
   "@t3tools/shared/relayClient",
 ) {}
