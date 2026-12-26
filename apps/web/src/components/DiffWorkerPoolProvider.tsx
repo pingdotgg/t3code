@@ -20,6 +20,8 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
 }
 
 const DIFF_WORKER_IDLE_TTL_MS = 120_000;
+const HIGHLIGHTED_FILE_CACHE_SIZE = 16;
+
 function resolveDiffWorkerPoolSize() {
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
@@ -72,6 +74,9 @@ function createDiffWorkerPool(poolSize: number) {
       useTokenTransformer: true,
     },
   );
+  // Pierre sizes the file and diff caches with one option, but every edit to an open file adds a
+  // whole highlighted copy to the file cache.
+  pool.inspectCaches().fileCache.limit = HIGHLIGHTED_FILE_CACHE_SIZE;
   const unsubscribeAppearance = subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool));
   const unsubscribeSyntax = subscribeToThemeSyntax(() => applyDiffWorkerTheme(pool));
   return {
