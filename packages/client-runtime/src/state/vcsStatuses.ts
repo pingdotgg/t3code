@@ -26,27 +26,39 @@ export interface VcsCheckout {
 export interface VcsStatusTarget extends VcsCheckout {
   readonly includeRemote?: boolean | undefined;
   readonly omitWorkingTreeFiles?: boolean | undefined;
+  /** Asks for Changes totals without remote status. */
+  readonly includeBranchChanges?: boolean | undefined;
 }
 
 export type VcsStatusError = EnvironmentRpcStreamFailure<typeof WS_METHODS.subscribeVcsStatus>;
 
-type StatusMode = "local:slim" | "full:slim" | "local:files" | "full:files";
+type StatusMode = `${"local" | "branch" | "full"}:${"slim" | "files"}`;
 
-const encodeStatusMode = (includeRemote: boolean, includeFiles: boolean): StatusMode =>
-  `${includeRemote ? "full" : "local"}:${includeFiles ? "files" : "slim"}`;
+const encodeStatusMode = (
+  includeRemote: boolean,
+  includeFiles: boolean,
+  includeBranchChanges: boolean,
+): StatusMode =>
+  `${includeRemote ? "full" : includeBranchChanges ? "branch" : "local"}:${includeFiles ? "files" : "slim"}`;
 
 const decodeStatusMode = (mode: StatusMode) => ({
   includeRemote: mode.startsWith("full:"),
   includeFiles: mode.endsWith(":files"),
+  includeBranchChanges: mode.startsWith("branch:"),
 });
 
 const targetMode = (target: VcsStatusTarget): StatusMode =>
-  encodeStatusMode(target.includeRemote !== false, target.omitWorkingTreeFiles === false);
+  encodeStatusMode(
+    target.includeRemote !== false,
+    target.omitWorkingTreeFiles === false,
+    target.includeBranchChanges === true,
+  );
 
 interface CheckoutReaders {
   readers: number;
   remote: number;
   files: number;
+  branchChanges: number;
   activeStreams: number;
   reconcileScheduled: boolean;
   readonly mode: SubscriptionRef.SubscriptionRef<StatusMode>;
@@ -54,11 +66,12 @@ interface CheckoutReaders {
 
 /** The server's status stream for a checkout in one mode. */
 const subscribeVcsStatus = (cwd: string, mode: StatusMode) => {
-  const { includeRemote, includeFiles } = decodeStatusMode(mode);
+  const { includeRemote, includeFiles, includeBranchChanges } = decodeStatusMode(mode);
   const input: VcsStatusSubscriptionInput = {
     cwd,
     ...(includeRemote ? {} : { includeRemote: false }),
     omitWorkingTreeFiles: !includeFiles,
+    ...(includeBranchChanges ? { includeBranchChanges: true } : {}),
   };
   return subscribe(WS_METHODS.subscribeVcsStatus, input);
 };
@@ -94,6 +107,7 @@ const make = Effect.gen(function* () {
       readers: 0,
       remote: 0,
       files: 0,
+      branchChanges: 0,
       activeStreams: 0,
       reconcileScheduled: false,
       mode: yield* SubscriptionRef.make<StatusMode>("local:slim"),
@@ -106,7 +120,9 @@ const make = Effect.gen(function* () {
   // Once the last reader leaves, the idle subscription keeps its mode so it never reopens.
   const reconcile = (state: CheckoutReaders) =>
     SubscriptionRef.update(state.mode, (current) =>
-      state.readers === 0 ? current : encodeStatusMode(state.remote > 0, state.files > 0),
+      state.readers === 0
+        ? current
+        : encodeStatusMode(state.remote > 0, state.files > 0, state.branchChanges > 0),
     );
   // Yield once so readers leaving together are all counted before the mode narrows.
   const scheduleReconcile = (state: CheckoutReaders) =>
@@ -135,19 +151,22 @@ const make = Effect.gen(function* () {
     mode: StatusMode,
     delta: 1 | -1,
   ) {
-    const { includeRemote, includeFiles } = decodeStatusMode(mode);
+    const { includeRemote, includeFiles, includeBranchChanges } = decodeStatusMode(mode);
     state.readers = Math.max(0, state.readers + delta);
     if (includeRemote) state.remote = Math.max(0, state.remote + delta);
     if (includeFiles) state.files = Math.max(0, state.files + delta);
+    if (includeBranchChanges) state.branchChanges = Math.max(0, state.branchChanges + delta);
     if (delta === 1) {
       const upgraded = yield* SubscriptionRef.updateAndGet(state.mode, (currentMode) => {
         const current = decodeStatusMode(currentMode);
         return encodeStatusMode(
           current.includeRemote || state.remote > 0,
           current.includeFiles || state.files > 0,
+          current.includeBranchChanges || state.branchChanges > 0,
         );
       });
-      if (upgraded === encodeStatusMode(state.remote > 0, state.files > 0)) return;
+      if (upgraded === encodeStatusMode(state.remote > 0, state.files > 0, state.branchChanges > 0))
+        return;
     } else {
       pruneCheckout(key, state);
     }

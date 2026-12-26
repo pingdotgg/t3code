@@ -418,6 +418,7 @@ export function createVcsEnvironmentAtoms<R, E>(
         cwd: target.input.cwd,
         ...(includeRemote ? {} : { includeRemote: false }),
         ...(includeFiles ? { omitWorkingTreeFiles: false } : {}),
+        ...(target.input.includeBranchChanges === true ? { includeBranchChanges: true } : {}),
       };
       return statusReader(JSON.stringify([reader]));
     },

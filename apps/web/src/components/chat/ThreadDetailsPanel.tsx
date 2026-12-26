@@ -94,6 +94,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest: () => void;
   onOpenChanges?: () => void;
+  onOpenRepositoryChanges?: (repositoryPath: string) => void;
   onRunProjectScript: (script: ProjectScript) => void;
   onAddProjectScript: ComponentProps<typeof ProjectScriptsControl>["onAddScript"];
   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
@@ -317,6 +318,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               onTaskFolderChange={taskFolderQuery.refresh}
               explainsEmpty={!folderIsRepo}
               showActions={visible.gitActions}
+              showChanges={visible.changes}
+              {...(props.onOpenRepositoryChanges
+                ? { onOpenChanges: props.onOpenRepositoryChanges }
+                : {})}
             />
           ) : null,
           servers:
