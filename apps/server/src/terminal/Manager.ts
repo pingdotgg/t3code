@@ -2033,11 +2033,7 @@ function toSessionKey(threadId: string, terminalId: string): string {
   return `${threadId}\u0000${terminalId}`;
 }
 
-function shouldExcludeTerminalEnvKey(
-  key: string,
-  value: string,
-  npmPrefix: string | undefined,
-): boolean {
+function shouldExcludeTerminalEnvKey(key: string): boolean {
   const normalizedKey = key.toUpperCase();
   if (normalizedKey.startsWith("T3CODE_")) {
     return true;
@@ -2045,19 +2041,20 @@ function shouldExcludeTerminalEnvKey(
   if (normalizedKey.startsWith("VITE_")) {
     return true;
   }
-  if (TERMINAL_ENV_BLOCKLIST.has(normalizedKey)) return true;
-  return normalizedKey === "NPM_CONFIG_PREFIX" && npmPrefix !== undefined && value === npmPrefix;
+  return TERMINAL_ENV_BLOCKLIST.has(normalizedKey);
 }
 
-function npmPrefixFromExecPath(
+// `npx t3` exports the launching Node's own prefix as npm_config_prefix. In a terminal it makes nvm
+// refuse to switch, or sends global installs to that Node. Any other prefix is the user's choice.
+function launcherNpmPrefix(
   baseEnv: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
 ): string | undefined {
   if (platform === "win32") return undefined;
   const execPath = baseEnv.npm_node_execpath;
   if (!execPath) return undefined;
-  const nodeFolder = execPath.replace(/\/bin\/node$/u, "");
-  return nodeFolder.replace(/\/Cellar\/[^/]+\/[^/]+$/u, "");
+  // Homebrew's Node runs from <prefix>/Cellar/<formula>/<version>/bin/node.
+  return execPath.replace(/(?:\/Cellar\/[^/]+\/[^/]+)?\/bin\/node$/u, "");
 }
 
 // Unset names are applied as a set (case-insensitively on Windows), so order and duplicates
@@ -2082,11 +2079,12 @@ function createTerminalSpawnEnv(
 ): NodeJS.ProcessEnv {
   const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
   const unset = new Set(runtimeUnsetEnv.map(envName));
-  const npmPrefix = npmPrefixFromExecPath(baseEnv, platform);
+  const npmPrefix = launcherNpmPrefix(baseEnv, platform);
   const spawnEnv: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) continue;
-    if (shouldExcludeTerminalEnvKey(key, value, npmPrefix)) continue;
+    if (shouldExcludeTerminalEnvKey(key)) continue;
+    if (key === "npm_config_prefix" && value === npmPrefix) continue;
     if (unset.has(envName(key))) continue;
     if (platform === "win32") {
       const normalizedKey = key.toUpperCase();

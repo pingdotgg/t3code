@@ -2280,21 +2280,21 @@ it.layer(
 
   it.effect.each([
     {
-      name: "nvm's derived prefix",
+      name: "drops the npm prefix of the nvm Node that started T3",
       platform: "linux" as const,
       execPath: "/home/user/.nvm/versions/node/v22/bin/node",
       prefix: "/home/user/.nvm/versions/node/v22",
       kept: false,
     },
     {
-      name: "Homebrew's derived prefix",
+      name: "drops the npm prefix of the Homebrew Node that started T3",
       platform: "darwin" as const,
       execPath: "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
       prefix: "/opt/homebrew",
       kept: false,
     },
     {
-      name: "a person's prefix",
+      name: "keeps an npm prefix the user set",
       platform: "linux" as const,
       execPath: "/home/user/.nvm/versions/node/v22/bin/node",
       prefix: "/home/user/custom-prefix",
