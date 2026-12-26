@@ -1,0 +1,36 @@
+---
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { GITHUB_REPOSITORY_URL } from "../../lib/site";
+import { tweetBy } from "../../lib/tweets";
+import GithubMark from "./GithubMark.astro";
+import TweetLink from "./TweetLink.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+---
+<section class="fork">
+  <div class="loud tilt"><TweetLink tweet={tweetBy("VicVijayakumar")} /></div>
+  <div class="copy">
+    <h2>{t.openTitle}</h2>
+    <p class="lead">{t.openLead}</p>
+    <p>{t.openPoints.map((point) => <Fragment><strong>{point.lead}</strong> {point.rest}{" "}</Fragment>)}</p>
+    <a class="source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer"><GithubMark />{t.sourceLink}</a>
+    <div class="quote"><TweetLink tweet={tweetBy("ryanflorence", "2129248790091870421")} /></div>
+  </div>
+</section>
+<style>
+  .fork { display: grid; grid-template-columns: 1.15fr 1fr; gap: 90px; padding-top: 190px; }
+  .loud { --r: -2deg; --tweet-size: 31px; --tweet-leading: 1.2; max-width: 560px; margin-top: 70px; }
+  h2 { font-size: clamp(34px, 4.3vw, 62px); }
+  .copy p { margin-top: 10px; color: var(--fg-muted); font-size: 17px; line-height: 1.5; }
+  .copy .lead { margin-top: 20px; color: var(--fg); font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
+  .source { display: inline-flex; align-items: center; gap: 10px; margin-top: 26px; padding: 12px 18px; border: 1px solid var(--border-strong); border-radius: 10px; font-size: 15px; font-weight: 500; rotate: -1.5deg; }
+  .source :global(svg) { width: 18px; height: 18px; }
+  .quote { margin-top: 36px; }
+  @media (max-width: 900px) { .fork { display: flex; flex-direction: column-reverse; gap: 64px; padding-top: 120px; } .loud { --tweet-size: 22px; margin: 0 0 0 8%; } }
+</style>

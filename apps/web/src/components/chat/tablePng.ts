@@ -1,3 +1,5 @@
+import { numberedListItems } from "@t3tools/shared/markdownClipboard";
+
 import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
 import { textDirection } from "~/textDirection";
@@ -65,6 +67,39 @@ interface Scope {
   /** Decorations propagate to descendant text without being inherited in computed style. */
   readonly decorations: readonly CSSStyleDeclaration[];
   readonly ellipsis: Ellipsis | null;
+  /** The numbers of the nearest list's items. */
+  readonly itemNumbers: ReadonlyMap<Element, number> | null;
+}
+
+const ROMAN_DIGITS = Object.entries({
+  m: 1000,
+  cm: 900,
+  d: 500,
+  cd: 400,
+  c: 100,
+  xc: 90,
+  l: 50,
+  xl: 40,
+  x: 10,
+  ix: 9,
+  v: 5,
+  iv: 4,
+  i: 1,
+});
+
+/** The text of an ordered marker, for the list styles chat Markdown uses. */
+function orderedMarkerText(type: string, number: number): string | null {
+  if (type !== "decimal" && type !== "lower-alpha" && type !== "lower-roman") return null;
+  let text = "";
+  let rest = number;
+  if (type === "lower-alpha") {
+    for (; rest > 0; rest = Math.floor((rest - 1) / 26))
+      text = String.fromCharCode(97 + ((rest - 1) % 26)) + text;
+  } else if (type === "lower-roman" && number < 4000) {
+    for (const [digit, value] of ROMAN_DIGITS) for (; rest >= value; rest -= value) text += digit;
+  }
+  // Browsers also fall back to decimal outside a style's range.
+  return `${text || number}.`;
 }
 
 const PRESERVED_SPACES = /^(?:pre|pre-wrap|break-spaces)$/;
@@ -600,6 +635,82 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     });
   };
 
+  /** The first line of an item's own content, and the font that placed it. */
+  const firstLineOf = (item: Element, style: CSSStyleDeclaration) => {
+    const walker = document.createTreeWalker(
+      item,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      (node) =>
+        /^[OU]L$/.test(node.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let rect: DOMRect | undefined;
+      if (node instanceof HTMLBRElement) {
+        rect = node.getClientRects()[0];
+      } else if (node instanceof Text) {
+        const start = node.data.search(/\S/);
+        if (start < 0) continue;
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
+        rect = range.getClientRects()[0];
+      }
+      if (rect?.height && node.parentElement) {
+        return { rect, font: canvasFont(getComputedStyle(node.parentElement)) };
+      }
+    }
+    const { left, top, width: itemWidth } = item.getBoundingClientRect();
+    const lineHeight =
+      Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.2;
+    return { rect: new DOMRect(left, top, itemWidth, lineHeight), font: canvasFont(style) };
+  };
+
+  /** A `::marker` has no node or rect to read, so its place comes from the item's first line. */
+  const pushListMarker = (item: Element, number: number, scope: Scope) => {
+    const { style, alpha } = scope;
+    const type = style.listStyleType;
+    if (type === "none") return;
+    const { color } = style;
+    const rtl = style.direction === "rtl";
+    const itemRect = item.getBoundingClientRect();
+    const edge = (rtl ? itemRect.right : itemRect.left) - originX;
+    const line = firstLineOf(item, style);
+    const baseline = baselineIn(line.rect, line.font);
+    if (type === "disc" || type === "circle" || type === "square") {
+      const fontSize = Number.parseFloat(style.fontSize);
+      const size = Math.max(4, fontSize * 0.35);
+      const gap = fontSize * 0.55;
+      const box = {
+        x: rtl ? edge + gap : edge - gap - size,
+        y: baseline - fontSize * 0.3 - size / 2,
+        width: size,
+        height: size,
+      };
+      const radius = type === "square" ? 0 : size / 2;
+      contentOps.push(
+        type === "circle"
+          ? { kind: "stroke", box, color, width: 1, radius, alpha }
+          : { kind: "fill", box, color, radius, alpha },
+      );
+      return;
+    }
+    const text = orderedMarkerText(type, number);
+    if (!text) return;
+    const font = canvasFont(style);
+    context.font = font;
+    const gap = context.measureText(" ").width;
+    contentOps.push({
+      kind: "text",
+      text,
+      x: rtl ? edge + gap : edge - gap - context.measureText(text).width,
+      y: baseline,
+      font,
+      color,
+      direction: rtl ? "rtl" : "ltr",
+      letterSpacing: "0px",
+      alpha,
+    });
+  };
+
   const visitElement = (element: Element, parent: Scope | null) => {
     const style = getComputedStyle(element);
     // Clipping hides visually hidden labels; other clip shapes are skipped too.
@@ -681,7 +792,14 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
           ? (parent?.decorations ?? [])
           : [...(parent?.decorations ?? []), style],
       ellipsis,
+      itemNumbers: /^[OU]L$/.test(element.tagName)
+        ? new Map(numberedListItems(element).map(({ item, number }) => [item, number]))
+        : (parent?.itemNumbers ?? null),
     };
+    const itemNumber = parent?.itemNumbers?.get(element);
+    if (visible && itemNumber !== undefined && style.display === "list-item") {
+      pushListMarker(element, itemNumber, scope);
+    }
     for (const child of element.childNodes) {
       if (child instanceof Element) visitElement(child, scope);
       else if (child instanceof Text) visitText(child, scope);

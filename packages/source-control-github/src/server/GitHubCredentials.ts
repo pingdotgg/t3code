@@ -19,11 +19,11 @@ import {
   hostAccountsFor,
   readSourceControlHostSettings,
 } from "@t3tools/source-control-core/shared/definition";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   requireSettingsSecretLiteral,
-  type ServerSettings,
   type SettingsSecretUnresolvedError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 
 import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
@@ -93,7 +93,12 @@ export class GitHubCliMissingError extends Schema.TaggedError<GitHubCliMissingEr
   { host: Schema.String },
 ) {
   override get message(): string {
-    return `No GitHub credential for ${this.host}: set GH_TOKEN, or install the GitHub CLI and run \`gh auth login\`.`;
+    const variables = isGitHubDotCom(this.host) ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN and GH_HOST";
+    return `No GitHub credential for ${this.host}: set ${variables}, or install the GitHub CLI and run \`gh auth login --hostname ${this.host}\`.`;
+  }
+
+  get userFacingDetail(): string {
+    return this.message;
   }
 }
 
@@ -106,6 +111,10 @@ export class GitHubNotSignedInError extends Schema.TaggedError<GitHubNotSignedIn
       ? `No GitHub credential for ${this.host}: run \`gh auth login --hostname ${this.host}\`.`
       : `No GitHub credential for ${this.account} on ${this.host}: run \`gh auth login --hostname ${this.host}\` for that account or pick another in Settings → Source control & issues.`;
   }
+
+  get userFacingDetail(): string {
+    return this.message;
+  }
 }
 
 export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabledError>()(
@@ -115,6 +124,10 @@ export class GitHubHostDisabledError extends Schema.TaggedError<GitHubHostDisabl
   override get message(): string {
     return `GitHub host ${this.host} is turned off in Settings → Source control & issues.`;
   }
+
+  get userFacingDetail(): string {
+    return this.message;
+  }
 }
 
 export class GitHubCliFailedError extends Schema.TaggedError<GitHubCliFailedError>()(
@@ -123,6 +136,15 @@ export class GitHubCliFailedError extends Schema.TaggedError<GitHubCliFailedErro
 ) {
   override get message(): string {
     return `The GitHub CLI could not hand over a credential for ${this.host}. Check \`gh auth status\` on the server.`;
+  }
+}
+
+export class GitHubCliOutdatedError extends Schema.TaggedError<GitHubCliOutdatedError>()(
+  "GitHubCliOutdatedError",
+  { host: Schema.String },
+) {
+  override get message(): string {
+    return `The GitHub CLI on the server is too old to retrieve a credential for ${this.host}. Update \`gh\` to 2.40.0 or newer and try again.`;
   }
 }
 
@@ -140,6 +162,7 @@ export type GitHubCredentialUnavailableError =
   | GitHubNotSignedInError
   | GitHubHostDisabledError
   | GitHubCliFailedError
+  | GitHubCliOutdatedError
   | GitHubCliTimeoutError
   | SettingsSecretUnresolvedError;
 
@@ -234,6 +257,7 @@ export const make = Effect.gen(function* () {
         },
         timeoutMs: 10_000,
         concurrency: GH_PROCESS_CONCURRENCY,
+        allowNonZeroExit: true,
       })
       .pipe(
         Effect.mapError((error) =>
@@ -241,17 +265,23 @@ export const make = Effect.gen(function* () {
           error.cause instanceof PlatformError.PlatformError &&
           error.cause.reason._tag === "NotFound"
             ? new GitHubCliMissingError({ host })
-            : // gh exits non-zero with "no oauth token" when it has no login for the host.
-              error._tag === "VcsProcessExitError"
-              ? new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) })
-              : error._tag === "VcsProcessTimeoutError"
-                ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
-                : new GitHubCliFailedError({ host, cause: error }),
+            : error._tag === "VcsProcessTimeoutError"
+              ? new GitHubCliTimeoutError({ host, timeoutMs: error.timeoutMs, cause: error })
+              : new GitHubCliFailedError({ host, cause: error }),
         ),
-        Effect.map((output) => output.stdout.trim()),
-        Effect.filterOrFail(
-          (token) => token !== "",
-          () => new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) }),
+        Effect.flatMap(
+          (output): Effect.Effect<string, GitHubCliOutdatedError | GitHubNotSignedInError> => {
+            const token = output.stdout.trim();
+            if (output.exitCode === 0 && token !== "") return Effect.succeed(token);
+            // gh before 2.17 has no `auth token`, and before 2.40 no `--user`; its parser rejects the flag.
+            if (output.exitCode !== 0 && output.stderr.includes("unknown flag: --")) {
+              return Effect.fail(new GitHubCliOutdatedError({ host }));
+            }
+            // gh exits non-zero with "no oauth token" when it has no login for the host.
+            return Effect.fail(
+              new GitHubNotSignedInError({ host, ...(account === undefined ? {} : { account }) }),
+            );
+          },
         ),
       );
 
@@ -321,7 +351,11 @@ export const make = Effect.gen(function* () {
       if (selected !== null) break;
       selected = yield* fromGh(host, choice).pipe(
         Effect.map((token) => ({ token, account: choice as string | undefined })),
-        Effect.catchTags({ GitHubNotSignedInError: () => Effect.succeed(null) }),
+        Effect.catchTags({
+          GitHubNotSignedInError: () => Effect.succeed(null),
+          // Older versions of gh can read the active login but cannot select one with --user.
+          GitHubCliOutdatedError: () => fromActive(host),
+        }),
       );
     }
     const { token, account } = selected ?? (yield* fromActive(host));

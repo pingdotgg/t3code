@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import type { SpeechStreamText } from "@t3tools/contracts";
+import type { SpeechStreamText } from "@t3tools/contracts/speech";
 
 // Words cleaned again on every update. Older sentences keep the text already shown for them.
 const REVISED_WORDS = 70;

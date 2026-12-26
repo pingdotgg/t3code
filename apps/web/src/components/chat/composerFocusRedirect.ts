@@ -31,6 +31,7 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="alert-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="command-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="dialog-popup"]:is([data-open],[data-ending-style])',
+  '[data-slot="media-dialog-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
   '[data-slot="menu-popup"]:is([data-open],[data-ending-style])',
@@ -97,7 +98,7 @@ function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
 }
 
 function isKeyClaimedInPath(event: KeyboardEvent): boolean {
-  const base = event.key === " " ? "Space" : event.key.toUpperCase();
+  const base = event.key === " " ? "Space" : (surfaceShortcutKey(event) ?? event.key).toUpperCase();
   const key = event.shiftKey ? `Shift+${base}` : base;
   return event
     .composedPath()

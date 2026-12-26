@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as PosixProcessTree from "@t3tools/provider-acp/server/posixProcessTree";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -42,7 +42,7 @@ const ownedProcess = Effect.gen(function* () {
   yield* Deferred.await(ready);
   const pid = child.pid;
   assert(pid !== undefined);
-  const controller = AcpSessionRuntime.makePosixProcessTreeController("linux");
+  const controller = PosixProcessTree.makePosixProcessTreeController("linux");
   const identity = controller.identity(pid);
   assert(identity !== undefined);
   const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
@@ -52,7 +52,7 @@ const ownedProcess = Effect.gen(function* () {
     pgid: 0,
     running: () => {
       const observed = controller.identity(pid);
-      return observed !== undefined && !AcpSessionRuntime.posixProcessIsZombie(observed);
+      return observed !== undefined && !PosixProcessTree.posixProcessIsZombie(observed);
     },
     stop: Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
   };
@@ -67,8 +67,9 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       type Identity = { readonly pid: number; readonly startTime: string };
       const record = (owner: Identity, processes: ReadonlyArray<Identity>) => {
         const instanceId = NodeCrypto.randomUUID();
+        const recordPath = NodePath.join(directory, `${instanceId}.json`);
         NodeFS.writeFileSync(
-          NodePath.join(directory, `${instanceId}.json`),
+          recordPath,
           JSON.stringify({
             version: 1,
             instanceId,
@@ -78,7 +79,28 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
             processes: processes.map(({ pid, startTime }) => ({ pid, startTime, pgid: 0 })),
           }),
         );
+        return recordPath;
       };
+      const pid1 = PosixProcessTree.makePosixProcessTreeController("linux").identity(1);
+      assert(pid1 !== undefined);
+      const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      const deadPid1 = { pid: 1, startTime: `${boot}:never` };
+      const livePid1Path = record({ pid: 1, startTime: `${boot}:${pid1.startTime}` }, []);
+      const deadPid1Path = record(deadPid1, []);
+      const rejectedPid1Path = record(deadPid1, [deadPid1]);
+      const pid1Only = yield* Effect.scoped(Layer.build(ProviderProcesses.layer));
+      expect({
+        hasOtherLiveOwner: Context.get(pid1Only, ProviderProcesses.ProviderProcesses)
+          .hasOtherLiveOwner,
+        livePid1Exists: NodeFS.existsSync(livePid1Path),
+        deadPid1Exists: NodeFS.existsSync(deadPid1Path),
+        rejectedPid1Exists: NodeFS.existsSync(rejectedPid1Path),
+      }).toEqual({
+        hasOtherLiveOwner: true,
+        livePid1Exists: true,
+        deadPid1Exists: false,
+        rejectedPid1Exists: true,
+      });
       const reused = (identity: Identity) => ({
         ...identity,
         startTime: identity.startTime.replace(/:\d+$/, ":1"),
@@ -157,7 +179,7 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       );
       const launcherPid = yield* (yield* ProcessLauncher.ProcessLauncher).currentPid;
       expect(
-        AcpSessionRuntime.makePosixProcessTreeController("linux").identity(hosted.pid)?.ppid,
+        PosixProcessTree.makePosixProcessTreeController("linux").identity(hosted.pid)?.ppid,
       ).toBe(launcherPid);
 
       const forget = register(hosted.pid);

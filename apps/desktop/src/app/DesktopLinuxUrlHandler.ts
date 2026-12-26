@@ -69,8 +69,10 @@ export function escapeDesktopEntryExecArgument(value: string): string {
 }
 
 // Legacy xdg-open looks up the first Exec word without unquoting it.
+export const needsExecQuoting = (value: string): boolean => /[ \t\n"'\\><~|&;$*?#()`]/.test(value);
+
 const escapeUrlHandlerExecTarget = (value: string): string =>
-  /[ \t\n"'\\><~|&;$*?#()`]/.test(value)
+  needsExecQuoting(value)
     ? escapeDesktopEntryExecArgument(value)
     : escapeDesktopEntryString(value.replaceAll("%", "%%"));
 
@@ -113,6 +115,14 @@ export const appImageUrlHandlerPath = (
   desktopEntryName: string,
   join: (...segments: ReadonlyArray<string>) => string,
 ): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "open-url");
+
+// The .deb installs into "/opt/T3 Code (Beta)", so its entry names this symlink to the executable.
+// A script here would not run from a home directory mounted noexec.
+export const executableLinkPath = (
+  applicationsDir: string,
+  desktopEntryName: string,
+  join: (...segments: ReadonlyArray<string>) => string,
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "t3code");
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
@@ -209,10 +219,31 @@ export const make = Effect.gen(function* () {
     environment.linuxDesktopEntryName,
     environment.path.join,
   );
+  const linkPath = executableLinkPath(
+    environment.linuxApplicationsDir,
+    environment.linuxDesktopEntryName,
+    environment.path.join,
+  );
   const iconsDir = environment.path.join(environment.linuxApplicationsDir, "..", "icons");
   const iconPath = environment.path.join(iconsDir, `${environment.linuxDesktopEntryName}.png`);
   const hicolorDir = environment.path.join(iconsDir, "hicolor");
   const themeIconDir = environment.path.join(hicolorDir, LINUX_THEME_ICON_SIZE, "apps");
+
+  const linkExecutable = Effect.gen(function* () {
+    const current = yield* fileSystem.readLink(linkPath).pipe(Effect.orElseSucceed(() => null));
+    if (current === process.execPath) return linkPath;
+    yield* fileSystem.makeDirectory(environment.path.dirname(linkPath), { recursive: true });
+    const staging = `${linkPath}.${process.pid}.tmp`;
+    yield* fileSystem.symlink(process.execPath, staging);
+    yield* fileSystem.rename(staging, linkPath);
+    return linkPath;
+  }).pipe(
+    Effect.catch((error) =>
+      logWarning("executable link failed", { linkPath, category: error._tag }).pipe(
+        Effect.as(process.execPath),
+      ),
+    ),
+  );
 
   const writeDesktopEntry = Effect.gen(function* () {
     // Distribution packages that run on a shared Electron set
@@ -242,6 +273,8 @@ export const make = Effect.gen(function* () {
         yield* fileSystem.rename(staging, appImageHandlerPath);
       }
       execTarget = appImageHandlerPath;
+    } else if (launcherPath === undefined && needsExecQuoting(process.execPath)) {
+      execTarget = yield* linkExecutable;
     }
     const content = renderUrlHandlerDesktopEntry({
       displayName: environment.displayName,

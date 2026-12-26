@@ -1,8 +1,8 @@
 import type {
   ProviderApprovalOption,
   ProviderUserInputAnswers,
-  UserInputQuestion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
+import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -1631,7 +1631,17 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       answeringSteer = true;
       return "release_deferred";
     },
-    onReplyResumed: () => {
+    onReplyResumed: (answeredRequest) => {
+      // Answering a background subagent's request resumes that subagent, not this reply.
+      if (
+        answeredRequest !== undefined &&
+        antigravityChildToolSessionId(
+          answeredRequest.toolCall.toolCallId,
+          answeredRequest.sessionId,
+        ) !== undefined
+      ) {
+        return;
+      }
       replyOpen = true;
       answeredSteer = false;
     },

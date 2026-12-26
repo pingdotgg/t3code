@@ -1,16 +1,53 @@
+import * as NodeNet from "node:net";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { CommandAvailability, WindowsShellEnvironment } from "@t3tools/shared/shell";
+import {
+  CommandAvailability,
+  PosixProbeTimeoutError,
+  WindowsShellEnvironment,
+} from "@t3tools/shared/shell";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import {
-  fixPath,
-  PosixAccountShell,
-  PosixShellProbeExecFile,
-  refreshWindowsPath,
-} from "./os-jank.ts";
+import { fixPath, PosixAccountShell, PosixShellProbe, refreshWindowsPath } from "./os-jank.ts";
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "keeps the event loop free while the login shell runs",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const node = yield* HostProcess.ExecutablePath;
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeNet.createServer((socket) => socket.end("answer"))),
+        (server) => Effect.sync(() => server.close()),
+      );
+      yield* Effect.callback<void>((resume) => {
+        server.listen(0, "127.0.0.1", () => resume(Effect.void));
+      });
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const shell = `${directory}/login-shell`;
+      // The shell finishes only after this process answers it, which a blocking probe prevents.
+      yield* fileSystem.writeFileString(
+        shell,
+        `#!/bin/sh
+"${node}" -e 'require("node:net").connect(${port}, "127.0.0.1").resume()' || exit 1
+PATH="/opt/tools/bin:$PATH"
+export PATH
+eval "$2"
+`,
+        { mode: 0o755 },
+      );
+      const env: NodeJS.ProcessEnv = { HOME: "/home/user", SHELL: shell, PATH: "/usr/bin" };
+
+      yield* fixPath().pipe(Effect.provideService(HostProcess.Environment, env));
+
+      assert.equal(env.PATH?.split(":")[0], "/opt/tools/bin");
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect("hydrates PATH when the desktop handoff is absent", () =>
   Effect.gen(function* () {
@@ -20,9 +57,11 @@ it.effect("hydrates PATH when the desktop handoff is absent", () =>
     yield* fixPath().pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(PosixShellProbeExecFile, () => {
+      Effect.provideService(PosixShellProbe, () => {
         calls += 1;
-        return "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n";
+        return Effect.succeed(
+          "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
+        );
       }),
       Effect.provide(NodeServices.layer),
     );
@@ -74,7 +113,7 @@ it.effect("falls back to existing CLI dirs when probes return no PATH", () =>
       yield* fixPath().pipe(
         Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(HostProcess.Environment, env),
-        Effect.provideService(PosixShellProbeExecFile, () => testCase.probe),
+        Effect.provideService(PosixShellProbe, () => Effect.succeed(testCase.probe)),
       );
 
       assert.equal(env.PATH, testCase.expected(home));
@@ -89,13 +128,12 @@ it.effect("waits longer for a login shell that times out at startup", () =>
     yield* fixPath().pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(PosixShellProbeExecFile, (file, _args, options) => {
+      Effect.provideService(PosixShellProbe, (file, _args, timeout) =>
         // This profile takes 8 seconds while the machine is under load.
-        if (options.timeout < 8_000) {
-          throw Object.assign(new Error(`spawnSync ${file} ETIMEDOUT`), { code: "ETIMEDOUT" });
-        }
-        return "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n";
-      }),
+        Duration.toSeconds(timeout) < 8
+          ? Effect.fail(new PosixProbeTimeoutError({ file }))
+          : Effect.succeed("__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n"),
+      ),
       Effect.provide(NodeServices.layer),
     );
 
@@ -115,9 +153,11 @@ it.effect("fills a missing SHELL from the account shell but keeps an explicit on
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HostProcess.Environment, env),
         Effect.provideService(PosixAccountShell, () => "/bin/zsh"),
-        Effect.provideService(PosixShellProbeExecFile, (file) => {
+        Effect.provideService(PosixShellProbe, (file) => {
           probedShells.push(file);
-          return "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n";
+          return Effect.succeed(
+            "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
+          );
         }),
         Effect.provide(NodeServices.layer),
       );

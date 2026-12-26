@@ -55,13 +55,20 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
   return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
 }
 
+export interface IndexMetadata {
+  readonly flagged: boolean;
+  readonly hasGitlinks: boolean;
+}
+
 /**
- * Whether a SHA-1 v2/v3 index has an assume-unchanged or skip-worktree entry, read without
- * `git ls-files -v`. Allows cache extensions such as `UNTR` and `FSMN` that never hold entry
- * flags; returns null for conflicts, v4, split, or sparse indexes so callers ask Git.
+ * Inspects a SHA-1 v2/v3 index without spawning Git, reporting assume-unchanged / skip-worktree
+ * flags and gitlink entries. Allows cache extensions such as `UNTR` and `FSMN` that never hold
+ * entry flags or omit entries; returns null for conflicts, v4, split, or sparse indexes so
+ * callers ask Git.
  */
-export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
-  return scanIndex(bytes, false, ENTRY_LIST_UNSAFE_EXTENSIONS)?.flagged ?? null;
+export function inspectIndex(bytes: Uint8Array): IndexMetadata | null {
+  const scan = scanIndex(bytes, false, ENTRY_LIST_UNSAFE_EXTENSIONS);
+  return scan === null ? null : { flagged: scan.flagged, hasGitlinks: scan.hasGitlinks };
 }
 
 /**
@@ -218,6 +225,7 @@ interface IndexCursor {
   nameStart: number;
   nameEnd: number;
   flagged: boolean;
+  hasGitlinks: boolean;
 }
 
 function openIndex(bytes: Uint8Array): IndexCursor | null {
@@ -243,15 +251,18 @@ function openIndex(bytes: Uint8Array): IndexCursor | null {
     nameStart: 0,
     nameEnd: 0,
     flagged: false,
+    hasGitlinks: false,
   };
 }
 
 function advanceIndexEntry(cursor: IndexCursor, rejectDirectory: boolean): boolean {
   const { bytes, view, version, bodyEnd, offset } = cursor;
   if (offset + ENTRY_FIXED_BYTES > bodyEnd) return false;
-  if (rejectDirectory && (view.getUint32(offset + 24) & MODE_TYPE_MASK) === MODE_DIRECTORY) {
+  const modeType = view.getUint32(offset + 24) & MODE_TYPE_MASK;
+  if (rejectDirectory && modeType === MODE_DIRECTORY) {
     return false;
   }
+  if (modeType === MODE_GITLINK) cursor.hasGitlinks = true;
   const flags = view.getUint16(offset + 60);
   if (flags & FLAG_STAGE) return false;
   if (flags & FLAG_ASSUME_VALID) cursor.flagged = true;
@@ -326,7 +337,7 @@ function scanIndex(
   bytes: Uint8Array,
   withPaths: boolean,
   unsafeExtensions: ReadonlySet<string>,
-): (ParsedIndex & { readonly flagged: boolean }) | null {
+): (ParsedIndex & IndexMetadata) | null {
   const cursor = openIndex(bytes);
   if (cursor === null) return null;
   const entries: Array<{ offset: number; path: string }> = [];
@@ -340,7 +351,7 @@ function scanIndex(
     }
   }
   return validateIndexExtensions(cursor, unsafeExtensions)
-    ? { bytes, entries, flagged: cursor.flagged }
+    ? { bytes, entries, flagged: cursor.flagged, hasGitlinks: cursor.hasGitlinks }
     : null;
 }
 

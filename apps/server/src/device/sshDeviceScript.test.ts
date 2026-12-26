@@ -116,18 +116,24 @@ it.effect("preserves shell metacharacters and newlines in remote arguments", () 
   }),
 );
 
-it.effect("starts the hub requiring a session token and reports the one it printed", () =>
+it.effect.each([
+  { platform: "darwin", expected: "-gpu host -gpu auto" },
+  { platform: "linux", expected: "-gpu auto" },
+])("starts the hub with token and GPU flags on $platform", ({ platform, expected }) =>
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
       const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
       const run = (mode: "start" | "stop") =>
         NodeChildProcess.spawnSync(process.execPath, [], {
-          input: remoteDeviceScript("owner", mode),
+          input:
+            `Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });\n` +
+            remoteDeviceScript("owner", mode),
           env: {
             HOME: home,
             PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
             ANDROID_HOME: NodePath.join(home, "sdk"),
+            EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS: "-gpu auto",
           },
           encoding: "utf8",
         });
@@ -150,6 +156,7 @@ const args = process.argv.slice(2);
 const token = args.includes("--require-token") ? "printed-token" : undefined;
 http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
   console.log("  Local:   http://localhost/" + (token ? "?token=" + token : ""));
+  console.log("gpu-args=" + process.env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS);
   console.log("state-dir=" + process.env.EXPO_DEVICE_HUB_STATE_DIR);
 });`,
         );
@@ -169,9 +176,9 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
           JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
         ).toBe("printed-token");
         expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
-        expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
-          `state-dir=${state}\n`,
-        );
+        const log = await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8");
+        expect(log).toContain(`state-dir=${state}\n`);
+        expect(log).toContain(`gpu-args=${expected}\n`);
       } finally {
         run("stop");
         await NodeFSP.rm(home, { recursive: true, force: true });
