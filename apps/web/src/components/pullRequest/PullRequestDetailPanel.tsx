@@ -77,7 +77,7 @@ import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { useProjects, useRepositoryLabel, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
@@ -476,6 +476,7 @@ export function PullRequestDetailPanel({
   const reference = internPullRequestReference(
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
+  const repositoryLabel = useRepositoryLabel();
   const loadingCheckoutCommand = loadingPullRequestCheckoutCommand(reference, repositoryIdentity);
   const referenceHost = pullRequestReferenceHostTarget(reference, repositoryIdentity);
   const unavailableHostUrl = referenceHost.url;
@@ -490,6 +491,7 @@ export function PullRequestDetailPanel({
   const linkedReference = sourceControlClients.parseChangeRequestUrl(
     matchingListEntry?.url ?? unavailableHostUrl ?? "",
   )?.link;
+  const host = reference.host ?? linkedReference?.host;
   useEnvironmentQuery(
     context === "page" &&
       supportsThreadPullRequests &&
@@ -1691,13 +1693,15 @@ export function PullRequestDetailPanel({
     (environment) =>
       environment.environmentId === environmentId && environment.connection.phase === "connected",
   );
+  // The reference comes from a link and is in lower case; the detail has the repository's spelling.
+  const repositoryName = repositoryLabel(host, detail?.repository ?? reference.repository);
   const confirmDeleteBranch = async () => {
     if (detail === null) return;
     const confirmed = await readLocalApi()?.dialogs.confirm(
       [
         resolve(msg`Delete branch ${{ branch: detail.headBranch }}?`),
         resolve(
-          msg`This deletes ${{ branch: detail.headBranch }} from ${{ repository: detail.headRepositoryNameWithOwner ?? detail.repository }}. Local branches and worktrees are not changed.`,
+          msg`This deletes ${{ branch: detail.headBranch }} from ${{ repository: detail.headRepositoryNameWithOwner ?? repositoryName }}. Local branches and worktrees are not changed.`,
         ),
       ].join("\n"),
       { variant: "destructive" },
@@ -1771,6 +1775,7 @@ export function PullRequestDetailPanel({
     return (
       <PullRequestDetailGhost
         seed={matchingListEntry}
+        host={host}
         summary={sharedSummary}
         checkoutCommand={checkoutCommand}
         onCheckoutError={(error) => reportCheckoutCommandError(error, resolve)}
@@ -1822,6 +1827,7 @@ export function PullRequestDetailPanel({
           threadRef={threadRef}
           toneClassName={statePresentation?.toneClassName ?? null}
           condensed={condensed}
+          repository={repositoryName}
           repositoryUrl={repositoryUrl}
           openOnHostText={openOnHostText}
           onBack={onBack}

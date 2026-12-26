@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { repositoryLabel, type ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -13,6 +13,9 @@ import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } fro
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
+
+/** A repository's name for people, given the host it is on. */
+export type RepositoryLabel = (host: string | undefined, repository: string) => string;
 
 export function createEnvironmentProjectAtoms(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
@@ -112,6 +115,24 @@ export function createEnvironmentProjectAtoms(input: {
     return previousProjects;
   }).pipe(Atom.withLabel("environment-project-list"));
 
+  let previousServerPaths: ReadonlyArray<string> = [];
+  let previousRepositoryLabel: RepositoryLabel = (_host, repository) => repository;
+  const repositoryLabelAtom = Atom.make((get) => {
+    const serverPaths = new Map<string, string>();
+    for (const { repositoryIdentity: identity } of get(projectsAtom)) {
+      if (identity?.serverPath) {
+        serverPaths.set(identity.canonicalKey.split("/")[0]!, identity.serverPath);
+      }
+    }
+    const next = [...serverPaths].flat();
+    if (!arrayElementsEqual(previousServerPaths, next)) {
+      previousServerPaths = next;
+      previousRepositoryLabel = (host, repository) =>
+        repositoryLabel(repository, serverPaths.get(host?.toLowerCase() ?? ""));
+    }
+    return previousRepositoryLabel;
+  }).pipe(Atom.withLabel("environment-repository-label"));
+
   const projectConfigsReadyAtom = Atom.make((get) => {
     const catalog = get(input.catalogValueAtom);
     if (!catalog.isReady) return false;
@@ -129,6 +150,7 @@ export function createEnvironmentProjectAtoms(input: {
     environmentProjectRefsAtom,
     projectRefsAtom,
     projectsAtom,
+    repositoryLabelAtom,
     projectConfigsReadyAtom,
     projectAtom: (ref: ScopedProjectRef) => projectAtomFamily(projectKey(ref)),
   };

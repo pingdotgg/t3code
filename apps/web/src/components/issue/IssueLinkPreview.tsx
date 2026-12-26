@@ -12,6 +12,7 @@ import { textDirection } from "~/textDirection";
 import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useRepositoryLabel } from "~/state/entities";
 import { issueStatePresentation } from "./issuePresentation";
 
 export interface IssueLinkPreviewTarget {
@@ -77,6 +78,7 @@ export function IssueLinkPreviewFallback({
 }
 
 function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
+  const repositoryLabel = useRepositoryLabel();
   const state = issueStatePresentation(detail.state);
   const createdAt = <RelativeTime timestamp={detail.createdAt} />;
   const author = detail.author;
@@ -89,7 +91,7 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-        <span className="min-w-0 truncate">{detail.scope}</span>
+        <span className="min-w-0 truncate">{repositoryLabel(detail.host, detail.scope)}</span>
         <span className="shrink-0">{detail.displayKey}</span>
         <span aria-hidden>·</span>
         <span className="inline-flex shrink-0 items-center gap-1">

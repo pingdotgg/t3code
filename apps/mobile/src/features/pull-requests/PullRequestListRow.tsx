@@ -9,6 +9,7 @@ import { Menu } from "../../components/ui/Menu";
 import type { MenuProps } from "../../components/ui/Menu.types";
 import { cn } from "../../lib/cn";
 import { RelativeTime } from "../../components/RelativeTime";
+import { useRepositoryLabel } from "../../state/entities";
 import {
   selectedThreadRowColors,
   THREAD_LIST_SIDEBAR_ROW_STYLE,
@@ -82,6 +83,7 @@ export const PullRequestListRow = memo(
         : "text-foreground-tertiary";
     const gt = useGT();
     const m = useMessages();
+    const repository = useRepositoryLabel()(item.host, item.repository);
     const status = pullRequestStatus(item, m);
     const conflict = pullRequestConflict(item, m);
     const review = pullRequestListReviewStatus(item, m);
@@ -104,7 +106,7 @@ export const PullRequestListRow = memo(
       <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
         <Menu
           shouldOpenOnLongPress
-          title={`#${item.number} · ${item.repository}`}
+          title={`#${item.number} · ${repository}`}
           actions={props.getActions(item)}
           onPressAction={({ nativeEvent }) => props.onAction(item, nativeEvent.event)}
         >
@@ -175,7 +177,7 @@ export const PullRequestListRow = memo(
               <View className="flex-row items-center gap-1.5">
                 <PullRequestAvatar actor={item.author} size={16} />
                 <Text className={cn("min-w-0 flex-1 text-xs", mutedForeground)} numberOfLines={1}>
-                  {item.repository} <Text className={tertiaryForeground}>#{item.number}</Text>
+                  {repository} <Text className={tertiaryForeground}>#{item.number}</Text>
                 </Text>
                 {item.visibility === "private" ? (
                   <View>

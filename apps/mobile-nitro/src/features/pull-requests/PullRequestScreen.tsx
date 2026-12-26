@@ -85,6 +85,7 @@ import {
   pullRequests,
 } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { useRepositoryLabel } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -796,6 +797,8 @@ export function PullRequestScreen() {
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequest"];
+  const repositoryLabel = useRepositoryLabel();
+  const repository = repositoryLabel(params.host, params.repository);
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const activityResult = useAtomValue(pullRequests.activity(target));
@@ -1308,7 +1311,7 @@ export function PullRequestScreen() {
                 "delete-branch",
                 pullRequestActionLabel("delete-branch", term, m),
                 m(
-                  msg`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? pr.repository }}? Local branches and worktrees are not changed.`,
+                  msg`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? repositoryLabel(params.host, pr.repository) }}? Local branches and worktrees are not changed.`,
                 ),
               ),
           },
@@ -1452,9 +1455,7 @@ export function PullRequestScreen() {
               <NavigationBar
                 title={{
                   text: `#${params.number}`,
-                  subtitle: connected
-                    ? params.repository
-                    : m(msg`${{ repository: params.repository }} · Offline`),
+                  subtitle: connected ? repository : m(msg`${{ repository }} · Offline`),
                 }}
                 {...(canUseInspector
                   ? {

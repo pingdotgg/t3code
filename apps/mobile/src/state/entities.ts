@@ -163,6 +163,11 @@ export function useNavigationThreadShells(): ReadonlyArray<EnvironmentThreadShel
   return useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
 }
 
+/** Names a repository for people: without the path its server is mounted below. */
+export function useRepositoryLabel() {
+  return useAtomValue(environmentProjects.repositoryLabelAtom);
+}
+
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
   return useAtomValue(ref === null ? EMPTY_PROJECT_ATOM : environmentProjects.projectAtom(ref));
 }

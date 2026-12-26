@@ -48,7 +48,7 @@ import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfa
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
-import { useProjects } from "~/state/entities";
+import { useProjects, useRepositoryLabel } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -365,14 +365,18 @@ type TimelineItem =
 
 function LinkedPullRequestRow({
   link,
+  host,
   scope,
   onSelect,
 }: {
   link: IssueLinkedPullRequest;
+  host: string;
   /** The issue's own repository, left off a pull request that lives in it. */
   scope: string;
   onSelect: (() => void) | null;
 }) {
+  const repositoryLabel = useRepositoryLabel();
+  const repository = repositoryLabel(host, link.repository);
   const body = (
     <>
       <PullRequestStateGlyph state={link.state} isDraft={link.isDraft} />
@@ -386,8 +390,10 @@ function LinkedPullRequestRow({
           </span>
         ) : null}
         <span className="tabular-nums">
-          {link.repository.toLowerCase() === scope.toLowerCase() ? "" : link.repository}#
-          {link.number}
+          {repository.toLowerCase() === repositoryLabel(host, scope).toLowerCase()
+            ? ""
+            : repository}
+          #{link.number}
         </span>
       </PullRequestMetaLine>
     </>
@@ -470,6 +476,7 @@ export function IssueDetailPanel({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
+  const repositoryLabel = useRepositoryLabel();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
   const registry = useContext(RegistryContext);
@@ -730,7 +737,7 @@ export function IssueDetailPanel({
         <div className="px-4 pb-1">
           <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
             <span className="min-w-0 truncate font-medium text-muted-foreground">
-              {detail.scope}
+              {repositoryLabel(detail.host, detail.scope)}
             </span>
             <InlineButton
               className={cn("shrink-0 font-medium", currentState.toneClassName)}
@@ -983,6 +990,7 @@ export function IssueDetailPanel({
                 <LinkedPullRequestRow
                   key={`${link.repository}#${link.number}`}
                   link={link}
+                  host={detail.host}
                   scope={detail.scope}
                   onSelect={
                     onSelectPullRequest

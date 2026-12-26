@@ -80,7 +80,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
-import { environmentThreadShells, warmThread } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells, warmThread } from "../../state/threads.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -1618,7 +1618,10 @@ function ThreadListRowView(props: ThreadRowData) {
           if (issues.length === 1) return openIssue(firstIssue);
           void chooseOption(
             thread.title,
-            issueChoiceLabels(issues).map((title) => ({ title, selected: false })),
+            issueChoiceLabels(
+              issues,
+              appAtomRegistry.get(environmentProjects.repositoryLabelAtom),
+            ).map((title) => ({ title, selected: false })),
           ).then((index) => {
             const issue = issues[index];
             if (issue) openIssue(issue);
