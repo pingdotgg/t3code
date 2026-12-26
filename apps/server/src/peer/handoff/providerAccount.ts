@@ -6,7 +6,8 @@ import { linkedSnapshotHash } from "../linkedSnapshotHash.ts";
 // Instance IDs are local to a server. Compare the sign-in without putting a raw
 // email or a stable cross-thread identifier in the import request.
 export function handoffAccount(handoffId: string, { driver, auth }: ServerProvider) {
-  if (auth.status !== "authenticated" || !auth.email || auth.endpointUnknown) return undefined;
+  // Some providers report the email before a session has checked the sign-in.
+  if (!auth.email || auth.endpointUnknown) return undefined;
   const digest = (...parts: (string | undefined)[]) =>
     linkedSnapshotHash(JSON.stringify([handoffId, ...parts]));
   const login = digest(driver, auth.email.trim().toLowerCase(), auth.endpoint);
@@ -19,32 +20,34 @@ export function handoffAccount(handoffId: string, { driver, auth }: ServerProvid
   };
 }
 
+/**
+ * Prefers the thread's own account. Without one here, the thread continues on the usable
+ * instance with the requested id, whichever account that is signed in to.
+ */
 export function matchHandoffProvider(
   handoffId: string,
   requested: ServerProvider["instanceId"],
   account: OrchestratorMcpThreadImportInput["providerAccount"],
-  candidates: readonly ServerProvider[],
+  usable: readonly ServerProvider[],
 ) {
-  if (!account) return candidates.find((p) => p.instanceId === requested);
-
   const exact: ServerProvider[] = [];
   const partial: ServerProvider[] = [];
-  let unidentified: ServerProvider | undefined;
-  for (const provider of candidates) {
-    const local = handoffAccount(handoffId, provider);
-    // An API key or token reports no email, so it cannot contradict the account.
-    if (!local && provider.instanceId === requested) unidentified = provider;
-    if (local?.login !== account.login) continue;
+  for (const provider of usable) {
+    const local = account && handoffAccount(handoffId, provider);
+    if (!local || local.login !== account.login) continue;
     if (account.profile && local.profile && local.profile !== account.profile) continue;
     if (account.workspace && local.workspace && local.workspace !== account.workspace) continue;
     if (account.workspace && local.workspace && account.profile === local.profile)
       exact.push(provider);
     else partial.push(provider);
   }
-  // A local ID alone cannot disambiguate workspaces on another machine.
-  if (!exact.length && !partial.length) return unidentified;
-  if (!exact.length) return partial.length === 1 ? partial[0] : undefined;
+  const withRequestedId = (providers: readonly ServerProvider[]) =>
+    providers.find((provider) => provider.instanceId === requested);
   return (
-    exact.find((p) => p.instanceId === requested) ?? (exact.length === 1 ? exact[0] : undefined)
+    withRequestedId(exact) ??
+    exact[0] ??
+    withRequestedId(partial) ??
+    partial[0] ??
+    withRequestedId(usable)
   );
 }

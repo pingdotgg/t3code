@@ -1135,28 +1135,41 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
   ),
 );
 
-it("matches managed and CLI logins without guessing between accounts", () => {
-  const managed = {
+it("a move prefers the same account, then the usable instance with the same id", () => {
+  const signedIn = (instanceId: string, auth: Partial<ServerProvider["auth"]>): ServerProvider => ({
     ...login,
-    instanceId: ProviderInstanceId.make("managed"),
-    auth: { ...login.auth, profileId: "client" },
-  };
-  const other = { ...managed, auth: { ...managed.auth, profileId: "another" } };
+    instanceId: ProviderInstanceId.make(instanceId),
+    auth: { ...login.auth, ...auth },
+  });
   const match = (from: ServerProvider, ...to: ServerProvider[]) =>
     matchHandoffProvider("move", from.instanceId, handoffAccount("move", from), to);
+  // Managed Codex reports a profile that CLI Codex omits.
+  const managed = signedIn("managed", { profileId: "client" });
+  const otherProfile = signedIn("managed", { profileId: "another" });
   expect(match(managed, login)).toBe(login);
   expect(match(login, managed)).toBe(managed);
-  expect(match(managed, other)).toBeUndefined();
-  expect(match(login, managed, other)).toBeUndefined();
   expect(match(managed, login, managed)).toBe(managed);
-  expect(
-    match(login, { ...login, auth: { ...login.auth, workspaceId: "another" } }),
-  ).toBeUndefined();
-  expect(match({ ...login, auth: { ...login.auth, workspaceId: undefined } }, login)).toBe(login);
-  // An API key names no account: it stands in under the same id, but never beats a real match.
-  const apiKey: ServerProvider = { ...login, auth: { status: "authenticated", type: "apiKey" } };
-  expect(match(login, apiKey)).toBe(apiKey);
-  expect(match(login, apiKey, managed)).toBe(managed);
+  expect(match(managed, { ...otherProfile, instanceId: login.instanceId })).toBeUndefined();
+
+  // Another login, workspace or an API key under the same id continues the thread, but
+  // never beats the thread's own account, even one no session has verified yet.
+  const own = signedIn("codex_2", { status: "unknown" });
+  for (const auth of [
+    { email: "other@example.com" },
+    { email: "other@example.com", status: "unknown" as const },
+    { email: "other@example.com", endpointUnknown: true },
+    { workspaceId: "another" },
+    { email: undefined, workspaceId: undefined },
+  ]) {
+    const sameId = signedIn("codex", auth);
+    expect(match(login, sameId)).toBe(sameId);
+    expect(match(login, sameId, own)).toBe(own);
+  }
+
+  // Most providers report no workspace, so two instances on one login match equally well.
+  const cursor = signedIn("cursor", { workspaceId: undefined });
+  const second = signedIn("cursor_2", { workspaceId: undefined });
+  expect(match(cursor, second, cursor)).toBe(cursor);
 });
 
 it.effect("a move maps the login once and a limited retry excludes the saved agent mode", () =>

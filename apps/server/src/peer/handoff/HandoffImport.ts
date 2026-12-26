@@ -199,7 +199,7 @@ const make = Effect.gen(function* () {
         // Tells a retrying sender that nothing was imported, so it releases the source thread.
         code: "thread_not_found",
         message:
-          "Could not match the thread's provider on the other machine. Enable the same account for the project there, or switch this thread's provider before moving.",
+          "This thread's provider is not available on the other machine. Enable it for the project there, or switch this thread's provider before moving.",
       });
     return match.instanceId;
   });
