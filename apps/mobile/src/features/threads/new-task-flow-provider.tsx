@@ -2,6 +2,7 @@ import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../sta
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { mSource, msg, useMessages } from "gt-react-native";
+import { providerFallbackDeviceKeyAtom } from "@t3tools/client-runtime/providerFallback";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
@@ -501,7 +502,14 @@ export function NewTaskFlowProvider(
     fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
     providers: selectedEnvironmentServerConfig?.providers ?? [],
     ...(selectedEnvironmentServerConfig
-      ? { settings: selectedEnvironmentServerConfig.settings }
+      ? {
+          settings: selectedEnvironmentServerConfig.settings,
+          deviceId: appAtomRegistry.get(
+            providerFallbackDeviceKeyAtom(
+              selectedEnvironmentServerConfig.environment.environmentId,
+            ),
+          ),
+        }
       : {}),
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,

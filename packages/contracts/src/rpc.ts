@@ -454,8 +454,10 @@ import {
 import {
   UsageLimitSourceError,
   ProviderConsumeResetCreditInput,
+  ProviderConsumeResetCreditOutcome,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
 import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
@@ -681,6 +683,7 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
+  threadTakeover: "thread.takeover",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1133,6 +1136,43 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+export class ThreadTakeoverError extends Schema.TaggedError<ThreadTakeoverError>()(
+  "ThreadTakeoverError",
+  {
+    threadId: ThreadId,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+export const ThreadTakeoverInput = Schema.Struct({
+  threadId: ThreadId,
+  modelSelection: Schema.optional(ModelSelection),
+  deviceId: Schema.optional(TrimmedNonEmptyString),
+  message: Schema.optional(Schema.String),
+  allowAutoRedeem: Schema.optional(Schema.Boolean),
+});
+export type ThreadTakeoverInput = typeof ThreadTakeoverInput.Type;
+
+export const ThreadTakeoverResult = Schema.Struct({
+  threadId: ThreadId,
+  action: Schema.Literals(["redeemed", "switched", "resumed"]),
+  previousModelSelection: ModelSelection,
+  modelSelection: ModelSelection,
+  resetCreditOutcome: Schema.optional(ProviderConsumeResetCreditOutcome),
+  note: Schema.optional(Schema.String),
+});
+export type ThreadTakeoverResult = typeof ThreadTakeoverResult.Type;
+
+const WsThreadTakeoverRpc = Rpc.make(WS_METHODS.threadTakeover, {
+  payload: ThreadTakeoverInput,
+  success: ThreadTakeoverResult,
+  error: Schema.Union([ThreadTakeoverError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
@@ -2894,6 +2934,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
+  WsThreadTakeoverRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

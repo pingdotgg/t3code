@@ -64,6 +64,7 @@ import {
 import { ProviderModelsScreen } from "./ProviderModelsScreen.tsx";
 import { ProviderScreen } from "./ProviderScreen.tsx";
 import { ProviderSessionsScreen } from "./ProviderSessionsScreen.tsx";
+import { ProviderFallbackScreen } from "./ProviderFallbackScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
@@ -122,6 +123,7 @@ const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
 const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
 const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
 const StandardLabsScreen = standardSettings(LabsScreen);
+const StandardProviderFallbackScreen = standardSettings(ProviderFallbackScreen);
 const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
 
 export function SettingsTab() {
@@ -249,6 +251,11 @@ export function SettingsTab() {
         component={ProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
+      />
+      <SettingsStack.Screen
+        name="ProviderFallback"
+        component={StandardProviderFallbackScreen}
+        options={{ title: m(msg("Provider fallback")) }}
       />
       <SettingsStack.Screen
         name="ProviderEnvironments"

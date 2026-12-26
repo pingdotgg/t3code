@@ -118,6 +118,7 @@ import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppea
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderEnvironmentsRouteScreen } from "./features/settings/SettingsProviderEnvironmentsRouteScreen";
+import { SettingsProviderFallbackRouteScreen } from "./features/settings/SettingsProviderFallbackRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsProviderModelsRouteScreen } from "./features/settings/SettingsProviderModelsRouteScreen";
 import { SettingsProviderRouteScreen } from "./features/settings/SettingsProviderRouteScreen";
@@ -372,6 +373,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsProviderEnvironments: createNativeStackScreen({
     screen: SettingsProviderEnvironmentsRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProviderFallback: createNativeStackScreen({
+    screen: SettingsProviderFallbackRouteScreen,
     options: settingsPage(),
   }),
   SettingsTextGenerator: createNativeStackScreen({

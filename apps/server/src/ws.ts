@@ -149,6 +149,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as ProviderFallbackService from "./orchestration-v2/ProviderFallbackService.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -3317,12 +3318,23 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
-                        }),
+                        ThreadManagementService.withCreationProvenance(
+                          command.type === "message.dispatch" &&
+                            command.useProviderFallback === true &&
+                            command.fallbackDeviceId === undefined
+                            ? {
+                                ...command,
+                                fallbackDeviceId:
+                                  currentSession.proofKeyThumbprint ?? currentSession.sessionId,
+                              }
+                            : command,
+                          {
+                            createdBy: "user",
+                            creationSource:
+                              ("creationSource" in command ? command.creationSource : undefined) ??
+                              "web",
+                          },
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),
@@ -3541,7 +3553,6 @@ const layerWsRpc = (
         const previewManager = yield* PreviewManager.PreviewManager;
         const portDiscovery = yield* PortScanner.PortDiscovery;
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-        const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
         const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
         const acpRegistryRuntimeCoordinator =
           yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
@@ -3561,6 +3572,7 @@ const layerWsRpc = (
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
         const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
         const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+        const providerFallback = yield* ProviderFallbackService.ProviderFallbackService;
         const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -3570,7 +3582,6 @@ const layerWsRpc = (
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-        const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
         const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
         const secretCheck = yield* SecretCheck.SecretCheck;
         const otlpEndpointCheck = yield* OtlpEndpointCheck.OtlpEndpointCheck;
@@ -4328,34 +4339,11 @@ const layerWsRpc = (
           [WS_METHODS.providerConsumeResetCredit]:
             /* Request instrumentation already owns the span; keep this helper in that context. */
             Effect.fnUntraced(function* (input) {
-              if ("sourceId" in input) return yield* usageLimitSources.consumeResetCredit(input);
-              const instance = yield* providerInstances.getInstance(input.instanceId);
-              if (instance === undefined || !instance.enabled) {
-                return yield* new ProviderSetupError({
-                  instanceId: input.instanceId,
-                  operation: "consume-reset-credit",
-                  detail: instance ? "This provider is disabled." : "Provider instance not found.",
-                });
-              }
-              if (instance.consumeResetCredit === undefined) {
-                return yield* new ProviderSetupError({
-                  instanceId: input.instanceId,
-                  operation: "consume-reset-credit",
-                  detail: "This provider does not bank reset credits.",
-                });
-              }
-              const outcome = yield* instance.consumeResetCredit(input.creditId).pipe(
-                Effect.mapError(
-                  (error) =>
-                    new ProviderSetupError({
-                      instanceId: input.instanceId,
-                      operation: "consume-reset-credit",
-                      detail: error.detail,
-                      cause: error,
-                    }),
-                ),
-              );
-              return { outcome };
+              const result = yield* providerFallback.claimResetCredit(input);
+              return {
+                outcome: result.outcome,
+                ...(result.warning !== undefined ? { warning: result.warning } : {}),
+              };
             }),
           [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
           [WS_METHODS.providerAuthRespond]: (input) =>
@@ -4476,6 +4464,19 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadHandoff.cancel(input)),
               Effect.as({}),
+            ),
+          [WS_METHODS.threadTakeover]: (input) =>
+            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+              Effect.andThen(
+                providerFallback.takeoverThread({
+                  ...input,
+                  ...(input.deviceId === undefined
+                    ? { deviceId: currentSession.proofKeyThumbprint ?? currentSession.sessionId }
+                    : {}),
+                  createdBy: "user",
+                  creationSource: "web",
+                }),
+              ),
             ),
           [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
           [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
@@ -5328,6 +5329,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const providerFallback = yield* ProviderFallbackService.ProviderFallbackService;
     const sql = yield* SqlClient.SqlClient;
     return makeWsRoute((connection) =>
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -5379,6 +5381,9 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.succeed(ProviderFallbackService.ProviderFallbackService, providerFallback),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

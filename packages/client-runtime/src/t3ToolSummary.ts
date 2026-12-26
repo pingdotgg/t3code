@@ -1591,6 +1591,36 @@ export function summarizeT3ToolCalls(
       label = done ? resolve(msg("Checked disk usage")) : resolve(msg("Tried to check disk usage"));
       break;
     }
+    case "provider-fallback-read": {
+      label = done
+        ? resolve(msg("Checked provider fallback settings"))
+        : resolve(msg("Tried to check provider fallback settings"));
+      break;
+    }
+    case "provider-fallback-update": {
+      label = done
+        ? resolve(msg("Updated provider fallback settings"))
+        : resolve(msg("Tried to update provider fallback settings"));
+      break;
+    }
+    case "provider-usage-limits": {
+      label = done
+        ? resolve(msg("Checked provider usage limits"))
+        : resolve(msg("Tried to check provider usage limits"));
+      break;
+    }
+    case "provider-reset-credit": {
+      label = done
+        ? resolve(msg("Redeemed a provider reset credit"))
+        : resolve(msg("Tried to redeem a provider reset credit"));
+      break;
+    }
+    case "task-resume-fallback": {
+      label = done
+        ? resolve(msg("Resumed a subagent on the next provider"))
+        : resolve(msg("Tried to resume a subagent on the next provider"));
+      break;
+    }
     case "storage-manage": {
       label = done
         ? resolve(msg("Changed files on the host"))

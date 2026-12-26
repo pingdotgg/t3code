@@ -45,15 +45,19 @@ function composerShowing(selectedModelSelection: typeof threadAModel) {
 function ResumeButton(props: {
   readonly composerRef: ComposerHandleRef;
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
+  readonly fallbackContinuableRunId?: RunId | null;
+  readonly canContinueWithFallback?: boolean;
 }) {
-  const { onResume } = useComposerResume({
+  const { onResume, onContinueWithFallback } = useComposerResume({
     environmentId: EnvironmentId.make("environment:test"),
     routeThreadKey: "environment:test:thread:a",
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
     activeThread: { id: threadA } as never,
     resumableRunId: RunId.make("run:interrupted"),
+    fallbackContinuableRunId: props.fallbackContinuableRunId ?? null,
     hasHeldQueuedRuns: false,
     canResume: true,
+    canContinueWithFallback: props.canContinueWithFallback ?? false,
     isSendBusy: false,
     isRevertingCheckpoint: false,
     threadDetailLoading: false,
@@ -67,9 +71,14 @@ function ResumeButton(props: {
     setThreadError: () => undefined,
   });
   return (
-    <button type="button" onClick={() => void onResume()}>
-      Resume
-    </button>
+    <>
+      <button type="button" onClick={() => void onResume()}>
+        Resume
+      </button>
+      <button type="button" onClick={() => void onContinueWithFallback()}>
+        Continue on next provider
+      </button>
+    </>
   );
 }
 
@@ -91,4 +100,27 @@ it("continues on the resumed thread's model after the composer moves to another 
     manualContinuationOfRunId: "run:interrupted",
     modelSelection: threadAModel,
   });
+});
+
+it("continues with provider fallback without forcing the exhausted model selection", async () => {
+  const { startedTurn } = setup();
+  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
+  await using screen = await render(
+    <ResumeButton
+      composerRef={composerRef}
+      persistSettings={async () => AsyncResult.success(undefined)}
+      fallbackContinuableRunId={RunId.make("run:limited")}
+      canContinueWithFallback
+    />,
+  );
+
+  await screen.getByRole("button", { name: "Continue on next provider" }).click();
+
+  const dispatched = (await startedTurn.promise) as Record<string, unknown>;
+  expect(dispatched).toMatchObject({
+    threadId: threadA,
+    manualContinuationOfRunId: "run:limited",
+    useProviderFallback: true,
+  });
+  expect(dispatched.modelSelection).toBeUndefined();
 });

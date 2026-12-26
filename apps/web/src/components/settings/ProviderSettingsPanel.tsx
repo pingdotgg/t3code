@@ -122,6 +122,7 @@ import { ProviderInstanceDetail } from "./ProviderInstanceDetail";
 import { ProviderInstanceRow } from "./ProviderInstanceRow";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
+import { ProviderFallbackSettings } from "./ProviderFallbackSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -801,6 +802,14 @@ export function EnvironmentProviderSettings({
         environmentLabel={environmentLabel}
         sources={settings.usageLimitSources}
         readOnly={readOnly}
+      />
+
+      <ProviderFallbackSettings
+        key={`provider-fallback:${environmentId}`}
+        environmentId={environmentId}
+        providers={serverProviders}
+        readOnly={readOnly}
+        onOpenProviderSetup={onOpenInstance}
       />
 
       {/* The server drops text generators under a provider allow-list. */}

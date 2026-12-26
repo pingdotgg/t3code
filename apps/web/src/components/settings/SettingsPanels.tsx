@@ -75,6 +75,7 @@ import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+import { ProviderFallbackSummaryRow } from "./ProviderFallbackSettings";
 import { useDesktopUpdateState, useRunningAppVersion } from "../../state/desktopUpdate";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
@@ -2303,6 +2304,7 @@ export function ThreadsSettingsPanel() {
             />
           }
         />
+        <ProviderFallbackSummaryRow />
       </SettingsSection>
 
       {hasServerTargets ? (

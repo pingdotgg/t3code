@@ -553,6 +553,8 @@ export const AuthSessionState = Schema.Struct({
   sessionMethod: Schema.optionalKey(ServerAuthSessionMethod),
   /** This client's own session, so it can tell what it did from what another client did. */
   sessionId: Schema.optionalKey(AuthSessionId),
+  /** Stable device key for DPoP-bound clients, shared across sessions on the same device. */
+  proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
   expiresAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
 export type AuthSessionState = typeof AuthSessionState.Type;

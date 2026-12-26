@@ -26,8 +26,10 @@ interface ComposerResumeInput {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly resumableRunId: RunId | null;
+  readonly fallbackContinuableRunId?: RunId | null | undefined;
   readonly hasHeldQueuedRuns: boolean;
   readonly canResume: boolean;
+  readonly canContinueWithFallback?: boolean | undefined;
   readonly isSendBusy: boolean;
   readonly isRevertingCheckpoint: boolean;
   readonly threadDetailLoading: boolean;
@@ -59,8 +61,10 @@ export function useComposerResume(input: ComposerResumeInput) {
     currentRouteThreadKeyRef,
     activeThread,
     resumableRunId,
+    fallbackContinuableRunId = null,
     hasHeldQueuedRuns,
     canResume,
+    canContinueWithFallback = false,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -79,16 +83,21 @@ export function useComposerResume(input: ComposerResumeInput) {
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
     reportFailure: false,
   });
-  const [resumingThreadKeys, setResumingThreadKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const isResuming = resumingThreadKeys.has(routeThreadKey);
+  const [resumingModeByThreadKey, setResumingModeByThreadKey] = useState<
+    ReadonlyMap<string, "same" | "fallback">
+  >(() => new Map());
+  const resumingMode = resumingModeByThreadKey.get(routeThreadKey) ?? null;
+  const isResuming = resumingMode !== null;
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
-  const onResume = async () => {
+  const runResume = async (mode: "same" | "fallback") => {
+    const allowed =
+      mode === "fallback"
+        ? canContinueWithFallback && fallbackContinuableRunId !== null
+        : canResume;
     if (
       !activeThread ||
-      !canResume ||
+      !allowed ||
       isSendBusy ||
       isResuming ||
       isRevertingCheckpoint ||
@@ -100,16 +109,20 @@ export function useComposerResume(input: ComposerResumeInput) {
     }
     const threadId = activeThread.id;
     sendInFlightRef.current = true;
-    setResumingThreadKeys((current) => new Set(current).add(routeThreadKey));
+    setResumingModeByThreadKey((current) => new Map(current).set(routeThreadKey, mode));
     setThreadError(threadId, null);
     // Commands settle into a result, so this always runs.
     const resume = async () => {
-      if (resumableRunId === null) {
+      const targetRunId = mode === "fallback" ? fallbackContinuableRunId : resumableRunId;
+      if (targetRunId === null) {
         return resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model.
-      const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+      const modelSelection =
+        mode === "fallback"
+          ? undefined
+          : composerRef.current?.getSendContext().selectedModelSelection;
       const createdAt = new Date().toISOString();
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId,
@@ -125,8 +138,12 @@ export function useComposerResume(input: ComposerResumeInput) {
         environmentId,
         input: {
           threadId,
-          manualContinuationOfRunId: resumableRunId,
-          ...(modelSelection ? { modelSelection } : {}),
+          manualContinuationOfRunId: targetRunId,
+          ...(mode === "fallback"
+            ? { useProviderFallback: true as const }
+            : modelSelection
+              ? { modelSelection }
+              : {}),
           message: {
             messageId: newMessageId(),
             role: "user",
@@ -148,7 +165,10 @@ export function useComposerResume(input: ComposerResumeInput) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
           threadId,
-          thrownErrorMessage(error, m) ?? m(msg("Could not resume thread.")),
+          thrownErrorMessage(error, m) ??
+            (mode === "fallback"
+              ? m(msg("Could not continue on the next provider."))
+              : m(msg("Could not resume thread."))),
         );
       }
     } else {
@@ -156,12 +176,15 @@ export function useComposerResume(input: ComposerResumeInput) {
       if (currentRouteThreadKeyRef.current === routeThreadKey) scrollToEnd();
     }
     sendInFlightRef.current = false;
-    setResumingThreadKeys((current) => {
-      const next = new Set(current);
+    setResumingModeByThreadKey((current) => {
+      const next = new Map(current);
       next.delete(routeThreadKey);
       return next;
     });
   };
 
-  return { onResume, isResuming };
+  const onResume = () => runResume("same");
+  const onContinueWithFallback = () => runResume("fallback");
+
+  return { onResume, onContinueWithFallback, isResuming, resumingMode };
 }

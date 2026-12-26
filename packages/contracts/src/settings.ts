@@ -1543,6 +1543,28 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+const FallbackPercent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+export const ProviderFallbackPolicy = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  order: Schema.Array(ModelSelection)
+    .check(
+      Schema.isMaxLength(32),
+      Schema.makeFilter((selections) => {
+        const pairs = selections.map(({ instanceId, model }) =>
+          JSON.stringify([instanceId, model]),
+        );
+        return new Set(pairs).size === pairs.length || "Each provider and model must be unique.";
+      }),
+    )
+    .pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  switchBelowPercent: FallbackPercent.pipe(Schema.withDecodingDefault(Effect.succeed(5))),
+  minimumTargetPercent: FallbackPercent.pipe(Schema.withDecodingDefault(Effect.succeed(5))),
+  autoRedeem: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  includeMainThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type ProviderFallbackPolicy = typeof ProviderFallbackPolicy.Type;
+export const DEFAULT_PROVIDER_FALLBACK_POLICY = Schema.decodeSync(ProviderFallbackPolicy)({});
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1658,6 +1680,12 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  providerFallback: ProviderFallbackPolicy.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROVIDER_FALLBACK_POLICY)),
+  ),
+  providerFallbackByDevice: Schema.Record(TrimmedNonEmptyString, ProviderFallbackPolicy).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2455,6 +2483,10 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  providerFallback: Schema.optionalKey(ProviderFallbackPolicy),
+  providerFallbackByDevice: Schema.optionalKey(
+    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(ProviderFallbackPolicy)),
+  ),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -2615,6 +2647,8 @@ export function requiredScopesForServerSettingsPatch(
       key === "providers" ||
       key === "providerInstances" ||
       key === "usageLimitSources" ||
+      key === "providerFallback" ||
+      key === "providerFallbackByDevice" ||
       key === "textGenerators" ||
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||

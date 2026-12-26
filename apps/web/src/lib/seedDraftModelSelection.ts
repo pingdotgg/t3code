@@ -1,9 +1,11 @@
+import { providerFallbackDeviceKeyAtom } from "@t3tools/client-runtime/providerFallback";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject } from "../state/entities";
 import { readEnvironment, readEnvironmentProviders } from "../state/environments";
 import { hasExplicitComposerModelSelection } from "./chatThreadActions";
@@ -30,6 +32,7 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
     providers,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,
+    deviceId: appAtomRegistry.get(providerFallbackDeviceKeyAtom(projectRef.environmentId)),
     now: Date.now(),
   });
   const selection = resolution.fallback ? resolution.selection : defaultSelection;

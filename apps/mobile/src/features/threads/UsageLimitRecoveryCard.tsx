@@ -6,7 +6,7 @@ import {
   limitRecoveryOwnsSnooze,
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -23,20 +23,29 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
+import { uuidv4 } from "../../lib/uuid";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { continuableT3SubagentRunId } from "../settings/providerFallback.logic";
 
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  canOperate = false,
+  queueHeld = false,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  canOperate?: boolean;
+  queueHeld?: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const resumeQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, { reportFailure: false });
   const [pending, setPending] = useState(false);
+  const [fallbackPending, setFallbackPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
@@ -67,6 +76,7 @@ export function UsageLimitRecoveryCard({
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+  const fallbackRunId = canOperate ? continuableT3SubagentRunId(thread.source) : null;
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -127,6 +137,41 @@ export function UsageLimitRecoveryCard({
       const cause = squashAtomCommandFailure(result);
       setError(errorDisplayMessage(cause, m) ?? gt`Could not change limit recovery.`);
     }
+  }
+  async function continueOnNextProvider() {
+    if (!fallbackRunId || fallbackPending) return;
+    setFallbackPending(true);
+    setError(null);
+    const result = await startTurn({
+      environmentId,
+      input: {
+        creationSource: "mobile",
+        threadId: thread.id,
+        manualContinuationOfRunId: fallbackRunId,
+        useProviderFallback: true,
+        message: {
+          messageId: MessageId.make(uuidv4()),
+          role: "user",
+          text: "",
+          attachments: [],
+        },
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        dispatchMode: "start",
+      },
+    });
+    if (AsyncResult.isFailure(result)) {
+      setFallbackPending(false);
+      const cause = squashAtomCommandFailure(result);
+      setError(
+        errorDisplayMessage(cause, m) ?? gt`Could not continue subagent on the next provider.`,
+      );
+      return;
+    }
+    if (queueHeld) {
+      await resumeQueue({ environmentId, input: { threadId: thread.id } });
+    }
+    setFallbackPending(false);
   }
   const action = workspaceLimit
     ? {
@@ -199,9 +244,16 @@ export function UsageLimitRecoveryCard({
         {workspaceLimit && isRetry && resumes && resetText !== null ? (
           <Text className="text-sm text-foreground-muted">{resetText}</Text>
         ) : null}
-        {chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule || fallbackRunId !== null ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
+            {fallbackRunId !== null ? (
+              <RecoveryAction
+                label={fallbackPending ? gt`Continuing…` : gt`Continue on next provider`}
+                disabled={pending || fallbackPending}
+                onPress={() => void continueOnNextProvider()}
+              />
+            ) : null}
             {chatGptLimit ? (
               <RecoveryAction
                 label={action.label}
@@ -220,12 +272,12 @@ export function UsageLimitRecoveryCard({
                         ? gt`Resume now`
                         : gt`Resume at reset`
                   }
-                  disabled={pending}
+                  disabled={pending || fallbackPending}
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
                   label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
-                  disabled={pending || (!snoozed && resetPassed)}
+                  disabled={pending || fallbackPending || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />
               </>

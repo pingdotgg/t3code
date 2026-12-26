@@ -25,6 +25,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { providerFallbackDeviceKeyAtom } from "@t3tools/client-runtime/providerFallback";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -403,6 +404,13 @@ export function defaultNewThreadModel(
     now: Date.now(),
     ...(config ? { settings: config.settings } : {}),
     projectId: project?.id ?? null,
+    ...(config?.environment.environmentId
+      ? {
+          deviceId: appAtomRegistry.get(
+            providerFallbackDeviceKeyAtom(config.environment.environmentId),
+          ),
+        }
+      : {}),
   }).selection;
 }
 

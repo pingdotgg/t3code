@@ -1374,6 +1374,17 @@ const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "provider-fallback",
+    title: msg("Provider fallback"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg(
+        "fallback provider model order failover switch below percent threshold minimum destination auto redeem reset credit main threads subagents device override usage limits quota",
+      ),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "text-generators",
     title: msg("Text generators"),
     to: "/settings/providers",

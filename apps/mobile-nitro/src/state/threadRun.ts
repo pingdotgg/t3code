@@ -32,6 +32,7 @@ import type {
   OrchestrationMessageContext,
 } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -213,6 +214,49 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     resumeQueue: command(threadEnvironment.resumeThreadQueue),
   });
   if (result._tag === "Success") armLiveActivityForThread(ref);
+  return result;
+}
+
+/** Manually continues an interrupted or usage-limited T3 subagent on the next eligible provider. */
+export async function continueSubagentOnNextProvider(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}) {
+  const ref = { environmentId: input.environmentId, threadId: input.threadId };
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.startTurn,
+    {
+      environmentId: input.environmentId,
+      input: {
+        creationSource: "mobile",
+        threadId: input.threadId,
+        manualContinuationOfRunId: input.runId,
+        useProviderFallback: true,
+        message: {
+          messageId: MessageId.make(randomUUID()),
+          role: "user",
+          text: "",
+          attachments: [],
+        },
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+        dispatchMode: "start",
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success") {
+    const queueHeld = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref))?.isHeld;
+    if (queueHeld === true) {
+      await resumeQueue(ref);
+    } else {
+      armLiveActivityForThread(ref);
+    }
+  }
   return result;
 }
 

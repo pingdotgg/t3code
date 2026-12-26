@@ -27,6 +27,7 @@ import {
 } from "../../state/entities";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
+import { SubagentContinuationCard } from "./SubagentContinuationCard";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
@@ -2095,6 +2096,15 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      canOperate={props.canOperateThread && !props.missingWorkspace}
+                      queueHeld={props.onResumeQueue !== null}
+                    />
+                    <SubagentContinuationCard
+                      key={`subagent-continue:${props.selectedThread.latestRun?.runId ?? ""}`}
+                      thread={props.selectedThread}
+                      environmentId={props.environmentId}
+                      canOperate={props.canOperateThread && !props.missingWorkspace}
+                      queueHeld={props.onResumeQueue !== null}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

@@ -5,6 +5,7 @@ import * as Tool from "effect/ai/Tool";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
+import { ProviderFallbackToolkit } from "./toolkits/providerFallback/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 
@@ -148,4 +149,20 @@ it("advertises null for the nested model selection ids t3_thread_import accepts 
     },
     required: ["model"],
   });
+});
+
+it("advertises provider fallback order items cleanly without non-string enums or array-or-object unions", () => {
+  const order = advertisedOptions(ProviderFallbackToolkit.tools.t3_provider_fallback_update, [
+    "order",
+  ]) as { items?: { properties?: Record<string, unknown>; required?: ReadonlyArray<string> } };
+  expect(order.items).toMatchObject({
+    properties: {
+      instanceId: { type: "string" },
+      model: { type: "string" },
+      options: { type: "object" },
+    },
+    required: ["instanceId", "model"],
+  });
+  expect(order.items?.properties?.options).not.toHaveProperty("anyOf");
+  expect(order.items?.properties?.options).not.toHaveProperty("items");
 });

@@ -219,6 +219,7 @@ import {
   TimelineEntry,
   type TimelineRow,
 } from "./Timeline.tsx";
+import { SubagentContinuationCard } from "./SubagentContinuationCard.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
   syncWorktreeSetupDetails,
@@ -1312,11 +1313,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : null}
         {shell ? <ThreadHandoffCard thread={shell} /> : null}
         {shell ? (
-          <UsageLimitRecoveryCard
-            key={shell.latestRun?.runId}
-            thread={shell}
-            environmentId={environmentId}
-          />
+          <>
+            <UsageLimitRecoveryCard
+              key={shell.latestRun?.runId}
+              thread={shell}
+              environmentId={environmentId}
+              canOperate={canOperate && missingWorkspace === null}
+            />
+            <SubagentContinuationCard
+              key={`subagent-continue:${shell.latestRun?.runId ?? ""}`}
+              thread={shell}
+              environmentId={environmentId}
+              canOperate={canOperate && missingWorkspace === null}
+            />
+          </>
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />
         {guestShare !== null ? (

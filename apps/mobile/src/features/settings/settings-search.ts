@@ -258,6 +258,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`API key`,
     msg({ context: "settings search keyword" })`binary path`,
     msg({ context: "settings search keyword" })`models`,
+    msg("Provider fallback"),
+    msg({ context: "settings search keyword" })`fallback`,
+    msg({ context: "settings search keyword" })`routing`,
+    msg({ context: "settings search keyword" })`switch below`,
+    msg({ context: "settings search keyword" })`reset credit`,
+    msg({ context: "settings search keyword" })`this device`,
   ],
   SettingsEnvironmentSourceControl: [
     msg("Source control providers"),

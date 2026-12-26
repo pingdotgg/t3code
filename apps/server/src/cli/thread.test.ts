@@ -3,8 +3,11 @@ import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeWS from "@effect/platform-node/NodeWS";
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -19,6 +22,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Schema from "effect/Schema";
 import { vi } from "vite-plus/test";
 
 import type { McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
@@ -1276,4 +1281,423 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const encodeResumeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeResumeRpcRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      _tag: Schema.String,
+      tag: Schema.optional(Schema.String),
+      id: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
+      payload: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+const decodeResumeClaims = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ scopes: Schema.Array(Schema.String) })),
+);
+
+const setupThreadResumeServer = Effect.fn(function* (options: {
+  readonly runStatus: "interrupted" | "failed" | "running";
+  readonly dispatchError?: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-resume-" });
+  const requests: Array<ReturnType<typeof decodeResumeRpcRequest>> = [];
+  const scopesSeen: Array<ReadonlyArray<string>> = [];
+  const now = "2026-09-26T00:00:00.000Z";
+  const server = yield* Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<NodeWS.WebSocketServer>((resolve) => {
+          const wsServer: NodeWS.WebSocketServer = new NodeWS.WebSocketServer(
+            { port: 0, host: "127.0.0.1" },
+            () => resolve(wsServer),
+          );
+        }),
+    ),
+    (wsServer) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            for (const client of wsServer.clients) client.terminate();
+            wsServer.close(() => resolve());
+          }),
+      ),
+  );
+  server.on("connection", (socket, request) => {
+    const tokenPayload = request.headers.authorization?.slice("Bearer ".length).split(".")[0] ?? "";
+    scopesSeen.push(
+      decodeResumeClaims(Buffer.from(tokenPayload, "base64url").toString("utf8")).scopes,
+    );
+    socket.on("message", (raw) => {
+      const rpc = decodeResumeRpcRequest(raw.toString());
+      requests.push(rpc);
+      if (rpc._tag !== "Request") return;
+      if (rpc.tag === ORCHESTRATION_V2_WS_METHODS.getThreadProjection) {
+        const input = rpc.payload as { readonly threadId: string };
+        socket.send(
+          encodeResumeJson({
+            _tag: "Exit",
+            requestId: rpc.id,
+            exit: {
+              _tag: "Success",
+              value: {
+                thread: {
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  id: input.threadId,
+                  projectId: "project-1",
+                  title: "Child worker",
+                  providerInstanceId: "codex",
+                  modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  branch: null,
+                  worktreePath: null,
+                  activeProviderThreadId: null,
+                  lineage: {
+                    rootThreadId: "parent-1",
+                    parentThreadId: "parent-1",
+                    parentRunId: "parent-run-1",
+                    relationshipToParent: "subagent",
+                    depth: 1,
+                  },
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                  archivedAt: null,
+                  deletedAt: null,
+                },
+                runs: [
+                  {
+                    id: "run-earlier",
+                    threadId: input.threadId,
+                    ordinal: 1,
+                    providerInstanceId: "codex",
+                    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+                    providerThreadId: null,
+                    userMessageId: "msg-1",
+                    rootNodeId: null,
+                    activeAttemptId: null,
+                    status: "completed",
+                    requestedAt: now,
+                    startedAt: now,
+                    completedAt: now,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                  {
+                    id: "run-limited",
+                    threadId: input.threadId,
+                    ordinal: 2,
+                    providerInstanceId: "codex",
+                    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+                    providerThreadId: null,
+                    userMessageId: "msg-2",
+                    rootNodeId: null,
+                    activeAttemptId: null,
+                    status: options.runStatus,
+                    requestedAt: now,
+                    startedAt: now,
+                    completedAt: options.runStatus === "running" ? null : now,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                ],
+                attempts: [],
+                nodes: [],
+                subagents: [],
+                providerSessions: [],
+                providerThreads: [],
+                providerTurns: [],
+                runtimeRequests: [],
+                messages: [],
+                plans: [],
+                turnItems: [],
+                checkpointScopes: [],
+                checkpoints: [],
+                contextHandoffs: [],
+                contextTransfers: [],
+                visibleTurnItems: [],
+                updatedAt: now,
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (rpc.tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand) {
+        if (options.dispatchError !== undefined) {
+          socket.send(
+            encodeResumeJson({
+              _tag: "Exit",
+              requestId: rpc.id,
+              exit: {
+                _tag: "Failure",
+                cause: [
+                  {
+                    _tag: "Fail",
+                    error: {
+                      _tag: "OrchestrationV2DispatchCommandError",
+                      commandId: "cmd-1",
+                      commandType: "message.dispatch",
+                      message: options.dispatchError,
+                    },
+                  },
+                ],
+              },
+            }),
+          );
+          return;
+        }
+        socket.send(
+          encodeResumeJson({
+            _tag: "Exit",
+            requestId: rpc.id,
+            exit: { _tag: "Success", value: { sequence: 42 } },
+          }),
+        );
+      }
+    });
+  });
+
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP address");
+  yield* persistServerRuntimeState({
+    path: path.join(baseDir, "userdata", "server-runtime.json"),
+    state: {
+      version: 1,
+      pid: process.pid,
+      port: address.port,
+      origin: `http://127.0.0.1:${address.port}`,
+      startedAt: now,
+    },
+  });
+  return { baseDir, requests, scopesSeen };
+});
+
+it.effect("list --include-subagents includes subagent child threads", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-sub-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const projectId = ProjectId.make("project-1");
+    const base = {
+      projectId,
+      createdBy: "user",
+      creationSource: "web",
+      status: "interrupted",
+      latestRunId: "run-1",
+      providerInstanceId: "codex",
+      model: "gpt-5.4",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      itemCount: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const root = {
+      ...base,
+      threadId: "root",
+      title: "Root",
+      parentThreadId: null,
+      relationshipToParent: null,
+    };
+    const subagent = {
+      ...base,
+      threadId: "child-1",
+      title: "Limited child",
+      parentThreadId: "root",
+      relationshipToParent: "subagent",
+    };
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--project",
+      projectId,
+      "--include-subagents",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool) => {
+        if (tool === "t3_project_list") {
+          return Effect.succeed({
+            structuredContent: {
+              projects: [{ id: projectId, title: "Project", workspaceRoot: baseDir }],
+              nextCursor: null,
+            },
+          });
+        }
+        if (tool === "t3_thread_list") {
+          return Effect.succeed({
+            structuredContent: {
+              projectId,
+              currentThreadId: null,
+              threads: [root, subagent],
+              nextCursor: null,
+              total: 2,
+            },
+          });
+        }
+        return Effect.die(`unexpected ${tool} call`);
+      }),
+    );
+    const output = (yield* TestConsole.logLines).join("\n");
+    assert.include(output, "child-1");
+    assert.include(output, "[subagent of root]");
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        TestConsole.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
+it.effect("resume --next-provider dispatches manual fallback continuation via service RPC", () =>
+  Effect.gen(function* () {
+    const service = yield* setupThreadResumeServer({ runStatus: "interrupted" });
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "resume",
+      "child-1",
+      "--next-provider",
+      "--json",
+      "--base-dir",
+      service.baseDir,
+    ]);
+    const out = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+      readonly threadId: string;
+      readonly continuedRunId: string;
+      readonly useProviderFallback: boolean;
+      readonly sequence: number;
+    };
+    assert.deepStrictEqual(out, {
+      threadId: "child-1",
+      continuedRunId: "run-limited",
+      useProviderFallback: true,
+      sequence: 42,
+    });
+    assert.deepStrictEqual(service.scopesSeen, [
+      [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+    ]);
+    const dispatched = service.requests.find(
+      (r) => r.tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    )?.payload as Record<string, unknown>;
+    assert.equal(dispatched.type, "message.dispatch");
+    assert.equal(dispatched.threadId, "child-1");
+    assert.equal(dispatched.manualContinuationOfRunId, "run-limited");
+    assert.equal(dispatched.useProviderFallback, true);
+    assert.equal(dispatched.text, "");
+    assert.deepStrictEqual(dispatched.attachments, []);
+    assert.deepStrictEqual(dispatched.dispatchMode, { type: "start_immediately" });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        FetchHttpClient.layer,
+        TestConsole.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "resume without --next-provider omits useProviderFallback and rejects conflicting/active runs",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* setupThreadResumeServer({ runStatus: "failed" });
+      yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+        "resume",
+        "child-1",
+        "--run",
+        "run-earlier",
+        "--json",
+        "--base-dir",
+        service.baseDir,
+      ]);
+      const dispatched = service.requests.find(
+        (r) => r.tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      )?.payload as Record<string, unknown>;
+      assert.equal(dispatched.manualContinuationOfRunId, "run-earlier");
+      assert.isUndefined(dispatched.useProviderFallback);
+
+      const conflict = yield* Effect.result(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "resume",
+          "child-1",
+          "--next-provider",
+          "--provider",
+          "claudeAgent",
+          "--model",
+          "claude-sonnet-4-6",
+          "--base-dir",
+          service.baseDir,
+        ]),
+      );
+      assert.equal(conflict._tag, "Failure");
+
+      const activeService = yield* setupThreadResumeServer({ runStatus: "running" });
+      const active = yield* Effect.result(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "resume",
+          "child-1",
+          "--fallback",
+          "--base-dir",
+          activeService.baseDir,
+        ]),
+      );
+      assert.equal(active._tag, "Failure");
+      if (active._tag === "Failure") assert.include(String(active.failure), "currently running");
+
+      const refusedService = yield* setupThreadResumeServer({
+        runStatus: "interrupted",
+        dispatchError: "No eligible fallback provider has enough remaining quota.",
+      });
+      const refused = yield* Effect.result(
+        Command.runWith(threadCommand, { version: "0.0.0" })([
+          "resume",
+          "child-1",
+          "--next-provider",
+          "--base-dir",
+          refusedService.baseDir,
+        ]),
+      );
+      assert.equal(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.include(String(refused.failure), "No eligible fallback provider");
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          NetService.layer,
+          FetchHttpClient.layer,
+          TestConsole.layer,
+        ),
+      ),
+    ),
 );

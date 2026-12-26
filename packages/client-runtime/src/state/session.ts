@@ -26,6 +26,7 @@ import {
   RemoteEnvironmentAuthUndeclaredStatusError,
 } from "../rpc/http.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { registerProviderFallbackSessionStateAtom } from "../providerFallback.ts";
 import {
   EnvironmentSessions,
   initialConfigChanges,
@@ -218,6 +219,7 @@ export function createEnvironmentSessionAtoms<R, E>(
   const existing = sessionAtomsByRuntime.get(runtime);
   if (existing) return existing as ReturnType<typeof makeEnvironmentSessionAtoms<R, E>>;
   const atoms = makeEnvironmentSessionAtoms(runtime);
+  registerProviderFallbackSessionStateAtom(atoms.sessionStateValueAtom);
   sessionAtomsByRuntime.set(runtime, atoms);
   return atoms;
 }

@@ -52,6 +52,11 @@ export type T3McpToolSummaryAction =
   | "project-delete"
   | "project-clone"
   | "environment-read"
+  | "provider-fallback-read"
+  | "provider-fallback-update"
+  | "provider-usage-limits"
+  | "provider-reset-credit"
+  | "task-resume-fallback"
   | "storage-analyze"
   | "storage-manage"
   | "environment-links"
@@ -459,6 +464,26 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_environment_preferences_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
+  ),
+  t3_provider_fallback_read: tool(
+    ["Read", "Reading", "Read", "provider fallback settings"],
+    "provider-fallback-read",
+  ),
+  t3_provider_fallback_update: tool(
+    ["Update", "Updating", "Updated", "provider fallback settings"],
+    "provider-fallback-update",
+  ),
+  t3_provider_usage_limits: tool(
+    ["Read", "Reading", "Read", "provider usage limits"],
+    "provider-usage-limits",
+  ),
+  t3_provider_reset_credit_redeem: tool(
+    ["Redeem", "Redeeming", "Redeemed", "a provider reset credit"],
+    "provider-reset-credit",
+  ),
+  task_resume_fallback: tool(
+    ["Resume", "Resuming", "Resumed", "a subagent on the next provider"],
+    "task-resume-fallback",
   ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),

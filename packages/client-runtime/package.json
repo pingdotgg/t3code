@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./providerFallback": "./src/providerFallback.ts",
     "./worktreeManagement": "./src/worktreeManagement.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",

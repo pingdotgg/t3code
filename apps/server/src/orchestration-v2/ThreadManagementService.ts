@@ -63,6 +63,10 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import { resolveProviderFallback } from "./providerFallbackResolver.ts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -789,6 +793,11 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const providerRegistryOption = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const providerInstancesOption = yield* Effect.serviceOption(
+    ProviderInstanceRegistry.ProviderInstanceRegistry,
+  );
+  const usageLimitSourcesOption = yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -999,10 +1008,83 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const resolveFallbackCommand = Effect.fn(
+    "orchestrationV2.threadManagement.resolveFallbackCommand",
+  )(function* (command: OrchestrationV2ServerCommand) {
+    if (
+      command.type !== "message.dispatch" ||
+      command.useProviderFallback !== true ||
+      command.modelSelection !== undefined
+    ) {
+      return command;
+    }
+    const existingReceipt = yield* receipts
+      .getByCommandId(command.commandId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isSome(existingReceipt)) return command;
+    if (Option.isNone(providerRegistryOption) || Option.isNone(providerInstancesOption)) {
+      return yield* new Orchestrator.OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Provider fallback is unavailable on this server.",
+      });
+    }
+    const projection = yield* orchestrator.getThreadRecords(command.threadId, ["runs"]);
+    const latestRun = projection.runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+    const startRunId = command.manualContinuationOfRunId ?? latestRun?.id;
+    const byId = new Map(projection.runs.map((run) => [run.id, run]));
+    const visited = new Set<string>();
+    const excludeSelections: Array<Pick<ModelSelection, "instanceId" | "model">> = [];
+    let cursor = startRunId;
+    while (cursor && !visited.has(cursor)) {
+      visited.add(cursor);
+      const run = byId.get(cursor);
+      if (!run || run.status !== "failed") break;
+      excludeSelections.push(run.modelSelection);
+      cursor = run.usageLimitContinuationOfRunId ?? run.manualContinuationOfRunId;
+    }
+    const resolution = yield* resolveProviderFallback({
+      currentSelection: projection.thread.modelSelection,
+      projectId: projection.thread.projectId,
+      deviceId: command.fallbackDeviceId ?? null,
+      confirmedLimit: true,
+      excludeSelections,
+      allowAutoRedeem: true,
+      forceSwitch: true,
+      requireEnabled: true,
+    }).pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, serverSettings),
+      Effect.provideService(ProviderRegistry.ProviderRegistry, providerRegistryOption.value),
+      Effect.provideService(
+        ProviderInstanceRegistry.ProviderInstanceRegistry,
+        providerInstancesOption.value,
+      ),
+      Option.isSome(usageLimitSourcesOption)
+        ? Effect.provideService(UsageLimitSources.UsageLimitSources, usageLimitSourcesOption.value)
+        : (effect) => effect,
+    );
+    if (resolution.action === "none") {
+      return yield* new Orchestrator.OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: resolution.reason,
+      });
+    }
+    return {
+      ...command,
+      modelSelection: resolution.selection,
+      ...(resolution.action === "redeemed" && command.text.trim().length === 0
+        ? { text: "Usage limit reset credit redeemed. Continue where you left off." }
+        : {}),
+    };
+  });
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
     const result = ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+      Effect.andThen(resolveFallbackCommand(command)),
+      Effect.flatMap((resolved) =>
+        assertDispatchTargetEnabled(resolved).pipe(Effect.andThen(orchestrator.dispatch(resolved))),
+      ),
     );
     if (!observe || command.type !== "thread.visit" || !command.opened) return result;
     return result.pipe(

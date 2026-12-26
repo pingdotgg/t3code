@@ -16,6 +16,7 @@ import {
   NodeId,
   ProjectId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { pendingGuestMessageCount } from "@t3tools/contracts/guestShare";
 import {
   isIntermediateCheckpointBaseline,
@@ -272,7 +273,21 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly refusedContinuationOfRunId?: RunId;
 };
 
-type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
+type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
+  readonly latestRunModel: string;
+  readonly projectId?: ProjectId;
+  readonly modelSelection?: ModelSelection;
+  readonly isSubagent?: boolean;
+};
+
+export interface ProjectionActiveFallbackCandidate {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly isSubagent: boolean;
+  readonly activeRunId: RunId;
+  readonly modelSelection: ModelSelection;
+  readonly activeRunStartedAt: DateTime.Utc | null;
+}
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -1093,10 +1108,14 @@ export interface ProjectionStoreV2Shape {
     readonly threadId?: ThreadId;
     readonly includePendingResumes?: boolean;
     readonly activeLimitsOnly?: boolean;
+    readonly includeFallbackCandidates?: boolean;
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
+  readonly getActiveFallbackCandidates: (options: {
+    readonly includeMainThreads: boolean;
+  }) => Effect.Effect<ReadonlyArray<ProjectionActiveFallbackCandidate>, ProjectionStoreV2Error>;
   /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
@@ -7712,12 +7731,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? sql`(julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                   OR (json_extract(item.payload_json, '$.failure.resetAt') IS NULL
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
-                : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
+                : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL) OR (${booleanInt(options.includeFallbackCandidates === true)} AND (json_extract(item.payload_json, '$.failure.resetAt') IS NULL OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))))
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
             AND (
-              (
+              ${booleanInt(options.includeFallbackCandidates === true)}
+              OR (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND (
                   json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
@@ -7797,6 +7817,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const refusedSource = options.activeLimitsOnly ? null : row.continuation_of_run_id;
           candidates.push({
             id: thread.id,
+            projectId: thread.projectId,
+            modelSelection: thread.modelSelection,
+            isSubagent: thread.lineage?.relationshipToParent === "subagent",
             providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
@@ -7823,6 +7846,64 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
+          });
+        }
+        return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const getActiveFallbackCandidates = Effect.fn("ProjectionStore.getActiveFallbackCandidates")(
+      function* (options: { readonly includeMainThreads: boolean }) {
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly payload_json: string;
+          readonly updated_at: string;
+          readonly run_id: string;
+          readonly run_payload_json: string;
+        }>`
+          SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.payload_json AS run_payload_json
+          FROM orchestration_v2_projection_threads t
+          INNER JOIN orchestration_v2_projection_runs r
+            ON r.thread_id = t.thread_id
+            AND r.status IN ('running', 'waiting')
+          WHERE t.deleted_at IS NULL
+            AND t.archived_at IS NULL
+            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
+            AND (${booleanInt(options.includeMainThreads)}
+              OR json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent')
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads parent
+              WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                AND (
+                  json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                  OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                  OR parent.deleted_at IS NOT NULL
+                )
+            )
+          ORDER BY t.thread_id
+        `;
+        const candidates: Array<ProjectionActiveFallbackCandidate> = [];
+        for (const row of rows) {
+          const decoded = yield* Effect.all([
+            decodeThreadRow(row),
+            decodeRunPayload(row.run_payload_json),
+          ]).pipe(Effect.option);
+          if (Option.isNone(decoded)) continue;
+          const [thread, run] = decoded.value;
+          candidates.push({
+            id: thread.id,
+            projectId: thread.projectId,
+            isSubagent: thread.lineage?.relationshipToParent === "subagent",
+            activeRunId: run.id,
+            modelSelection: run.modelSelection,
+            activeRunStartedAt: run.startedAt,
           });
         }
         return candidates;
@@ -15342,6 +15423,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
+      getActiveFallbackCandidates: readOnReader(getActiveFallbackCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       endDeletedThreadProviderWork,

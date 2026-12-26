@@ -111,6 +111,7 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "CloudVoice":
       return "voice";
     case "Providers":
+    case "ProviderFallback":
     case "ProviderEnvironments":
     case "Provider":
     case "ProviderModels":
@@ -474,6 +475,12 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`API key`,
             msg({ context: "settings search keyword" })`binary path`,
             msg({ context: "settings search keyword" })`models`,
+            msg("Provider fallback"),
+            msg({ context: "settings search keyword" })`fallback`,
+            msg({ context: "settings search keyword" })`routing`,
+            msg({ context: "settings search keyword" })`switch below`,
+            msg({ context: "settings search keyword" })`reset credit`,
+            msg({ context: "settings search keyword" })`this device`,
           ],
           open: openPage("Providers"),
         },

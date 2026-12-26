@@ -20,10 +20,12 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
+import { continueSubagentOnNextProvider } from "../../state/threadRun.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { continuableT3SubagentRunId } from "../settings/providerFallback.logic.ts";
 
 const formatResetDate = (iso: string) =>
   new Date(iso).toLocaleString(undefined, {
@@ -40,6 +42,7 @@ const formatResetDate = (iso: string) =>
 export function UsageLimitRecoveryCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
+  readonly canOperate?: boolean;
 }) {
   if (props.thread.runtime?.status !== "failed" || !props.thread.latestRun?.runId) return null;
   return <UsageLimitRecoveryCardContent {...props} />;
@@ -48,11 +51,13 @@ export function UsageLimitRecoveryCard(props: {
 function UsageLimitRecoveryCardContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
+  readonly canOperate?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { thread, environmentId } = props;
+  const { thread, environmentId, canOperate = false } = props;
   const [pending, setPending] = useState(false);
+  const [fallbackPending, setFallbackPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
@@ -83,6 +88,7 @@ function UsageLimitRecoveryCardContent(props: {
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+  const fallbackRunId = canOperate ? continuableT3SubagentRunId(thread.source) : null;
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -133,6 +139,26 @@ function UsageLimitRecoveryCardContent(props: {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
           mNow(msg("Could not change limit recovery.")),
+      );
+    }
+  }
+
+  async function handleContinueOnNextProvider() {
+    if (!fallbackRunId || fallbackPending) return;
+    setFallbackPending(true);
+    setError(null);
+    const result = await continueSubagentOnNextProvider({
+      environmentId,
+      threadId: thread.id,
+      runId: fallbackRunId,
+      runtimeMode: thread.runtimeMode,
+      interactionMode: thread.interactionMode,
+    });
+    setFallbackPending(false);
+    if (result._tag === "Failure") {
+      setError(
+        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+          mNow(msg("Could not continue subagent on the next provider.")),
       );
     }
   }
@@ -214,7 +240,7 @@ function UsageLimitRecoveryCardContent(props: {
             {resetText}
           </Text>
         ) : null}
-        {chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule || fallbackRunId !== null ? (
           // The margins cancel the 44 pt touch height so the links sit 8 pt under the text.
           <View
             layout={{
@@ -225,6 +251,15 @@ function UsageLimitRecoveryCardContent(props: {
               marginBottom: -12,
             }}
           >
+            {fallbackRunId !== null ? (
+              <RecoveryAction
+                label={
+                  fallbackPending ? m(msg("Continuing…")) : m(msg("Continue on next provider"))
+                }
+                disabled={pending || fallbackPending}
+                onPress={() => void handleContinueOnNextProvider()}
+              />
+            ) : null}
             {chatGptLimit ? (
               <RecoveryAction label={action.label} disabled={actionPending} onPress={action.run} />
             ) : null}
@@ -238,12 +273,12 @@ function UsageLimitRecoveryCardContent(props: {
                         ? m(msg("Resume now"))
                         : m(msg("Resume at reset"))
                   }
-                  disabled={pending}
+                  disabled={pending || fallbackPending}
                   onPress={() => void toggle("resume")}
                 />
                 <RecoveryAction
                   label={snoozed ? m(msg("Wake now")) : m(msg("Snooze until reset"))}
-                  disabled={pending || (!snoozed && resetPassed)}
+                  disabled={pending || fallbackPending || (!snoozed && resetPassed)}
                   onPress={() => void toggle("snooze")}
                 />
               </>

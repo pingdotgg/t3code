@@ -97,6 +97,7 @@ import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestr
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
+import { ProviderFallbackToolkit } from "../../apps/server/src/mcp/toolkits/providerFallback/tools.ts";
 import {
   CHILD_PULL_REQUEST_REPORT_NEXT,
   OPENED_PULL_REQUEST_NEXT,
@@ -593,6 +594,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   ThreadToolkit,
   AttachmentToolkit,
   ProjectToolkit,
+  ProviderFallbackToolkit,
   EnvironmentToolkit,
   ThemeToolkit,
   HomeWidgetToolkit,

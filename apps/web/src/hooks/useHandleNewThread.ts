@@ -59,6 +59,7 @@ import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import { providerFallbackDeviceKeyAtom } from "@t3tools/client-runtime/providerFallback";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
@@ -200,6 +201,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
       settings: targetServerSettings,
       projectId: projectRef.projectId,
+      deviceId: appAtomRegistry.get(providerFallbackDeviceKeyAtom(projectRef.environmentId)),
       now: Date.now(),
     });
     const projectDefaultModelSelection = fallbackResolution.fallback

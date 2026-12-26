@@ -13,7 +13,7 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { GaugeIcon } from "lucide-react";
+import { ArrowRightLeftIcon, GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
@@ -37,6 +37,8 @@ type RecoveryProps = {
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
+  onContinueWithFallback?: (() => void) | undefined;
+  continuingWithFallback?: boolean | undefined;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
 };
 
@@ -73,6 +75,40 @@ function limitRecoveryScheduleState(
   return { canSchedule, resumes, displayAt };
 }
 
+export function subagentFallbackBannerItem(
+  props: {
+    readonly runId: RunId;
+    readonly reason: "interrupted" | "usage_limit";
+    readonly disabled: boolean;
+    readonly continuing: boolean;
+    readonly onContinue: () => void;
+  },
+  resolve: MessageResolver = mSource,
+): ComposerBannerStackItem {
+  return {
+    id: `subagent-fallback-continue:${props.runId}`,
+    variant: props.reason === "usage_limit" ? "warning" : "default",
+    group: "environment",
+    icon: <ArrowRightLeftIcon />,
+    title:
+      props.reason === "usage_limit"
+        ? resolve(msg("Subagent hit usage limit"))
+        : resolve(msg("Subagent interrupted")),
+    description: resolve(msg("Continue on the next eligible provider while keeping this work.")),
+    actions: (
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+        <InlineButton
+          touchTarget="padded"
+          disabled={props.disabled || props.continuing}
+          onClick={props.onContinue}
+        >
+          {props.continuing ? <T>Continuing…</T> : <T>Continue on next provider</T>}
+        </InlineButton>
+      </span>
+    ),
+  };
+}
+
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
   providedResolve?: MessageResolver,
@@ -101,6 +137,26 @@ function usageLimitRecoveryBannerItem(
   const recoveryActions = canSchedule ? (
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
+  const fallbackAction = props.onContinueWithFallback ? (
+    <InlineButton
+      touchTarget="padded"
+      disabled={props.continuingWithFallback}
+      onClick={props.onContinueWithFallback}
+    >
+      {props.continuingWithFallback ? <T>Continuing…</T> : <T>Continue on next provider</T>}
+    </InlineButton>
+  ) : null;
+  const combinedActions =
+    fallbackAction === null ? (
+      recoveryActions
+    ) : recoveryActions === null ? (
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">{fallbackAction}</span>
+    ) : (
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="px-1">{fallbackAction}</span>
+        {recoveryActions}
+      </span>
+    );
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const formattedTime = shownAt
@@ -124,7 +180,7 @@ function usageLimitRecoveryBannerItem(
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
       description: resetDescription,
-      actions: recoveryActions,
+      actions: combinedActions,
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
@@ -144,7 +200,7 @@ function usageLimitRecoveryBannerItem(
         {workspaceLimit && props.isRetry && resumes ? (
           <span className="text-muted-foreground">{resetDescription}</span>
         ) : null}
-        {recoveryActions}
+        {combinedActions}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
             <T>Copy request for admin</T>

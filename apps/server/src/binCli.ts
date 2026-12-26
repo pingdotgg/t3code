@@ -23,6 +23,7 @@ import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
 import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
+import type { fallbackCommand } from "./cli/fallback.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
@@ -134,6 +135,7 @@ type LoadedCliSubcommand =
   | typeof projectCommand
   | typeof worktreeCommand
   | typeof threadCommand
+  | typeof fallbackCommand
   | typeof feedbackCommand
   | typeof usageCommand
   | typeof workflowCommand
@@ -247,6 +249,12 @@ function makeSubcommandEntries(
       name: "usage",
       description: "Read usage and subscription limits as JSON from the running local server.",
       load: () => import("./cli/usage.ts").then((m) => m.usageCommand),
+    },
+    {
+      name: "fallback",
+      description:
+        "Configure provider fallback order, quota thresholds, reset credits, and per-device overrides.",
+      load: () => import("./cli/fallback.ts").then((m) => m.fallbackCommand),
     },
     {
       name: "feedback",

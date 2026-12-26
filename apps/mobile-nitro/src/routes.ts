@@ -361,6 +361,7 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  ProviderFallback: { readonly environmentId: EnvironmentId };
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };

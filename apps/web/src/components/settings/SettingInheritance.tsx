@@ -136,6 +136,25 @@ function formatValue(
       const label = BACKGROUND_ACTIVITY_PROFILE_LABELS[value.profile];
       return label ? resolve(label) : value.profile;
     }
+    if (key === "providerFallback" && "enabled" in value && typeof value.enabled === "boolean") {
+      return value.enabled
+        ? resolve(msg({ context: "setting value" })`On`)
+        : resolve(msg({ context: "setting value" })`Off`);
+    }
+    if (key === "providerFallbackByDevice") {
+      const count = Object.keys(value).length;
+      return count === 0
+        ? resolve(msg({ context: "setting value" })`None`)
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`${{ count }} device`,
+                other: part`${{ count }} devices`,
+              },
+            )}`,
+          );
+    }
     if ("model" in value && typeof value.model === "string") return value.model;
     if ("mode" in value && typeof value.mode === "string") {
       if (key === "worktreeCleanup") {

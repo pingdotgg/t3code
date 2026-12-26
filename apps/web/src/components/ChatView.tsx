@@ -14,6 +14,7 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { providerFallbackDeviceKeyAtom } from "@t3tools/client-runtime/providerFallback";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
@@ -49,7 +50,10 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
-import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import {
+  subagentFallbackBannerItem,
+  useUsageLimitRecoveryBannerItem,
+} from "./chat/UsageLimitRecoveryBanner";
 import {
   isThreadEnvironmentLocked,
   resolveDraftHeroState,
@@ -74,6 +78,7 @@ import {
 import {
   deriveProactiveSubagentsKey,
   hasActiveFamilySubagents,
+  resolveSubagentThreadFallbackRun,
 } from "./chat/threadSubagentsPanel.logic";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
@@ -1088,6 +1093,9 @@ export default function ChatView(props: ChatViewProps) {
     return deadlines;
   })();
   const draftModelNowMs = useNowAfterDeadlines(draftFallbackResetDeadlines);
+  const draftFallbackDeviceKey = useAtomValue(
+    providerFallbackDeviceKeyAtom(draftThread?.environmentId ?? environmentId),
+  );
   const draftModelResolution = draftThread
     ? resolveNewThreadModelSelection({
         defaultSelection: draftResolvedDefaultSelection,
@@ -1095,6 +1103,7 @@ export default function ChatView(props: ChatViewProps) {
         providers: draftProviders,
         settings,
         projectId: draftThread.projectId,
+        deviceId: draftFallbackDeviceKey,
         now: draftModelNowMs,
       })
     : null;
@@ -3178,6 +3187,47 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const subagentFallbackRun = isServerThread
+    ? resolveSubagentThreadFallbackRun({
+        sideThreadKind,
+        projection: serverProjection,
+        runtime: serverRuntime,
+      })
+    : null;
+  const canContinueSubagentWithFallback =
+    subagentFallbackRun !== null &&
+    canOperateThread &&
+    missingWorkspace === null &&
+    !activeEnvironmentUnavailable &&
+    !threadDetailLoading &&
+    !isRevertingCheckpoint &&
+    pendingApprovals.length === 0 &&
+    pendingUserInputs.length === 0;
+  const { onResume, onContinueWithFallback, isResuming, resumingMode } = useComposerResume({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    activeThread,
+    resumableRunId,
+    fallbackContinuableRunId: subagentFallbackRun?.runId ?? null,
+    hasHeldQueuedRuns,
+    canResume: canResume && missingWorkspace === null,
+    canContinueWithFallback: canContinueSubagentWithFallback,
+    isSendBusy,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    activeEnvironmentUnavailable,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    composerRef,
+    persistThreadSettingsForNextTurn,
+    clearUsageLimitsFor,
+    scrollToEnd,
+    setThreadError,
+  });
+  const onContinueWithFallbackStable = useStableCallback(() => {
+    void onContinueWithFallback();
+  });
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -3194,6 +3244,12 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          ...(canContinueSubagentWithFallback
+            ? {
+                onContinueWithFallback: onContinueWithFallbackStable,
+                continuingWithFallback: resumingMode === "fallback",
+              }
+            : {}),
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -3257,6 +3313,23 @@ export default function ChatView(props: ChatViewProps) {
           ]
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
+    const subagentFallbackItems =
+      canContinueSubagentWithFallback &&
+      limitRecoveryBanner === null &&
+      subagentFallbackRun !== null
+        ? [
+            subagentFallbackBannerItem(
+              {
+                runId: subagentFallbackRun.runId,
+                reason: subagentFallbackRun.reason,
+                disabled: isResuming || isSendBusy,
+                continuing: resumingMode === "fallback",
+                onContinue: onContinueWithFallbackStable,
+              },
+              messages,
+            ),
+          ]
+        : [];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
     );
@@ -3281,6 +3354,7 @@ export default function ChatView(props: ChatViewProps) {
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
+        ...subagentFallbackItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
         ...projectCloneItems,
@@ -3294,6 +3368,7 @@ export default function ChatView(props: ChatViewProps) {
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
+      ...subagentFallbackItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
       ...projectCloneItems,
@@ -3635,26 +3710,6 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
-  });
-  const { onResume, isResuming } = useComposerResume({
-    environmentId,
-    routeThreadKey,
-    currentRouteThreadKeyRef,
-    activeThread,
-    resumableRunId,
-    hasHeldQueuedRuns,
-    canResume: canResume && missingWorkspace === null,
-    isSendBusy,
-    isRevertingCheckpoint,
-    threadDetailLoading,
-    activeEnvironmentUnavailable,
-    runtimeMode,
-    localCheckoutBranchMismatch,
-    composerRef,
-    persistThreadSettingsForNextTurn,
-    clearUsageLimitsFor,
-    scrollToEnd,
-    setThreadError,
   });
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,

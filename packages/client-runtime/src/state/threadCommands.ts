@@ -304,6 +304,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     dismissUserInput: threadCommand("dismiss-user-input", dismissThreadUserInput),
     revertCheckpoint: threadCommand("revert-checkpoint", revertThreadCheckpoint),
     stopSession: threadCommand("stop-session", stopThreadSession),
+    takeover: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:takeover",
+      tag: WS_METHODS.threadTakeover,
+    }),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
     mergeBack: createEnvironmentCommand(runtime, {

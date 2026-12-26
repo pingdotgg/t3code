@@ -9093,21 +9093,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const quotaOrFallbackRecovery =
+        command.usageLimitQuotaRecovered === true || command.useProviderFallback === true;
+      const blockedByStandardSchedule =
+        !quotaOrFallbackRecovery &&
+        (!recovery?.autoResume ||
+          recovery.requestId !== command.usageLimitRecoveryRequestId ||
+          recovery.runId !== run?.id ||
+          recovery.resetAt !==
+            (run ? usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) : null) ||
+          Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now));
+      const blockedByProviderChange =
+        command.useProviderFallback !== true &&
+        projection.thread.providerInstanceId !== run?.providerInstanceId;
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
-        !recovery?.autoResume ||
-        recovery.requestId !== command.usageLimitRecoveryRequestId ||
-        recovery.runId !== run.id ||
-        recovery.resetAt !==
-          usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
-        Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
+        blockedByStandardSchedule ||
+        blockedByProviderChange ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
-        projection.thread.providerInstanceId !== run.providerInstanceId ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
-        (projection.thread.snoozedUntil != null &&
+        (command.useProviderFallback !== true &&
+          projection.thread.snoozedUntil != null &&
           DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
       ) {
         yield* emit(

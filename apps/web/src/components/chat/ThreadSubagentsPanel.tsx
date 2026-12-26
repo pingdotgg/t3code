@@ -38,7 +38,13 @@ import { LegendList } from "@legendapp/list/react";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  ArrowRightLeftIcon,
   ArrowUpRightIcon,
   BotIcon,
   ChevronDownIcon,
@@ -51,7 +57,7 @@ import { createContext, Fragment, use, useState, type ReactNode } from "react";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
-import { cn } from "~/lib/utils";
+import { cn, newMessageId } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -92,8 +98,10 @@ import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import {
+  resolvePanelSubagentFallbackTarget,
   resolvePanelSubagentStopTarget,
   toSubagentElapsedInput,
+  type PanelSubagentFallbackTarget,
   type PanelSubagentStopTarget,
 } from "./threadSubagentsPanel.logic";
 
@@ -121,6 +129,7 @@ interface PanelCtxValue {
     ReadonlyArray<ThreadSubagentOverviewRow>
   >;
   readonly stoppingId: string | null;
+  readonly continuingId: string | null;
   readonly expandedWorkflows: ReadonlyMap<string, boolean>;
   readonly openPhases: ReadonlyMap<string, ReadonlyMap<number, boolean>>;
   readonly setWorkflowExpanded: (rowKey: string, expanded: boolean) => void;
@@ -130,6 +139,10 @@ interface PanelCtxValue {
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
+  readonly continueFallbackTarget: (
+    continueKey: string,
+    target: PanelSubagentFallbackTarget,
+  ) => void;
 }
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
@@ -203,32 +216,47 @@ function SubagentRowTrailing(props: {
   readonly status: ThreadSubagentOverviewRow["status"];
   readonly active: boolean;
   readonly attention?: string | null;
+  readonly usageLimited?: boolean;
   readonly timing: ReturnType<typeof toSubagentElapsedInput>;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const failed = props.status === "failed";
+  const interrupted = props.status === "interrupted";
   const hasElapsed = deriveSubagentElapsedMs(props.timing, 0) !== null;
   const showLabel =
-    props.active || failed || props.status === "waiting" || Boolean(props.attention) || !hasElapsed;
+    props.active ||
+    failed ||
+    interrupted ||
+    props.status === "waiting" ||
+    Boolean(props.attention) ||
+    !hasElapsed;
+  const statusLabel =
+    props.attention ??
+    (props.usageLimited && failed
+      ? gt`Usage limit`
+      : threadRelationshipStatusLabel(props.status, m));
   return (
     <span
       className={cn(
         "flex items-center gap-1",
         props.attention || props.active
           ? "text-info"
-          : failed
-            ? "text-destructive"
-            : "text-muted-foreground",
+          : props.usageLimited && failed
+            ? "text-warning-foreground"
+            : failed
+              ? "text-destructive"
+              : "text-muted-foreground",
       )}
     >
       {showLabel ? (
-        <span className={props.attention ? "font-medium" : undefined}>
-          {props.attention ?? threadRelationshipStatusLabel(props.status, m)}
-        </span>
+        <span className={props.attention ? "font-medium" : undefined}>{statusLabel}</span>
       ) : null}
       {hasElapsed ? (
         <>
-          {props.active || failed || props.attention ? <span aria-hidden>·</span> : null}
+          {props.active || failed || interrupted || props.attention ? (
+            <span aria-hidden>·</span>
+          ) : null}
           <span className="text-muted-foreground">
             <AgentElapsed environmentId={props.environmentId} agent={props.timing} compact />
           </span>
@@ -530,10 +558,19 @@ function SubagentRowItem(props: {
     canOperate: ctx.canOperate,
     canOperateWorkflow: ctx.canOperateWorkflow,
   });
+  const fallbackTarget = resolvePanelSubagentFallbackTarget({
+    subagent: rawSubagent ?? subagent,
+    childThreadId,
+    childThread: childShell,
+    status,
+    active,
+    canOperate: ctx.canOperate,
+  });
   const stopKey =
     stopTarget?.kind === "workflow"
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
+  const continueKey = childThreadId ?? subagent?.id ?? row.key;
   const openTrigger = (id: ThreadId | null) =>
     id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
   const openDot = (id: ThreadId | null) =>
@@ -687,6 +724,7 @@ function SubagentRowItem(props: {
             status={shownStatus}
             active={active}
             attention={attention}
+            usageLimited={childShell?.lastErrorClass === "usage_limit"}
             timing={timing}
           />
         }
@@ -772,8 +810,22 @@ function SubagentRowItem(props: {
           ) : null
         }
         actions={
-          stopTarget !== null || childThreadId !== null ? (
+          stopTarget !== null || fallbackTarget !== null || childThreadId !== null ? (
             <>
+              {fallbackTarget !== null ? (
+                <RowActionButton
+                  label={gt`Continue ${{ threadTitle: title }} on next provider`}
+                  tooltip={<T>Continue on next provider</T>}
+                  disabled={ctx.continuingId !== null || ctx.stoppingId !== null}
+                  onClick={() => ctx.continueFallbackTarget(continueKey, fallbackTarget)}
+                >
+                  {ctx.continuingId === continueKey ? (
+                    <Spinner size="xs" />
+                  ) : (
+                    <ArrowRightLeftIcon aria-hidden className="size-3.5" />
+                  )}
+                </RowActionButton>
+              ) : null}
               {stopTarget !== null ? (
                 <RowActionButton
                   label={
@@ -888,12 +940,14 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [continuingId, setContinuingId] = useState<string | null>(null);
   // Rows unmount as they scroll out of view, so what the user opened and closed is kept here.
   const [expandedWorkflows, setExpandedWorkflows] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
@@ -958,6 +1012,40 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
+  const continueFallbackTarget = async (
+    continueKey: string,
+    target: PanelSubagentFallbackTarget,
+  ) => {
+    if (continuingId !== null || stoppingId !== null) return;
+    setContinuingId(continueKey);
+    const result = await startTurn({
+      environmentId,
+      input: {
+        threadId: target.threadId,
+        manualContinuationOfRunId: target.runId,
+        useProviderFallback: true,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: "",
+          attachments: [],
+        },
+        runtimeMode: target.runtimeMode,
+        interactionMode: target.interactionMode,
+        dispatchMode: "start",
+      },
+    });
+    setContinuingId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not continue on the next provider`,
+        description: thrownErrorMessage(error, m),
+      });
+    }
+  };
+
   if (overview.rows.length === 0) {
     const loadingEmpty =
       familyReadState === "pending" ||
@@ -1016,6 +1104,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,
           stoppingId,
+          continuingId,
           expandedWorkflows,
           openPhases,
           setWorkflowExpanded: (rowKey, expanded) =>
@@ -1041,6 +1130,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           },
           openInMain,
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
+          continueFallbackTarget: (continueKey, target) =>
+            void continueFallbackTarget(continueKey, target),
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">

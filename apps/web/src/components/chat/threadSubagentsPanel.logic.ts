@@ -1,5 +1,7 @@
+import { sideThreadKindOf, type SideThreadKind } from "@t3tools/client-runtime/side-thread";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { RuntimeSubagent } from "@t3tools/client-runtime/state/subagentRuntime";
+import type { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import {
   isSubagentShellActive,
   resolveOverviewSubagentStopTarget,
@@ -8,7 +10,7 @@ import {
   type SubagentShellTimingSource,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
-import type { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2Run,
@@ -16,9 +18,23 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 
 export type PanelSubagentStopTarget = OverviewSubagentStopTarget;
+
+export interface PanelSubagentFallbackTarget {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly reason: "interrupted" | "usage_limit";
+}
+
+export interface SubagentFallbackContinuationRun {
+  readonly runId: RunId;
+  readonly reason: "interrupted" | "usage_limit";
+}
 
 export function toSubagentElapsedInput(input: {
   readonly status: OrchestrationV2TurnItemStatus;
@@ -101,6 +117,91 @@ export function resolvePanelSubagentStopTarget(input: {
   });
   if (target === null) return null;
   return (target.kind === "workflow" ? input.canOperateWorkflow : input.canOperate) ? target : null;
+}
+
+/**
+ * Resolves fallback continuation for an interrupted or usage-limited app-owned subagent row.
+ * Provider-native children and children without their own local T3 thread return null.
+ */
+export function resolvePanelSubagentFallbackTarget(input: {
+  readonly subagent: Pick<OrchestrationV2Subagent, "origin" | "remoteChild"> | null | undefined;
+  readonly childThreadId: ThreadId | null;
+  readonly childThread: Pick<
+    OrchestrationV2ThreadShell,
+    | "lineage"
+    | "creationSource"
+    | "status"
+    | "lastErrorClass"
+    | "latestRunId"
+    | "activeRunId"
+    | "pendingRuntimeRequest"
+    | "runtimeMode"
+    | "interactionMode"
+    | "archivedAt"
+    | "deletedAt"
+  > | null;
+  readonly status: OrchestrationV2TurnItemStatus;
+  readonly active: boolean;
+  readonly canOperate: boolean;
+}): PanelSubagentFallbackTarget | null {
+  const { subagent, childThreadId, childThread, status, active, canOperate } = input;
+  if (!canOperate || active || childThreadId === null || childThread === null) return null;
+  if (subagent?.origin === "provider_native" || subagent?.remoteChild !== undefined) return null;
+  if (sideThreadKindOf(childThread) !== "subagent") return null;
+  if (
+    childThread.deletedAt !== null ||
+    childThread.archivedAt !== null ||
+    childThread.activeRunId !== null ||
+    childThread.pendingRuntimeRequest !== null ||
+    childThread.latestRunId === null
+  ) {
+    return null;
+  }
+  const usageLimited =
+    (status === "failed" || childThread.status === "failed") &&
+    childThread.lastErrorClass === "usage_limit";
+  const interrupted = status === "interrupted" || childThread.status === "interrupted";
+  if (!usageLimited && !interrupted) return null;
+  return {
+    threadId: childThreadId,
+    runId: childThread.latestRunId,
+    runtimeMode: childThread.runtimeMode,
+    interactionMode: childThread.interactionMode,
+    reason: usageLimited ? "usage_limit" : "interrupted",
+  };
+}
+
+/**
+ * Resolves the interrupted or usage-limited run that an app-owned subagent detail view can
+ * continue on the next eligible provider while preserving the child thread.
+ */
+export function resolveSubagentThreadFallbackRun(input: {
+  readonly sideThreadKind: Exclude<SideThreadKind, "linked"> | null;
+  readonly projection: Pick<ThreadStructure, "runs" | "runtimeRequests"> | null;
+  readonly runtime: {
+    readonly activeRunId?: NonNullable<
+      ReturnType<typeof deriveThreadStructureRuntime>
+    >["activeRunId"];
+    readonly lastErrorClass?: NonNullable<
+      ReturnType<typeof deriveThreadStructureRuntime>
+    >["lastErrorClass"];
+  } | null;
+}): SubagentFallbackContinuationRun | null {
+  if (input.sideThreadKind !== "subagent" || input.projection === null) return null;
+  if (input.runtime?.activeRunId !== null && input.runtime?.activeRunId !== undefined) return null;
+  if (input.projection.runtimeRequests.some((request) => request.status === "pending")) return null;
+  const latestExecuted = input.projection.runs.reduce<OrchestrationV2Run | null>((latest, run) => {
+    if (run.status === "queued" || run.status === "rolled_back") return latest;
+    return latest === null || run.ordinal > latest.ordinal ? run : latest;
+  }, null);
+  if (latestExecuted === null) return null;
+  if (latestExecuted.status === "interrupted") {
+    return { runId: latestExecuted.id, reason: "interrupted" };
+  }
+  if (latestExecuted.status === "failed" && input.runtime?.lastErrorClass === "usage_limit") {
+    return { runId: latestExecuted.id, reason: "usage_limit" };
+  }
+  return null;
 }
 
 /** Whether any direct, nested, remote, or directly prompted child subagent is actively running. */

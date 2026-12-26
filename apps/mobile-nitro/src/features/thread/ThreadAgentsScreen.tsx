@@ -16,7 +16,10 @@ import {
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -32,24 +35,28 @@ import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { continueSubagentOnNextProvider } from "../../state/threadRun.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { showAlert } from "../../ui/uikit.ts";
 import {
+  TREE_TEXT_INSET,
   TreeBranch,
   TreeCard,
   TreeRow,
@@ -57,6 +64,7 @@ import {
   type TreeRowStop,
 } from "../../ui/TreeRow.tsx";
 import { confirmDeleteThread } from "../home/threadListActions.ts";
+import { continuableT3SubagentRunId } from "../settings/providerFallback.logic.ts";
 import {
   buildSubagentProviderLookup,
   MetaElapsed,
@@ -209,6 +217,7 @@ function agentSections(roots: ReadonlyArray<AgentNode>): AgentSection[] {
 
 type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
+  readonly canOperate: boolean;
   readonly reach: ReturnType<typeof useLinkedThreadReach>;
   readonly providerLookup: SubagentProviderLookup;
   readonly parentShell: OrchestrationV2ThreadShell | null;
@@ -336,68 +345,124 @@ function AgentRowBody(props: {
         ? { environmentId, threadId: row.childThreadId }
         : null;
   const presentation = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
+  const continuableRunId =
+    tree.canOperate && target !== null && target.linked === undefined && !row.active
+      ? continuableT3SubagentRunId(childShell)
+      : null;
 
   return (
-    <TreeRow
-      level={props.level}
-      branch={props.branch}
-      stem={props.stem}
-      leading={<SubagentStatusDot tone={presentation.tone} />}
-      title={presentation.title}
-      meta={
-        <>
-          <MetaText medium color={toneColor(theme, presentation.tone)}>
-            {presentation.statusLabel}
-          </MetaText>
-          <MetaElapsed
-            environmentId={environmentId}
-            timing={{
-              status: row.status,
-              startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
-              completedAt: row.completedAt === null ? null : DateTime.formatIso(row.completedAt),
-            }}
-          />
-          {presentation.runsOn === null ? null : (
-            <>
-              <MetaSeparator />
-              <MetaText shrink>{m(msg`on ${{ label: presentation.runsOn }}`)}</MetaText>
-            </>
-          )}
-          <MetaSeparator />
-          <SubagentMetadataSegments
-            environmentId={environmentId}
-            subagent={displaySubagent}
-            hoisted={{
-              providerLookup: tree.providerLookup,
-              parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
-              childShell: row.childShell,
-              projectsById: tree.projectsById,
-            }}
-          />
-        </>
-      }
-      footer={
-        presentation.detail ? (
-          <Text
-            fontSize={13}
-            color={presentation.tone === "failed" ? theme.closed : theme.muted}
-            numberOfLines={3}
-          >
-            {presentation.detail}
-          </Text>
-        ) : null
-      }
-      onPress={target === null ? undefined : () => tree.onOpen(target, presentation.title)}
-      stop={props.stop}
-      onDelete={
-        childShell === null || row.subtreeActive
-          ? null
-          : {
-              label: m(msg({ context: "verb, thread action" })`Delete`),
-              onPress: () => void confirmDeleteThread(scopeThreadShell(environmentId, childShell)),
-            }
-      }
-    />
+    <View>
+      <TreeRow
+        level={props.level}
+        branch={props.branch}
+        stem={props.stem}
+        leading={<SubagentStatusDot tone={presentation.tone} />}
+        title={presentation.title}
+        meta={
+          <>
+            <MetaText medium color={toneColor(theme, presentation.tone)}>
+              {presentation.statusLabel}
+            </MetaText>
+            <MetaElapsed
+              environmentId={environmentId}
+              timing={{
+                status: row.status,
+                startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
+                completedAt: row.completedAt === null ? null : DateTime.formatIso(row.completedAt),
+              }}
+            />
+            {presentation.runsOn === null ? null : (
+              <>
+                <MetaSeparator />
+                <MetaText shrink>{m(msg`on ${{ label: presentation.runsOn }}`)}</MetaText>
+              </>
+            )}
+            <MetaSeparator />
+            <SubagentMetadataSegments
+              environmentId={environmentId}
+              subagent={displaySubagent}
+              hoisted={{
+                providerLookup: tree.providerLookup,
+                parentShell: tree.shellsById.get(row.parentThreadId) ?? tree.parentShell,
+                childShell: row.childShell,
+                projectsById: tree.projectsById,
+              }}
+            />
+          </>
+        }
+        footer={
+          presentation.detail ? (
+            <Text
+              fontSize={13}
+              color={presentation.tone === "failed" ? theme.closed : theme.muted}
+              numberOfLines={3}
+            >
+              {presentation.detail}
+            </Text>
+          ) : null
+        }
+        onPress={target === null ? undefined : () => tree.onOpen(target, presentation.title)}
+        stop={props.stop}
+        onDelete={
+          childShell === null || row.subtreeActive
+            ? null
+            : {
+                label: m(msg({ context: "verb, thread action" })`Delete`),
+                onPress: () =>
+                  void confirmDeleteThread(scopeThreadShell(environmentId, childShell)),
+              }
+        }
+      />
+      {continuableRunId !== null && childShell !== null ? (
+        <ContinueSubagentAction
+          environmentId={environmentId}
+          shell={childShell}
+          runId={continuableRunId}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function ContinueSubagentAction(props: {
+  readonly environmentId: EnvironmentId;
+  readonly shell: OrchestrationV2ThreadShell;
+  readonly runId: RunId;
+}) {
+  const m = useMessages();
+  const [pending, setPending] = useState(false);
+
+  const handleContinue = async () => {
+    if (pending) return;
+    setPending(true);
+    const result = await continueSubagentOnNextProvider({
+      environmentId: props.environmentId,
+      threadId: props.shell.id,
+      runId: props.runId,
+      runtimeMode: props.shell.runtimeMode,
+      interactionMode: props.shell.interactionMode,
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      const cause = squashAtomCommandFailure(result);
+      void showAlert(
+        mNow(msg("Could not continue subagent")),
+        errorDisplayMessage(cause, mNow) ?? mNow(msg("Try again.")),
+      );
+    }
+  };
+
+  return (
+    <View layout={{ paddingLeft: TREE_TEXT_INSET, paddingRight: 16, paddingBottom: 12 }}>
+      <Button
+        icon="arrow.left.arrow.right"
+        label={pending ? m(msg("Continuing…")) : m(msg("Continue on next provider"))}
+        tone="secondary"
+        compact
+        disabled={pending}
+        onPress={() => void handleContinue()}
+      />
+    </View>
   );
 }
 
@@ -431,6 +496,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const parentShell =
     useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef))?.source ?? null;
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
 
   const providerLookup = useMemo(() => buildSubagentProviderLookup(serverConfig), [serverConfig]);
@@ -537,6 +603,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const tree: AgentTreeContext = {
     environmentId: threadRef.environmentId,
+    canOperate,
     reach,
     providerLookup,
     parentShell,

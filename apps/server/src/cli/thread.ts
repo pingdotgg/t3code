@@ -1,6 +1,9 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
+  CommandId,
+  MessageId,
   NonBlankString,
   NonNegativeInt,
   ProjectId,
@@ -10,6 +13,7 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -27,6 +31,7 @@ import { ProjectTrackedFolders } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -51,6 +56,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { formatServiceRpcCause, isServiceRpcError, withServiceRpc } from "./serviceRpc.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -175,7 +181,9 @@ const isThreadCliError = Schema.is(ThreadCliError);
 export const reportThreadErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.tapError((error) =>
-      isThreadCliError(error) ? Console.error(error.message) : Effect.void,
+      isThreadCliError(error) || isServiceRpcError(error)
+        ? Console.error(error.message)
+        : Effect.void,
     ),
   );
 
@@ -1119,6 +1127,10 @@ export const projectFlag = Flag.String("project").pipe(
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: projectFlag,
+  includeSubagents: Flag.Boolean("include-subagents").pipe(
+    Flag.withDescription("Include subagent child threads in the list."),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List a project's threads, newest first."),
@@ -1136,7 +1148,9 @@ const threadListCommand = Command.make("list", {
             OrchestratorMcpThreadListResult,
           );
           threads.push(
-            ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
+            ...(flags.includeSubagents
+              ? page.threads
+              : page.threads.filter((thread) => thread.relationshipToParent !== "subagent")),
           );
           cursor = page.nextCursor;
         }
@@ -1147,7 +1161,13 @@ const threadListCommand = Command.make("list", {
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
-          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
+          const parentSuffix =
+            thread.relationshipToParent === "subagent" && thread.parentThreadId !== null
+              ? `  [subagent of ${thread.parentThreadId}]`
+              : "";
+          yield* Console.log(
+            `${thread.threadId}  ${status.padEnd(11)}  ${thread.title}${parentSuffix}`,
+          );
         }
       }),
     ).pipe(reportThreadErrors),
@@ -1563,6 +1583,162 @@ const makeSettlementCommand = (action: "settle" | "unsettle") =>
     ),
   );
 
+const ACTIVE_RESUME_RUN_STATUSES = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+const decodeRunIdValue = Schema.decodeUnknownEffect(RunId);
+const decodeResumeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
+
+const threadResumeCommand = Command.make("resume", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  run: Flag.String("run").pipe(
+    Flag.withDescription("Run id to continue from. Defaults to the thread's latest run."),
+    Flag.optional,
+  ),
+  nextProvider: Flag.Boolean("next-provider").pipe(
+    Flag.withAlias("fallback"),
+    Flag.withDescription(
+      "Resume on the next eligible provider from your fallback policy instead of the current provider.",
+    ),
+    Flag.withDefault(false),
+  ),
+  provider: providerFlag,
+  model: Flag.String("model").pipe(
+    Flag.withDescription("Explicit model slug to resume on. Pass with --provider."),
+    Flag.optional,
+  ),
+  option: modelOptionFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Resume an interrupted or usage-limited thread (including subagent child threads), optionally handing off to the next eligible fallback provider with --next-provider.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      const explicitRunId = yield* Option.match(flags.run, {
+        onNone: () => Effect.succeedNone,
+        onSome: (rawRunId) =>
+          decodeRunIdValue(rawRunId.trim()).pipe(
+            Effect.asSome,
+            Effect.mapError(
+              (cause) => new ThreadUsageError({ detail: `'${rawRunId}' is not a run id.`, cause }),
+            ),
+          ),
+      });
+      if (
+        flags.nextProvider &&
+        (Option.isSome(flags.provider) || Option.isSome(flags.model) || flags.option.length > 0)
+      ) {
+        return yield* new ThreadUsageError({
+          detail: "--next-provider cannot be combined with --provider, --model, or --option.",
+        });
+      }
+      const rawModelSelection = yield* launchModelSelection(flags);
+      const modelSelection =
+        rawModelSelection === undefined
+          ? undefined
+          : yield* decodeResumeModelSelection(rawModelSelection).pipe(
+              Effect.mapError(
+                (cause) => new ThreadUsageError({ detail: "Invalid --provider/--model.", cause }),
+              ),
+            );
+
+      return yield* withServiceRpc(
+        {
+          baseDir: flags.baseDir,
+          scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+          clientLabel: "t3 thread resume",
+          quietLogs: flags.json,
+        },
+        Effect.fn("cli.thread.resume")(function* (client) {
+          const projection = yield* client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+            threadId,
+            fields: ["runs"],
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ThreadToolFailedError({
+                  tool: ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+                  detail: formatServiceRpcCause(cause, `Could not read thread ${threadId}.`),
+                }),
+            ),
+          );
+          const targetRun = Option.match(explicitRunId, {
+            onSome: (runId) => projection.runs.find((candidate) => candidate.id === runId),
+            onNone: () =>
+              projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0],
+          });
+          if (targetRun === undefined) {
+            return yield* new ThreadUsageError({
+              detail: Option.match(explicitRunId, {
+                onSome: (runId) => `Run ${runId} was not found on thread ${threadId}.`,
+                onNone: () => `Thread ${threadId} has no runs to resume.`,
+              }),
+            });
+          }
+          if (ACTIVE_RESUME_RUN_STATUSES.has(targetRun.status)) {
+            return yield* new ThreadUsageError({
+              detail: `Run ${targetRun.id} on thread ${threadId} is currently ${targetRun.status}; wait for it to stop before resuming.`,
+            });
+          }
+
+          const random = yield* SecureRandom.SecureRandom;
+          const result = yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "message.dispatch",
+            commandId: CommandId.make(yield* random.uuidV4()),
+            createdBy: "user",
+            creationSource: "web",
+            threadId,
+            messageId: MessageId.make(yield* random.uuidV4()),
+            text: "",
+            attachments: [],
+            manualContinuationOfRunId: targetRun.id,
+            ...(flags.nextProvider ? { useProviderFallback: true as const } : {}),
+            ...(modelSelection === undefined ? {} : { modelSelection }),
+            dispatchMode: { type: "start_immediately" },
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ThreadToolFailedError({
+                  tool: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+                  detail: formatServiceRpcCause(cause, `Could not resume thread ${threadId}.`),
+                }),
+            ),
+          );
+
+          if (flags.json) {
+            return yield* printJson({
+              threadId,
+              continuedRunId: targetRun.id,
+              useProviderFallback: flags.nextProvider,
+              ...(modelSelection === undefined ? {} : { modelSelection }),
+              sequence: result.sequence,
+            });
+          }
+          if (flags.nextProvider) {
+            yield* Console.log(
+              `Resumed thread ${threadId} from run ${targetRun.id} using next eligible fallback provider.`,
+            );
+          } else if (modelSelection !== undefined) {
+            yield* Console.log(
+              `Resumed thread ${threadId} from run ${targetRun.id} on ${modelSelection.instanceId}/${modelSelection.model}.`,
+            );
+          } else {
+            yield* Console.log(`Resumed thread ${threadId} from run ${targetRun.id}.`);
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1571,6 +1747,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadSendCommand,
     threadShowCommand,
     threadConfigureCommand,
+    threadResumeCommand,
     makeSettlementCommand("settle"),
     makeSettlementCommand("unsettle"),
   ]),

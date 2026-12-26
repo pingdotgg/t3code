@@ -76,6 +76,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
 import { ProblemRow } from "./ProblemRow.tsx";
 import type { ProviderSignInKeyRow } from "./ProviderFields.tsx";
+import { ProviderFallbackSection } from "./ProviderFallbackScreen.tsx";
 import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection.tsx";
 import { useProviderAccounts } from "./providers.ts";
 import { TextGeneratorsSection } from "./TextGeneratorScreens.tsx";
@@ -175,6 +176,9 @@ export function ProvidersScreen() {
         )}
         {online.length === 0 || projectSelected ? null : (
           <TextGeneratorsSection key="generators" environments={environments} online={online} />
+        )}
+        {online.length === 0 || projectSelected ? null : (
+          <ProviderFallbackSection key="fallback" online={online} />
         )}
         {projectSelected ? null : <ProvidersAdvancedSection key="advanced" online={online} />}
       </SettingsPage>

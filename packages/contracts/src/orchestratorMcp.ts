@@ -57,6 +57,12 @@ import {
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  ProviderConsumeResetCreditOutcome,
+  ServerProviderUsageWindow,
+} from "./providerUsageLimits.ts";
+import { ProviderFallbackPolicy } from "./settings.ts";
+import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
@@ -1314,6 +1320,265 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
+
+const ProviderFallbackDeviceId = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.makeFilter((value) =>
+    value !== "__proto__" && value !== "constructor" && value !== "prototype"
+      ? true
+      : "deviceId is reserved.",
+  ),
+);
+
+const ProviderFallbackPercent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+
+const ProviderFallbackOrder = Schema.Array(OrchestratorMcpModelSelection).check(
+  Schema.isMaxLength(32),
+  Schema.makeFilter((selections) => {
+    const pairs = selections.map(({ instanceId, model }) => JSON.stringify([instanceId, model]));
+    return new Set(pairs).size === pairs.length || "Each provider and model must be unique.";
+  }),
+);
+
+export const OrchestratorMcpProviderFallbackReadInput = Schema.Struct({
+  deviceId: Schema.optionalKey(
+    ProviderFallbackDeviceId.annotate({
+      description: "Optional device key to also return its effective policy and inheritance state.",
+    }),
+  ),
+});
+export type OrchestratorMcpProviderFallbackReadInput =
+  typeof OrchestratorMcpProviderFallbackReadInput.Type;
+
+export const OrchestratorMcpProviderFallbackPolicyResult = Schema.Struct({
+  global: ProviderFallbackPolicy,
+  byDevice: Schema.Record(TrimmedNonEmptyString, ProviderFallbackPolicy),
+  deviceId: Schema.optionalKey(TrimmedNonEmptyString),
+  effective: Schema.optionalKey(ProviderFallbackPolicy),
+  inherited: Schema.optionalKey(Schema.Boolean),
+});
+export type OrchestratorMcpProviderFallbackPolicyResult =
+  typeof OrchestratorMcpProviderFallbackPolicyResult.Type;
+
+export const OrchestratorMcpProviderFallbackUpdateInput = Schema.Struct({
+  deviceId: Schema.optionalKey(
+    ProviderFallbackDeviceId.annotate({
+      description: "Omit for the global policy, or set to edit or clear one device's override.",
+    }),
+  ),
+  clear: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "With `deviceId`: true removes the device override so it inherits the global policy. Omit all policy fields.",
+    }),
+  ),
+  enabled: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Enable automatic fallback (and automatic reset credit use when `autoRedeem` is true).",
+    }),
+  ),
+  order: Schema.optionalKey(
+    ProviderFallbackOrder.annotate({
+      description:
+        "Ordered fallback chain of `{ instanceId, model, options? }` from `orchestrator_capabilities`.",
+    }),
+  ),
+  switchBelowPercent: Schema.optionalKey(
+    ProviderFallbackPercent.annotate({
+      description: "Switch away when remaining quota drops below this percent (0-100).",
+    }),
+  ),
+  minimumTargetPercent: Schema.optionalKey(
+    ProviderFallbackPercent.annotate({
+      description: "Destination provider/model must have at least this remaining percent (0-100).",
+    }),
+  ),
+  autoRedeem: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Redeem an available reset credit before falling back (active only when `enabled` is true).",
+    }),
+  ),
+  includeMainThreads: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "Also apply automatic fallback routing to main threads, not only subagents.",
+    }),
+  ),
+});
+export type OrchestratorMcpProviderFallbackUpdateInput =
+  typeof OrchestratorMcpProviderFallbackUpdateInput.Type;
+
+export const OrchestratorMcpProviderUsageLimitsInput = Schema.Struct({
+  instanceId: Schema.optionalKey(
+    ProviderInstanceId.annotate({
+      description: "Optional provider instance id to inspect. Omit for all enabled providers.",
+    }),
+  ),
+  refresh: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description: "Re-probe usage limits before reading.",
+    }),
+  ),
+});
+export type OrchestratorMcpProviderUsageLimitsInput =
+  typeof OrchestratorMcpProviderUsageLimitsInput.Type;
+
+export const OrchestratorMcpUsageLimitWindow = Schema.Struct({
+  id: ServerProviderUsageWindow.fields.id,
+  kind: ServerProviderUsageWindow.fields.kind,
+  label: ServerProviderUsageWindow.fields.label,
+  usedPercent: ServerProviderUsageWindow.fields.usedPercent,
+  remainingPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  resetsAt: Schema.optionalKey(IsoDateTime),
+  overageAllowed: Schema.optionalKey(Schema.Boolean),
+  windowDurationMins: Schema.optionalKey(NonNegativeInt),
+  modelIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  providerIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+});
+export type OrchestratorMcpUsageLimitWindow = typeof OrchestratorMcpUsageLimitWindow.Type;
+
+export const OrchestratorMcpOfferedResetCredit = Schema.Struct({
+  creditId: TrimmedNonEmptyString,
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+  description: Schema.optionalKey(TrimmedNonEmptyString),
+  availableCount: NonNegativeInt,
+  expiresAt: Schema.optionalKey(IsoDateTime),
+});
+export type OrchestratorMcpOfferedResetCredit = typeof OrchestratorMcpOfferedResetCredit.Type;
+
+export const OrchestratorMcpProviderResetCredits = Schema.Struct({
+  availableCount: NonNegativeInt,
+  nextExpiresAt: Schema.optionalKey(IsoDateTime),
+  credits: Schema.Array(OrchestratorMcpOfferedResetCredit),
+});
+export type OrchestratorMcpProviderResetCredits = typeof OrchestratorMcpProviderResetCredits.Type;
+
+export const OrchestratorMcpProviderUsageLimitEntry = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  driver: ProviderDriverKind,
+  displayName: Schema.NullOr(Schema.String),
+  enabled: Schema.Boolean,
+  available: Schema.Boolean,
+  checkedAt: Schema.NullOr(IsoDateTime),
+  windows: Schema.Array(OrchestratorMcpUsageLimitWindow),
+  zeroSpendCap: Schema.optionalKey(Schema.Boolean),
+  needsUsageAccess: Schema.optionalKey(Schema.Literal(true)),
+  unavailable: Schema.optionalKey(
+    Schema.Struct({
+      reason: Schema.Literals(["unsupported", "probeFailed"]),
+      message: Schema.optionalKey(TrimmedNonEmptyString),
+    }),
+  ),
+  resetCredits: Schema.optionalKey(OrchestratorMcpProviderResetCredits),
+});
+export type OrchestratorMcpProviderUsageLimitEntry =
+  typeof OrchestratorMcpProviderUsageLimitEntry.Type;
+
+export const OrchestratorMcpUsageLimitSourceAccount = Schema.Struct({
+  accountId: TrimmedNonEmptyString,
+  driver: Schema.optionalKey(ProviderDriverKind),
+  label: Schema.optionalKey(TrimmedNonEmptyString),
+  providerInstanceId: Schema.optionalKey(ProviderInstanceId),
+  models: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  checkedAt: Schema.optionalKey(IsoDateTime),
+  windows: Schema.Array(OrchestratorMcpUsageLimitWindow),
+  zeroSpendCap: Schema.optionalKey(Schema.Boolean),
+  needsUsageAccess: Schema.optionalKey(Schema.Literal(true)),
+  unavailable: Schema.optionalKey(
+    Schema.Struct({
+      reason: Schema.Literals(["unsupported", "probeFailed"]),
+      message: Schema.optionalKey(TrimmedNonEmptyString),
+    }),
+  ),
+  resetCredits: Schema.optionalKey(OrchestratorMcpProviderResetCredits),
+});
+export type OrchestratorMcpUsageLimitSourceAccount =
+  typeof OrchestratorMcpUsageLimitSourceAccount.Type;
+
+export const OrchestratorMcpUsageLimitSource = Schema.Struct({
+  sourceId: UsageLimitSourceId,
+  kind: Schema.Literals(["cliproxy", "http"]),
+  label: TrimmedNonEmptyString,
+  checkedAt: IsoDateTime,
+  accounts: Schema.Array(OrchestratorMcpUsageLimitSourceAccount),
+  error: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type OrchestratorMcpUsageLimitSource = typeof OrchestratorMcpUsageLimitSource.Type;
+
+export const OrchestratorMcpProviderUsageLimitsResult = Schema.Struct({
+  providers: Schema.Array(OrchestratorMcpProviderUsageLimitEntry),
+  sources: Schema.Array(OrchestratorMcpUsageLimitSource),
+});
+export type OrchestratorMcpProviderUsageLimitsResult =
+  typeof OrchestratorMcpProviderUsageLimitsResult.Type;
+
+export const OrchestratorMcpRedeemResetCreditInput = Schema.Struct({
+  instanceId: Schema.optionalKey(
+    ProviderInstanceId.annotate({
+      description:
+        "Provider instance id from `t3_provider_usage_limits`. Omit when using `sourceId` and `accountId`.",
+    }),
+  ),
+  sourceId: Schema.optionalKey(
+    UsageLimitSourceId.annotate({
+      description:
+        "Usage-limit source id from `t3_provider_usage_limits` (pair with `accountId`). Omit when using `instanceId`.",
+    }),
+  ),
+  accountId: Schema.optionalKey(
+    TrimmedNonEmptyString.annotate({
+      description: "Source account id from `t3_provider_usage_limits` (pair with `sourceId`).",
+    }),
+  ),
+  creditId: TrimmedNonEmptyString.annotate({
+    description:
+      "Exact offered `creditId` from `t3_provider_usage_limits`. Never guess an unoffered id.",
+  }),
+});
+export type OrchestratorMcpRedeemResetCreditInput =
+  typeof OrchestratorMcpRedeemResetCreditInput.Type;
+
+export const OrchestratorMcpRedeemResetCreditResult = Schema.Struct({
+  outcome: ProviderConsumeResetCreditOutcome,
+  creditId: TrimmedNonEmptyString,
+  instanceId: Schema.optionalKey(ProviderInstanceId),
+  sourceId: Schema.optionalKey(UsageLimitSourceId),
+  accountId: Schema.optionalKey(TrimmedNonEmptyString),
+  warning: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type OrchestratorMcpRedeemResetCreditResult =
+  typeof OrchestratorMcpRedeemResetCreditResult.Type;
+
+export const OrchestratorMcpTaskResumeFallbackInput = Schema.Struct({
+  taskId: Schema.optionalKey(
+    NodeId.annotate({
+      description: "Owned delegated task id from `delegate_task` or `task_status`.",
+    }),
+  ),
+  threadId: Schema.optionalKey(
+    ThreadId.annotate({
+      description: "Child thread id of an owned T3 subagent, when `taskId` is not given.",
+    }),
+  ),
+  clientRequestId: Schema.optionalKey(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpTaskResumeFallbackInput =
+  typeof OrchestratorMcpTaskResumeFallbackInput.Type;
+
+export const OrchestratorMcpTaskResumeFallbackResult = Schema.Struct({
+  taskId: NodeId,
+  childThreadId: ThreadId,
+  link: Schema.optionalKey(Schema.String),
+  continuedRunId: RunId,
+  runId: RunId,
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  status: OrchestrationV2RunStatus,
+  next: OrchestratorMcpRunningTaskNext,
+});
+export type OrchestratorMcpTaskResumeFallbackResult =
+  typeof OrchestratorMcpTaskResumeFallbackResult.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",
