@@ -3433,11 +3433,12 @@ export default function ChatView(props: ChatViewProps) {
         if (!canChangeEnvironment) return false;
         if (event.repeat) return;
         const currentId = readPendingEnvironmentChange()?.environmentId ?? environmentId;
-        const index = logicalProjectEnvironments.findIndex(
-          (env) => env.environmentId === currentId,
+        const pickable = logicalProjectEnvironments.filter(
+          (env) => env.unreachable !== true || env.environmentId === currentId,
         );
-        const next = logicalProjectEnvironments[(index + 1) % logicalProjectEnvironments.length];
-        if (next) onEnvironmentChangeStable(next.environmentId);
+        const index = pickable.findIndex((env) => env.environmentId === currentId);
+        const next = pickable[(index + 1) % pickable.length];
+        if (next && next.environmentId !== currentId) onEnvironmentChangeStable(next.environmentId);
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;

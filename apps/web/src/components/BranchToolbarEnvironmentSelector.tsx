@@ -5,7 +5,7 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PlusIcon, ScaleIcon } from "lucide-react";
-import { Fragment, memo, useState } from "react";
+import { Fragment, memo, useId, useState } from "react";
 import { T, useGT } from "gt-react";
 
 import {
@@ -15,6 +15,7 @@ import {
 } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
+import { EnvironmentConnectionStatus } from "./EnvironmentConnectionStatus";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useComposerMenuProps } from "./chat/composerEventScope";
@@ -55,6 +56,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   onAddToMachine,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
+  const statusId = useId();
   const [open, setOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const composerFloatingLayerProps = useComposerMenuProps();
@@ -136,16 +138,22 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           <>
             {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
+            {autoEnvironmentLabel ? null : (
+              <EnvironmentConnectionStatus environmentId={environmentId} />
+            )}
           </>
         }
       >
         {autoEnvironmentLabel ? (
           <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
         ) : (
-          <EnvironmentMachineIcon
-            kind={activeEnvironment?.machine ?? "server"}
-            className="size-3 shrink-0"
-          />
+          <>
+            <EnvironmentMachineIcon
+              kind={activeEnvironment?.machine ?? "server"}
+              className="size-3 shrink-0"
+            />
+            <EnvironmentConnectionStatus environmentId={environmentId} dotOnly />
+          </>
         )}
         <ComposerContextLabel>
           <span dir={triggerLabel ? textDirection(triggerLabel) : undefined}>
@@ -195,14 +203,23 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 <SelectItem
                   value={environmentValue(env.environmentId)}
                   data-pin-item-id={env.environmentId}
+                  aria-label={env.label}
+                  aria-describedby={`${statusId}-${env.environmentId}`}
                   disabled={
-                    onEnvironmentChange === undefined && env.environmentId !== environmentId
+                    (onEnvironmentChange === undefined || env.unreachable === true) &&
+                    env.environmentId !== environmentId
                   }
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
                     <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                      {env.label}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate" dir={textDirection(env.label)}>
+                        {env.label}
+                      </span>
+                      <EnvironmentConnectionStatus
+                        id={`${statusId}-${env.environmentId}`}
+                        environmentId={env.environmentId}
+                      />
                     </span>
                     <ProjectPinButton
                       name={env.label}

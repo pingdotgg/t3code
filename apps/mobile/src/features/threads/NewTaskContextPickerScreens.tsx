@@ -74,14 +74,15 @@ function EnvironmentPickerRow(props: {
   const status =
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
+  const disabled = props.disabled || (!props.selected && connection?.phase !== "connected");
   return (
     <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
       <View className="flex-row items-center">
         <Pressable
           accessibilityRole="radio"
           accessibilityLabel={`${props.title}, ${status}`}
-          accessibilityState={{ checked: props.selected }}
-          disabled={props.disabled}
+          accessibilityState={{ checked: props.selected, disabled }}
+          disabled={disabled}
           onPress={props.onPress}
           className="min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
         >

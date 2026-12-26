@@ -21,6 +21,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   memo,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -41,6 +42,7 @@ import {
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { EnvironmentConnectionStatus } from "./EnvironmentConnectionStatus";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
 import { useProject } from "../state/entities";
@@ -257,6 +259,7 @@ const RunContextSelector = memo(function RunContextSelector({
   onAddToMachine,
 }: RunContextSelectorProps) {
   const gt = useGT();
+  const statusId = useId();
   const m = useMessages();
   const [menuOpen, setMenuOpen] = useState(false);
   const setEnvironmentPinned = useSetEnvironmentPinned();
@@ -328,7 +331,14 @@ const RunContextSelector = memo(function RunContextSelector({
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="relative inline-flex shrink-0" />}
-      label={badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
+      label={
+        <>
+          {badgeWorkspaceMode ? `${machineLabel} · ${workspaceLabel}` : machineLabel}
+          {autoEnvironmentLabel ? null : (
+            <EnvironmentConnectionStatus environmentId={environmentId} />
+          )}
+        </>
+      }
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon
@@ -357,6 +367,9 @@ const RunContextSelector = memo(function RunContextSelector({
   const triggerContent = (
     <>
       {icon}
+      {showEnvironmentIndicator && !autoEnvironmentLabel ? (
+        <EnvironmentConnectionStatus environmentId={environmentId} dotOnly />
+      ) : null}
       <ComposerContextLabel displayMode={isPanel ? "panel" : "toolbar"}>
         {showEnvironmentIndicator ? (
           <span dir={textDirection(machineLabel)}>{machineLabel}</span>
@@ -473,15 +486,25 @@ const RunContextSelector = memo(function RunContextSelector({
                       <MenuRadioItem
                         data-pin-item-id={env.environmentId}
                         disabled={
-                          envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
+                          envLocked ||
+                          ((!onEnvironmentChange || env.unreachable === true) &&
+                            env.environmentId !== environmentId)
                         }
                         value={env.environmentId}
+                        aria-label={env.label}
+                        aria-describedby={`${statusId}-${env.environmentId}`}
                         closeOnClick
                       >
                         <span className="flex w-full min-w-0 items-center gap-1.5">
                           <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
-                            {env.label}
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate" dir={textDirection(env.label)}>
+                              {env.label}
+                            </span>
+                            <EnvironmentConnectionStatus
+                              id={`${statusId}-${env.environmentId}`}
+                              environmentId={env.environmentId}
+                            />
                           </span>
                           <ProjectPinButton
                             name={env.label}

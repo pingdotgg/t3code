@@ -150,6 +150,42 @@ export function connectionStatusTitle(
   return connectionStatusText({ ...connection, error: null }, resolve);
 }
 
+export interface ConnectionSummary {
+  readonly signal: "connected" | "attention" | "disconnected";
+  readonly text: string;
+}
+
+/**
+ * What a machine picker says about a machine. A failed attempt counts as disconnected even while
+ * retries go on. Losing a live session records no failure, so a brief drop stays "attention".
+ */
+export function connectionSummary(
+  connection: EnvironmentConnectionPresentation | null | undefined,
+  /** The diagnosis headline, which names what did not answer. */
+  headline: string | null | undefined,
+  resolve: M = mSource,
+): ConnectionSummary {
+  if (connection == null || connection.phase === "available") {
+    return { signal: "disconnected", text: resolve(msg("Not connected")) };
+  }
+  const { phase } = connection;
+  return {
+    signal:
+      phase === "connected"
+        ? "connected"
+        : phase === "connecting" ||
+            phase === "unsupported" ||
+            (phase === "reconnecting" &&
+              (connection.error === null || connection.awaitingApproval === true))
+          ? "attention"
+          : "disconnected",
+    text:
+      headline ??
+      (phase === "unsupported" ? connectionErrorText(connection, resolve) : null) ??
+      connectionStatusText({ ...connection, error: null }, resolve),
+  };
+}
+
 /**
  * The T3 Connect address wins whenever it is known: it works for agents anywhere, while the
  * connected route is often a LAN or loopback address. SSH routes ride a local forward that
