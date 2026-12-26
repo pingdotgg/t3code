@@ -85,11 +85,8 @@ export const tailClaudeTaskOutput = Effect.fn("ClaudeTaskOutputTail.tail")(funct
   let roots: ReadonlyArray<string> = [input.root];
   let file = yield* locate({ roots, sessionId, taskId });
   if (Option.isNone(file)) {
-    const fallbackRoots = yield* Effect.raceFirst(
-      input.fallbackRoots,
-      Deferred.await(input.stop).pipe(Effect.as([])),
-    );
-    roots = [...new Set([input.root, ...fallbackRoots])];
+    // Not raced with stop: the final read needs these roots.
+    roots = [...new Set([input.root, ...(yield* input.fallbackRoots)])];
   }
   for (let attempt = 0; Option.isNone(file); attempt += 1) {
     file = yield* locate({ roots, sessionId, taskId });

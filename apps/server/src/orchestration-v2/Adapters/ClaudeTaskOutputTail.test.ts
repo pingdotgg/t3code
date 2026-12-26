@@ -75,6 +75,31 @@ describe("tailClaudeTaskOutput", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.live("reads the output once more when the command ends while the settings are read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { root, tasks, file } = yield* makeTaskFile;
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(file, "done\n");
+        const stop = yield* Deferred.make<void>();
+        const chunks: Array<string> = [];
+        yield* tailClaudeTaskOutput({
+          root: `${root}-missing`,
+          fallbackRoots: Deferred.succeed(stop, undefined).pipe(
+            Effect.andThen(Effect.orDie(fileSystem.exists(file))),
+            Effect.as([root]),
+          ),
+          sessionId: SESSION_ID,
+          taskId: TASK_ID,
+          stop,
+          onChunk: (chunk) => Effect.sync(() => chunks.push(chunk)),
+        });
+        assert.deepEqual(chunks, ["done\n"]);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("claudeTaskOutputRoot", () => {

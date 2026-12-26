@@ -7309,7 +7309,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     };
   });
   // Claude writes a task's output under one root only, so these need no precedence. It ignores
-  // project and local settings for CLAUDE_CODE_TMPDIR.
+  // project and local settings for its temp folder.
   const settingsTaskOutputRoots = Effect.fn("ClaudeAdapter.settingsTaskOutputRoots")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
@@ -7336,10 +7336,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       launchArgSettings?.env,
       ...contents.map((raw) => Option.getOrUndefined(decodeClaudeEnvSettings(raw))?.env),
     ].flatMap((env) => {
-      const tmpDir = env?.CLAUDE_CODE_TMPDIR;
-      if (typeof tmpDir !== "string") return [];
+      const settingsEnv = Object.fromEntries(
+        Object.entries(env ?? {}).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      );
       const root = claudeTaskOutputRoot(
-        { ...adapterOptions.environment, CLAUDE_CODE_TMPDIR: tmpDir },
+        { ...adapterOptions.environment, ...settingsEnv },
         path,
         cwd,
         hostPlatform,
