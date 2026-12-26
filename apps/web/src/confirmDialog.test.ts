@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { resolveConfirmDialogCopy } from "./components/ConfirmDialogHost";
 import {
   confirmDialogsFor,
+  requestChoiceDialog,
   requestConfirmDialog,
   resetConfirmDialogForTests,
 } from "./confirmDialog";
@@ -68,6 +69,29 @@ describe("confirm dialog coordinator", () => {
     main.respond(main.read(), true);
     await expect(keep).resolves.toBe(true);
     closeMain();
+  });
+
+  it("answers a choice dialog with the chosen id, and with null when cancelled", async () => {
+    const unregister = main.subscribe(() => {});
+    const choices = [
+      { id: "keep", label: "Keep", variant: "outline" },
+      { id: "delete", label: "Delete", variant: "destructive" },
+    ] as const;
+    const chosen = requestChoiceDialog("Delete the worktree too?", choices);
+    const cancelled = requestChoiceDialog("Delete the worktree too?", choices);
+    const dismissed = requestChoiceDialog("Delete the worktree too?", choices);
+
+    main.respond(main.read(), "delete");
+    main.completeClose(main.read());
+    main.respond(main.read(), false);
+    main.completeClose(main.read());
+    unregister();
+
+    await expect(Promise.all([chosen, cancelled, dismissed])).resolves.toEqual([
+      "delete",
+      null,
+      null,
+    ]);
   });
 });
 

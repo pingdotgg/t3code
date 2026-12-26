@@ -9,6 +9,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -53,6 +54,7 @@ const state = vi.hoisted(() => ({
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
+  choose: vi.fn<(message: string) => Promise<string | null>>(),
   toasts: [] as string[],
   afterRequest: undefined as ((action: string) => void) | undefined,
   onArchivedSnapshotRead: undefined as (() => void) | undefined,
@@ -217,6 +219,7 @@ vi.mock("../lib/composerDraftUploads", () => ({
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
 }));
+vi.mock("../confirmDialog", () => ({ requestChoiceDialog: state.choose }));
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteRef: () => null,
   buildThreadRouteParams: (ref: ScopedThreadRef) => ref,
@@ -361,6 +364,7 @@ beforeEach(() => {
   state.requests = [];
   state.localEffects = [];
   state.confirm.mockReset().mockResolvedValue(true);
+  state.choose.mockReset().mockResolvedValue("delete");
   state.toasts = [];
   state.afterRequest = undefined;
   state.onArchivedSnapshotRead = undefined;
@@ -465,7 +469,7 @@ describe("thread action permissions", () => {
       state.sessionLookupFails = sessionLookupFails;
       seedThreadPanelState(target);
       expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-      expect(state.confirm).not.toHaveBeenCalled();
+      expect(state.choose).not.toHaveBeenCalled();
       expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
       expect(state.localEffects).toContain("clear-terminal-ui");
       expect(threadPanelStatePresence(target)).toEqual(panelStateCleared);
@@ -503,10 +507,10 @@ describe("thread action permissions", () => {
     expected: "removed" | "kept",
     source: "live" | "archived" = "live",
   ) {
-    state.confirm.mockClear();
+    state.choose.mockClear();
     state.requests = [];
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).toHaveBeenCalledTimes(expected === "removed" ? 1 : 0);
+    expect(state.choose).toHaveBeenCalledTimes(expected === "removed" ? 1 : 0);
     expect(state.requests.map((request) => request.action)).toEqual([
       ...(source === "live" ? ["stopSession"] : []),
       "delete",
@@ -572,11 +576,10 @@ describe("thread action permissions", () => {
     expect(
       (await useThreadActions().confirmAndDeleteThread(target, "Archived worktree thread"))._tag,
     ).toBe("Success");
-    expect(state.confirm).toHaveBeenCalledTimes(2);
-    expect(state.confirm).toHaveBeenNthCalledWith(
-      2,
+    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.choose).toHaveBeenCalledWith(
       expect.stringContaining("Delete the worktree too?"),
-      { variant: "destructive" },
+      expect.any(Array),
     );
     expect(state.requests.map((request) => request.action)).toEqual([
       "delete",
@@ -618,6 +621,7 @@ describe("thread action permissions", () => {
 
     // Without shellThreadFamilies, a thread unarchived while the post-delete archived snapshot
     // is in flight still keeps the worktree.
+    state.choose.mockClear();
     state.requests = [];
     let archiveReads = 0;
     state.onArchivedSnapshotRead = () => {
@@ -629,7 +633,7 @@ describe("thread action permissions", () => {
       }
     };
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.choose).toHaveBeenCalledOnce();
     expect(state.requests.map((request) => request.action)).toEqual(["delete"]);
     state.onArchivedSnapshotRead = undefined;
     state.threads = [];
@@ -657,5 +661,20 @@ describe("thread action permissions", () => {
     state.worktreeThreadIds = [target.threadId, archivedSideChatId];
     state.archivedProjects = [nestedProject];
     await expectWorktreeDelete("kept", "archived");
+  });
+
+  it.each([
+    { choice: "keep", requests: ["stopSession", "delete"] },
+    { choice: null, requests: [] },
+  ])("answers the worktree question with $choice", async ({ choice, requests }) => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/thread";
+    state.choose.mockResolvedValue(choice);
+    const result = await useThreadActions().deleteThread(target);
+    expect(isAtomCommandInterrupted(result)).toBe(choice === null);
+    expect(state.requests.map((request) => request.action)).toEqual(requests);
   });
 });
