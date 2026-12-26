@@ -184,7 +184,10 @@ function AudioChip(props: AudioPreviewProps) {
           setPlayingSrc(src);
         }}
         onPause={() => setPlayingSrc(null)}
-        onEnded={() => setPlayingSrc(null)}
+        onEnded={() => {
+          setPlayingSrc(null);
+          if (props.voice) setElapsed(0);
+        }}
         onError={() => {
           if (src === props.src) props.onError?.();
           else {
@@ -196,7 +199,8 @@ function AudioChip(props: AudioPreviewProps) {
     ) : null;
   if (props.voice) {
     const total = duration || props.voice.duration;
-    const position = elapsed >= total && !playing ? 0 : elapsed;
+    const position = Math.min(elapsed, total);
+    const remaining = position === total ? 0 : Math.max(1, Math.round(total - position));
     const bubble = props.variant === "bubble";
     const remove = props.voice.remove;
     const bars = props.voice.peaks;
@@ -290,7 +294,7 @@ function AudioChip(props: AudioPreviewProps) {
           aria-label={gt`Audio preview`}
           className="shrink-0 cursor-pointer rounded-sm text-xs tabular-nums"
         >
-          {props.failed ? gt`Unavailable` : audioTime(Math.max(1, Math.round(total - position)))}
+          {props.failed ? gt`Unavailable` : audioTime(remaining)}
         </button>
         {remove && (
           <button
