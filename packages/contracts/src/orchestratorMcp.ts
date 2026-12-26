@@ -1023,13 +1023,44 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 
+const OrchestratorMcpScheduleTargetFields = Schema.Struct({
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
+  options: Schema.optional(OrchestratorMcpTargetOptions),
+});
+
+// Advertise one line to save agent context, and refuse unknown fields: an agent sees no schema for them.
+const OrchestratorMcpScheduleTarget = Schema.Any.check(
+  Schema.makeFilter(
+    (target) => {
+      const unknown = Object.keys(Object(target)).find(
+        (key) => !Object.hasOwn(OrchestratorMcpScheduleTargetFields.fields, key),
+      );
+      return unknown === undefined
+        ? undefined
+        : `Unknown target field ${JSON.stringify(unknown.slice(0, 64))}. Accepted: providerInstanceId, model, options.`;
+    },
+    {
+      toJsonSchema: () => ({
+        type: "object",
+        description: "{providerInstanceId?,model?,options?}",
+      }),
+    },
+  ),
+).pipe(
+  Schema.decodeTo(
+    OrchestratorMcpScheduleTargetFields,
+    SchemaTransformation.passthrough({ strict: false }),
+  ),
+);
+
 export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: OrchestratorMcpProjectTarget,
   prompt: OrchestratorMcpPrompt,
   schedule: OrchestratorMcpSchedule,
   title: Schema.optional(OrchestratorMcpTitle),
-  enabled: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
+  enabled: Schema.optional(Schema.Boolean),
   bindToCurrentThread: Schema.optional(
     Schema.Boolean.annotate({
       description:
@@ -1046,6 +1077,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
     }),
   ),
+  target: Schema.optional(OrchestratorMcpScheduleTarget),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -1071,6 +1103,9 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   boundThreadId: Schema.NullOr(ThreadId),
   freshSession: Schema.Boolean,
   sendMode: ScheduledTask.fields.sendMode,
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
   schedule: ScheduledTaskSchedule,
   nextRunAt: Schema.NullOr(IsoDateTime),
   lastRunStatus: ScheduledTaskRunStatus,
@@ -1117,6 +1152,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
   sendMode: OrchestratorMcpScheduleTaskInput.fields.sendMode,
+  target: OrchestratorMcpScheduleTaskInput.fields.target,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =
   typeof OrchestratorMcpUpdateScheduledTaskInput.Type;

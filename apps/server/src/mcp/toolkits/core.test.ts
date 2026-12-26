@@ -811,6 +811,27 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): Schedul
   };
 }
 
+// Agents see the target's fields only in its description, so a dropped typo would run the wrong model.
+it.effect("schedule_task names a target field it does not know", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const error = yield* server
+      .callTool({
+        name: "schedule_task",
+        arguments: { scheduledTaskId: "task-auto", target: { modelId: "gpt-6" } },
+      })
+      .pipe(
+        Effect.flip,
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(error.message).toContain('Unknown target field "modelId"');
+  }).pipe(Effect.provide(layerOrchestratorServer())),
+);
+
 it.effect("a caller cannot rewrite a scheduled task that runs above its own modes", () => {
   const upserts: Array<unknown> = [];
   return Effect.gen(function* () {
