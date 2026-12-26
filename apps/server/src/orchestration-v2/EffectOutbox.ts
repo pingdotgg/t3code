@@ -325,6 +325,10 @@ export interface EffectOutboxV2Shape {
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
     readonly reason: string;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  /** Clears future initial backoff on pending turn starts for a thread so explicit user actions run now. */
+  readonly releaseDelayedStarts: (input: {
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<void, EffectOutboxError>;
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
@@ -566,6 +570,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND NOT (
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
+            )
+            -- An automatic start enqueued with a delay has not reached the provider, so an answer
+            -- or a Stop for work that outlived the last turn must not wait for it.
+            AND NOT (
+              candidate.effect_type IN ('runtime-request.respond', 'provider-turn.interrupt')
+              AND active.effect_type = 'provider-turn.start'
+              AND active.status = 'pending'
+              AND active.attempt_count = 0
+              AND active.available_at > active.created_at
             )
         )
       `;
@@ -1028,6 +1041,32 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           effect.pipe(
             Effect.mapError(
               (cause) => new EffectOutboxError({ operation: "retry", effectId, cause }),
+            ),
+          ),
+      ),
+      releaseDelayedStarts: Effect.fn("EffectOutbox.releaseDelayedStarts")(
+        function* ({ threadId }) {
+          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET
+              available_at = ${nowIso},
+              updated_at = ${nowIso}
+            WHERE thread_id = ${threadId}
+              AND effect_type = 'provider-turn.start'
+              AND status = 'pending'
+              AND attempt_count = 0
+              AND available_at > ${nowIso}
+            RETURNING effect_id
+          `;
+          if (rows.length > 0) {
+            yield* notifyAvailable(["turns"], rows.length);
+          }
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "releaseDelayedStarts", cause }),
             ),
           ),
       ),

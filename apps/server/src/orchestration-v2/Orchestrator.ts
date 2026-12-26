@@ -1407,6 +1407,68 @@ function usageLimitHoldsQueue(
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
 }
 
+const POOL_COOLDOWN_BACKOFF_SECONDS = [15, 30, 60] as const;
+const POOL_COOLDOWN_EXHAUSTED =
+  /\b(?:auth_unavailable|no auth available|all (?:credentials|routes|accounts)\b[^.\r\n]*\bcooling down)\b/i;
+const POOL_COOLDOWN_REASON = /\b(?:cool(?:ing)?[- ]?down|quota|rate[-_ ]?limit(?:ed|ing)?)\b/i;
+
+function isExplicitPoolCooldownFailure(
+  failure: ReturnType<typeof latestRootProviderFailure>,
+): boolean {
+  if (
+    failure === null ||
+    failure.class !== "provider_error" ||
+    failure.code !== "api_error_503" ||
+    failure.resetAt != null
+  ) {
+    return false;
+  }
+  return (
+    POOL_COOLDOWN_EXHAUSTED.test(failure.message) && POOL_COOLDOWN_REASON.test(failure.message)
+  );
+}
+
+function isAutomaticNotificationPrompt(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "notification" | "delegatedCompletion"
+  >,
+): boolean {
+  return (
+    message.createdBy === "agent" &&
+    (message.notification !== undefined || message.delegatedCompletion !== undefined)
+  );
+}
+
+/**
+ * Short, bounded backoff for automatic notifications when the thread's latest consecutive runs
+ * failed on this provider with an explicit 503 pool cooldown and no reset deadline.
+ */
+function poolCooldownBackoffUntil(
+  latest: OrchestrationV2Run | null,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  providerInstanceId: ModelSelection["instanceId"],
+  now: DateTime.Utc,
+): DateTime.Utc | undefined {
+  const cooledDown = (run: OrchestrationV2Run | null) =>
+    run?.status === "failed" &&
+    run.providerInstanceId === providerInstanceId &&
+    isExplicitPoolCooldownFailure(latestRootProviderFailure(run, projection.turnItems));
+  if (latest === null || !cooledDown(latest)) return undefined;
+  let consecutive = 1;
+  let oldest = latest;
+  while (consecutive < POOL_COOLDOWN_BACKOFF_SECONDS.length) {
+    const newer = oldest;
+    const previous = latestExecutedRun(projection.runs.filter((run) => runRanAfter(newer, run)));
+    if (previous === null || !cooledDown(previous)) break;
+    oldest = previous;
+    consecutive += 1;
+  }
+  const delaySeconds = POOL_COOLDOWN_BACKOFF_SECONDS[consecutive - 1]!;
+  const until = DateTime.add(latest.completedAt ?? latest.requestedAt, { seconds: delaySeconds });
+  return DateTime.isGreaterThan(until, now) ? until : undefined;
+}
+
 function pullRequestSnapshotEndsWatch(
   snapshot: ThreadPullRequestLink["snapshot"],
   watchStartedAt: ThreadPullRequestWatch["startedAt"],
@@ -3134,6 +3196,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // notifications until the rewind waiter has reacquired the thread lock.
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
+  // When each thread's delayed automatic start is due, so a normal send skips the outbox write.
+  // In memory is enough: a restart cancels pending turn starts.
+  const cooldownDelayedStarts = new Map<ThreadId, DateTime.Utc>();
+  const delayStartForPoolCooldown = (
+    threadId: ThreadId,
+    latest: OrchestrationV2Run | null,
+    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+    providerInstanceId: ModelSelection["instanceId"],
+    now: DateTime.Utc,
+  ) => {
+    const until = poolCooldownBackoffUntil(latest, projection, providerInstanceId, now);
+    if (until === undefined) return undefined;
+    for (const [delayed, due] of cooldownDelayedStarts) {
+      if (DateTime.isLessThanOrEqualTo(due, now)) cooldownDelayedStarts.delete(delayed);
+    }
+    cooldownDelayedStarts.set(threadId, until);
+    return until;
+  };
+
   /**
    * Only the newest completed run is checked, so every run that can end with nothing to show (a
    * scheduled run or an idle compaction) notes the last result as it starts. Behind an active run
@@ -4032,6 +4113,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
       const thread = yield* threadWithLastResult(projection, queuedMessage);
+      const startAvailableAt =
+        options?.userStarted === true || !isAutomaticNotificationPrompt(queuedMessage)
+          ? undefined
+          : delayStartForPoolCooldown(
+              threadId,
+              failedRun,
+              projection,
+              queuedRun.providerInstanceId,
+              now,
+            );
       yield* writeSystemEvents(
         [
           ...(thread === projection.thread
@@ -4210,6 +4301,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId,
             threadId,
             request: { type: "provider-turn.start", runId: queuedRun.id },
+            ...(startAvailableAt === undefined ? {} : { availableAt: startAvailableAt }),
           },
         ],
       );
@@ -10958,11 +11050,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           } satisfies PendingOrchestrationEffectV2,
         ]);
       }
+      const startAvailableAt = isAutomaticNotificationPrompt(incomingMessage)
+        ? delayStartForPoolCooldown(
+            command.threadId,
+            latestRun,
+            projection,
+            modelSelection.instanceId,
+            now,
+          )
+        : undefined;
       const pendingEffect = {
         id: `effect:${command.commandId}:provider-turn.start:${runId}`,
         commandId: command.commandId,
         threadId: command.threadId,
         request: { type: "provider-turn.start", runId },
+        ...(startAvailableAt === undefined ? {} : { availableAt: startAvailableAt }),
       } satisfies PendingOrchestrationEffectV2;
       if (dispatchMode.type !== "defer_start") {
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
@@ -12078,11 +12180,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
+    const startAvailableAt = isAutomaticNotificationPrompt(incomingMessage)
+      ? delayStartForPoolCooldown(
+          command.threadId,
+          latestRun,
+          projection,
+          modelSelection.instanceId,
+          now,
+        )
+      : undefined;
     const pendingEffect = {
       id: `effect:${command.commandId}:provider-turn.start:${runId}`,
       commandId: command.commandId,
       threadId: command.threadId,
       request: { type: "provider-turn.start", runId },
+      ...(startAvailableAt === undefined ? {} : { availableAt: startAvailableAt }),
     } satisfies PendingOrchestrationEffectV2;
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
   });
@@ -20145,6 +20257,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  // A user prompt queues behind a delayed automatic start, so start that one now.
+  const releaseDelayedStartsForUserAction = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+  ) {
+    if (!(
+      (command.type === "message.dispatch" && command.createdBy === "user") ||
+      command.type === "queue.resume" ||
+      command.type === "queued-run.start" ||
+      command.type === "queued-message.promote-to-steer"
+    ))
+      return;
+    const due = cooldownDelayedStarts.get(command.threadId);
+    if (due === undefined) return;
+    if (DateTime.isGreaterThan(due, yield* DateTime.now)) {
+      yield* effectOutbox
+        .releaseDelayedStarts({ threadId: command.threadId })
+        .pipe(mapDispatchError(command));
+    }
+    cooldownDelayedStarts.delete(command.threadId);
+  });
+
   const replayCommandReceipt = Effect.fn("orchestrationV2.dispatch.replayReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     receipt: CommandReceiptV2,
@@ -20178,6 +20311,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       ),
     );
+    yield* releaseDelayedStartsForUserAction(command);
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
@@ -20533,6 +20667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
     }
+    yield* releaseDelayedStartsForUserAction(command);
     if (
       command.type === "queue.resume" ||
       command.type === "queued-run.start" ||
