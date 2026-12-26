@@ -37,6 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Scheduler from "effect/Scheduler";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -551,17 +552,38 @@ it.effect(
       });
 
       // Waiting with untilDelegatedWorkSettled stays open while the child is still running.
-      const waiter = yield* threads
-        .waitForThread({
-          projectId,
-          threadId: parentId,
-          runId: firstRun.id,
-          untilDelegatedWorkSettled: true,
-          timeoutMs: 60_000,
-        })
-        .pipe(Effect.forkChild);
+      const wait = threads.waitForThread({
+        projectId,
+        threadId: parentId,
+        runId: firstRun.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 60_000,
+      });
+      const waiter = yield* wait.pipe(Effect.forkChild);
       yield* TestClock.adjust("50 millis");
       expect(waiter.pollUnsafe()).toBeUndefined();
+
+      // Hold a second wait's read after it saw the child still running.
+      const getThreadRecords = orchestrator.getThreadRecords;
+      const sawRunning = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const reads = vi
+        .spyOn(orchestrator, "getThreadRecords")
+        .mockImplementation((threadId, fields, options) => {
+          const read = getThreadRecords(threadId, fields, options);
+          return fields.includes("subagents") && !Deferred.isDoneUnsafe(sawRunning)
+            ? read.pipe(
+                Effect.tap(() =>
+                  Deferred.succeed(sawRunning, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  ),
+                ),
+              )
+            : read;
+        });
+      yield* Effect.addFinalizer(() => Effect.sync(() => reads.mockRestore()));
+      const readingWaiter = yield* wait.pipe(Effect.forkChild);
+      yield* Deferred.await(sawRunning);
 
       // Completing the delegated child (without finishing the unrelated queued run) resolves the wait.
       const childRun = (yield* orchestrator.getThreadProjection(childId)).runs[0]!;
@@ -598,9 +620,28 @@ it.effect(
         taskId: subagent.id,
       });
 
-      const waited = yield* Fiber.join(waiter);
-      expect(waited.run?.id).toBe(firstRun.id);
-      expect(waited.run?.status).toBe("completed");
+      // No later event would wake this wait, so it must not decide from the held read.
+      const lateWaiter = yield* wait.pipe(
+        // Runs it up to the held read before the release.
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(release, undefined);
+
+      for (const fiber of [waiter, readingWaiter, lateWaiter]) {
+        expect(yield* Fiber.join(fiber)).toMatchObject({
+          timedOut: false,
+          run: { id: firstRun.id, status: "completed" },
+          resultRun: { id: firstRun.id },
+        });
+      }
+
+      // Once the work settles, two simultaneous waits need one delegated work read.
+      reads.mockClear();
+      yield* Effect.all([wait, wait], { concurrency: "unbounded" }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY),
+      );
+      expect(reads.mock.calls.filter(([, fields]) => fields.includes("subagents"))).toHaveLength(1);
     }).pipe(Effect.provide(layer));
   },
 );
