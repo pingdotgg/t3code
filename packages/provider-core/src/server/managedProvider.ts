@@ -732,8 +732,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (!elapsed || !enabled) return;
       // Another check ran during the short wait, so the next one is a full interval away.
       if (overdue && !(yield* Ref.get(overdueRef))) return;
+      // Set before the demand check, so a check that finishes during it can still clear this.
+      yield* Ref.set(overdueRef, true);
       const decision = yield* intervalDecision;
-      yield* Ref.set(overdueRef, decision === "noDemand");
+      if (decision !== "noDemand") yield* Ref.set(overdueRef, false);
       if (decision !== "refresh") return;
       yield* Ref.set(recheckPendingRef, false);
       yield* refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending));
