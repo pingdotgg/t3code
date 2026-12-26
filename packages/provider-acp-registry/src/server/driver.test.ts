@@ -8,6 +8,7 @@ import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConf
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -699,6 +700,81 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         installed: false,
         message: "Checking ACP Registry agent readiness...",
       });
+    }),
+  );
+
+  // Probes from a home folder and answers the directories the agent was started in.
+  const probeFromHome = Effect.fn("probeFromHome")(function* (
+    args: (files: { readonly agentPath: string }) => ReadonlyArray<string>,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const host = yield* ProviderHost.ProviderHost;
+    const home = yield* fileSystem
+      .makeTempDirectoryScoped({ prefix: "acp-driver-home-" })
+      .pipe(Effect.flatMap(fileSystem.realPath));
+    const cacheDir = path.join(home, "caches");
+    const agentPath = path.join(home, "agent.mjs");
+    const modelsPath = path.join(home, "models.json");
+    const cwdLogPath = path.join(home, "cwd.log");
+    yield* fileSystem.makeDirectory(cacheDir);
+    yield* fileSystem.writeFileString(
+      agentPath,
+      `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(cwdLogPath)}, process.cwd() + "\\n");${fakeAgentSource}`,
+    );
+    yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["home-model"]));
+    const instance = yield* AcpRegistryDriver.create({
+      instanceId: identity.instanceId,
+      displayName: identity.displayName,
+      enabled: true,
+      environment: [],
+      config: decodeSettings({ agentId: "test-agent" }),
+    }).pipe(
+      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, {
+        ...catalogWithInspection({
+          status: "ready",
+          agentId: "test-agent",
+          version: "1.0.0",
+          distribution: "npx",
+        }),
+        resolve: () =>
+          Effect.succeed({
+            distribution: "npx" as const,
+            spawn: { command: process.execPath, args: [...args({ agentPath }), modelsPath] },
+          }),
+      }),
+      Effect.provideService(ProviderHost.ProviderHost, {
+        ...host,
+        paths: { ...host.paths, cwd: home, providerStatusCacheDir: cacheDir },
+      }),
+    );
+    const probed = yield* instance.snapshot.streamChanges.pipe(
+      Stream.filter((snapshot) => snapshot.models.some((model) => model.slug === "home-model")),
+      Stream.runHead,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* instance.snapshot.refresh;
+    yield* Fiber.join(probed);
+    // The status check and sign-in method discovery each start the agent.
+    const startedIn = [
+      ...new Set((yield* fileSystem.readFileString(cwdLogPath)).trim().split("\n")),
+    ];
+    return { home, probeCwd: path.join(cacheDir, "acp-registry-status-probe"), startedIn };
+  });
+
+  it.effect("checks status in a cache folder instead of the server's home directory", () =>
+    Effect.gen(function* () {
+      // A slash in a value is not a path: the directory does not depend on the arguments.
+      const { probeCwd, startedIn } = yield* probeFromHome(({ agentPath }) => [agentPath]);
+      expect(startedIn).toEqual([probeCwd]);
+    }),
+  );
+
+  it.effect("checks status in the server directory when the agent cannot start elsewhere", () =>
+    Effect.gen(function* () {
+      const { home, startedIn } = yield* probeFromHome(() => ["agent.mjs"]);
+      expect(startedIn).toEqual([home]);
     }),
   );
 

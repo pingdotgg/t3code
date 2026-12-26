@@ -3,7 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
-import { AcpRequestError } from "effect-acp/errors";
+import { AcpProcessExitedError, AcpRequestError } from "effect-acp/errors";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { makeAcpRegistryAuth } from "./auth.ts";
@@ -323,6 +323,65 @@ it.effect(
       yield* h.phase("succeeded");
       assert.deepEqual(h.started, [3]);
       assert.deepEqual(h.changed, [true]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "signs in from the server directory when the agent cannot start in the probe folder",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<string | undefined> = [];
+      const terminal = yield* Deferred.make<PtyAdapter.PtySpawnInput>();
+      const initialized: AcpSchema.InitializeResponse = {
+        protocolVersion: 2,
+        agentCapabilities: {},
+        authMethods: [terminalMethod],
+      };
+      const controller = yield* makeAcpRegistryAuth({
+        instanceId,
+        settings: decodeSettings({ agentId: "test-agent" }),
+        cwd: "/caches/probe",
+        fallbackCwd: "/home/me",
+        environment: {},
+        onChanged: () => Effect.void,
+        makeRuntime: (spawn) =>
+          Effect.gen(function* () {
+            launched.push(spawn.cwd);
+            // What `node agent.js` does where agent.js is not: it exits before the handshake.
+            if (spawn.cwd === "/caches/probe")
+              return yield* new ProviderSetupError({
+                instanceId,
+                operation: "start",
+                detail: "Could not start the selected ACP agent.",
+                cause: new AcpProcessExitedError({ code: 1 }),
+              });
+            return {
+              initialize: () => Effect.succeed(initialized),
+              handleElicitation: () => Effect.void,
+              start: () => Effect.never,
+              logout: Effect.succeed({}),
+            };
+          }),
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+        Effect.provideService(PtyAdapter.PtyAdapter, {
+          spawn: (input) =>
+            Deferred.succeed(terminal, input).pipe(
+              Effect.as({
+                pid: 123,
+                write: () => {},
+                resize: () => {},
+                kill: () => {},
+                onData: () => () => {},
+                onExit: () => () => {},
+              }),
+            ),
+        }),
+      );
+      yield* controller.start("owner", Effect.void, "terminal");
+
+      assert.strictEqual((yield* Deferred.await(terminal)).cwd, "/home/me");
+      assert.deepEqual(launched.slice(-2), ["/caches/probe", "/home/me"]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

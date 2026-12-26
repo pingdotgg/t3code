@@ -21,7 +21,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -29,6 +28,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
+import { launchInProbeDirectory } from "./probeDirectory.ts";
 import {
   findModelConfigOption,
   parseSessionModeState,
@@ -400,6 +400,8 @@ export interface AcpRegistryConfigurationProbeInput {
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
+  /** Where the status check starts the agent again when it cannot start in `cwd`. */
+  readonly fallbackCwd?: string;
   readonly environment: NodeJS.ProcessEnv;
   readonly modelDiscovery?: AcpRegistryModelDiscovery;
 }
@@ -524,30 +526,42 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
-    const openSession = Effect.gen(function* () {
-      const spawn = yield* isolateDeepSeekProbeHistory(
-        input.settings.commandPath,
-        resolved.spawn,
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "probe_failed",
-              message: "Could not prepare temporary history for the DeepSeek Harness probe.",
-              cause,
-            }),
-        ),
+    const launch = Effect.fnUntraced(function* (cwd: string) {
+      const spawn = yield* isolateDeepSeekProbeHistory(input.settings.commandPath, {
+        ...resolved.spawn,
+        cwd,
+      }).pipe(
+        Effect.mapError((cause) => ({
+          failure: new AcpRegistryOperationError({
+            reason: "probe_failed",
+            message: "Could not prepare temporary history for the DeepSeek Harness probe.",
+            cause,
+          }),
+          notStarted: undefined,
+        })),
       );
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
+      const initializedRef = yield* Ref.make(false);
+      const launchFailure = Effect.fnUntraced(function* (error: EffectAcpErrors.AcpError) {
+        return {
+          failure: acpRegistryProbeFailure(
+            error,
+            yield* Ref.get(authMethodsRef),
+            yield* Ref.get(authActionRef),
+          ),
+          // Set only while the agent has not answered: afterwards the directory did not stop it.
+          notStarted: (yield* Ref.get(initializedRef)) ? undefined : error,
+        };
+      });
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
           // Kilo persists session/new immediately and does not advertise session/delete.
           spawn: { ...spawn, env: { ...(spawn.env ?? input.environment), KILO_DB: ":memory:" } },
-          cwd: input.cwd,
+          cwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
             elicitation: { url: {} },
@@ -563,14 +577,14 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
                 command: resolved.spawn.command,
                 args: resolved.spawn.args,
               }),
-            ),
+            ).pipe(Effect.andThen(Ref.set(initializedRef, true))),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
             Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
           ),
         ),
-      );
+      ).pipe(Effect.catch((error) => Effect.flip(launchFailure(error))));
       const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
       );
@@ -631,15 +645,33 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         }
         return Effect.void;
       });
-      const startResult = yield* Effect.result(runtime.start());
-      if (Result.isFailure(startResult)) {
-        return yield* acpRegistryProbeFailure(
-          startResult.failure,
-          yield* Ref.get(authMethodsRef),
-          yield* Ref.get(authActionRef),
-        );
-      }
-      const started = startResult.success;
+      const started = yield* runtime
+        .start()
+        .pipe(Effect.catch((error) => Effect.flip(launchFailure(error))));
+      return {
+        runtime,
+        started,
+        commandsRef,
+        commandsAdvertised,
+        configOptionsRef,
+        modelsAdvertised,
+      };
+    });
+
+    const openSession = Effect.gen(function* () {
+      const {
+        runtime,
+        started,
+        commandsRef,
+        commandsAdvertised,
+        configOptionsRef,
+        modelsAdvertised,
+      } = yield* launchInProbeDirectory({
+        cwd: input.cwd,
+        fallbackCwd: input.fallbackCwd,
+        launch,
+        launchError: (error) => error.notStarted,
+      }).pipe(Effect.mapError((error) => error.failure));
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
       // The runtime only sends session/delete when the agent advertises it.
       yield* Effect.addFinalizer(() =>
@@ -692,41 +724,35 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           ),
       }),
     );
-    return yield* Effect.gen(function* () {
-      const session = yield* openSession;
-      const result = {
-        probe: acpRegistryProbeResult(
-          input.instanceId,
-          session.started,
-          session.resolved.agent?.icon ?? null,
-          {
-            command: session.resolved.spawn.command,
-            args: session.resolved.spawn.args,
-          },
-          session.liveConfiguration,
-        ),
-        supportsAudioInput:
-          session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
-        modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
-      };
-      const readResult = Ref.get(session.commandsRef).pipe(
-        Effect.map((commands) => ({ ...result, ...commands })),
-      );
-      // Runs in the probe session before it is deleted, outside the setup deadline.
-      if (input.modelDiscovery !== undefined) {
-        yield* discoverAcpRegistryModelOptions(
-          session.runtime,
-          session.liveConfiguration.currentModelId,
-          readResult,
-          input.modelDiscovery,
-        );
-      }
-      return yield* readResult;
-    }).pipe(
-      Effect.mapError((error) =>
-        error._tag === "AcpRegistryOperationError" ? error : acpRegistryProbeFailure(error),
+    const session = yield* openSession;
+    const result = {
+      probe: acpRegistryProbeResult(
+        input.instanceId,
+        session.started,
+        session.resolved.agent?.icon ?? null,
+        {
+          command: session.resolved.spawn.command,
+          args: session.resolved.spawn.args,
+        },
+        session.liveConfiguration,
       ),
+      supportsAudioInput:
+        session.started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true,
+      modelsFromModelSelect: session.liveConfiguration.modelsFromModelSelect === true,
+    };
+    const readResult = Ref.get(session.commandsRef).pipe(
+      Effect.map((commands) => ({ ...result, ...commands })),
     );
+    // Runs in the probe session before it is deleted, outside the setup deadline.
+    if (input.modelDiscovery !== undefined) {
+      yield* discoverAcpRegistryModelOptions(
+        session.runtime,
+        session.liveConfiguration.currentModelId,
+        readResult,
+        input.modelDiscovery,
+      );
+    }
+    return yield* readResult;
   },
   Effect.scoped,
 );
