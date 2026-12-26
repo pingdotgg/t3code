@@ -112,6 +112,13 @@ describe("Codex MCP elicitation approvals", () => {
       label: "always",
       content: { read: "always", write: "always" },
     });
+    NodeAssert.deepStrictEqual(
+      always({ read: ["once", "Always allow reading"], write: ["once", "Always allow writing"] }),
+      {
+        label: "Always allow reading + Always allow writing",
+        content: { read: "Always allow reading", write: "Always allow writing" },
+      },
+    );
   });
 
   it("declines required form fields that an approval prompt cannot collect", () => {
