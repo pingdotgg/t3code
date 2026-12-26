@@ -87,7 +87,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, isHTMLElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "~/lib/previewFocus";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
@@ -882,28 +882,39 @@ function useFileLineReveal(
       ) {
         state.pendingRestoreTop = state.scrollTop;
         const view = scrollContainer.ownerDocument.defaultView ?? window;
+        const doc = scrollContainer.ownerDocument;
         const onUserScroll = () => cancelPendingRestore();
+        const onPointerDown = (event: PointerEvent) => {
+          if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) {
+            return;
+          }
+          cancelPendingRestore();
+        };
         const onScroll = () => {
           if (scrollContainer.scrollTop !== 0) cancelPendingRestore();
         };
         const onKeyDown = (event: KeyboardEvent) => {
           if (!RESTORE_CANCEL_KEYS.has(event.key)) return;
           const target = event.target;
-          if (
-            target instanceof view.HTMLElement &&
-            (target.isContentEditable ||
-              target.tagName === "INPUT" ||
-              target.tagName === "TEXTAREA" ||
-              target.tagName === "SELECT") &&
-            !scrollContainer.contains(target)
-          ) {
-            return;
+          if (isElementOfAnyWindow(target)) {
+            const insideScroller = scrollContainer.contains(target);
+            if (!insideScroller && target !== doc.body && target !== doc.documentElement) {
+              return;
+            }
+            if (
+              insideScroller &&
+              (target.closest("[data-search-panel]") !== null ||
+                target.matches("input, textarea, select") ||
+                (isHTMLElementOfAnyWindow(target) && target.isContentEditable))
+            ) {
+              return;
+            }
           }
           cancelPendingRestore();
         };
         scrollContainer.addEventListener("wheel", onUserScroll, { passive: true });
         scrollContainer.addEventListener("touchstart", onUserScroll, { passive: true });
-        scrollContainer.addEventListener("pointerdown", onUserScroll, {
+        scrollContainer.addEventListener("pointerdown", onPointerDown, {
           passive: true,
           capture: true,
         });
@@ -912,7 +923,7 @@ function useFileLineReveal(
         const cleanup = () => {
           scrollContainer.removeEventListener("wheel", onUserScroll);
           scrollContainer.removeEventListener("touchstart", onUserScroll);
-          scrollContainer.removeEventListener("pointerdown", onUserScroll, true);
+          scrollContainer.removeEventListener("pointerdown", onPointerDown, true);
           scrollContainer.removeEventListener("scroll", onScroll);
           view.removeEventListener("keydown", onKeyDown, true);
           if (state.cancelRestoreListeners === cleanup) state.cancelRestoreListeners = null;

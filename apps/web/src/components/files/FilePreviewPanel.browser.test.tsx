@@ -681,6 +681,9 @@ describe("source file scroll", () => {
       expect(height).toBeGreaterThan(0);
       expect(height).toBeLessThan(10_000);
     });
+    // Navigation keys on controls outside the preview must not discard the pending restore.
+    const treeItem = screen.getByRole("treeitem", { name: "server.ts" }).element();
+    treeItem.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
 
     heldDownloads[0]!.resolve(new Response(fullContents, { status: 200 }));
     await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
