@@ -238,6 +238,51 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("starts a turn beside background work without reading its subagents' records", () => {
+    const parent = Thread.ref("roster-read-parent");
+    const child = Thread.ref("roster-read-child");
+    const rowsRead: Array<number> = [];
+    return Story.make({
+      name: "roster-read",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          store.getThreadRecords(threadId, fields, filter).pipe(
+            Effect.tap((records) =>
+              Effect.sync(() => {
+                // The turn start's own read of the roster asks for nothing else.
+                if (threadId !== parent || fields.join() !== "providerThreads") return;
+                const { providerThreads } = records as {
+                  readonly providerThreads?: ReadonlyArray<unknown>;
+                };
+                rowsRead.push(providerThreads?.length ?? 0);
+              }),
+            ),
+          ),
+      }),
+    })(
+      Story.runningTurn(parent, "delegate the build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.assistantMessage(child, "DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.steerTurn, { threadId: parent, text: /DONE/, delegatedCompletion: true }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.backgroundTasks(parent, [{ taskId: "watcher", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, () => {
+        rowsRead.length = 0;
+      }),
+
+      Story.when(Thread.send(parent, "also check the migration")),
+      Story.call(Provider.startTurn, { threadId: parent, pendingBackgroundTaskIds: ["watcher"] }),
+      Story.succeed(Provider.startTurn),
+      Story.projection(parent, () => {
+        assert.deepEqual(rowsRead, [1]);
+      }),
+    );
+  });
+
   it.effect.each([true, false] as const)(
     "records lost background work on idle session exit and wakes only when awaited (%s)",
     (awaited) => {
@@ -704,6 +749,75 @@ describe("Regressions: Run Execution", () => {
         Story.runs(parent, ["completed"]),
         Story.projection(parent, (p) => {
           assert.equal(p.subagents[0]?.status, expected);
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#65778] a native child that outlived its root still settles after one failed write",
+    () => {
+      const parent = Thread.ref("failed-write-parent");
+      const child = Thread.ref("failed-write-child");
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.failWrites(true),
+        Story.emit(
+          Provider.noWait(
+            Provider.nativeChildTurn(parent, { child, ordinal: 1, status: "running" }),
+          ),
+        ),
+        Story.failWrites(false),
+
+        Story.emit(Provider.noWait(Provider.nativeChild(parent, { child, status: "completed" }))),
+        Story.runs(parent, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "completed");
+        }),
+      );
+    },
+  );
+
+  it.effect("[#65778] a native child's completion is stored once writes work again", () => {
+    const parent = Thread.ref("failed-completion-parent");
+    const child = Thread.ref("failed-completion-child");
+    return story(
+      Story.runningTurn(parent, "spawn and finish"),
+      Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.failWrites(true),
+      Story.emit(Provider.noWait(Provider.nativeChild(parent, { child, status: "completed" }))),
+      Story.failWrites(false),
+      Story.advance("30 seconds"),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.status, "completed");
+      }),
+    );
+  });
+
+  it.effect(
+    "[#65778] a held write does not reopen a native child that Stop ended meanwhile",
+    () => {
+      const parent = Thread.ref("held-write-parent");
+      const child = Thread.ref("held-write-child");
+      const running = Provider.noWait(Provider.nativeChild(parent, { child, status: "running" }));
+      return story(
+        Story.runningTurn(parent, "spawn and finish"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.failWrites(true),
+        Story.emit(running),
+        Story.failWrites(false),
+        Story.advance("100 millis"),
+        Story.when(Thread.stop(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+        Story.advance("30 seconds"),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
         }),
       );
     },

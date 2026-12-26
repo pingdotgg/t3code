@@ -30,6 +30,11 @@ interface OpenSessionCallView extends CallViewBase {
 
 interface EnsureThreadCallView extends CallViewBase {}
 
+interface NativeTurnKeptCallView extends CallViewBase {
+  readonly providerThreadId: ProviderThreadId;
+  readonly nativeTurnId: string;
+}
+
 interface ResumeThreadCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly nativeThreadId: string | undefined;
@@ -121,6 +126,7 @@ export interface ProviderOpSpec {
   readonly openSession: { readonly view: OpenSessionCallView; readonly reply: never };
   readonly ensureThread: { readonly view: EnsureThreadCallView; readonly reply: never };
   readonly resumeThread: { readonly view: ResumeThreadCallView; readonly reply: never };
+  readonly nativeTurnKept: { readonly view: NativeTurnKeptCallView; readonly reply: boolean };
   readonly resumeTurn: { readonly view: ResumeTurnCallView; readonly reply: never };
   readonly startTurn: { readonly view: StartTurnCallView; readonly reply: never };
   readonly compactThread: { readonly view: CompactThreadCallView; readonly reply: never };
@@ -183,6 +189,7 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     openSession: op("openSession"),
     ensureThread: op("ensureThread"),
     resumeThread: op("resumeThread"),
+    nativeTurnKept: op("nativeTurnKept"),
     resumeTurn: op("resumeTurn"),
     startTurn: op("startTurn"),
     compactThread: op("compactThread"),
