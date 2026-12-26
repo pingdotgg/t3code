@@ -4,7 +4,10 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderApprovalPushHooks } from "@t3tools/contracts/providerPolicy";
 import type { McpStartupFailure } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { applyThreadToolOverrides, isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Context from "effect/Context";
@@ -79,6 +82,26 @@ type StartupFailure = McpStartupFailure & { readonly instanceId: ProviderInstanc
 type StartupStatus = Pick<McpStartupFailure, "canDisable" | "signIn">;
 type StartupFailureScope = Omit<StartupFailure, keyof StartupStatus>;
 
+/** Whether a new process for this thread would still load the server `definedBy` names. */
+const stillLoads = (
+  settings: ServerSettings,
+  project: McpProviderSessionConfig["mcpProject"],
+  name: string,
+  definedBy: StartupFailure["definedBy"],
+): boolean => {
+  if (definedBy === "agent") return !isAgentMcpServerOff(settings, name);
+  const projectId = project?.id ?? null;
+  const projectOwns =
+    projectId !== null &&
+    settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport !== undefined;
+  if (projectOwns !== (definedBy === "project")) return false;
+  const { mcpServers } = applyThreadToolOverrides(
+    resolveProjectSettings(settings, projectId).settings,
+    project?.toolOverrides,
+  );
+  return mcpServers[name]?.enabled === true;
+};
+
 interface WaitingThreads {
   readonly threads: Map<ThreadId, StartupStatus>;
   /** Whose report the row shows. */
@@ -96,11 +119,16 @@ export class McpProviderSessions extends Context.Service<
   {
     readonly startupFailures: Effect.Effect<ReadonlyArray<StartupFailure>>;
     readonly startupFailureChanges: Stream.Stream<ReadonlyArray<StartupFailure>>;
+    /**
+     * A running process keeps listing servers removed or turned off since it started. With the
+     * current `settings`, a failure of one is dropped, since nothing would clear it later.
+     */
     readonly reportStartup: (
       threadId: ThreadId,
       instanceId: ProviderInstanceId,
       name: string,
       failure: StartupStatus | null,
+      settings?: ServerSettings,
     ) => Effect.Effect<void>;
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure) => boolean,
@@ -359,7 +387,7 @@ const make = Effect.gen(function* () {
     startupFailures: SubscriptionRef.get(failures),
     startupFailureChanges: SubscriptionRef.changes(failures),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
-      function* (threadId, instanceId, name, status) {
+      function* (threadId, instanceId, name, status, settings) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const { sessions } = yield* Ref.get(store);
         const session = sessions.get(threadId);
@@ -370,6 +398,12 @@ const make = Effect.gen(function* () {
           : session?.mcpProject?.servers.has(name)
             ? "project"
             : "settings";
+        if (
+          status !== null &&
+          settings &&
+          !stillLoads(settings, session?.mcpProject, name, definedBy)
+        )
+          return;
         const projectId = definedBy === "settings" ? null : (session?.mcpProject?.id ?? null);
         yield* SubscriptionRef.updateSome(failures, (current) => {
           const index = current.findIndex(
