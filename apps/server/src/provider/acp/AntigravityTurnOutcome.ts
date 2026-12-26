@@ -177,13 +177,18 @@ const lastStepAfter =
         `SELECT idx, step_type AS type, ${hasStatus ? "status" : "NULL"} AS status,
            ${hasFormat ? "step_format" : "NULL"} AS format,
            substr(step_payload, 1, ?) AS payload
-         FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
+         FROM steps
+         WHERE idx > ? AND step_type IN (${PLANNER_RESPONSE_STEP_TYPE}, ${ERROR_STEP_TYPE})
+         ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
     if (typeof row?.type !== "number") return undefined;
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
-    let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
+    let plannerFinal =
+      row.type === PLANNER_RESPONSE_STEP_TYPE &&
+      status === DONE_STEP_STATUS &&
+      row.idx === lastStepIndex(database);
     // A steer's reply only counts once agy has read the steer.
     if (plannerFinal && steered) {
       plannerFinal =
