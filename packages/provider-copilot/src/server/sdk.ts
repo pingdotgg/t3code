@@ -769,11 +769,38 @@ export const COPILOT_ISOLATED_SESSION: CopilotSessionOptions = {
   },
 };
 
-/** Without this flag the runtime ignores the rules a company sets for its Copilot users. */
-const underCompanyPolicy = <Options extends CopilotSessionOptions>(options: Options) => ({
-  ...options,
-  github: { ...options.github, fetchManagedSettings: true },
-});
+type OpenSession = (options: CopilotSessionOptions) => Promise<SdkSession>;
+
+async function openWithPolicy(open: OpenSession, options: CopilotSessionOptions) {
+  const managed = {
+    ...options,
+    // Without this flag the runtime ignores the rules a company sets for its Copilot users.
+    github: { ...options.github, fetchManagedSettings: true },
+  };
+  try {
+    return await open(managed);
+  } catch (cause) {
+    // Older protocol 4 runtimes reject these options before creating or resuming a session.
+    if (!(cause instanceof Error) || !("code" in cause) || cause.code !== -32602) throw cause;
+    if (
+      cause.message === "Unknown session option 'extensions.requireRepositoryTrust'" &&
+      options.extensions?.requireRepositoryTrust === true
+    ) {
+      return open({ ...managed, extensions: { enabled: false } });
+    }
+    if (
+      cause.message === "Unknown session option 'hooks.enableHostHooks'" &&
+      options.hooks?.enableHostHooks === false &&
+      options.hooks.enableRepositoryHooks === false &&
+      options.enableConfigDiscovery === false
+    ) {
+      // Those runtimes discover user hooks only when config discovery is on.
+      const { enableHostHooks: _unsupported, ...hooks } = options.hooks;
+      return open({ ...managed, hooks });
+    }
+    throw cause;
+  }
+}
 
 function parseCopilotVersion(output: string): string | null {
   return output.match(/\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ?? null;
@@ -911,20 +938,21 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
    */
   const openOnModel = async (
     { model, ...options }: CopilotSessionOptions,
-    open: (options: CopilotSessionOptions) => Promise<SdkSession>,
+    open: OpenSession,
     discard: (session: SdkSession) => Promise<void>,
   ): Promise<OpenedSession> => {
     const isSaved =
       model?.includes("/") === true &&
       (await savedProviders()).models.some((candidate) => savedModelId(candidate) === model);
     if (!isSaved) {
-      const session = await open(
-        underCompanyPolicy({ ...options, ...(model === undefined ? {} : { model }) }),
-      );
+      const session = await openWithPolicy(open, {
+        ...options,
+        ...(model === undefined ? {} : { model }),
+      });
       return { session, registerModel: modelRegistrar(session) };
     }
     const { reasoningEffort, contextTier, ...inference } = options.inference ?? {};
-    const session = await open(underCompanyPolicy({ ...options, inference }));
+    const session = await openWithPolicy(open, { ...options, inference });
     const registerModel = modelRegistrar(session);
     try {
       await registerModel(model);
