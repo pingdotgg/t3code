@@ -15,6 +15,11 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
+  app: {
+    getGPUFeatureStatus: vi.fn(() => ({ gpu_compositing: "enabled" })),
+    on: vi.fn(),
+    off: vi.fn(),
+  },
   session: {
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
@@ -91,6 +96,7 @@ function makeFakeBrowserWindow() {
       },
     },
     copyImageAt: vi.fn(),
+    executeJavaScript: vi.fn((_code: string) => Promise.resolve()),
     focus: vi.fn(),
     isDestroyed: vi.fn(() => false),
     getURL: vi.fn(() => "t3code-dev://app/"),
@@ -983,6 +989,49 @@ describe("DesktopWindow", () => {
           }
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("flags software compositing on load and when the GPU status changes later", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
+      const getGPUFeatureStatus = vi.mocked(Electron.app.getGPUFeatureStatus);
+      getGPUFeatureStatus.mockReturnValue({
+        gpu_compositing: "disabled_software",
+      } as Electron.GPUFeatureStatus);
+      const flagWrites = () =>
+        vi
+          .mocked(fakeWindow.window.webContents.executeJavaScript)
+          .mock.calls.map(([code]) => code)
+          .filter((code) => code.includes("data-software-compositing"));
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        fakeWindow.webContentsListeners.get("dom-ready")?.();
+        assert.match(flagWrites().at(-1) ?? "", /, true\)$/);
+
+        getGPUFeatureStatus.mockReturnValue({
+          gpu_compositing: "enabled",
+        } as Electron.GPUFeatureStatus);
+        vi.mocked(
+          Electron.app.on as (eventName: string, listener: () => void) => Electron.App,
+        ).mock.calls.findLast(([eventName]) => eventName === "gpu-info-update")?.[1]();
+        assert.match(flagWrites().at(-1) ?? "", /, false\)$/);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(
+          Effect.sync(() =>
+            getGPUFeatureStatus.mockReturnValue({
+              gpu_compositing: "enabled",
+            } as Electron.GPUFeatureStatus),
+          ),
+        ),
+      );
+    }),
   );
 
   it.effect.each([

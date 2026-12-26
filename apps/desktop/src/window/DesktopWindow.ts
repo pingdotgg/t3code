@@ -756,8 +756,23 @@ export const make = Effect.gen(function* () {
       yield* electronWindow.destroyAll;
       return Option.none();
     }
+    // The page drops its blurred glass when Chromium composites in software. The status can be
+    // empty before GPU info arrives, and a failed GPU process falls back later, so it is re-read.
+    const syncSoftwareCompositing = () => {
+      if (window.isDestroyed()) return;
+      const status: string | undefined = Electron.app.getGPUFeatureStatus().gpu_compositing;
+      const software = status?.startsWith("disabled") === true;
+      void window.webContents
+        .executeJavaScript(
+          `document.documentElement.toggleAttribute("data-software-compositing", ${software})`,
+        )
+        .catch(() => {});
+    };
+    Electron.app.on("gpu-info-update", syncSoftwareCompositing);
+    window.on("closed", () => Electron.app.off("gpu-info-update", syncSoftwareCompositing));
     window.webContents.on("dom-ready", () => {
       void trackHostComposition(window.webContents).catch(() => {});
+      syncSoftwareCompositing();
     });
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       if (
