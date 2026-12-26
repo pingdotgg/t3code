@@ -6107,6 +6107,32 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect.each([
+      // GBK `中文注释` and CP949 `사용자이름`.
+      { encoding: "GBK", hex: "d6d0cec4d7a2cacd", text: "中文注释" },
+      { encoding: "CP949", hex: "bbe7bfebc0dac0ccb8a7", text: "사용자이름" },
+    ])("loses only the $encoding character cut by the commit patch limit", ({ hex, text }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const line = Buffer.from(hex.repeat(Math.ceil(60_000 / (hex.length / 2))), "hex");
+        // Every character is two bytes, so one of the two prefixes puts the limit inside one.
+        for (const prefix of ["", "a"]) {
+          yield* Effect.sync(() =>
+            NodeFS.writeFileSync(
+              NodePath.join(cwd, "main.txt"),
+              Buffer.concat([Buffer.from(prefix), line, Buffer.from("\n")]),
+            ),
+          );
+          const context = yield* driver.prepareCommitContext(cwd);
+          const patch = context?.stagedPatch ?? "";
+          assert.include(patch, `+${prefix}${text}`);
+          assert.isAtMost(patch.split("\uFFFD").length - 1, 1);
+        }
+      }),
+    );
+
     it.effect("decodes each side of the review diff in its own legacy encoding", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
