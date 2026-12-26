@@ -1090,12 +1090,15 @@ it.effect("turns auto-settle off or on there only when that environment can", ()
         ...current,
         capabilities: { ...current.capabilities, mcpThreadAutoSettleActions: true },
       }));
+      yield* Ref.set(b.probes, 0);
       const held = yield* a.call("thread:laptop-full", "t3_thread_organize", {
         environmentId: box.environmentId,
         threadId: boxThread,
         action: "disable_auto_settle",
       });
       expect(held.isError).toBe(false);
+      // The peer the check found carries the call, so a toggle probes it once, not twice.
+      expect(yield* Ref.get(b.probes)).toBe(1);
       expect((yield* Ref.get(seen)).stops).toEqual([`thread.auto-settle.set ${boxThread}`]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

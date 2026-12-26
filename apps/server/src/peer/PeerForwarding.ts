@@ -176,6 +176,7 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     params: unknown,
     questionCursor?: string,
+    resolved?: PeerLinks.ResolvedPeerLink,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -209,6 +210,7 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(resolved === undefined ? {} : { resolved }),
       success: success as Schema.Decoder<A>,
     });
   });
@@ -277,6 +279,7 @@ const make = Effect.gen(function* () {
    * A peer without the capability an action needs rejects it while validating parameters.
    * Refused here instead, as the UI does, with a reason the agent can act on. The caller is
    * fenced first, as `links` does, so fenced work learns nothing about the links here.
+   * Returns the peer it found, so the forwarded call does not probe it again.
    */
   const requirePeerCapability = Effect.fn("PeerForwarding.requirePeerCapability")(function* (
     scope: Scope,
@@ -292,7 +295,7 @@ const make = Effect.gen(function* () {
     const peer = yield* links
       .resolve(environmentId)
       .pipe(Effect.mapError(PeerMcpClient.fromLinkError));
-    if (peer.capabilities.mcpThreadAutoSettleActions === true) return;
+    if (peer.capabilities.mcpThreadAutoSettleActions === true) return peer;
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: `${peer.link.label} runs an older T3 Code that cannot turn a thread's auto-settle off or on. Update T3 Code there, then retry.`,
@@ -302,8 +305,18 @@ const make = Effect.gen(function* () {
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
     const forwardTool = (
       args: unknown,
+      resolved?: PeerLinks.ResolvedPeerLink,
     ): Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure> =>
-      forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, args);
+      forward(
+        scope,
+        tool.name,
+        tool.parametersSchema,
+        tool.successSchema,
+        environmentId,
+        args,
+        undefined,
+        resolved,
+      );
     const newest = newestPage(tool.name, params);
     const forwarded: Effect.Effect<
       Tool.Success<typeof tool>,
@@ -322,7 +335,10 @@ const make = Effect.gen(function* () {
         : readNewestOrRetry(forwardTool, newest, params);
     return requireEnabled.pipe(
       Effect.andThen(requirePeerCapability(scope, environmentId, tool.name, params)),
-      Effect.andThen(forwarded),
+      // Only the auto-settle toggles return a peer, and they forward as they are.
+      Effect.flatMap((resolved) =>
+        resolved === undefined ? forwarded : forwardTool(params, resolved),
+      ),
     );
   };
 
