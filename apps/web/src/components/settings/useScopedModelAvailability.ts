@@ -1,3 +1,4 @@
+import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -121,10 +122,7 @@ export function targetsLackingModel(
     });
 }
 
-/**
- * The model a "use a separate model" switch starts from: `preferred`, unless a selected environment
- * lacks it and another ready provider's model fits them all, or at least the one shown.
- */
+/** `chooseSeparateModel` over the selected environments: `preferred`, then each ready provider's. */
 export function separateModelSeed(input: {
   readonly key: ModelSettingKey;
   readonly targets: readonly ScopedSettingsTarget[];
@@ -136,26 +134,19 @@ export function separateModelSeed(input: {
 }): ModelSelection {
   const { key, targets, source, settings, providers, entries, preferred } = input;
   if (source === null) return preferred;
-  const lacking = (selection: ModelSelection) =>
-    targetsLackingModel(targets, source, { [key]: selection });
-  if (lacking(preferred).length === 0) return preferred;
   const ready = new Set(
     entries.filter(isProviderInstancePickerReady).map((entry) => entry.instanceId),
   );
-  const candidates = [
-    preferred,
-    ...providers
-      .filter((provider) => ready.has(provider.instanceId))
-      .map((provider) => resolveAppModelSelectionState(settings, [provider])),
-  ]
-    .filter((selection) => selection.model !== "")
-    .map((selection) => ({ selection, lacking: lacking(selection) }));
-  return (
-    (
-      candidates.find((candidate) => candidate.lacking.length === 0) ??
-      candidates.find((candidate) => !candidate.lacking.includes(source))
-    )?.selection ?? preferred
-  );
+  return chooseSeparateModel({
+    candidates: [
+      preferred,
+      ...providers
+        .filter((provider) => ready.has(provider.instanceId))
+        .map((provider) => resolveAppModelSelectionState(settings, [provider])),
+    ],
+    shownTarget: source,
+    targetsLacking: (selection) => targetsLackingModel(targets, source, { [key]: selection }),
+  });
 }
 
 /** Why no selected environment can run a model. Saving skips the ones that lack it. */
