@@ -123,6 +123,15 @@ export class GitHubApiNotFoundError extends Schema.TaggedError<GitHubApiNotFound
   }
 }
 
+export const GitHubValidationError = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    message: Schema.optional(Schema.String),
+    field: Schema.optional(Schema.String),
+    code: Schema.optional(Schema.String),
+  }),
+]);
+
 export class GitHubApiResponseError extends Schema.TaggedError<GitHubApiResponseError>()(
   "GitHubApiResponseError",
   {
@@ -130,6 +139,7 @@ export class GitHubApiResponseError extends Schema.TaggedError<GitHubApiResponse
     operation: Schema.String,
     status: Schema.Int,
     githubErrors: Schema.optionalKey(Schema.Array(Schema.String)),
+    validationErrors: Schema.optionalKey(Schema.Array(GitHubValidationError)),
     githubErrorTypes: Schema.optionalKey(Schema.Array(Schema.NullOr(Schema.String))),
   },
 ) {
@@ -249,7 +259,11 @@ export type GitHubAnswer<A> = {
       readonly withheld?: boolean;
     }
   | { readonly _tag: "RateLimited" | "SecondaryRateLimited" | "Unauthorized" | "NotFound" }
-  | { readonly _tag: "Failed"; readonly messages?: ReadonlyArray<string> | undefined }
+  | {
+      readonly _tag: "Failed";
+      readonly messages?: ReadonlyArray<string> | undefined;
+      readonly validationErrors?: ReadonlyArray<typeof GitHubValidationError.Type>;
+    }
 );
 
 export interface GitHubRequest {
@@ -550,6 +564,9 @@ export const make = Effect.gen(function* () {
             ...context,
             status: answer.status ?? 200,
             ...(answer.messages === undefined ? {} : { githubErrors: answer.messages }),
+            ...(answer.validationErrors === undefined
+              ? {}
+              : { validationErrors: answer.validationErrors }),
           });
       }
     });

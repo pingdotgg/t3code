@@ -668,6 +668,56 @@ describe("GitHubSourceControlProvider writes", () => {
     },
   );
 
+  it.effect("explains a repository name GitHub refuses", () =>
+    Effect.gen(function* () {
+      let errors: ReadonlyArray<unknown> = [];
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ message: "Repository creation failed.", errors }, { status: 422 }),
+          ),
+        ),
+      );
+      const api = yield* GitHubRest.make.pipe(Effect.provideService(HttpClient.HttpClient, http));
+      const gh = yield* GitHubSourceControlProvider.make.pipe(
+        Effect.provideService(GitHubRest.GitHubRest, api),
+      );
+      const create = gh
+        .createRepository({ cwd: "/repo", repository: "notes", visibility: "private" })
+        .pipe(Effect.flip);
+
+      errors = [
+        {
+          resource: "Repository",
+          field: "name",
+          code: "custom",
+          message: "name already exists on this account",
+        },
+      ];
+      const taken = yield* create;
+      assert.strictEqual(taken.reason, "invalid");
+      assert.strictEqual(
+        userFacingSourceControlDetail(taken.cause),
+        "This repository name is already in use. Choose a different name and try again.",
+      );
+
+      errors = [
+        { field: "description", code: "custom", message: "name already exists on this account" },
+        { field: "name", code: "invalid", message: "Validation failed" },
+      ];
+      assert.strictEqual(
+        userFacingSourceControlDetail((yield* create).cause),
+        "This repository name is invalid. Choose a different name and try again.",
+      );
+
+      errors = [{ field: "visibility", code: "invalid" }];
+      const other = yield* create;
+      assert.strictEqual(other.reason, "invalid");
+      assert.isUndefined(userFacingSourceControlDetail(other.cause));
+    }).pipe(Effect.provide(harness({ remotes: "" }).layer)),
+  );
+
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
     return Effect.gen(function* () {

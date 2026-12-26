@@ -346,8 +346,8 @@ class GitHubFailure extends Schema.TaggedError<GitHubFailure>()("GitHubFailure",
   cause: Schema.Defect(),
 }) {}
 
-class GitHubRepositoryLookupError extends Schema.TaggedError<GitHubRepositoryLookupError>()(
-  "GitHubRepositoryLookupError",
+class GitHubRepositoryError extends Schema.TaggedError<GitHubRepositoryError>()(
+  "GitHubRepositoryError",
   {
     userFacingDetail: Schema.String,
     cause: Schema.optional(Schema.Defect()),
@@ -387,6 +387,32 @@ const REPOSITORY_NOT_FOUND = "Repository not found. Check the owner and name and
 const repositoryUnreadable = (locator: GitHubRepositoryLocator) =>
   `GitHub could not find the repository ${locator.owner}/${locator.name} on ${locator.host}, or the credential cannot see it.`;
 const isGitHubApiNotFoundError = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
+
+const REPOSITORY_NAME_TAKEN =
+  "This repository name is already in use. Choose a different name and try again.";
+const REPOSITORY_NAME_INVALID =
+  "This repository name is invalid. Choose a different name and try again.";
+const REPOSITORY_NAME_RESERVED =
+  "This repository name is reserved. Choose a different name and try again.";
+
+function repositoryNameRefusal(error: GitHubRequestPolicy.GitHubApiResponseError) {
+  if (error.operation !== "createRepository" || error.status !== 422) return undefined;
+  for (const refusal of error.validationErrors ?? []) {
+    if (typeof refusal !== "string" && refusal.field !== undefined) {
+      if (refusal.field !== "name") continue;
+      if (refusal.code === "already_exists") return REPOSITORY_NAME_TAKEN;
+      if (refusal.code === "invalid") return REPOSITORY_NAME_INVALID;
+      if (refusal.code === "reserved") return REPOSITORY_NAME_RESERVED;
+    }
+    // GitHub reports a taken name as a "custom" error that only its message identifies.
+    const message = typeof refusal === "string" ? refusal : refusal.message;
+    if (!message) continue;
+    if (/^name already exists on this account\.?$/i.test(message)) return REPOSITORY_NAME_TAKEN;
+    if (/^name (?:is )?invalid\.?$/i.test(message)) return REPOSITORY_NAME_INVALID;
+    if (/^name (?:is )?reserved\.?$/i.test(message)) return REPOSITORY_NAME_RESERVED;
+  }
+  return undefined;
+}
 
 function rateLimitReset(retryAt: number | undefined): string {
   return Option.match(Option.flatMap(Option.fromNullishOr(retryAt), DateTime.make), {
@@ -431,7 +457,15 @@ function fromGitHubApiError(
         error,
         "not-found",
       );
-    case "GitHubApiResponseError":
+    case "GitHubApiResponseError": {
+      const nameRefusal = repositoryNameRefusal(error);
+      if (nameRefusal !== undefined) {
+        return failure(
+          nameRefusal,
+          new GitHubRepositoryError({ userFacingDetail: nameRefusal, cause: error }),
+          "invalid",
+        );
+      }
       return failure(
         error.message.trim() || "GitHub request failed.",
         error,
@@ -442,6 +476,7 @@ function fromGitHubApiError(
             ? "invalid"
             : undefined,
       );
+    }
     case "GitHubApiRequestError":
       return failure(error.message.trim() || "GitHub request failed.", error, "unreachable");
     case "GitHubCliFailedError":
@@ -1329,10 +1364,7 @@ export const make = Effect.gen(function* () {
             : null);
         if (locator === null) {
           const detail = "Repositories are named owner/name.";
-          return yield* failure(
-            detail,
-            new GitHubRepositoryLookupError({ userFacingDetail: detail }),
-          );
+          return yield* failure(detail, new GitHubRepositoryError({ userFacingDetail: detail }));
         }
         return repositoryCloneUrls(
           yield* readRepository(locator).pipe(
@@ -1343,7 +1375,7 @@ export const make = Effect.gen(function* () {
               );
               return failure(
                 detail,
-                new GitHubRepositoryLookupError({ userFacingDetail: detail, cause: error.cause }),
+                new GitHubRepositoryError({ userFacingDetail: detail, cause: error.cause }),
               );
             }),
           ),
