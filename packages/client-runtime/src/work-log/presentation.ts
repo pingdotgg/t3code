@@ -1163,6 +1163,8 @@ export function toolGroupSummaryKind(
 const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
+const numericExponent = /^[+-]?(?:\.?\d|\()/;
+const arithmetic = /[\w)\]}]\s*[-+*/%=]\s*[\w(]/;
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
@@ -1201,6 +1203,7 @@ export function stripBoldMarkers(text: string): string {
     const end = index + match[0].length;
     while (codeSpan < codeSpans.length && codeSpans[codeSpan]![1] <= index) codeSpan++;
     if (codeSpan < codeSpans.length && index > codeSpans[codeSpan]![0]) continue;
+    const previousEnd = scanned;
     if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
     scanned = end;
     const prev = text[index - 1] ?? "";
@@ -1213,20 +1216,28 @@ export function stripBoldMarkers(text: string): string {
     const rightFlanking =
       !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
     const opener = openers.at(-1);
-    // Prefer a later closer for a power in `**Check x**2**`, but close `**HTTP**2` normally.
-    if (opener?.certain && /\d/.test(next)) {
-      const operand = /(?:[\d)\]}]|\W\w)$/.test(text.slice(opener.end, index));
+    const suffix = text.slice(end, end + 3);
+    const numeric = numericExponent.test(suffix);
+    const exponent = numeric || /^[+-]?\w/.test(suffix);
+    // A heading can contain powers. Only look as far as the next marker or code span.
+    if (opener?.certain && exponent && /[\w)\]}]/.test(prev)) {
+      if (opener.end < previousEnd && arithmetic.test(text.slice(previousEnd, index))) continue;
       const later = text.indexOf("**", end);
       const limit = codeSpans[codeSpan]?.[0] ?? text.length;
-      if (operand && later >= 0 && later < limit && !isBlank(text[later - 1]!)) continue;
+      if (later >= 0 && later < limit && /[\w)\]}]/.test(text[later - 1]!)) {
+        const gap = text.slice(end, later);
+        if (arithmetic.test(gap) || !/\s/.test(gap) || isBlank(text[later + 2] ?? "")) continue;
+      }
     }
     if (opener && rightFlanking) {
       const inner = text.slice(opener.end, index);
       const certain = opener.certain || (!leftFlanking && prev !== "/");
       const aroundPath = opener.path && prev === "/" && !inner.includes("*");
-      // Avoid pairing the two powers in `2**3+4**5` across `3+4`.
-      const powers = /^\d/.test(inner) && /\d/.test(next);
-      if (certain || (!powers && !/\s/.test(inner)) || aroundPath) {
+      // The minus sign in `2**3+4**-5` makes the second operator look like a closing marker.
+      const powers =
+        !opener.certain &&
+        ((numeric && numericExponent.test(inner)) || (exponent && arithmetic.test(inner)));
+      if (!powers && (certain || !/\s/.test(inner) || aroundPath)) {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
         else removed.add(opener.index).add(index);
         openers.pop();
