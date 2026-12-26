@@ -24,6 +24,7 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { caseInsensitiveMac } from "../../testkit/caseInsensitiveMac.ts";
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -725,6 +726,38 @@ it.live("keeps a worktree while another project's folder lies inside it", () =>
       assert.isFalse(yield* fileSystem.exists(taskFolder.root));
     }),
   ),
+);
+
+it.live.skipIf(!caseInsensitiveMac)(
+  "keeps a worktree whose use is saved in another letter case",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository } = yield* fixture;
+        const api = yield* repository("api");
+        state.workspaceRoot = api;
+        const worktree = path.join(tmp, "feature");
+        yield* run(api, "worktree", "add", "-q", "-b", "feature", worktree);
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const refusal = taskFolders
+          .removeWorktree({ cwd: api, path: worktree, force: true, projectCommands: "permitted" })
+          .pipe(
+            Effect.flip,
+            Effect.map((error) => error.message),
+          );
+
+        state.otherProjectRoots = [path.join(tmp, "FEATURE", "missing")];
+        assert.include(yield* refusal, "still used by the project");
+        state.otherProjectRoots = [];
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const thread = makeThread(threadId, yield* DateTime.now, {
+          worktreePath: path.join(tmp, "FEATURE"),
+        });
+        yield* projections.apply(threadCreatedEvent("thread", thread));
+        assert.include(yield* refusal, "still used by a thread");
+        assert.isTrue(yield* fileSystem.exists(worktree));
+      }),
+    ),
 );
 
 it.live("leaves a project's layout commands out for a request that may not run them", () =>

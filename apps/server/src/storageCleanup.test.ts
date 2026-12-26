@@ -47,6 +47,7 @@ import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
+import { caseInsensitiveMac } from "../testkit/caseInsensitiveMac.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
@@ -3203,6 +3204,7 @@ describe("storage cleanup reports and local file policies", () => {
     ["while-measuring", "stored"],
     ["before-check", "symlinked parent"],
     ["while-measuring", "symlinked parent"],
+    ...(caseInsensitiveMac ? ([["before-check", "other letter case"]] as const) : []),
   ] as const)(
     "keeps a worktree protected by a missing project root (%s, %s spelling)",
     ([timing, spelling]) =>
@@ -3216,12 +3218,18 @@ describe("storage cleanup reports and local file policies", () => {
             worktree = `${linkedParent}/feature`;
             fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
           }
-          if (timing === "before-check")
-            fixture.setProjectRoots([fixture.repo, `${worktree}/removed-checkout`]);
+          let projectRoot = `${worktree}/removed-checkout`;
+          if (spelling === "other letter case") {
+            const { worktreesDir } = fixture.config;
+            worktree = `${worktreesDir}/FEATURE`;
+            projectRoot = `${worktreesDir.replace(/worktrees$/, "WORKTREES")}/feature/removed-checkout`;
+            fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
+          }
+          if (timing === "before-check") fixture.setProjectRoots([fixture.repo, projectRoot]);
           const cleanup = yield* fixture.service.runNow.pipe(Effect.forkChild);
           if (timing === "while-measuring") {
             yield* Deferred.await(fixture.measuring);
-            fixture.setProjectRoots([fixture.repo, `${worktree}/removed-checkout`]);
+            fixture.setProjectRoots([fixture.repo, projectRoot]);
           }
           yield* Deferred.succeed(fixture.resume, undefined);
           const report = yield* Fiber.join(cleanup);
@@ -3234,6 +3242,21 @@ describe("storage cleanup reports and local file policies", () => {
           );
         }),
       ),
+  );
+  it.live("keeps a worktree for a terminal in a deleted subfolder behind a symlink", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree, config, openTerminal } = yield* cleanupFixture();
+        const linkedParent = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-link-" })}/worktrees`;
+        yield* fs.symlink(config.worktreesDir, linkedParent);
+        yield* openTerminal({ cwd: `${linkedParent}/feature/deleted`, worktreePath: null });
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Open terminal",
+        });
+        expect(yield* fs.exists(worktree)).toBe(true);
+      }),
+    ),
   );
   // An agent can write this manifest. Statting its store sent the Windows
   // user's NTLM credentials to attacker.test during a background sweep.
