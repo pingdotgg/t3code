@@ -814,6 +814,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Unload model"),
       msg("Model memory"),
+      msg("Unload now"),
       msg("speech voice stt advanced gpu cpu acceleration memory unload idle"),
     ],
   },
@@ -929,6 +930,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Language"),
     to: "/settings/general",
     searchTerms: [
+      msg("Display"),
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
       ),
@@ -939,13 +941,14 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "usage-limits-show-used",
     title: msg("Show usage consumed"),
     to: "/settings/general",
-    searchTerms: [msg("usage limits bars direction used remaining quota percent")],
+    searchTerms: [msg("Display"), msg("usage limits bars direction used remaining quota percent")],
   },
   {
     id: "time-format",
     title: msg("Time format"),
     to: "/settings/general",
     searchTerms: [
+      msg("Display"),
       msg("timestamp clock locale system browser os 12 hour 24 hour"),
       msg("System default"),
       msg("12-hour"),
