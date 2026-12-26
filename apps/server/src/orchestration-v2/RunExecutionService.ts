@@ -1537,6 +1537,13 @@ export const layer: Layer.Layer<
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;
+        // Adapters report the ended turn before their turn.terminal. A continuation turn that starts
+        // running makes this false again.
+        const rootTurnReportedEnded = Effect.gen(function* () {
+          if ((yield* Ref.get(terminalEvent)) !== null) return true;
+          const turn = yield* Ref.get(latestRootProviderTurn);
+          return turn !== null && isTerminalProviderTurnStatus(turn.status);
+        });
         const eventArrivals = yield* Queue.sliding<void>(1);
         // From the first held write on, later events of this stream can be stale when stored too.
         let writesDelayed = false;
@@ -2130,7 +2137,7 @@ export const layer: Layer.Layer<
           return { event, accepted };
         });
         const timedRetries = new Map<string, number>();
-        // Once the provider has ended the root turn (or the run has finalized), a transient
+        // Once the provider has reported the root turn ended (or the run has finalized), a transient
         // storage outage holds the stream in order instead of failing a completed turn or
         // stranding children it still tracks; after finalization, permanent write errors are skipped.
         // Untraced: wraps every delivered provider event.
@@ -2138,7 +2145,7 @@ export const layer: Layer.Layer<
           write: Effect.Effect<number, E, R>,
         ) {
           const finalized = yield* Ref.get(rootRunFinalized);
-          if (!finalized && (yield* Ref.get(terminalEvent)) === null) {
+          if (!finalized && !(yield* rootTurnReportedEnded)) {
             return yield* write;
           }
           const logMessage = finalized
@@ -2362,7 +2369,13 @@ export const layer: Layer.Layer<
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
-            yield* Ref.set(terminalObservedAt, DateTime.makeUnsafe(now));
+            const endedTurn = yield* Ref.get(latestRootProviderTurn);
+            // This event may have waited behind the held write of the ended turn.
+            const heldSince =
+              writesDelayed && endedTurn?.id === event.providerTurnId
+                ? endedTurn.completedAt
+                : null;
+            yield* Ref.set(terminalObservedAt, heldSince ?? DateTime.makeUnsafe(now));
             const pending = usage.finish();
             if (pending) yield* flushUsage(pending);
           }
@@ -2506,7 +2519,10 @@ export const layer: Layer.Layer<
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
             yield* launches.finish(input.attempt.id, event.status === "completed");
-            yield* finalizeRootRun(event, DateTime.makeUnsafe(now));
+            yield* finalizeRootRun(
+              event,
+              (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
+            );
           }
           if (event.type === "background_work.updated") {
             if (event.pending) {
@@ -2542,7 +2558,9 @@ export const layer: Layer.Layer<
             Effect.fnUntraced(function* (
               event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
             ) {
-              if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              if (event.type === "idle_flush") return false;
+              // A write that may be held must not hold the shared commit with it.
+              if (yield* rootTurnReportedEnded) return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
@@ -2777,10 +2795,9 @@ export const layer: Layer.Layer<
                         expectedStatus: "running",
                       },
                       openRunOwnedSubagents: openSubagents,
-                      // The subscription is closing, so children cannot settle later even if the root completed.
-                      ...(settledTerminal.status === "completed"
-                        ? { openRunOwnedSubagentsTerminal: failedTerminal }
-                        : {}),
+                      // The subscription is closing, so no child can settle later, whatever the root's
+                      // terminal says about its children continuing.
+                      openRunOwnedSubagentsTerminal: failedTerminal,
                       ...(snapshot === null ? {} : { abandonedProviderTurn: snapshot }),
                       ...(recoveredHandoffs === undefined
                         ? {}

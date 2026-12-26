@@ -838,6 +838,8 @@ describe("Regressions: Run Execution", () => {
           beforeOutageAt = DateTime.toEpochMillis(p.runs[0]!.startedAt!);
         }),
         Story.failWrites(true),
+        // Adapters report the ended turn before its terminal, so the outage meets this write first.
+        Story.emit(Provider.noWait(Provider.turnCompletedSnapshot(parent))),
         Story.emit(Provider.noWait(Provider.turnCompleted(parent))),
         Story.advance("10 seconds"),
         Story.failWrites(false),
@@ -892,6 +894,30 @@ describe("Regressions: Run Execution", () => {
             DateTime.toEpochMillis(p.runs[0]!.completedAt!) - snapshotCompletedAt,
             5_000,
           );
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66172] a child that outlives its failed root settles when a refused write ends the run's stream",
+    () => {
+      const parent = Thread.ref("refused-write-parent");
+      const child = Thread.ref("refused-write-child");
+      return story(
+        Story.runningTurn(parent, "spawn and fail"),
+        Story.emit(Provider.nativeChild(parent, { child, status: "running" })),
+        Story.failWrites("refused"),
+        Story.emit(
+          Provider.noWait(
+            Provider.turnFailed(parent, { message: "root failed", childTurnsContinue: true }),
+          ),
+        ),
+        Story.failWrites(false),
+        Story.advance("30 seconds"),
+        Story.runs(parent, ["failed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "failed");
         }),
       );
     },
