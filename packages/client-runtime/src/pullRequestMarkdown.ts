@@ -734,9 +734,21 @@ export function expandGithubEmojiAliases(
   return start === 0 ? text : expanded + text.slice(start);
 }
 
+// Every code span, fence and indented block starts with one of these.
+const CODE_OPENER_PATTERN = /`|~~~|\t| {4}/u;
+
 /** Expands aliases in Markdown source, leaving its code as written. */
 export function expandGithubEmojiAliasesInMarkdown(markdown: string): string {
-  // Most text has no alias, so only text that has one pays for the code scan.
-  if (githubEmojiAliases(markdown).length === 0) return markdown;
-  return expandGithubEmojiAliases(markdown, githubEmojiAliases(blankMarkdownCode(markdown)));
+  const aliases = githubEmojiAliases(markdown);
+  const last = aliases.at(-1);
+  if (last === undefined) return markdown;
+  // Only an alias after something that can open code pays for the code scan.
+  if (!CODE_OPENER_PATTERN.test(markdown.slice(0, last.index))) {
+    return expandGithubEmojiAliases(markdown, aliases);
+  }
+  const prose = blankMarkdownCode(markdown);
+  return expandGithubEmojiAliases(
+    markdown,
+    aliases.filter((alias) => prose[alias.index] === ":"),
+  );
 }
