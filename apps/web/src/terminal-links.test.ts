@@ -43,6 +43,7 @@ describe("extractTerminalLinks", () => {
     ["routes/$id.tsx", ["routes/$id.tsx"]],
     ['  File "R&D/main.py", line 2, in run', ["R&D/main.py:2", "D/main.py:2"]],
     ["open 'src/hello!.py'", ["src/hello!.py", "src/hello"]],
+    ['"./foo://my file.py"', ["./foo://my file.py", "./foo"]],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
   ])("finds the paths in %j", (line, paths) => {

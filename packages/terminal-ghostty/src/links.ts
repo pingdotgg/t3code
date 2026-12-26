@@ -87,7 +87,7 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   };
   // `PATH_PATTERN` already finds a quoted `dir/file` without these characters.
   for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN)) {
-    if (path.includes("://")) continue;
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//u.test(path)) continue;
     if (/[ ,'&!]/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   }
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
