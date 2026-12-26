@@ -95,6 +95,8 @@ private constructor(
     }
   }
 
+  override fun holdTouchedRow() {}
+
   override fun setOnMessage(listener: Callback<(data: String) -> Unit>?) {
     onMessageListener = listener
   }

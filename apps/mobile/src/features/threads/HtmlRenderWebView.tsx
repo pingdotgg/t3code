@@ -9,9 +9,13 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  HTML_RENDER_NATIVE_SIZE_SCRIPT,
+  readHtmlRenderNativeSize,
   readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderHeightFollower,
+  htmlRenderMeasuredReference,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
@@ -51,6 +55,23 @@ export function htmlRenderRowHeight(frameHeight: number) {
   return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
 }
 
+/** A page's live frame height, which holds only for the width it was reported at. */
+export interface LiveHtmlRenderHeight {
+  readonly width: number;
+  readonly height: number;
+}
+
+export function liveHtmlRenderHeight(
+  render: HtmlRenderReference,
+  width: number,
+  live: LiveHtmlRenderHeight | undefined,
+) {
+  return live?.width === width ? live.height : htmlRenderFrameHeight(render, width);
+}
+
+// Long enough for a tap to open a section, short enough to leave out later changes of the page.
+const TOUCH_RESIZE_MS = 1000;
+
 export function useHtmlRenderTheme() {
   const { themeId, themeAppearance, themeVariables, systemColorsActive } =
     useAppearancePreferences();
@@ -69,26 +90,7 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   );
 }
 
-const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
-
-type Overflow = { readonly x: boolean; readonly y: boolean };
-
-const NO_OVERFLOW: Overflow = { x: false, y: false };
-
-function readOverflowMessage(message: unknown): Overflow | null {
-  return typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    message.type === OVERFLOW_MESSAGE_TYPE &&
-    "x" in message &&
-    typeof message.x === "boolean" &&
-    "y" in message &&
-    typeof message.y === "boolean"
-    ? { x: message.x, y: message.y }
-    : null;
-}
+const NO_OVERFLOW = { x: false, y: false };
 
 function parseMessage(data: string): unknown {
   try {
@@ -117,6 +119,7 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
+  readonly onContentHeight?: (height: number) => void;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -132,6 +135,7 @@ export function HtmlRenderWebView(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
+  const [followHeight, setFollowHeight] = useState(htmlRenderHeightFollower);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
@@ -153,6 +157,7 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    setFollowHeight(htmlRenderHeightFollower);
     setGeneration((value) => value + 1);
   };
   const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
@@ -212,7 +217,7 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
+          (props.nested ? HTML_RENDER_NATIVE_SIZE_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
@@ -236,8 +241,16 @@ export function HtmlRenderWebView(props: {
               ),
             );
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
-          if (next !== null) setOverflow(next);
+          const size = props.nested ? readHtmlRenderNativeSize(message) : undefined;
+          if (size !== undefined) {
+            const { x, y } = size.overflow;
+            setOverflow((current) => (current.x === x && current.y === y ? current : { x, y }));
+            const page = webView.current;
+            followHeight(size.height, size.width, (height) => {
+              // A paused height can land after a crash or retry replaced the page it belongs to.
+              if (webView.current === page) props.onContentHeight?.(height);
+            });
+          }
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
@@ -290,12 +303,29 @@ export function ThreadHtmlRender(props: {
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
+  readonly initialHeight: LiveHtmlRenderHeight | undefined;
+  /** Runs before the frame takes a new height. `touchedAt` is set when a touch may have caused it. */
+  readonly onResize: (live: LiveHtmlRenderHeight, touchedAt: number | undefined) => void;
   readonly iconColor: ColorValue;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const [live, setLive] = useState(props.initialHeight);
+  const height = liveHtmlRenderHeight(props.render, props.frameWidth, live);
+  const touchedAt = useRef(0);
+  const measured = useRef<HtmlRenderReference | null>(null);
+  const handleContentHeight = (contentHeight: number) => {
+    const width = props.frameWidth;
+    const reference = measured.current ?? htmlRenderMeasuredReference(props.render, contentHeight);
+    measured.current = reference;
+    const next = { width, height: htmlRenderFrameHeight(reference, width, contentHeight) };
+    const touched = Date.now() - touchedAt.current < TOUCH_RESIZE_MS;
+    props.onResize(next, touched ? touchedAt.current : undefined);
+    setLive((current) =>
+      liveHtmlRenderHeight(props.render, width, current) === next.height ? current : next,
+    );
+  };
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -362,7 +392,12 @@ export function ThreadHtmlRender(props: {
           </Pressable>
         ) : null}
       </View>
-      <View style={{ height }}>
+      <View
+        style={{ height }}
+        onTouchStart={() => {
+          touchedAt.current = Date.now();
+        }}
+      >
         {uri !== null && !failed ? (
           <HtmlRenderWebView
             key={`${uri}:${attempt}`}
@@ -370,6 +405,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             onCite={props.onCite}
             nested
+            onContentHeight={handleContentHeight}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

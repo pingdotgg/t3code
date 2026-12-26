@@ -365,8 +365,12 @@ import {
 } from "./pending-thread-feed";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
-import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
-import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
+import {
+  htmlRenderRowHeight,
+  liveHtmlRenderHeight,
+  ThreadHtmlRender,
+  type LiveHtmlRenderHeight,
+} from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -2344,6 +2348,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
 
+type HtmlRenderFeedEntry = Extract<ThreadFeedEntry, { type: "html-render" }>;
+
 function renderFeedEntry(
   info: { item: GroupedThreadFeedRow; index: number },
   props: Pick<
@@ -2384,6 +2390,12 @@ function renderFeedEntry(
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly htmlRenderHeights: ReadonlyMap<string, LiveHtmlRenderHeight>;
+    readonly onHtmlRenderResize: (
+      entry: HtmlRenderFeedEntry,
+      live: LiveHtmlRenderHeight,
+      touchedAt: number | undefined,
+    ) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -2538,6 +2550,8 @@ function renderFeedEntry(
         threadId={props.threadId}
         render={entry.render}
         frameWidth={props.contentWidth}
+        initialHeight={props.htmlRenderHeights.get(entry.id)}
+        onResize={(live, touchedAt) => props.onHtmlRenderResize(entry, live, touchedAt)}
         iconColor={iconSubtleColor}
       />
     );
@@ -4653,6 +4667,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const autoLoadThreadKeyRef = useRef(feedThreadKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
+  const dragStartedAtRef = useRef(0);
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
@@ -4677,6 +4692,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
   const [expandedWorkRowHeights] = useState(() => new Map<string, number>());
+  const [htmlRenderHeights] = useState(() => new Map<string, LiveHtmlRenderHeight>());
 
   // Opening at a message: once the filled list has loaded, the render that sees
   // the jump unfolds a run hiding the message and stops following the end, so
@@ -5308,6 +5324,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }));
   };
 
+  const onHtmlRenderResize = useStableCallback(
+    (entry: HtmlRenderFeedEntry, live: LiveHtmlRenderHeight, touchedAt: number | undefined) => {
+      const { id } = entry;
+      if (
+        live.height === liveHtmlRenderHeight(entry.render, live.width, htmlRenderHeights.get(id))
+      ) {
+        return;
+      }
+      htmlRenderHeights.set(id, live);
+      const list = listRef.current;
+      // A touch that became a scroll must not be fought by anchoring the row.
+      if (touchedAt !== undefined && dragStartedAtRef.current < touchedAt) {
+        list?.cancelScroll();
+        list?.anchorVisibleContent({ key: id });
+      }
+      // The list ignores layouts of a row it holds a fixed size for, so it is told the new one.
+      if (!gapSeamsByRow.has(id)) {
+        list?.setItemSize(id, { width: live.width, height: htmlRenderRowHeight(live.height) });
+      }
+    },
+  );
+
   const onPressPreview = useStableCallback((source: FilePreviewSource) => {
     markdownLinkRequest.current?.abort();
     openPreview(markdownLinkScope, { file: source });
@@ -5325,7 +5363,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         : resolveThreadFeedFixedItemSize("run-fold");
     }
     if (entry.type === "html-render") {
-      return htmlRenderRowHeight(htmlRenderFrameHeight(entry.render, contentWidth));
+      return htmlRenderRowHeight(
+        liveHtmlRenderHeight(entry.render, contentWidth, htmlRenderHeights.get(entry.id)),
+      );
     }
     if (workRowSizing.fixedRowHeight === undefined) {
       return undefined;
@@ -5506,6 +5546,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleToolRow,
             onToggleUserMessage,
             onToggleTurnFold,
+            htmlRenderHeights,
+            onHtmlRenderResize,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,
@@ -5646,6 +5688,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              dragStartedAtRef.current = Date.now();
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y

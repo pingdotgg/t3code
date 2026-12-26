@@ -25,6 +25,7 @@ import {
   bootstrap,
   escape,
   nativeOpenImage,
+  nativeSize,
   selection,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
@@ -114,17 +115,37 @@ function measuredHeight(heights: NonNullable<HtmlRenderReference["heights"]>, wi
   return Math.max(heights[low]![1], heights[above]![1]);
 }
 
-/** Mobile frames scroll internally and retain the smaller height limit. */
-export function htmlRenderFrameHeight(reference: HtmlRenderReference, width: number) {
+/**
+ * Mobile frames retain the smaller height limit, and a page published shorter than its content
+ * keeps that height and scrolls internally. `contentHeight` is the page's live height.
+ */
+export function htmlRenderFrameHeight(
+  reference: HtmlRenderReference,
+  width: number,
+  contentHeight?: number,
+) {
   const heights = reference.heights;
   if (heights === undefined || heights.length === 0) {
-    return clampHtmlRenderHeight(reference.height);
+    return clampHtmlRenderHeight(Math.min(reference.height, contentHeight ?? reference.height));
   }
   const cap =
     measuredHeight(heights, HTML_RENDER_COLUMN_WIDTH) > reference.height
       ? reference.height
       : HTML_RENDER_MAX_HEIGHT;
-  return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
+  return clampHtmlRenderHeight(Math.min(cap, contentHeight ?? measuredHeight(heights, width)));
+}
+
+/**
+ * A server without a browser publishes no `heights`. The height the page first reports stands in, so
+ * a page published at its natural height can still grow and a shorter one keeps its scrolling frame.
+ */
+export function htmlRenderMeasuredReference(
+  reference: HtmlRenderReference,
+  firstContentHeight: number,
+): HtmlRenderReference {
+  return reference.heights?.length
+    ? reference
+    : { ...reference, heights: [[HTML_RENDER_COLUMN_WIDTH, firstContentHeight]] };
 }
 
 export const clampHtmlRenderFitHeight = (contentHeight: number) =>
@@ -319,6 +340,23 @@ export function readHtmlRenderContentSize(data: unknown) {
     height,
     width:
       typeof width === "number" && Number.isSafeInteger(width) && width > 0 ? width : undefined,
+  };
+}
+
+/** Reports an inline page's size from a native WebView, where the frame bridge stays off. */
+export const HTML_RENDER_NATIVE_SIZE_SCRIPT = `${nativeSize}true;`;
+
+export function readHtmlRenderNativeSize(data: unknown) {
+  const size = readHtmlRenderContentSize(data);
+  if (size?.width === undefined) return undefined;
+  const { overflow } = (data as { params: { overflow?: { x?: unknown; y?: unknown } | null } })
+    .params;
+  // The page can post its own height, which says nothing about whether it needs to scroll.
+  if (!overflow) return undefined;
+  return {
+    height: size.height,
+    width: size.width,
+    overflow: { x: overflow.x === true, y: overflow.y === true },
   };
 }
 
