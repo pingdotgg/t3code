@@ -153,6 +153,7 @@ type HistoryRow = Pick<
     /** Fold planning has not read `toolName` or `isWorkspacePreparation` for this work row. */
     readonly workDetailsUnread?: boolean | undefined;
     readonly isWorkflowSubagent?: boolean | undefined;
+    readonly notificationSourceKind?: string | undefined;
   };
 };
 /** What a caller that passes only the newest part of a history knows about the rows it left out. */
@@ -545,6 +546,10 @@ export type TurnFoldCandidateRun = {
   readonly runId: string;
 };
 
+function isContinuationNotificationItem(item: HistoryRow["item"]): boolean {
+  return item.type === "notification" && item.notificationSourceKind === "system";
+}
+
 /**
  * Selects only the completed runs that need turn-fold classification metadata to plan a page
  * from lightweight identity/ordering rows, avoiding loading reply bodies for runs outside the page.
@@ -576,7 +581,9 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
     const { item } = row;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (item.type === "user_message" || isContinuationNotificationItem(item)) {
+      segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    }
     if (blocked.has(item.runId)) continue;
     if (!isFoldableWorkItem(item) && !isFoldableTurnItemCandidate(item)) continue;
     const key = `${runKey}:${segments.get(runKey) ?? 0}:${item.attemptId ?? ""}`;
@@ -701,7 +708,9 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     const item = row.item;
     if (item.runId == null) continue;
     const runKey = `${row.sourceThreadId}:${item.runId}`;
-    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (item.type === "user_message" || isContinuationNotificationItem(item)) {
+      segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    }
     if (blocked.has(item.runId)) continue;
     let eligible = isFoldableWorkItem(item);
     if (!eligible && mode === "turn" && item.attemptStatus !== "superseded") {
@@ -859,7 +868,10 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   } else if (cursor.dt === true) {
     if (anchorIndex < 0) throw new InvalidThreadHistoryCursorError();
     const anchorRow = input.items[anchorIndex]!;
-    const group = planDeferredWorkGroups(input.items, {
+    const window = new Set(input.items.slice(start, end));
+    // A cursor issued before system notifications split segments ends past its anchor's
+    // segment; keep the run's later segments it covers so that continuation work still loads.
+    const groups = planDeferredWorkGroups(input.items, {
       mode: "turn",
       inlineLimit: 0,
       subagentMode: deferredSubagents ? "include" : "exclude",
@@ -867,13 +879,15 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
         anchorRow.item.runId == null
           ? new Set<string>()
           : new Set([`${anchorRow.sourceThreadId}:${anchorRow.item.runId}`]),
-    }).find(
+    }).filter(
       (candidate) =>
+        window.has(candidate.anchor) &&
         candidate.anchor.sourceThreadId === anchorRow.sourceThreadId &&
-        candidate.anchor.sourceItemId === anchorRow.sourceItemId,
+        candidate.anchor.item.runId === anchorRow.item.runId &&
+        candidate.anchor.item.attemptId === anchorRow.item.attemptId,
     );
-    if (group === undefined) throw new InvalidThreadHistoryCursorError();
-    const allowed = new Set(group.rows);
+    if (groups[0]?.anchor !== anchorRow) throw new InvalidThreadHistoryCursorError();
+    const allowed = new Set(groups.flatMap((group) => group.rows));
     items = input.items.slice(start, end).filter((row) => allowed.has(row));
   } else {
     items = input.items

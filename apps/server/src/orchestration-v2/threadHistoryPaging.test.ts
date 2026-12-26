@@ -1778,6 +1778,97 @@ describe("threadHistoryPaging", () => {
     expect(selected.map((run) => run.runId)).toEqual([runInPage]);
   });
 
+  it("splits deferred work groups at a system notification only", () => {
+    const deferredIds = (notificationSourceKind: string) => {
+      const rows = (
+        [
+          "user_message",
+          "command_execution",
+          "assistant_message",
+          "notification",
+          "command_execution",
+          "command_execution",
+          "assistant_message",
+        ] as const
+      ).map((type, i) => ({
+        position: i,
+        visibility: "local" as const,
+        sourceThreadId: THREAD,
+        sourceItemId: TurnItemId.make(`item-${i}`),
+        item: {
+          id: `item-${i}`,
+          type,
+          runId: RUN,
+          status: "completed" as const,
+          ordinal: i,
+          runStatus: "completed",
+          ...(type === "user_message"
+            ? { inputIntent: "turn_start" as const, createdBy: "user" as const }
+            : {}),
+          ...(type === "command_execution" ? { persistentOutput: false } : {}),
+          ...(type === "notification" ? { notificationSourceKind } : {}),
+        },
+      }));
+      return deferWorkHistoryRows(rows, 1, undefined, "turn").flatMap((row) =>
+        "deferredWork" in row.item && row.item.deferredWork ? [String(row.sourceItemId)] : [],
+      );
+    };
+
+    expect(deferredIds("system")).toEqual(["item-1", "item-4"]);
+    expect(deferredIds("command")).toEqual(["item-1"]);
+  });
+
+  it("expands a turn cursor issued before system notifications split segments", () => {
+    const rows = (
+      [
+        "user_message",
+        "command_execution",
+        "assistant_message",
+        "notification",
+        "command_execution",
+        "command_execution",
+        "assistant_message",
+      ] as const
+    ).map((type, i) => ({
+      position: i,
+      visibility: "local" as const,
+      sourceThreadId: THREAD,
+      sourceItemId: TurnItemId.make(`item-${i}`),
+      item: {
+        id: `item-${i}`,
+        type,
+        runId: RUN,
+        status: "completed" as const,
+        ordinal: i,
+        runStatus: "completed",
+        ...(type === "user_message"
+          ? { inputIntent: "turn_start" as const, createdBy: "user" as const }
+          : {}),
+        ...(type === "command_execution" ? { persistentOutput: false } : {}),
+        ...(type === "notification" ? { notificationSourceKind: "system" } : {}),
+      },
+    }));
+    const expand = (cursorEnd: number) =>
+      selectDeferredWorkPage({
+        items: rows,
+        cursor: encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: THREAD,
+          sourceItemId: rows[cursorEnd]!.sourceItemId,
+          position: cursorEnd,
+          inclusive: true,
+          deferredTurn: true,
+          deferredSubagents: false,
+        }),
+        throughEntryId: rows[1]!.sourceItemId,
+        snapshotSequence: 1,
+      }).items.map((row) => String(row.sourceItemId));
+
+    // The old group ran through item-5, so its cursor must still load the continuation.
+    expect(expand(5)).toEqual(["item-1", "item-2", "item-4", "item-5"]);
+    expect(expand(2)).toEqual(["item-1", "item-2"]);
+  });
+
   it("validates v1 history cursors via Effect Schema while keeping cursors without dt valid", () => {
     const legacyCursor = encodeThreadHistoryCursor({
       snapshotSequence: 5,

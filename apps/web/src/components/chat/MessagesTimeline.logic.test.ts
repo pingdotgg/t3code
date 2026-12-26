@@ -663,6 +663,98 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
   });
 
+  it("folds work after a Stop hook notification below it, but not after a background report", () => {
+    const runId = RunId.make("stop-hook-run");
+    const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const message = (
+      id: string,
+      second: number,
+      role: "user" | "assistant",
+    ): Extract<TimelineEntry, { kind: "message" }> => ({
+      kind: "message",
+      id,
+      createdAt: time(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: id,
+        runId,
+        createdAt: time(second),
+        updatedAt: time(second),
+        streaming: false,
+      },
+    });
+    const work = (
+      id: string,
+      second: number,
+      sourceKind?: "system" | "command",
+    ): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt: time(second),
+      entry: {
+        id,
+        createdAt: time(second),
+        runId,
+        label: id,
+        tone: sourceKind ? "info" : "tool",
+        ...(sourceKind
+          ? {
+              itemType: "notification" as const,
+              structuredPayload: {
+                type: "notification",
+                source: { kind: sourceKind },
+                outcome: "updated",
+                summary: id,
+              } as never,
+            }
+          : {}),
+      },
+    });
+    const rows = (sourceKind: "system" | "command", expandedRunIds: ReadonlySet<RunId>) =>
+      deriveMessagesTimelineRows({
+        timelineEntries: [
+          message("prompt", 0, "user"),
+          {
+            ...message("reply-1", 5, "assistant"),
+            projectedItem: {
+              item: { type: "assistant_message", phase: "final_answer", runId },
+            } as never,
+          },
+          work("notice", 10, sourceKind),
+          work("bash", 15),
+          message("reply-2", 20, "assistant"),
+        ],
+        latestRun: { runId, status: "completed", startedAt: time(0), completedAt: time(20) },
+        isWorking: false,
+        expandedRunIds,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+
+    const segmentKey = RunId.make(`${runId}:notification:notice`);
+    const continued = rows("system", new Set());
+    expect(continued.map((row) => row.id)).toEqual([
+      "prompt",
+      "reply-1",
+      "notice",
+      `turn-fold:${segmentKey}`,
+      "reply-2",
+    ]);
+    expect(continued.find((row) => row.id === `turn-fold:${segmentKey}`)).toMatchObject({
+      label: "Continued for 10s",
+    });
+    expect(rows("system", new Set([segmentKey])).map((row) => row.id)).toContain("bash");
+
+    expect(rows("command", new Set()).map((row) => row.id)).toEqual([
+      "prompt",
+      `turn-fold:${runId}`,
+      "reply-1",
+      "notice",
+      "reply-2",
+    ]);
+  });
+
   it("keeps the previous turn folded while a newly sent message awaits its turn", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [
@@ -2171,6 +2263,120 @@ describe("v2 run and attempt history", () => {
       });
     },
   );
+
+  it("times the last continuation segment from the stop time", () => {
+    const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const runId = RunId.make("turn-1");
+    const nextRunId = RunId.make("turn-2");
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      runId: RunId | null,
+      second: number,
+    ): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: time(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: id,
+        runId,
+        createdAt: time(second),
+        updatedAt: time(second),
+        streaming: false,
+      },
+    });
+    const work = (
+      id: string,
+      runId: RunId,
+      second: number,
+      notificationSource?: "system",
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: time(second),
+      entry: {
+        id,
+        createdAt: time(second),
+        runId,
+        label: id,
+        tone: notificationSource === undefined ? "tool" : "info",
+        ...(notificationSource === undefined
+          ? {}
+          : {
+              itemType: "notification",
+              structuredPayload: {
+                type: "notification",
+                source: { kind: notificationSource },
+                outcome: "updated",
+                summary: id,
+              } as never,
+            }),
+      },
+    });
+    const interrupt = (second: number): TimelineEntry => ({
+      id: "run_interrupt_result",
+      kind: "event",
+      createdAt: time(second),
+      projectedItem: {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: "thread-1" as never,
+        sourceItemId: "item-run_interrupt_result" as never,
+        item: {
+          id: "item-run_interrupt_result",
+          threadId: "thread-1",
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "completed",
+          title: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: {},
+          type: "run_interrupt_result",
+          message: "Stopped",
+        },
+      } as never,
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        message("prompt-1", "user", runId, 0),
+        work("stopped-before", runId, 2),
+        work("stop-hook-notice", runId, 6, "system"),
+        work("stopped-after", runId, 7),
+        message("reply-1", "assistant", runId, 8),
+        interrupt(20),
+        message("prompt-2", "user", nextRunId, 30),
+        work("next-work", nextRunId, 32),
+        message("next-reply", "assistant", nextRunId, 34),
+      ],
+      latestRun: {
+        runId: nextRunId,
+        status: "completed",
+        startedAt: time(30),
+        completedAt: time(34),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    expect(
+      rows.find((row) => row.id === `turn-fold:${runId}:notification:stop-hook-notice`),
+    ).toMatchObject({
+      label: "Continued for 14s",
+      createdAt: time(6),
+    });
+    expect(rows.find((row) => row.id === `turn-fold:${runId}`)).toMatchObject({
+      label: "You stopped after 20s",
+    });
+  });
 });
 
 it.each([
@@ -3095,7 +3301,7 @@ it.each([false, true])(
       id: string,
       run: string,
       second: number,
-      notice?: "delegated_task" | "monitor",
+      notice?: "delegated_task" | "monitor" | "system",
     ) => ({
       kind: "work" as const,
       id,
@@ -3112,7 +3318,10 @@ it.each([false, true])(
               projectedItem: {
                 item: {
                   type: "notification",
-                  source: notice === "monitor" ? { kind: notice } : { kind: notice, taskIds: [id] },
+                  source:
+                    notice === "delegated_task"
+                      ? { kind: notice, taskIds: [id] }
+                      : { kind: notice },
                   outcome: "completed",
                 },
               } as never,
@@ -3185,6 +3394,15 @@ it.each([false, true])(
       expect(rows.find((row) => row.id === "turn-fold:initial")).toMatchObject({
         label: "Worked for 14s",
       });
+      const continued = present([
+        work("stop-hook", "wake-a", 26, "system"),
+        work("read-after-hook", "wake-a", 27),
+      ]).map((row) => row.id);
+      expect(
+        continued.slice(continued.indexOf("stop-hook"), continued.indexOf("stop-hook") + 2),
+      ).toEqual(["stop-hook", "turn-fold:initial:notification:stop-hook"]);
+      expect(continued).not.toContain("read-after-hook");
+
       const intervening = answer("question", "other", 30);
       const separated = present([
         { ...intervening, message: { ...intervening.message, role: "user" } },
