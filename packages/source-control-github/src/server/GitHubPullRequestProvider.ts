@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
+import { hiddenCancellation } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -438,6 +439,7 @@ export const make = Effect.gen(function* () {
     );
     return {
       ...pullRequest,
+      ...hiddenCancellation(pullRequest),
       author: withAvatar(pullRequest.author, new Map(), input.host),
       checks: withWorkflowApprovals(
         withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
@@ -456,6 +458,7 @@ export const make = Effect.gen(function* () {
     return {
       state: read.state,
       headSha: read.headSha,
+      ...hiddenCancellation(read),
       checks: withUnfinishedWorkflowRuns(read.checks, yield* readUnfinishedRuns(input, read)),
       workflowApprovalsRequired: 0,
     };
@@ -608,9 +611,10 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
+        Effect.map(({ state, checks, workflowApprovalsRequired, hasHiddenCancellation }) => ({
           state,
           checks,
+          ...(hasHiddenCancellation ? { hasHiddenCancellation } : {}),
           ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
         })),
         Effect.mapError(fail("getChangeRequestChecks")),

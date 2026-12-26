@@ -15,7 +15,7 @@ describe("checksState", () => {
     assert.strictEqual(checksState([run("completed", "success"), run("in_progress")]), "pending");
     assert.strictEqual(
       checksState([run("completed", "success"), run("completed", "cancelled")]),
-      "failing",
+      "cancelled",
     );
     assert.strictEqual(
       checksState([run("in_progress"), run("completed", "action_required")]),

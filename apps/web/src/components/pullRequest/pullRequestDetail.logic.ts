@@ -315,19 +315,21 @@ export function isPullRequestConflicting(
   return detail?.state === "open" && detail.mergeability === "conflicting";
 }
 
-export type PullRequestChecksState = "none" | "pending" | "failing" | "passing";
+export type PullRequestChecksState = "none" | "pending" | "failing" | "cancelled" | "passing";
 
-export function classifyPullRequestChecks(
-  checks: ReadonlyArray<PullRequestCheck>,
-): PullRequestChecksState {
-  if (checks.length === 0) return "none";
-  if (checks.some((check) => check.status === "failure" || check.status === "cancelled")) {
+export function classifyPullRequestChecks({
+  checks,
+  hasHiddenCancellation,
+}: Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">): PullRequestChecksState {
+  if (checks.some((check) => check.status === "failure")) {
     return "failing";
   }
   if (checks.some((check) => check.status === "pending" || check.status === "action-required")) {
     return "pending";
   }
-  return "passing";
+  if (hasHiddenCancellation || checks.some((check) => check.status === "cancelled"))
+    return "cancelled";
+  return checks.length === 0 ? "none" : "passing";
 }
 
 export function describePullRequestChecks(
@@ -335,9 +337,7 @@ export function describePullRequestChecks(
   resolve: MessageResolver = mSource,
 ): string {
   if (checks.length === 0) return resolve(msg("No checks reported"));
-  const failed = checks.filter(
-    (check) => check.status === "failure" || check.status === "cancelled",
-  ).length;
+  const failed = checks.filter((check) => check.status === "failure").length;
   const pending = checks.filter((check) => check.status === "pending").length;
   const actionRequired = checks.filter((check) => check.status === "action-required").length;
   const passed = checks.filter((check) => check.status === "success").length;
@@ -355,6 +355,8 @@ export function describePullRequestChecks(
     );
   }
   if (parts.length === 0) {
+    const cancelled = checks.filter((check) => check.status === "cancelled").length;
+    if (cancelled) return resolve(msg`${{ cancelled }} cancelled`);
     return passed === total
       ? resolve(msg("All checks passed"))
       : resolve(msg`${{ passed }} of ${{ total }} passing`);
@@ -375,16 +377,18 @@ export function groupPullRequestChecks(checks: ReadonlyArray<PullRequestCheck>) 
 type ThreadPanelPullRequestAction = "resolve" | "ready" | "fix" | "merge";
 
 export function resolveThreadPanelPullRequestAction(
-  detail: (PullRequestActionSubject & Pick<PullRequestDetail, "checks">) | null,
+  detail:
+    | (PullRequestActionSubject & Pick<PullRequestDetail, "checks" | "hasHiddenCancellation">)
+    | null,
 ): ThreadPanelPullRequestAction | null {
   if (detail === null || detail.state !== "open") return null;
   if (isPullRequestConflicting(detail)) return "resolve";
   if (detail.isDraft) {
     return canPerformPullRequestAction(detail, "ready") ? "ready" : null;
   }
-  const checks = classifyPullRequestChecks(detail.checks);
+  const checks = classifyPullRequestChecks(detail);
   if (checks === "failing") return "fix";
-  if (checks === "pending") return null;
+  if (checks === "pending" || checks === "cancelled") return null;
   return canPerformPullRequestAction(detail, "merge") ? "merge" : null;
 }
 

@@ -28,7 +28,11 @@ import {
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
 import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
-import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
+import {
+  pullRequestChecksSummary,
+  pullRequestReviewSummary,
+  resolveMergeMethod,
+} from "./pullRequestPresentation.ts";
 
 const projectId = ProjectId.make("project");
 
@@ -279,6 +283,20 @@ const commit = (oid: string, committedDate: string) => ({
   oid,
   messageHeadline: oid,
   committedDate,
+});
+
+it("reports cancelled checks separately from failures", () => {
+  const cancelled = { name: "CI", status: "cancelled", description: null, url: null } as const;
+  expect(pullRequestChecksSummary([cancelled], mSource)).toMatchObject({
+    title: "1 cancelled",
+    tone: "muted",
+  });
+  expect(
+    pullRequestChecksSummary(
+      [cancelled, { ...cancelled, name: "Build", status: "failure" }],
+      mSource,
+    ),
+  ).toMatchObject({ title: "1 check failing", tone: "danger" });
 });
 
 describe("pullRequestReviewSummary", () => {

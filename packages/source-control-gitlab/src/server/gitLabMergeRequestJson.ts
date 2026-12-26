@@ -1864,8 +1864,9 @@ function toChecksState(pipelineStatus: string | null | undefined): PullRequestCh
     case "success":
       return "passing";
     case "failure":
-    case "cancelled":
       return "failing";
+    case "cancelled":
+      return "cancelled";
     case "pending":
       return "pending";
     default:

@@ -1,5 +1,6 @@
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
+import { hiddenCancellation } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -2558,6 +2559,7 @@ const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...hiddenCancellation(changeRequest),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
@@ -4078,6 +4080,15 @@ const make = Effect.gen(function* () {
     readonly [checksAskedAt]?: number;
   };
   type ChecksRead = Effect.Effect<HeldChecks, PullRequestError>;
+  const checksFromDetail = (detail: PullRequestDetail, observedAt: number): HeldChecks => ({
+    state: detail.state,
+    checks: detail.checks,
+    observedAt,
+    ...(detail.hasHiddenCancellation ? { hasHiddenCancellation: true } : {}),
+    ...(detail.workflowApprovalsRequired === undefined
+      ? {}
+      : { workflowApprovalsRequired: detail.workflowApprovalsRequired }),
+  });
   // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
   // and takes those. A refresh changes the key, so they never come from before it. A routed read
   // first asks for free whether they changed; skipped, that would only be paid in a later read.
@@ -4092,13 +4103,10 @@ const make = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
-      const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
+      const value = detail.value.value;
       return {
-        state,
-        checks,
-        observedAt,
+        ...checksFromDetail(value, value.observedAt ?? askedAt),
         [checksAskedAt]: askedAt,
-        ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
   const checksCache = yield* Cache.makeWith(
@@ -4191,14 +4199,7 @@ const make = Effect.gen(function* () {
               value.observedAt !== undefined &&
               !(yield* Cache.has(checksCache, key))
             ) {
-              yield* Cache.set(checksCache, key, {
-                state: value.state,
-                checks: value.checks,
-                observedAt: value.observedAt,
-                ...(value.workflowApprovalsRequired === undefined
-                  ? {}
-                  : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
-              });
+              yield* Cache.set(checksCache, key, checksFromDetail(value, value.observedAt));
             }
             recordStats(
               statsKey,
@@ -5050,11 +5051,13 @@ const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const { checks } = yield* (
-      project.api.getChangeRequestChecks === undefined
-        ? project.api.getChangeRequest(ref)
-        : project.api.getChangeRequestChecks(ref)
-    ).pipe(Effect.mapError(toPullRequestError(operation)));
+    const read: Effect.Effect<
+      Pick<ProviderChangeRequestDetail, "checks">,
+      PullRequestProviderError
+    > = project.api.getChangeRequestChecks === undefined
+      ? project.api.getChangeRequest(ref)
+      : project.api.getChangeRequestChecks(ref);
+    const { checks } = yield* read.pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined

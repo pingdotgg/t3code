@@ -93,6 +93,9 @@ describe("mobile overview check status", () => {
     ).toMatchObject({ title: "1 check failing", count: "1 of 3" });
     expect(
       pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
+    ).toMatchObject({ title: "1 cancelled", tint: "accent-icon-muted", count: "1 of 2" });
+    expect(
+      pullRequestChecksSummary({ checks: [check("failure"), check("cancelled")] }),
     ).toMatchObject({ title: "1 check failing", tint: "accent-danger-foreground" });
   });
 });

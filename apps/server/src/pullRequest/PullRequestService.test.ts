@@ -2475,7 +2475,11 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
                 Effect.suspend(() =>
                   failing
                     ? Effect.fail(requestFailed)
-                    : Effect.succeed({ ...hostedChangeRequest("Body"), checks: [check] }),
+                    : Effect.succeed({
+                        ...hostedChangeRequest("Body"),
+                        checksState: "cancelled" as const,
+                        checks: [check],
+                      }),
                 ),
               ),
             ),
@@ -2499,7 +2503,11 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
     });
 
     // They are from 0 s, when the detail read started, so a newer answer still wins over them.
-    expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
+    expect(yield* checksMeanwhile).toMatchObject({
+      checks: [check],
+      hasHiddenCancellation: true,
+      observedAt: 0,
+    });
     // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
     yield* TestClock.adjust("14400 millis");
     yield* service.checks(reference);

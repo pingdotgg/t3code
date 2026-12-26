@@ -90,6 +90,7 @@ export const PullRequestListRow = memo(
           passing: gt`checks passing`,
           failing: gt`checks failing`,
           pending: gt`checks pending`,
+          cancelled: gt`checks cancelled`,
         }[item.checksState]
       : null;
     const checksLabel = item.checksState
@@ -97,6 +98,7 @@ export const PullRequestListRow = memo(
           passing: gt`Checks passing`,
           failing: gt`Checks failing`,
           pending: gt`Checks pending`,
+          cancelled: gt`Checks cancelled`,
         }[item.checksState]
       : undefined;
     const checks = item.checksState ? pullRequestChecksStatus(item.checksState) : null;

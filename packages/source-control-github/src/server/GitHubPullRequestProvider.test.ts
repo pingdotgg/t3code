@@ -468,6 +468,7 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
             state: "open",
             headSha: openDetail.headSha,
             checks: sameRepositoryChecks,
+            checksState: "pending",
             workflowRuns: { awaitingApproval: false, unfinished: [] },
           }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists; run
@@ -510,6 +511,42 @@ it.effect("shows deployment reviewer holds without adding fork workflow approval
     ),
   ),
 );
+
+// GitHub counts a cancelled job it gives no name, which the check list leaves out.
+it.effect("a checks refresh reports a cancellation the check list hides", () => {
+  let checksAlone = false;
+  return Effect.gen(function* () {
+    const provider = yield* make;
+    const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+
+    const fromDetail = yield* provider.getChangeRequestChecks!(input);
+    expect(fromDetail.hasHiddenCancellation).toBe(true);
+    checksAlone = true;
+    const fromChecks = yield* provider.getChangeRequestChecks!(input);
+    expect(fromChecks.hasHiddenCancellation).toBe(true);
+  }).pipe(
+    Effect.provide(
+      mockApi({
+        revalidateChecks: (_input, read) => read,
+        getPullRequestDetail: () => Effect.succeed({ ...openDetail, checksState: "cancelled" }),
+        getPullRequestChecks: () =>
+          Effect.succeed(
+            checksAlone
+              ? {
+                  state: "open" as const,
+                  headSha: openDetail.headSha,
+                  checks: [],
+                  checksState: "cancelled" as const,
+                  workflowRuns: { awaitingApproval: false, unfinished: [] },
+                }
+              : null,
+          ),
+        listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+        listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+      }),
+    ),
+  );
+});
 
 describe("getViewerPermissions", () => {
   const layerWithDetail = (
