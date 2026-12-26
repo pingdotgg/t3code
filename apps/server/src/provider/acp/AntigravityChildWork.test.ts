@@ -1,7 +1,11 @@
+// oxlint-disable effecttsgo/node-builtin-import -- counts real inbox file opens to verify batch lookup sharing.
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -9,6 +13,7 @@ import * as Path from "effect/Path";
 import {
   antigravitySubagentLaunches,
   describeAntigravitySubagentLaunches,
+  makeAntigravitySubagentTranscriptBatch,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
   readAntigravityDetachedChildrenAtWork,
@@ -1989,6 +1994,130 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { step_index: 9, type: "RUN_COMMAND", status: "RUNNING", content: "rendering..." },
         ]);
         expect((yield* activity())?.holdsDeadline).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "shares one detached lookup across a batch while preserving swarm grouping and ambiguity checks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-batch-" });
+        const write = (conversation: string, relative: string, content: string) =>
+          Effect.gen(function* () {
+            const target = path.join(
+              profile,
+              "antigravity-acp",
+              "brain",
+              conversation,
+              ".system_generated",
+              relative,
+            );
+            yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+            yield* fs.writeFileString(target, content);
+          });
+        const setupChild = (
+          childId: string,
+          callId: string,
+          toolName: "invoke_subagent" | "swarm",
+          role?: string,
+          descriptor = JSON.stringify({
+            conversationId: childId,
+            ...(role === undefined ? {} : { subagentDescriptor: { role } }),
+          }),
+        ) =>
+          Effect.all([
+            write(ROOT, `subagents/${childId}.json`, descriptor),
+            write(
+              childId,
+              "messages/0.json",
+              JSON.stringify({
+                sender: ROOT,
+                sourceMetadata: { tool: { toolCall: { id: callId, name: toolName } } },
+              }),
+            ),
+            write(
+              childId,
+              "logs/transcript.jsonl",
+              `${JSON.stringify({
+                step_index: 0,
+                type: "PLANNER_RESPONSE",
+                status: "DONE",
+                content: `Reply from ${childId}`,
+              })}\n`,
+            ),
+          ]);
+
+        yield* setupChild("11111111-1111-4111-8111-000000000001", "call_swarm", "swarm", "@w-1");
+        yield* setupChild("11111111-1111-4111-8111-000000000002", "call_swarm", "swarm", "@w-2");
+        yield* setupChild("11111111-1111-4111-8111-000000000003", "call_ok", "invoke_subagent");
+        yield* setupChild("11111111-1111-4111-8111-000000000004", "call_dup", "invoke_subagent");
+        yield* setupChild("11111111-1111-4111-8111-000000000005", "call_dup", "invoke_subagent");
+        yield* setupChild(
+          "11111111-1111-4111-8111-000000000006",
+          "call_bad",
+          "invoke_subagent",
+          undefined,
+          "{not-json",
+        );
+
+        const batch = makeAntigravitySubagentTranscriptBatch([
+          "call_swarm",
+          "call_ok",
+          "call_dup",
+          "call_bad",
+        ]);
+        const base = {
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          childSessionId: null,
+          launch: { title: "Worker", prompt: "Work" },
+          siblings: [],
+          finalize: true,
+        };
+        const openSpy = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const spy = vi.spyOn(NodeFS.promises, "open");
+            NodeModule.syncBuiltinESMExports();
+            return spy;
+          }),
+          (spy) =>
+            Effect.sync(() => {
+              spy.mockRestore();
+              NodeModule.syncBuiltinESMExports();
+            }),
+        );
+
+        const swarm = yield* batch({ ...base, nativeTaskId: "call_swarm" });
+        const ok = yield* batch({ ...base, nativeTaskId: "call_ok" });
+        const dup = yield* batch({ ...base, nativeTaskId: "call_dup" });
+        const bad = yield* batch({ ...base, nativeTaskId: "call_bad" });
+
+        const profileName = path.basename(profile);
+        const inboxOpens = openSpy.mock.calls.filter(([target]) => {
+          const file = String(target);
+          return file.includes(profileName) && path.basename(path.dirname(file)) === "messages";
+        }).length;
+        expect(inboxOpens).toBe(6);
+
+        expect(swarm.entries.map((entry) => entry.childKey)).toEqual([
+          "11111111-1111-4111-8111-000000000001",
+          "11111111-1111-4111-8111-000000000002",
+        ]);
+        expect(ok.entries.map((entry) => entry.childKey)).toEqual([
+          "11111111-1111-4111-8111-000000000003",
+        ]);
+        expect(dup.entries).toEqual([]);
+        expect(bad.entries).toEqual([]);
+
+        // A sibling's message can be half written for a moment; only the read that meets it misses.
+        const sibling = "11111111-1111-4111-8111-000000000006";
+        const retried = makeAntigravitySubagentTranscriptBatch(["call_swarm", "call_ok"]);
+        yield* write(sibling, "messages/1.json", '{"sender":');
+        expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toEqual([]);
+        yield* write(sibling, "messages/1.json", JSON.stringify({ sender: "peer" }));
+        expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toHaveLength(1);
       }),
   );
 });

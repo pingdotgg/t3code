@@ -707,6 +707,10 @@ export interface AcpAdapterFlavor {
     readonly model?: string | undefined;
     readonly modelSelection?: ModelSelection | undefined;
   }>;
+  /** Optional batch reader that shares launch discovery across children finishing together. */
+  readonly makeSubagentTranscriptBatch?: (
+    nativeTaskIds: ReadonlyArray<string>,
+  ) => AcpAdapterFlavor["readSubagentTranscript"];
   /** Sends `/compact` as a prompt, only to sessions whose advertised commands include `compact`. */
   readonly compactViaAdvertisedCommand?: boolean;
   /**
@@ -5384,8 +5388,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           subagent: ActiveAcpSubagent,
           finalize: boolean,
           stop?: Deferred.Deferred<void>,
-        ) {
-          const readTranscript = flavor.readSubagentTranscript;
+          readTranscript: AcpAdapterFlavor["readSubagentTranscript"] = flavor.readSubagentTranscript,
+        ): Effect.fn.Return<boolean> {
           if (readTranscript === undefined) return false;
           return yield* subagent.transcriptDrainPermit.withPermit(
             Effect.gen(function* () {
@@ -5654,7 +5658,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const emitSubagent = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           reported: AcpAdapterSubagentUpdate,
-        ) {
+          readTranscript?: AcpAdapterFlavor["readSubagentTranscript"],
+        ): Effect.fn.Return<void> {
           // Providers with cancellation detection already classify their subagent failures.
           const update: AcpAdapterSubagentUpdate =
             flavor.isCancelledToolCall === undefined &&
@@ -5873,7 +5878,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
             yield* stopSubagentTranscriptFollower(subagent);
-            yield* drainSubagentTranscript(subagent, true);
+            yield* drainSubagentTranscript(subagent, true, undefined, readTranscript);
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
             yield* flushSubagentTools(subagent);
           }
@@ -6537,6 +6542,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
+        const batchSubagentReader = (nativeTaskIds: ReadonlyArray<string>) => {
+          const unique = [...new Set(nativeTaskIds)];
+          return unique.length > 1 ? flavor.makeSubagentTranscriptBatch?.(unique) : undefined;
+        };
+
         /** Applies one read of outliving subagents to the open turn: idle, park, unpark, or wake. */
         const applyOutlivingSubagentsReport = Effect.fn("applyOutlivingSubagentsReport")(function* (
           context: ActiveAcpTurn,
@@ -6551,6 +6561,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const atWork = new Set(reported.atWork);
           const parked = new Set(reported.parked);
           const ended = new Set(reported.ended);
+          const readTranscript = batchSubagentReader(
+            [...candidates].flatMap(([taskId, { subagent, status, epoch }]) =>
+              subagent.task.status === status &&
+              subagent.lifecycleEpoch === epoch &&
+              ((subagent.wakeTranscript === "pending" &&
+                (parked.has(taskId) || ended.has(taskId))) ||
+                (canIdleOutlivingSubagent(context, taskId, subagent, allowIdle) &&
+                  !atWork.has(taskId)))
+                ? [taskId]
+                : [],
+            ),
+          );
           for (const [taskId, candidate] of candidates) {
             if (!(yield* isTurnActive)) return;
             const { subagent } = candidate;
@@ -6571,20 +6593,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // Mark the retry before reading. If the turn ends during the read, its
               // final drain waits on the same permit until the reply has been published.
               subagent.wakeTranscript = "retry";
-              yield* drainSubagentTranscript(subagent, true);
+              yield* drainSubagentTranscript(subagent, true, undefined, readTranscript);
             }
             if (canIdleOutlivingSubagent(context, taskId, subagent, allowIdle)) {
               if (atWork.has(taskId)) continue;
-              yield* emitSubagent(context, {
-                nativeTaskId: taskId,
-                prompt: subagent.task.prompt,
-                title: subagent.task.title,
-                model: subagent.task.model,
-                status: "idle",
-                childSessionId: subagent.childSessionId,
-                result: null,
-                parked: parked.has(taskId),
-              });
+              yield* emitSubagent(
+                context,
+                {
+                  nativeTaskId: taskId,
+                  prompt: subagent.task.prompt,
+                  title: subagent.task.title,
+                  model: subagent.task.model,
+                  status: "idle",
+                  childSessionId: subagent.childSessionId,
+                  result: null,
+                  parked: parked.has(taskId),
+                },
+                readTranscript,
+              );
               continue;
             }
             // Only a recorded kill or stop unparks; an unreadable roster proves nothing.
@@ -6808,6 +6834,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const atWork = yield* flavor.outlivingSubagentsAtWork({
                 sessionId: context.nativeThreadId,
               });
+              const readTranscript = batchSubagentReader(
+                atWork.flatMap((child) =>
+                  child.parked === true &&
+                  !tracked.has(child.nativeTaskId) &&
+                  !context.subagentsBySessionId.has(child.childSessionId)
+                    ? [child.nativeTaskId]
+                    : [],
+                ),
+              );
               for (const child of atWork) {
                 if (
                   tracked.has(child.nativeTaskId) ||
@@ -6816,12 +6851,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   continue;
                 }
                 if (!(yield* isTurnActive)) return;
-                yield* emitSubagent(context, {
-                  ...child,
-                  model: null,
-                  status: child.parked === true ? "idle" : "running",
-                  result: null,
-                });
+                yield* emitSubagent(
+                  context,
+                  {
+                    ...child,
+                    model: null,
+                    status: child.parked === true ? "idle" : "running",
+                    result: null,
+                  },
+                  child.parked === true ? readTranscript : undefined,
+                );
               }
             }
             const candidates = new Map<string, OutlivingSubagentCandidate>();
@@ -10881,21 +10920,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           status: "interrupted" | "failed",
         ) {
+          const readTranscript = batchSubagentReader(
+            [...context.subagents.values()]
+              .filter(
+                (subagent) =>
+                  subagent.task.status === "running" || subagent.task.status === "pending",
+              )
+              .map((subagent) => subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id)),
+          );
           for (const subagent of context.subagents.values()) {
             yield* terminalizeSubagentTools(subagent);
             if (subagent.task.status !== "running" && subagent.task.status !== "pending") {
               continue;
             }
-            yield* emitSubagent(context, {
-              nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id,
-              prompt: subagent.task.prompt,
-              title: subagent.task.title,
-              model: subagent.task.model,
-              status,
-              childSessionId: subagent.childSessionId,
-              result: subagent.task.result,
-              suppressNormalTool: true,
-            });
+            yield* emitSubagent(
+              context,
+              {
+                nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id,
+                prompt: subagent.task.prompt,
+                title: subagent.task.title,
+                model: subagent.task.model,
+                status,
+                childSessionId: subagent.childSessionId,
+                result: subagent.task.result,
+                suppressNormalTool: true,
+              },
+              readTranscript,
+            );
           }
         });
 
@@ -11076,18 +11127,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
           }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
+          const readTranscript = batchSubagentReader([
+            ...(flavor.subagentsIdleOnTurnCompletion === true
+              ? [...context.subagents.values()]
+                  .filter((subagent) => acpSubagentStatusBlocksTurnSettlement(subagent.task.status))
+                  .map(
+                    (subagent) => subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id),
+                  )
+              : []),
+            ...(settledStatus === "completed"
+              ? [...(idleOutlivingSubagents.get(context.nativeThreadId)?.values() ?? [])]
+                  .filter((subagent) => subagent.wakeTranscript === "retry")
+                  .map(
+                    (subagent) => subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id),
+                  )
+              : []),
+          ]);
           if (flavor.subagentsIdleOnTurnCompletion === true) {
             for (const subagent of context.subagents.values()) {
               if (!acpSubagentStatusBlocksTurnSettlement(subagent.task.status)) continue;
-              yield* emitSubagent(context, {
-                nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id,
-                prompt: subagent.task.prompt,
-                title: subagent.task.title,
-                model: subagent.task.model,
-                status: settledStatus === "completed" ? "idle" : settledStatus,
-                childSessionId: subagent.childSessionId,
-                result: null,
-              });
+              yield* emitSubagent(
+                context,
+                {
+                  nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id,
+                  prompt: subagent.task.prompt,
+                  title: subagent.task.title,
+                  model: subagent.task.model,
+                  status: settledStatus === "completed" ? "idle" : settledStatus,
+                  childSessionId: subagent.childSessionId,
+                  result: null,
+                },
+                readTranscript,
+              );
             }
           }
           if (settledStatus === "completed") {
@@ -11096,7 +11167,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             for (const subagent of idleOutlivingSubagents.get(context.nativeThreadId)?.values() ??
               []) {
               if (subagent.wakeTranscript !== "retry") continue;
-              yield* drainSubagentTranscript(subagent, true);
+              yield* drainSubagentTranscript(subagent, true, undefined, readTranscript);
               subagent.wakeTranscript = undefined;
             }
             yield* terminalizeOpenForegroundTools(context);
