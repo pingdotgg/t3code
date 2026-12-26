@@ -89,6 +89,12 @@ const MIXED_PATHS: ReadonlySet<string> = new Set([
   "/settings/labs",
 ]);
 
+/** Pages where every setting of a machine is the same for all its projects. */
+const SHARED_BY_PROJECTS_PATHS: ReadonlySet<string> = new Set([
+  "/settings/maintenance",
+  "/settings/labs",
+]);
+
 interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
   readonly groups: readonly SidebarProjectSnapshot[];
@@ -107,7 +113,12 @@ export function SettingsScopeControls() {
 }
 
 /** The same picker for one section, on a page that is otherwise about this device. */
-export function SettingsScopePicker() {
+export function SettingsScopePicker({
+  sharedByProjects = false,
+}: {
+  /** Whether nothing in the section can differ for a project. */
+  readonly sharedByProjects?: boolean;
+}) {
   const scope = useOptionalSettingsScope();
   const { environments } = useEnvironments();
   if (scope === null) return null;
@@ -122,13 +133,19 @@ export function SettingsScopePicker() {
       <ProjectScopeMenu {...props} />
       <EnvironmentScopeMenu {...props} />
       <CheckoutScopeMenu {...props} />
-      <ScopeEffect scope={scope.scope} />
+      <ScopeEffect scope={scope.scope} sharedByProjects={sharedByProjects} />
     </ScopeGroup>
   );
 }
 
 /** What a narrowed scope means for the values on the page. */
-function ScopeEffect({ scope }: { readonly scope: ResolvedSettingsScope }) {
+function ScopeEffect({
+  scope,
+  sharedByProjects,
+}: {
+  readonly scope: ResolvedSettingsScope;
+  readonly sharedByProjects: boolean;
+}) {
   const gt = useGT();
   const { connectedEnvironments } = useSettingsScope();
   const sharesTextGenerators = connectedEnvironments.some(
@@ -143,7 +160,9 @@ function ScopeEffect({ scope }: { readonly scope: ResolvedSettingsScope }) {
     pathname === "/settings/diagnostics"
   )
     return null;
-  if (projectScoped && pathname === "/settings/keybindings") return null;
+  // These say it in a note of their own.
+  if (projectScoped && (pathname === "/settings/keybindings" || pathname === "/settings/secrets"))
+    return null;
   if (!projectScoped && kind !== "environment") return null;
   return (
     <span className="min-w-0 text-xs text-muted-foreground @lg/settings-page:ps-1">
@@ -151,6 +170,8 @@ function ScopeEffect({ scope }: { readonly scope: ResolvedSettingsScope }) {
         <T>Only turning a provider on or off is kept for this project.</T>
       ) : projectScoped && pathname === "/settings/threads" && sharesTextGenerators ? (
         <T>Changes here apply only to this project, except text generators.</T>
+      ) : projectScoped && (sharedByProjects || SHARED_BY_PROJECTS_PATHS.has(pathname)) ? (
+        <T>Nothing here is kept per project. Choose All projects to change locked settings.</T>
       ) : projectScoped ? (
         <T>Changes here apply only to this project.</T>
       ) : (

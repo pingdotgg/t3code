@@ -17,7 +17,11 @@ function PaletteSwatch(props: { readonly palette: GitHubActivityPalette }) {
   return (
     <span aria-hidden className="flex gap-px">
       {GITHUB_ACTIVITY_LEVELS[props.palette].slice(1).map((color) => (
-        <span key={color} className="size-2 rounded-xs" style={{ backgroundColor: color }} />
+        <span
+          key={color}
+          className="size-2 rounded-xs ring-1 ring-foreground/10 ring-inset"
+          style={{ backgroundColor: color }}
+        />
       ))}
     </span>
   );

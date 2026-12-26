@@ -2893,7 +2893,7 @@ function ScheduledTaskEditorForm({
             <T>Enabled</T>
           </Label>
         </div>
-        <DialogClose render={<Button variant="outline" size="sm" disabled={saving} />}>
+        <DialogClose render={<Button variant="ghost" size="sm" disabled={saving} />}>
           <T>Cancel</T>
         </DialogClose>
         <Button

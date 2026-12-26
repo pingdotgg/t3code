@@ -129,7 +129,7 @@ export function SettingsSidebarNav({
                           <SidebarMenuItem key={to}>
                             <SidebarMenuButton
                               variant="page"
-                              className="pointer-coarse:min-h-11"
+                              className="scroll-my-8 pointer-coarse:min-h-11"
                               data-settings-section={to}
                               ref={isActive ? revealCurrentSection : undefined}
                               aria-current={isActive ? "page" : undefined}

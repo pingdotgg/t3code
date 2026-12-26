@@ -22,6 +22,7 @@ export function SettingsPageHead({ action }: { readonly action?: ReactNode }) {
           ref={settingsPageTitleRef}
           tabIndex={-1}
           data-settings-page-title={pathname}
+          data-workspace-focus-default=""
           className="-mx-1 rounded-sm px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset text-balance text-xl @lg/settings-page:text-2xl font-semibold tracking-tight text-foreground"
         >
           {m(label)}

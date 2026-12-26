@@ -155,7 +155,7 @@ export function SettingsPageShell({
       <div className="@container/settings-page relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
           <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>
-            {isOverview || (settingsTakeSidebar(layout) && !sidebarVisible) ? (
+            {!sidebarVisible && (isOverview || settingsTakeSidebar(layout)) ? (
               <WorkspaceBreadcrumbItem className={isOverview ? "" : "max-md:hidden"}>
                 <Button
                   size="sm"

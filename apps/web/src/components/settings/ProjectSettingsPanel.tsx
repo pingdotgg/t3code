@@ -446,32 +446,34 @@ function ProjectDetail({
             </Menu>
             <div className="min-w-0 flex-1">
               <div className="group/name flex min-w-0 items-center gap-1.5">
-                <input
-                  key={`${group.projectKey}:${group.displayName}`}
-                  dir="auto"
-                  className="-mx-1.5 field-sizing-content max-w-full min-w-0 truncate rounded-md bg-transparent px-1.5 text-2xl font-semibold tracking-tight text-foreground outline-none transition-colors enabled:hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  aria-label={gt`Project name`}
-                  disabled={!canEditGroup}
-                  defaultValue={group.displayName}
-                  onChange={() => {
-                    projectNameEditedRef.current = true;
-                  }}
-                  onBlur={(event) => {
-                    const wasEdited = projectNameEditedRef.current;
-                    projectNameEditedRef.current = false;
-                    renameGroup(event.currentTarget, wasEdited);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                    if (event.key === "Escape" && projectNameEditedRef.current) {
-                      event.preventDefault();
-                      event.stopPropagation();
+                <h1 className="flex min-w-0">
+                  <input
+                    key={`${group.projectKey}:${group.displayName}`}
+                    dir="auto"
+                    className="-mx-1.5 field-sizing-content max-w-full min-w-0 truncate rounded-md bg-transparent px-1.5 text-2xl font-semibold tracking-tight text-foreground outline-none transition-colors enabled:hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    aria-label={gt`Project name`}
+                    disabled={!canEditGroup}
+                    defaultValue={group.displayName}
+                    onChange={() => {
+                      projectNameEditedRef.current = true;
+                    }}
+                    onBlur={(event) => {
+                      const wasEdited = projectNameEditedRef.current;
                       projectNameEditedRef.current = false;
-                      event.currentTarget.value = group.displayName;
-                    }
-                    if (event.key === "Enter") event.currentTarget.blur();
-                  }}
-                />
+                      renameGroup(event.currentTarget, wasEdited);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      if (event.key === "Escape" && projectNameEditedRef.current) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        projectNameEditedRef.current = false;
+                        event.currentTarget.value = group.displayName;
+                      }
+                      if (event.key === "Enter") event.currentTarget.blur();
+                    }}
+                  />
+                </h1>
                 {canEditGroup && nameSave.status === "idle" ? (
                   <PencilIcon
                     aria-hidden

@@ -497,7 +497,11 @@ export function ReviewGuideSettings() {
     <SettingsSection
       id="review-guides-section"
       title={gt`Pull requests`}
-      headerAction={<SettingsScopePicker />}
+      headerAction={
+        <SettingsScopePicker
+          sharedByProjects={!settings.reviewGuidesEnabled && !mixedReviewGuidesEnabled}
+        />
+      }
     >
       <SettingsRow
         serverScoped
