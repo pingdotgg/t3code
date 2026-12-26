@@ -246,6 +246,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),
     };
   }, [threads, now, queuedThreadKeys, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
+  // The rows the order hold refreshes against: unpinned members of pinned groups hold no place.
+  const heldRows = { pinned: sections.arrangeablePinned, active: sections.active };
   const listedSettled = sections.settled.filter(olderSettledShelf.isListed);
   const olderSettledFailed = useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);
@@ -342,7 +344,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
           { section: "active", targetId: null, placement: "before" },
           { skipActiveReorder: true },
         )
-      : dropThread(drop.planned, sections);
+      : dropThread(drop.planned, heldRows);
   }
   const orderVersion = rows
     .map(
@@ -714,7 +716,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                               canMoveDown={headingDown !== null}
                               onStep={(direction) => {
                                 const step = direction === "up" ? headingUp : headingDown;
-                                if (step) void dropThread(step.planned, sections);
+                                if (step) void dropThread(step.planned, heldRows);
                               }}
                               {...handleEvents}
                             />

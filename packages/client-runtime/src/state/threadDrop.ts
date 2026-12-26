@@ -828,11 +828,16 @@ export function threadDropSteps<T extends DropThread>(
 
 /**
  * The order to hold while a drop that stays in its section saves. A drop that changes section
- * shows once the server moves the row.
+ * shows once the server moves the row. So does one that pins or unpins a row on the way: the
+ * hold expects the section to keep its rows, and cancels the drop's later steps when it does not.
  */
-export function threadDropHeldOrder<T extends DropThread>(planned: PlannedThreadListDrop<T>) {
+export function threadDropHeldOrder<T extends DropThread>(
+  planned: PlannedThreadListDrop<T>,
+  steps: readonly ThreadDropStep<T>[],
+) {
   const { plan, target, source } = planned;
   if (source !== target.section) return null;
+  if (steps.some((step) => step.kind === "pin" || step.kind === "unpin")) return null;
   if (plan.kind === "reorder-pinned")
     return { section: "pinned" as const, orderedIds: plan.order, assignments: plan.assignments };
   if (plan.kind === "move-active")
@@ -863,20 +868,35 @@ export function resolveThreadArrangementDrop<T extends EnvironmentThreadShell>(i
   const headerSection =
     overRow === undefined ? "settled" : overRow.kind === "header" ? overRow.section : null;
   let overId = overRow?.key ?? "";
-  if (headerSection !== null) {
+  let target: ThreadDropTarget | null = null;
+  if (headerSection === null) target = resolveThreadDropTarget(model.items, activeKey, overId);
+  else {
+    // A header takes the drop into its own section from either side, at the first slot there
+    // that can hold the row. A grouped Active lists groups first, so that slot can sit below them.
     const headerId = threadArrangementHeaderId(headerSection);
     const headerIndex = model.items.findIndex((item) => threadDropItemId(item) === headerId);
     const activeIndex = model.items.findIndex((item) => threadDropItemId(item) === activeKey);
-    const first = model.items[headerIndex + 1];
-    // A header takes the drop into its own section from either side: dragged up, the drop lands
-    // above the section's first row instead of above the header.
-    overId = activeIndex > headerIndex && first ? threadDropItemId(first) : headerId;
+    const following: string[] = [];
+    for (const item of model.items.slice(headerIndex + 1)) {
+      // Above a group member, the row would join that group.
+      if (item.kind === "thread" && item.group !== undefined) continue;
+      following.push(threadDropItemId(item));
+      if (item.kind === "marker") break;
+    }
+    // Dragged down, a drop lands below the row under it; dragged up, above it.
+    const candidates = activeIndex > headerIndex ? following : [headerId, ...following];
+    for (const candidate of candidates) {
+      const found = resolveThreadDropTarget(model.items, activeKey, candidate);
+      if (found?.section !== headerSection) continue;
+      overId = candidate;
+      target = found;
+      break;
+    }
   }
   const firstRowOf = (section: ArrangementSection) =>
     model.rows.find((row) => row.kind !== "header" && row.section === section)?.key ?? null;
   const heading = model.headings.get(activeKey);
   const thread = model.threadByKey.get(activeKey);
-  const target = resolveThreadDropTarget(model.items, activeKey, overId);
   if (target === null) return null;
   if (target.section === "active" && input.activeAutoSorted) {
     const source = model.sectionByKey.get(activeKey);

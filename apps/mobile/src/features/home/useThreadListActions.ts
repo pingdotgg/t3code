@@ -1020,7 +1020,7 @@ export function useThreadListActions(): {
     }
     selectionHaptic();
     appAtomRegistry.set(threadDropBusyAtom, true);
-    const held = threadDropHeldOrder(planned);
+    const held = threadDropHeldOrder(planned, steps);
     const pending =
       held && beginPendingThreadOrder(holdThreadOrder({ ...held, ordered: ordered[held.section] }));
     const moved = await (async () => {
