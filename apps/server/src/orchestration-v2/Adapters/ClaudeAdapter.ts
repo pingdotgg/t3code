@@ -7443,7 +7443,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     );
   interface RunningTurnSkills {
     readonly providerTurnId: string;
-    /** Undefined while a plain prompt's turn still loads them. */
+    /** The session's last known skills while a plain prompt's turn loads them; undefined if none. */
     skills: ReadonlyMap<string, ClaudeSkillTarget> | undefined;
   }
   // The skills each running turn loaded, so promotion can check a message without disk I/O.
@@ -7464,8 +7464,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
-    // so a steer naming one would sit unread until the running turn ends. While the turn still loads
-    // its skills, any mention may be one: a steer declined later could lose its place in the queue.
+    // so a steer naming one would sit unread until the running turn ends. Before the session's first
+    // load, any mention may be one: a steer declined later could lose its place in the queue.
     needsOwnTurn: Effect.fn("ClaudeAdapter.needsOwnTurn")(function ({
       text,
       providerThreadId,
@@ -7502,6 +7502,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const activeTurn = yield* Ref.make<ActiveClaudeTurnContext | null>(null);
         // The skills as of the last turn start; Claude reloads edited skills too.
         let skillLoad: ClaudeSkillLoad = { hookSkills: new Set() };
+        let knownSkills: ReadonlyMap<string, ClaudeSkillTarget> | undefined;
         // Loads that plain prompts leave behind run one at a time.
         const skillLoadLock = yield* Semaphore.make(1);
         const noteSkillRun = (live: ClaudeLiveQueryContext, name: string) => {
@@ -17579,7 +17580,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             }
             const turnSkillLoad: ClaudeSkillLoad = {};
-            const loadTurnSkills = userInvocableSkills(turnInput.runtimePolicy.cwd, turnSkillLoad);
+            const loadTurnSkills = userInvocableSkills(
+              turnInput.runtimePolicy.cwd,
+              turnSkillLoad,
+            ).pipe(
+              Effect.tap((loaded) =>
+                Effect.sync(() => {
+                  knownSkills = loaded;
+                }),
+              ),
+            );
             const needsSkillsBeforeMessage =
               promptUuid !== null &&
               !turnInput.resume &&
@@ -17656,7 +17666,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               { concurrency: "unbounded" },
             );
             if (promptUuid !== null) {
-              const turnSkills: RunningTurnSkills = { providerTurnId, skills: loadedSkills };
+              const turnSkills: RunningTurnSkills = {
+                providerTurnId,
+                skills: loadedSkills ?? knownSkills,
+              };
               // Discovery reads every installed plugin. A plain prompt cannot name a skill, so only
               // promotion and skill hooks need it and the message does not wait.
               const loadBehind = loadTurnSkills.pipe(
