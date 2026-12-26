@@ -129,8 +129,23 @@ const MIN_FILES_FOR_TRACKED_LOOKUP = 100;
 /** A branch HEAD is `ref: refs/heads/<name>`; a longer file is not one to trust. */
 const HEAD_READ_LIMIT = 512;
 
+/** A `.git`, `gitdir` or `commondir` link holds one path; a longer file is not one to trust. */
+const GIT_LINK_READ_LIMIT = 4096;
+
+/** Linked checkouts read from disk in place of a Git listing; more are left to Git. */
+const MAX_READ_WORKTREES = 128;
+
+/** Registration links read at once while reading a worktree layout. */
+const WORKTREE_LINK_READ_CONCURRENCY = 4;
+
+/** Reading a worktree layout takes a few small files; a slower disk asks Git instead. */
+const WORKTREE_LAYOUT_READ_TIMEOUT = Duration.seconds(1);
+
 /** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
 const SYMLINK_RESOLVE_BATCH_SIZE = 64;
+
+const BRANCH_HEAD = /^ref: refs\/heads\/[^\0\n]+\n?$/;
+const ANY_HEAD = /^(?:ref: refs\/heads\/[^\0\n]+|[0-9a-f]{40}|[0-9a-f]{64})\n?$/;
 
 const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(function* (
   input: FilesystemBrowseInput,
@@ -191,53 +206,252 @@ export const make = Effect.gen(function* () {
   };
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
-  // Git uses `cwd/.git` once it holds HEAD, objects and refs. `worktree list` then lists cwd
-  // itself plus registrations under `.git/worktrees`, so with neither that nor a `commondir`
-  // redirect there is no nested worktree. Anything unusual falls back to asking Git, whose
-  // call has a timeout; so nothing here follows a symlink, which may lead to a hung mount.
-  const isPlainMainCheckout = async (cwd: string) => {
-    const gitDir = path.join(cwd, ".git");
-    const isMissing = (name: string) =>
-      NodeFSP.lstat(path.join(gitDir, name)).then(
-        () => false,
-        (error: NodeJS.ErrnoException) => error.code === "ENOENT",
-      );
+  // Windows has no O_NOFOLLOW or O_NONBLOCK, so lstat first keeps open off a symlink.
+  // Returns undefined for anything but a regular file shorter than `limit`.
+  const readSmallFile = async (filePath: string, limit: number) => {
+    if (!(await NodeFSP.lstat(filePath)).isFile()) return undefined;
+    const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFSP.constants;
+    const file = await NodeFSP.open(filePath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    try {
+      if (!(await file.stat()).isFile()) return undefined;
+      const buffer = Buffer.alloc(limit);
+      const { bytesRead } = await file.read(buffer, 0, limit, 0);
+      return bytesRead < limit ? buffer.toString("utf8", 0, bytesRead) : undefined;
+    } finally {
+      await file.close();
+    }
+  };
+  const isMissing = (target: string) =>
+    NodeFSP.lstat(target).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+    );
+  // Git uses a directory as a repository once it holds HEAD, objects and refs.
+  const isRepository = async (gitDir: string, headPath: string, head: RegExp) => {
     const isSearchableDirectory = async (name: string) => {
       const directory = path.join(gitDir, name);
       if (!(await NodeFSP.lstat(directory)).isDirectory()) return false;
       await NodeFSP.access(directory, NodeFSP.constants.X_OK);
       return true;
     };
+    if (!(await isSearchableDirectory("objects")) || !(await isSearchableDirectory("refs"))) {
+      return false;
+    }
+    const contents = await readSmallFile(headPath, HEAD_READ_LIMIT);
+    return contents !== undefined && head.test(contents);
+  };
+
+  // Once `cwd/.git` is a repository, `worktree list` lists cwd itself plus registrations under
+  // `.git/worktrees`, so with neither that nor a `commondir` redirect there is no nested
+  // worktree. Anything unusual falls back to asking Git, whose call has a timeout; so nothing
+  // here follows a symlink, which may lead to a hung mount.
+  const isPlainMainCheckout = async (cwd: string) => {
+    const gitDir = path.join(cwd, ".git");
     try {
-      if (
-        !(await NodeFSP.lstat(gitDir)).isDirectory() ||
-        !(await isMissing("worktrees")) ||
-        !(await isMissing("commondir")) ||
-        !(await isSearchableDirectory("objects")) ||
-        !(await isSearchableDirectory("refs"))
-      ) {
-        return false;
-      }
-      // Windows has no O_NOFOLLOW or O_NONBLOCK, so lstat first keeps open off a symlink.
-      const headPath = path.join(gitDir, "HEAD");
-      if (!(await NodeFSP.lstat(headPath)).isFile()) return false;
-      const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFSP.constants;
-      const head = await NodeFSP.open(headPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-      try {
-        if (!(await head.stat()).isFile()) return false;
-        const buffer = Buffer.alloc(HEAD_READ_LIMIT);
-        const { bytesRead } = await head.read(buffer, 0, HEAD_READ_LIMIT, 0);
-        return (
-          bytesRead < HEAD_READ_LIMIT &&
-          /^ref: refs\/heads\/[^\0\n]+\n?$/.test(buffer.toString("utf8", 0, bytesRead))
-        );
-      } finally {
-        await head.close();
-      }
+      return (
+        (await NodeFSP.lstat(gitDir)).isDirectory() &&
+        (await isMissing(path.join(gitDir, "worktrees"))) &&
+        (await isMissing(path.join(gitDir, "commondir"))) &&
+        (await isRepository(gitDir, path.join(gitDir, "HEAD"), BRANCH_HEAD))
+      );
     } catch {
       return false;
     }
   };
+
+  const isCanonical = (candidate: string) =>
+    path.isAbsolute(candidate) &&
+    path.resolve(candidate) === candidate &&
+    !isNetworkPath(candidate) &&
+    !candidate.includes("\uFFFD");
+  // Git for Windows writes `C:/...` links.
+  const fromGitPath = (link: string) => (path.sep === "\\" ? link.replaceAll("/", "\\") : link);
+  // Git's default layout: `.git` is the main admin directory or a file naming
+  // `<main>/.git/worktrees/<id>` whose `commondir` is `../..`. Anything else is left to Git.
+  const readWorktreeAdmin = async (realCwd: string) => {
+    const dotGit = path.join(realCwd, ".git");
+    if ((await NodeFSP.lstat(dotGit)).isDirectory()) {
+      return (await isMissing(path.join(dotGit, "commondir"))) &&
+        (await isRepository(dotGit, path.join(dotGit, "HEAD"), ANY_HEAD))
+        ? { commonDir: dotGit, selfId: undefined }
+        : undefined;
+    }
+    const gitFile = await readSmallFile(dotGit, GIT_LINK_READ_LIMIT);
+    const link = gitFile?.match(/^gitdir: ([^\0\n]+)\n?$/)?.[1];
+    if (link === undefined) return undefined;
+    const adminDir = fromGitPath(link);
+    if (!isCanonical(adminDir)) return undefined;
+    const commonDir = path.dirname(path.dirname(adminDir));
+    if (
+      path.basename(path.dirname(adminDir)) !== "worktrees" ||
+      path.basename(commonDir) !== ".git" ||
+      (await NodeFSP.realpath(adminDir)) !== adminDir ||
+      !/^\.\.\/\.\.\n?$/.test(
+        (await readSmallFile(path.join(adminDir, "commondir"), GIT_LINK_READ_LIMIT)) ?? "",
+      ) ||
+      !(await isRepository(commonDir, path.join(adminDir, "HEAD"), ANY_HEAD))
+    ) {
+      return undefined;
+    }
+    return { commonDir, selfId: path.basename(adminDir) };
+  };
+  // A timed-out read cannot be cancelled, so a workspace on a hung mount asks Git until its
+  // earlier reads settle instead of queueing more of them.
+  const pendingLayoutReads = new Map<string, number>();
+  const readLayout = <A>(cwd: string, read: () => Promise<A | undefined>) =>
+    Effect.promise(() => {
+      pendingLayoutReads.set(cwd, (pendingLayoutReads.get(cwd) ?? 0) + 1);
+      return read()
+        .catch(() => undefined)
+        .finally(() => {
+          const pending = (pendingLayoutReads.get(cwd) ?? 1) - 1;
+          if (pending > 0) pendingLayoutReads.set(cwd, pending);
+          else pendingLayoutReads.delete(cwd);
+        });
+    });
+  // The worktree's path relative to cwd, or undefined unless it lies strictly inside.
+  const nestedWorktreeRoot = (realCwd: string, root: string) => {
+    const relativeRoot = path.relative(realCwd, root);
+    return relativeRoot === "" ||
+      relativeRoot === ".." ||
+      relativeRoot.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativeRoot)
+      ? undefined
+      : relativeRoot.split(path.sep).join("/");
+  };
+  // Git lists a registration as prunable, and the caller skips it, when its checkout's `.git`
+  // is gone and it is not locked. Undefined leaves anything less plain to Git.
+  const isListedCheckout = async (root: string, adminDir: string) => {
+    const lstatOrNull = (target: string) =>
+      NodeFSP.lstat(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+        throw error;
+      });
+    const dotGit = await lstatOrNull(path.join(root, ".git"));
+    if (dotGit !== null) return dotGit.isFile() || dotGit.isDirectory() ? true : undefined;
+    const locked = await lstatOrNull(path.join(adminDir, "locked"));
+    if (locked === null) return false;
+    return locked.isFile() ? true : undefined;
+  };
+  // The worktrees inside cwd that `worktree list` reports without a `prunable` mark, in its
+  // order, when every registration's `gitdir` holds an absolute `<root>/.git`; undefined for
+  // relative links, symlinks and other layouts.
+  const readNestedWorktreeRoots = Effect.fn("WorkspaceEntries.readNestedWorktreeRoots")(
+    function* (cwd: string) {
+      const realCwd = yield* readLayout(cwd, () => NodeFSP.realpath(cwd));
+      if (realCwd === undefined) return undefined;
+      const admin = yield* readLayout(cwd, () => readWorktreeAdmin(realCwd));
+      if (admin === undefined) return undefined;
+      const worktreesDir = path.join(admin.commonDir, "worktrees");
+      const ids = yield* readLayout(cwd, () =>
+        NodeFSP.readdir(worktreesDir, { withFileTypes: true }).catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT" && admin.selfId === undefined) return [];
+            throw error;
+          },
+        ),
+      );
+      if (
+        ids === undefined ||
+        ids.length > MAX_READ_WORKTREES ||
+        ids.some((id) => !id.isDirectory())
+      ) {
+        return undefined;
+      }
+      const linked = yield* Effect.forEach(
+        ids,
+        (id) =>
+          readLayout(cwd, async () => {
+            const adminDir = path.join(worktreesDir, id.name);
+            const link = await readSmallFile(path.join(adminDir, "gitdir"), GIT_LINK_READ_LIMIT);
+            const match = link?.match(/^([^\0\n]+)\/\.git\n?$/)?.[1];
+            const root = match === undefined ? undefined : fromGitPath(match);
+            if (root === undefined || !isCanonical(root)) return undefined;
+            if (id.name === admin.selfId && root !== realCwd) return undefined;
+            const nested = nestedWorktreeRoot(realCwd, root);
+            if (nested === undefined) return { nested };
+            const listed = await isListedCheckout(root, adminDir);
+            return listed === undefined ? undefined : { nested: listed ? nested : undefined };
+          }),
+        { concurrency: WORKTREE_LINK_READ_CONCURRENCY },
+      );
+      const linkedRoots: Array<string> = [];
+      for (const registration of linked) {
+        if (registration === undefined) return undefined;
+        if (registration.nested !== undefined) linkedRoots.push(registration.nested);
+      }
+      // `worktree list` sorts linked checkouts by path, case-folded under core.ignorecase, while
+      // registrations come in directory order. Orders that setting could change are unordered.
+      const sortedRoots = linkedRoots.toSorted((left, right) =>
+        left < right ? -1 : left > right ? 1 : 0,
+      );
+      const previous = (index: number) => sortedRoots[index - 1] ?? "";
+      const ordered = !sortedRoots.some(
+        (root, index) =>
+          index > 0 &&
+          (/[^\x20-\x7e]/.test(previous(index) + root) ||
+            previous(index).toLowerCase() >= root.toLowerCase()),
+      );
+      const mainRoot = nestedWorktreeRoot(realCwd, path.dirname(admin.commonDir));
+      return {
+        realCwd,
+        roots: mainRoot === undefined ? sortedRoots : [mainRoot, ...sortedRoots],
+        ordered,
+      };
+    },
+    Effect.timeoutOption(WORKTREE_LAYOUT_READ_TIMEOUT),
+    Effect.map(Option.getOrUndefined),
+  );
+  const listNestedWorktreeRoots = Effect.fn("WorkspaceEntries.listNestedWorktreeRoots")(function* (
+    cwd: string,
+  ) {
+    const listWorktrees = (args: ReadonlyArray<string>) =>
+      vcsProcess
+        .run({
+          operation: "WorkspaceEntries.listWorktrees",
+          command: "git",
+          args: ["worktree", "list", "--porcelain", ...args],
+          cwd,
+          allowNonZeroExit: true,
+          timeoutMs: 5_000,
+        })
+        .pipe(Effect.orElseSucceed(() => undefined));
+    // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z` as a
+    // usage error (129); outside a repository both forms exit 128, so only a usage error retries.
+    const framed = yield* listWorktrees(["-z"]);
+    const plain = framed?.exitCode === 129 ? yield* listWorktrees([]) : undefined;
+    const listed =
+      framed?.exitCode === 0
+        ? framed.stdout
+        : plain?.exitCode === 0
+          ? plain.stdout.replaceAll("\n", "\0")
+          : undefined;
+    if (listed === undefined) return undefined;
+    const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
+    const roots = listed.split("\0\0").flatMap((record) => {
+      const fields = record.split("\0");
+      const worktree = fields.find((field) => field.startsWith("worktree "));
+      // A `prunable` record's directory is gone; another checkout may now sit there.
+      if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) {
+        return [];
+      }
+      const root = nestedWorktreeRoot(realCwd, worktree.slice("worktree ".length));
+      return root === undefined ? [] : [root];
+    });
+    return { realCwd, roots, ordered: true };
+  });
+  // Every checkout of a repository sees every other, so a workspace with linked worktrees
+  // would otherwise run Git per keystroke. Their registrations on disk already name the
+  // roots Git would list.
+  const findNestedWorktreeRoots = Effect.fn("WorkspaceEntries.findNestedWorktreeRoots")(function* (
+    cwd: string,
+  ) {
+    if (!pendingLayoutReads.has(cwd)) {
+      const layout = yield* readNestedWorktreeRoots(cwd);
+      if (layout !== undefined) return layout;
+    }
+    return yield* listNestedWorktreeRoots(cwd);
+  });
 
   const normalizeWorkspaceRoot = Effect.fn("WorkspaceEntries.normalizeWorkspaceRoot")(function* (
     cwd: string,
@@ -427,43 +641,9 @@ export const make = Effect.gen(function* () {
       return [];
     }
     if (yield* Effect.promise(() => isPlainMainCheckout(cwd))) return [];
-    const listWorktrees = (args: ReadonlyArray<string>) =>
-      vcsProcess
-        .run({
-          operation: "WorkspaceEntries.listWorktrees",
-          command: "git",
-          args: ["worktree", "list", "--porcelain", ...args],
-          cwd,
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-        })
-        .pipe(Effect.orElseSucceed(() => undefined));
-    // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z` as a usage
-    // error (129); outside a repository both forms exit 128, so only a usage error retries.
-    const framed = yield* listWorktrees(["-z"]);
-    const plain = framed?.exitCode === 129 ? yield* listWorktrees([]) : undefined;
-    const listed =
-      framed?.exitCode === 0
-        ? framed.stdout
-        : plain?.exitCode === 0
-          ? plain.stdout.replaceAll("\n", "\0")
-          : undefined;
-    if (listed === undefined) return [];
-    const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
-    const worktreeRoots = listed.split("\0\0").flatMap((record) => {
-      const fields = record.split("\0");
-      const worktree = fields.find((field) => field.startsWith("worktree "));
-      // A `prunable` record's directory is gone; another checkout may now sit there.
-      if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) return [];
-      const root = worktree.slice("worktree ".length);
-      const relativeRoot = path.relative(realCwd, root);
-      return relativeRoot === "" ||
-        relativeRoot === ".." ||
-        relativeRoot.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relativeRoot)
-        ? []
-        : [relativeRoot.split(path.sep).join("/")];
-    });
+    const nested = yield* findNestedWorktreeRoots(cwd);
+    if (nested === undefined) return [];
+    const { realCwd, roots: worktreeRoots } = nested;
     const isFile = (candidate: string) =>
       Effect.promise(async () => {
         const stat = await NodeFSP.stat(path.join(realCwd, candidate)).catch(() => null);
@@ -482,9 +662,17 @@ export const make = Effect.gen(function* () {
       (root) => isFile(`${root}/${relativePath}`),
       { concurrency: "unbounded" },
     );
-    return matches
-      .filter((candidate) => candidate !== null)
-      .map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
+    let found = matches.filter((candidate) => candidate !== null);
+    // Only several matches need Git's order, which core.ignorecase may change.
+    if (!nested.ordered && found.length > 1) {
+      const listed = yield* listNestedWorktreeRoots(cwd);
+      if (listed !== undefined) {
+        found = listed.roots
+          .map((root) => `${root}/${relativePath}`)
+          .filter((candidate) => found.includes(candidate));
+      }
+    }
+    return found.map((candidate): ProjectEntry => ({ path: candidate, kind: "file" }));
   });
 
   const searchContents: WorkspaceEntries["Service"]["searchContents"] = Effect.fn(
