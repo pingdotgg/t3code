@@ -107,15 +107,19 @@ describe("resolveUsageLimitsAfterProbe", () => {
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
+    const denied = { checkedAt: live.checkedAt, windows: [], needsUsageAccess: true as const };
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
     expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed })).toEqual(probed);
   });
 
-  it("keeps the last good windows through a failed probe but not an unsupported one", () => {
+  it("keeps the last good windows through a failed probe, not an unsupported or denied one", () => {
     const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
+    const denied = { checkedAt, windows: [], needsUsageAccess: true as const };
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
+    expect(resolveUsageLimitsAfterProbe({ published: denied, probed: failed })).toBe(failed);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });
 });

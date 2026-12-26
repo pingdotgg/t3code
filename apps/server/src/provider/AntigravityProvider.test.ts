@@ -1055,6 +1055,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         );
         const harness = yield* makeHarness({
           usageAccess: Effect.sync(() => allowed),
+          readAccountEmail: Effect.succeed("person@example.com"),
           probeUsage: Ref.update(reads, (count) => count + 1).pipe(
             Effect.andThen(Ref.get(usage)),
             Effect.flatten,
@@ -1063,6 +1064,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
         expect((yield* published)?.usageLimits).toEqual(limits(10));
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBe(
+          "person@example.com",
+        );
 
         // Past the throttle, a health check starts a read that is still running at revocation.
         yield* TestClock.adjust("5 minutes");
@@ -1108,19 +1112,34 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* TestClock.adjust(0);
         expect(yield* Ref.get(reads)).toBe(2);
 
-        // Still inside the throttle of the last read, a new grant reads again.
+        // Still inside the throttle of the last read, a new grant reads again even if the probe fails.
         allowed = true;
+        const failed = {
+          checkedAt: "2026-10-09T12:05:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" as const, message: "Could not read limits." },
+        } satisfies ServerProviderUsageLimits;
+        yield* Ref.set(usage, Effect.succeed(failed));
+        const failedSnapshot = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.unavailable?.reason === "probeFailed",
+        );
+        yield* refreshUsage({ fresh: true });
+        const afterFailed = yield* failedSnapshot;
+        expect(afterFailed?.usageLimits).toEqual(failed);
+        expect(afterFailed?.auth.email).toBe("person@example.com");
+        expect(yield* Ref.get(reads)).toBe(3);
+
         yield* Ref.set(usage, Effect.succeed(limits(30)));
         const fresh = yield* harness.nextPublish(
           (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 30,
         );
         yield* refreshUsage({ fresh: true });
         expect((yield* fresh)?.usageLimits).toEqual(limits(30));
-        expect(yield* Ref.get(reads)).toBe(3);
+        expect(yield* Ref.get(reads)).toBe(4);
         // Automatic refreshes keep the interval again.
         yield* refreshUsage();
         yield* TestClock.adjust(0);
-        expect(yield* Ref.get(reads)).toBe(3);
+        expect(yield* Ref.get(reads)).toBe(4);
       }),
   );
 });
