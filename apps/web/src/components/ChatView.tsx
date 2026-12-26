@@ -2,6 +2,8 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { createPortal } from "react-dom";
+import { PreviewCanvasContext } from "./preview/previewCanvasContext";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -183,6 +185,7 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type ComponentProps,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
@@ -620,6 +623,41 @@ function createPromptHistoryReader(input: {
 
 const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
   shell?.worktreePath ?? null;
+
+// Keep one composer and its existing context, including shortcuts, approvals and drafts.
+// A full-width Canvas occupies the panel while the conversation column is inert.
+function ComposerOverlay({
+  dock,
+  ...props
+}: ComponentProps<"div"> & { dock: HTMLDivElement | null }) {
+  const view = useOwnerWindow();
+  const inline = useRef<HTMLDivElement>(null);
+  // React resets TipTap and its undo history if the portal container changes.
+  const [host] = useState(() => {
+    const element = view.document.createElement("div");
+    element.style.display = "contents";
+    return element;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- move the existing editor between the conversation and the maximized panel before paint
+  useLayoutEffect(() => {
+    const target = dock ?? inline.current;
+    if (!target || host.parentNode === target) return;
+    if (
+      host.isConnected &&
+      target.isConnected &&
+      host.ownerDocument === target.ownerDocument &&
+      typeof target.moveBefore === "function"
+    )
+      target.moveBefore(host, null);
+    else target.appendChild(host);
+  }, [dock, host]);
+  return (
+    <>
+      <div ref={inline} className="contents" />
+      {createPortal(<div {...props} />, host)}
+    </>
+  );
+}
 
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
@@ -2008,14 +2046,18 @@ export default function ChatView(props: ChatViewProps) {
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
   const draftHeroDockRequested =
     activeThreadKey !== null && dockedDraftHeroThreadKey === activeThreadKey;
-  const isDraftHeroState = resolveDraftHeroState({
-    isLocalDraftThread,
-    hasTimelineEntries: draftTimelineEntries.length > 0,
-    isWorking,
-    draftHeroDockRequested,
-    backgroundSubmissionPending,
-    hasWorktreeSetupCard: worktreeSetup !== null,
-  });
+  const [canvasDock, setCanvasDock] = useState<HTMLDivElement | null>(null);
+  const composerDock = rightPanelMaximized || shouldUsePlanSidebarSheet ? canvasDock : null;
+  const isDraftHeroState =
+    !composerDock &&
+    resolveDraftHeroState({
+      isLocalDraftThread,
+      hasTimelineEntries: draftTimelineEntries.length > 0,
+      isWorking,
+      draftHeroDockRequested,
+      backgroundSubmissionPending,
+      hasWorktreeSetupCard: worktreeSetup !== null,
+    });
   const {
     transitionGroupRef: draftHeroTransitionGroupRef,
     composerAnchorRef: draftHeroComposerAnchorRef,
@@ -2862,11 +2904,24 @@ export default function ChatView(props: ChatViewProps) {
     const stack = isDraftHeroState
       ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
       : null;
-    return observeResize(
-      stack ? [composerOverlayElement, stack] : composerOverlayElement,
-      updateHeight,
-    );
+    const targets = stack ? [composerOverlayElement, stack] : composerOverlayElement;
+    if (!composerDock) return observeResize(targets, updateHeight);
+    // A wrapped draft changes the canvas inset. Resize the board after the current
+    // observer delivery so the dock does not trigger a second layout in that cycle.
+    let frame: number | null = null;
+    const stop = observeResize(targets, () => {
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        updateHeight();
+      });
+    });
+    return () => {
+      stop();
+      if (frame !== null) cancelAnimationFrame(frame);
+    };
   }, [
+    composerDock,
     composerOverlayElement,
     isDraftHeroState,
     publishComposerOverlayHeightStable,
@@ -4440,7 +4495,8 @@ export default function ChatView(props: ChatViewProps) {
               )}
             </div>
 
-            <div
+            <ComposerOverlay
+              dock={composerDock}
               {...workspaceAreaProps(
                 "composer",
                 2,
@@ -4798,7 +4854,7 @@ export default function ChatView(props: ChatViewProps) {
                   </div>
                 </div>
               </div>
-            </div>
+            </ComposerOverlay>
 
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />
@@ -5004,7 +5060,18 @@ export default function ChatView(props: ChatViewProps) {
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >
-          {rightPanelContent}
+          <PreviewCanvasContext
+            value={{
+              workspaceRoot: activeWorkspaceRoot ?? null,
+              filesHead,
+              activeRunId: activeRuntime?.activeRunId ?? null,
+              draft: routeKind === "draft",
+              bottomInset: composerDock ? composerReservedHeight : 0,
+              dock: rightPanelMaximized || shouldUsePlanSidebarSheet ? setCanvasDock : undefined,
+            }}
+          >
+            {rightPanelContent}
+          </PreviewCanvasContext>
         </ChatRightPanel>
       ) : null}
 

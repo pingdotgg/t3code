@@ -1,3 +1,11 @@
+import { appAtomRegistry } from "../../state/atom-registry";
+import { projectEnvironment, environmentProjects } from "../../state/projects";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { threadDesigns } from "@t3tools/client-runtime/preview/canvas-files";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { uuidv4 } from "../../lib/uuid";
+import { insertComposerDraftContext } from "../../state/use-composer-drafts";
+import { mobileCanvasComment } from "@t3tools/client-runtime/preview/canvas-comments";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -94,6 +102,56 @@ function BrowserPreviewScreen({
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
+  const chooseDesign = (boardId: string) => {
+    const stream = streamRef.current;
+    if (!stream) return;
+    const files = threadDesigns(
+      { environmentId, threadId },
+      {
+        registry: appAtomRegistry,
+        projects: projectEnvironment,
+        details: environmentThreadDetails,
+        shells: environmentThreadShells,
+        catalog: environmentProjects,
+      },
+    );
+
+    const title = gt`Thread designs`;
+    if (!files.length) {
+      Dialog.alert(title, gt`No HTML files in the loaded conversation.`);
+      return;
+    }
+    const pick = (index: number) => {
+      const selected = files[index];
+      if (!selected || streamRef.current?.session !== stream.session) return;
+      const load = async (duplicate: boolean) => {
+        if (streamRef.current?.session !== stream.session) return;
+        const result = await selected.load(duplicate, resolveMessage);
+        if (streamRef.current?.session !== stream.session) return;
+        if (typeof result === "string") Dialog.alert(title, result);
+        else stream.addDesign(boardId, result);
+      };
+      if (!selected.canWrite) {
+        void load(false);
+        return;
+      }
+      void Dialog.choose(selected.title, [
+        { text: gt`Compare`, onPress: () => void load(false) },
+        { text: gt`Duplicate and compare`, onPress: () => void load(true) },
+      ]);
+    };
+    // Android alerts have room for two choices and Cancel.
+    const list = (start: number) => {
+      const more = Platform.OS === "android" && files.length - start > 2;
+      const rows = files
+        .slice(start, more ? start + 1 : undefined)
+        .map((file, i) => ({ text: file.title, onPress: () => pick(start + i) }));
+      if (more) rows.push({ text: gt`More designs`, onPress: () => list(start + 1) });
+      void Dialog.choose(title, rows);
+    };
+    list(0);
+  };
+
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
   const pdfUri =
@@ -188,6 +246,14 @@ function BrowserPreviewScreen({
                   environmentId={environmentId}
                   tab={tab}
                   streaming={streaming}
+                  onCanvas={
+                    streaming &&
+                    (tab.navStatus._tag === "Success" || tab.navStatus._tag === "Idle") &&
+                    !pdfUri &&
+                    !pictureInPicture.active
+                      ? () => streamRef.current?.openCanvas(browserTabUrl(tab))
+                      : undefined
+                  }
                   onPaste={ready ? () => streamRef.current?.paste() : undefined}
                   onReleaseControl={ready ? () => command({ type: "releaseControl" }) : undefined}
                 />
@@ -209,6 +275,24 @@ function BrowserPreviewScreen({
                 interactive
                 background={themeVariables["--color-sheet-solid"]}
                 onPictureInPicture={onPictureInPicture}
+                onCanvasDesign={(boardId) => void chooseDesign(boardId)}
+                onCanvasDraft={(value) => {
+                  const note = mobileCanvasComment(value, uuidv4());
+                  if (!note) return;
+                  if (
+                    !insertComposerDraftContext(scopedThreadKey(environmentId, threadId), {
+                      text: note.reference,
+                      context: { version: 1, records: [note.record] },
+                    })
+                  ) {
+                    Dialog.alert(
+                      gt`Too many context items`,
+                      gt`Remove some context from the draft and try again.`,
+                    );
+                    return;
+                  }
+                  onClose();
+                }}
                 onStreamingChange={setStreaming}
                 onScrollDirection={onScrollDirection}
                 onControl={(control) => setCanControl(control?.controller === "you")}

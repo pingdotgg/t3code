@@ -1378,6 +1378,51 @@ it.effect("caps oversized viewer stills to the viewer's negotiated bounds withou
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("replies with null on failed canvas snapshots and keeps them ahead of frame bursts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const session = contexts[0]!.sessions.at(-1)!;
+      const baseSend = session.send.getMockImplementation()!;
+      let failEval = true;
+      session.send.mockImplementation((method, params) => {
+        if (method === "Runtime.evaluate" && failEval) {
+          return Promise.reject(new Error("Execution context was destroyed"));
+        }
+        if (method === "Runtime.evaluate") {
+          return Promise.resolve({ result: { value: "snapshot-ok" } });
+        }
+        return baseSend(method, params);
+      });
+
+      yield* viewer.input({ type: "canvasSnapshot", id: "snap-err" });
+      const first = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "canvasSnapshot"),
+        Stream.runHead,
+      );
+      expect(first._tag === "Some" ? first.value : null).toEqual({
+        _tag: "canvasSnapshot",
+        id: "snap-err",
+        text: null,
+      });
+
+      // Fill the viewer queue with frames before sending a snapshot reply.
+      failEval = false;
+      const acked = stallViewer(viewer);
+      yield* viewer.input({ type: "canvasSnapshot", id: "snap-burst" });
+      yield* acked;
+      const items = yield* Queue.takeAll(viewer.output);
+      expect(items).toContainEqual({
+        _tag: "canvasSnapshot",
+        id: "snap-burst",
+        text: "snapshot-ok",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "downscales sustained non-scroll high-FPS motion and restores crisp quality on settle",
   () =>

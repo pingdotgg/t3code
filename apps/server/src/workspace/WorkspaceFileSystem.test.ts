@@ -882,6 +882,31 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("create only never replaces a file already there", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "page.html", "original\n");
+
+        const error = yield* workspaceFileSystem
+          .writeFile({ cwd, relativePath: "page.html", contents: "copy\n", createOnly: true })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("WorkspaceFileExistsError");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "page.html"))).toBe("original\n");
+
+        yield* workspaceFileSystem.writeFile({
+          cwd,
+          relativePath: "page-v2.html",
+          contents: "copy\n",
+          createOnly: true,
+          ifRevisions: [],
+        });
+        expect(yield* fileSystem.readFileString(path.join(cwd, "page-v2.html"))).toBe("copy\n");
+      }),
+    );
+
     it.effect("writes files that sit beside git's folders", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

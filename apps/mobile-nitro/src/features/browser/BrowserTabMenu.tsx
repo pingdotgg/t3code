@@ -61,6 +61,7 @@ export function BrowserTabMenu(props: {
   readonly ink: string;
   readonly scheme: "light" | "dark";
   readonly onOpenOnDevice: (url: string) => void;
+  readonly onCanvas?: (() => void) | undefined;
   readonly onPaste?: () => void;
   readonly onReleaseControl?: () => void;
 }) {
@@ -106,6 +107,9 @@ export function BrowserTabMenu(props: {
   const items: MenuItem[] = streaming
     ? [
         ...openOnDevice,
+        ...(props.onCanvas
+          ? [item("", "canvas", m(msg("Open in Canvas")), { systemImage: "rectangle.split.2x1" })]
+          : []),
         ...(onPaste
           ? [
               item("", "paste", m(msg({ context: "verb" })`Paste`), {
@@ -156,6 +160,7 @@ export function BrowserTabMenu(props: {
       return;
     }
     if (id === "open-on-device" && deviceUrl) return props.onOpenOnDevice(deviceUrl);
+    if (id === "canvas") return props.onCanvas?.();
     if (id === "paste") return onPaste?.();
     if (id === "release-control") return onReleaseControl?.();
     if (id === "hard-reload") return void adjust({ hardReload: true });

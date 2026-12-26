@@ -87,13 +87,18 @@ async function prepareStreamScripts() {
       ],
       [
         "apps/mobile/src/features/browser",
-        ["preview-stream.browser.ts"],
+        ["preview-stream.browser.ts", "previewCanvas.browser.ts", "canvasGestures.browser.ts"],
+        generatePreviewStreamScript,
+      ],
+      [
+        "packages/shared/src",
+        ["previewCanvas.ts", "canvasMotion.ts", "htmlMarkup.ts"],
         generatePreviewStreamScript,
       ],
       ["packages/client-runtime/src/device", ["stream.ts", "hubAccess.ts"], generateAll],
       [
         "packages/client-runtime/src/preview",
-        ["serverBrowserStream.ts"],
+        ["serverBrowserStream.ts", "canvasPageBridge.ts"],
         generatePreviewStreamScript,
       ],
     ]) {

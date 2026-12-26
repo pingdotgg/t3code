@@ -42,7 +42,7 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 
@@ -53,6 +53,8 @@ export interface ServerBrowserHandle {
   readonly stopLoading: () => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
   readonly canvas: () => HTMLCanvasElement | null;
+  readonly snapshot: () => Promise<string | null>;
+  readonly pageSize: () => PreviewStreamViewport | null;
 }
 
 const RESIZE_THROTTLE_MS = 150;
@@ -231,6 +233,9 @@ export function ServerBrowserSurface(props: {
   const controlBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
+  const snapshotRequest = useRef<{ id: string; finish: (text: string | null) => void } | null>(
+    null,
+  );
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -446,6 +451,20 @@ export function ServerBrowserSurface(props: {
     }
   });
 
+  // A fast return from Canvas can precede the stream's first control message.
+  // Ask only after the server has told us who owns the tab.
+  const sendSnapshot = useStableCallback(() => {
+    const request = snapshotRequest.current;
+    const control = controlRef.current;
+    if (!request || !control) return;
+    if (
+      !control.canOperate ||
+      control.controller !== "you" ||
+      !clientRef.current?.send({ type: "canvasSnapshot", id: request.id })
+    )
+      request.finish(null);
+  });
+
   useImperativeHandle(
     ref,
     () => ({
@@ -455,9 +474,23 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
+      snapshot: () =>
+        new Promise<string | null>((resolve) => {
+          snapshotRequest.current?.finish(null);
+          const id = randomUUID();
+          const finish = (text: string | null) => {
+            clearTimeout(timer);
+            snapshotRequest.current = null;
+            resolve(text);
+          };
+          const timer = setTimeout(() => finish(null), 2400);
+          snapshotRequest.current = { id, finish };
+          sendSnapshot();
+        }),
+      pageSize: () => viewportRef.current,
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
     }),
-    [pdfUrl, send],
+    [pdfUrl, send, sendSnapshot],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
@@ -486,8 +519,12 @@ export function ServerBrowserSurface(props: {
           : current.height;
       if (current?.width === nextWidth && current.height === nextHeight) return;
       capRef.current = { width: nextWidth, height: nextHeight };
-      if (!clientRef.current?.setFrameCap(nextWidth, nextHeight)) {
-        setCapGeneration((generation) => generation + 1);
+      if (clientRef.current) {
+        if (!clientRef.current.setFrameCap(nextWidth, nextHeight)) {
+          setCapGeneration((generation) => generation + 1);
+        }
+      } else {
+        setCapGeneration((generation) => (generation === 0 ? 1 : generation));
       }
     };
     const measure = () => {
@@ -560,6 +597,9 @@ export function ServerBrowserSurface(props: {
           unauthorizedRef.current = 0;
           painter.paint(jpeg);
         },
+        onCanvasSnapshot: (id, text) => {
+          if (snapshotRequest.current?.id === id) snapshotRequest.current.finish(text);
+        },
         onProbe: (result) => {
           if (controlRef.current?.controller !== "you") return;
           lastProbeRef.current = { ...result, at: performance.now() };
@@ -618,6 +658,7 @@ export function ServerBrowserSurface(props: {
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
           }
+          if (previous === null) sendSnapshot();
         },
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
@@ -625,6 +666,8 @@ export function ServerBrowserSurface(props: {
             syncNoFrameTimer(getDocumentHidden());
             return;
           }
+          hasFrameRef.current = false;
+          snapshotRequest.current?.finish(null);
           syncNoFrameTimer(true);
           setFileChooser(null);
           controlRef.current = null;
@@ -651,6 +694,8 @@ export function ServerBrowserSurface(props: {
     clientRef.current = client;
     return () => {
       painter.stop();
+      hasFrameRef.current = false;
+      snapshotRequest.current?.finish(null);
       connectedRef.current = false;
       syncNoFrameTimer(true);
       if (refreshTimer !== null) clearTimeout(refreshTimer);
@@ -669,6 +714,7 @@ export function ServerBrowserSurface(props: {
     environmentId,
     followSize,
     hostSetup,
+    sendSnapshot,
     tabId,
     threadId,
     unavailable,
@@ -706,10 +752,11 @@ export function ServerBrowserSurface(props: {
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending input animation frames and snapshot timers when the component unmounts
   useEffect(
     () => () => {
       if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+      snapshotRequest.current?.finish(null);
     },
     [],
   );

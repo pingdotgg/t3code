@@ -108,6 +108,7 @@ export type PreviewStreamInput =
   | { readonly type: "history"; readonly delta: -1 | 1 }
   | { readonly type: "reload"; readonly ignoreCache?: boolean }
   | { readonly type: "stopLoading" }
+  | { readonly type: "canvasSnapshot"; readonly id: string }
   | { readonly type: "probe"; readonly x: number; readonly y: number }
   | { readonly type: "selectMenu"; readonly id: string; readonly index: number };
 
@@ -227,6 +228,7 @@ export interface PreviewStreamTarget {
 export interface PreviewStreamEvents {
   readonly onFrame: (jpeg: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
+  readonly onCanvasSnapshot?: (id: string, text: string | null) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
@@ -423,6 +425,12 @@ export function createPreviewStreamClient(
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;
         events.onViewport({ width, height });
+      } else if (
+        type === "canvasSnapshot" &&
+        typeof id === "string" &&
+        (text === null || typeof text === "string")
+      ) {
+        events.onCanvasSnapshot?.(id, text);
       } else if (
         type === "probe" &&
         typeof x === "number" &&

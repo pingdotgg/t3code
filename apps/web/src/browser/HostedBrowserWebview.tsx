@@ -50,6 +50,7 @@ interface ElectronWebview extends HTMLElement {
   preload?: string;
   webpreferences?: string;
   getWebContentsId: () => number;
+  capturePage: () => Promise<{ isEmpty(): boolean; toDataURL(): string }>;
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
 }
 
