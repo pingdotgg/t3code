@@ -549,15 +549,14 @@ const make = Effect.gen(function* () {
           ? recordedBranch
           : yield* Effect.gen(function* () {
               const current = yield* gitWorkflow.currentBranch(worktreePath);
-              // A detached HEAD has no branch. A cleaned-up checkout has no repository either.
-              if (
-                current === null &&
-                recordedBranch !== null &&
-                !(yield* gitWorkflow.repositoryRoot(worktreePath))
-              ) {
-                return recordedBranch;
-              }
-              return current;
+              if (current !== null || recordedBranch === null) return current;
+              // A detached HEAD has no branch. What a removed checkout leaves behind has no
+              // repository, or sits inside another one.
+              const root = yield* gitWorkflow.repositoryRoot(worktreePath);
+              return root !== null &&
+                (yield* fileSystem.realPath(root)) === (yield* fileSystem.realPath(worktreePath))
+                ? null
+                : recordedBranch;
             }).pipe(Effect.orElseSucceed(() => recordedBranch));
       if (worktreePath !== null && branch !== null && branch !== recordedBranch) {
         // Publishing the branch lets WorktreeBranchSync update every thread on this worktree.
