@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { PULL_REQUEST_DIFFS_FOLDER } from "@t3tools/provider-core/server/ProviderHost";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
@@ -133,7 +134,10 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
-/** Whether the path leads to a file attached to this thread, or to the text taken from one. */
+/**
+ * Whether the path leads to a file attached to this thread, to the text taken from one, or to a
+ * saved pull request diff, which belongs to no thread.
+ */
 export const canReadThreadAttachment = (
   fileSystem: FileSystem.FileSystem,
   attachmentsDir: string,
@@ -141,8 +145,11 @@ export const canReadThreadAttachment = (
   Effect.fn("canReadThreadAttachment")(
     function* (threadId: string, attachmentPath: string) {
       const file = yield* fileSystem.realPath(attachmentPath);
+      const folder = NodePath.dirname(file);
+      const root = yield* fileSystem.realPath(attachmentsDir);
+      if (folder === NodePath.join(root, PULL_REQUEST_DIFFS_FOLDER)) return true;
       return (
-        NodePath.dirname(file) === (yield* fileSystem.realPath(attachmentsDir)) &&
+        folder === root &&
         // Names hold a cleaned id. No other id the apps or server create is cleaned into a plain UUID.
         THREAD_UUID_PATTERN.test(threadId) &&
         parseThreadSegmentFromAttachmentId(NodePath.basename(file).split(".", 1)[0] ?? "") ===

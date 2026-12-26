@@ -944,13 +944,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   // Compared on disk: OpenCode repeats the folder as the model wrote it, through links or in another case.
-  const isAttachmentsFolder = (pattern: string) =>
+  const isFolder = (folder: string) => (pattern: string) =>
     Effect.zipWith(
       fileSystem.stat(pattern.replace(/\*+$/, "")),
-      fileSystem.stat(host.paths.attachmentsDir),
+      fileSystem.stat(folder),
       (asked, own) =>
         asked.dev === own.dev && Option.getOrNull(asked.ino) === Option.getOrNull(own.ino),
     ).pipe(Effect.orElseSucceed(() => false));
+  const isAttachmentsFolder = isFolder(host.paths.attachmentsDir);
+  const isPullRequestDiffsFolder = isFolder(
+    paths.join(host.paths.attachmentsDir, ProviderHost.PULL_REQUEST_DIFFS_FOLDER),
+  );
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
@@ -3419,7 +3423,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (yield* Effect.filter(data.resources, isAttachmentsFolder)).length > 0;
       const file = toolName === "read" ? stringField(tool?.input, "path") : undefined;
       // An external server may open a file on another machine.
-      if (asksForAttachments && asker !== undefined && file && !connection.external) {
+      if (
+        data.action === "external_directory" &&
+        asker !== undefined &&
+        file &&
+        !connection.external &&
+        (asksForAttachments ||
+          (yield* Effect.filter(data.resources, isPullRequestDiffsFolder)).length > 0)
+      ) {
         const owner = rootOf(asker).providerThread.appThreadId;
         const allowed =
           owner !== null &&
