@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { Editor } from "@tiptap/core";
 import { assert, it } from "@effect/vitest";
 
 import * as Redacted from "effect/Redacted";
@@ -174,6 +175,47 @@ it("folds a large log that links a thread into an attachment, as apps/web (#3788
       events.map((event) => event._tag),
       ["PastedLongText"],
     );
+  } finally {
+    controller.destroy();
+    host.remove();
+  }
+});
+
+// A drag leaves the code styled; a caret in it shows its backticks, one position each.
+it.each([
+  { place: "at the caret", from: 9, to: 9, expected: "run `fooone $babysit bar` out" },
+  { place: "over a keyboard selection", from: 6, to: 9, expected: "run `one $babysit bar` out" },
+  { place: "over a mouse selection", from: 5, to: 8, expected: "run `one $babysit bar` out" },
+])("keeps a paste $place in inline code, as apps/web (#66120)", ({ place, from, to, expected }) => {
+  const value = "run `foo bar` out";
+  const host = document.createElement("div");
+  document.body.append(host);
+  const controller = createPromptEditor(
+    host,
+    {
+      ...stateFor(value),
+      draftKey: `inline-code-${place}`,
+      skills: [{ name: "babysit", label: "Babysit", description: null }],
+    },
+    () => undefined,
+  );
+  try {
+    const dom = host.querySelector<HTMLElement & { editor?: Editor }>("[contenteditable]");
+    const editor = dom?.editor;
+    if (!dom || !editor) throw new Error("prompt editor without its Tiptap editor");
+    // A caret that moved outside the code leaves it styled.
+    editor.commands.setTextSelection(2);
+    if (place.includes("mouse")) dom.dispatchEvent(new MouseEvent("mousedown"));
+    else editor.commands.setTextSelection(7);
+    editor.commands.setTextSelection({ from, to });
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "one\n$babysit");
+    clipboardData.setData("text/html", 'one<br><a href="https://example.com/">$babysit</a>');
+    dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    window.dispatchEvent(new MouseEvent("mouseup"));
+    assert.strictEqual(controller.current().value, expected);
+    editor.commands.undo();
+    assert.strictEqual(controller.current().value, value);
   } finally {
     controller.destroy();
     host.remove();
