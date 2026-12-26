@@ -29,7 +29,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
-import { isWindowInView, subscribeWindowInView } from "~/lib/documentActivity";
+import { isPageInView, subscribePageInView } from "~/lib/documentActivity";
 import { cn } from "~/lib/utils";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { textDirection } from "~/textDirection";
@@ -149,7 +149,7 @@ export function CloudEnvironmentConnectRows({
     let active = true;
     // A single row belongs to a view that already listed the machines; listing again empties it.
     if (only !== undefined) return;
-    if (onDiscoveryReady || !refreshWhileEmpty || isWindowInView(window)) {
+    if (onDiscoveryReady || !refreshWhileEmpty || isPageInView(window)) {
       void refreshRelayEnvironments().then(() => {
         if (active) onDiscoveryReady?.();
       });
@@ -229,7 +229,7 @@ export function CloudEnvironmentConnectRows({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
     let pending = false;
-    const visible = () => isWindowInView(window);
+    const visible = () => isPageInView(window);
     const schedule = () => {
       clearTimeout(timer);
       if (!disposed && visible()) {
@@ -252,7 +252,7 @@ export function CloudEnvironmentConnectRows({
 
     schedule();
     window.addEventListener("focus", onFocus);
-    const stopWatchingView = subscribeWindowInView(onVisibilityChange, window);
+    const stopWatchingView = subscribePageInView(onVisibilityChange, window);
     return () => {
       disposed = true;
       clearTimeout(timer);

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
-import { subscribeDocumentReturn } from "../lib/documentActivity";
+import { isPageInView, subscribePageInView } from "../lib/documentActivity";
 
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
@@ -104,7 +104,7 @@ export function useLiveRefresh(
   useEffect(() => {
     if (!enabled) return;
     const read = (now: number) => runRefresh(viewId, now);
-    const visible = () => document.visibilityState === "visible";
+    const visible = () => isPageInView(window);
     const onArrival = () => {
       const now = Date.now();
       if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
@@ -131,6 +131,10 @@ export function useLiveRefresh(
       clearInterval(timer);
       timer = visible() && intervalMs !== null ? setInterval(onInterval, intervalMs) : undefined;
     };
+    const onVisibilityChange = () => {
+      onArrival();
+      syncTimer();
+    };
 
     const stopWatchingInteraction = watchInteraction(() => {
       onArrival();
@@ -144,12 +148,12 @@ export function useLiveRefresh(
       }
     } else onArrival();
     syncTimer();
-    const stopWatchingReturn = subscribeDocumentReturn(onArrival);
-    document.addEventListener("visibilitychange", syncTimer);
+    window.addEventListener("focus", onArrival);
+    const stopWatchingView = subscribePageInView(onVisibilityChange, window);
     return () => {
       clearInterval(timer);
-      stopWatchingReturn();
-      document.removeEventListener("visibilitychange", syncTimer);
+      window.removeEventListener("focus", onArrival);
+      stopWatchingView();
       stopWatchingInteraction();
     };
   }, [enabled, viewId, intervalMs, refreshOnShow]);

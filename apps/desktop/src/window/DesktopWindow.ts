@@ -1212,8 +1212,6 @@ export const make = Effect.gen(function* () {
     }
     window.on("hide", sendHiddenState);
     window.on("show", sendHiddenState);
-    // Windows fires no `show` for a window that was only covered.
-    window.on("focus", sendHiddenState);
 
     if (environment.platform === "darwin") {
       // scheduleBoundsPersist has just read the display for the same maximize event.

@@ -14,7 +14,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
 
-import { isWindowInView, subscribeWindowInView } from "../../lib/documentActivity";
+import { isPageInView, subscribePageInView } from "../../lib/documentActivity";
 import { formatBytes } from "../../lib/formatBytes";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
@@ -149,8 +149,8 @@ export function ThreadDetailsMachineLoad({
   const hiddenThread = use(HiddenThreadContext);
   const view = useOwnerWindow();
   const inView = useSyncExternalStore(
-    (listener) => subscribeWindowInView(listener, view),
-    () => isWindowInView(view),
+    (listener) => subscribePageInView(listener, view),
+    () => isPageInView(view),
   );
   const pollingActive = !hiddenThread && inView;
   const result = useAtomValue(

@@ -51,7 +51,7 @@ import { getClientLabs, getClientTelemetryTier } from "../cloud/publicConfig";
 import { requestSessionStateEffect } from "../environments/primary/auth";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
-import { subscribeWindowReturn } from "../lib/documentActivity";
+import { subscribePageReturn } from "../lib/documentActivity";
 import { primaryHttpLayer } from "../lib/runtime";
 import {
   readPrimaryEnvironmentTarget,
@@ -147,7 +147,7 @@ const layerWakeups = Layer.effect(
       Stream.callback<"application-active">((queue) =>
         Effect.acquireRelease(
           Effect.sync(() =>
-            subscribeWindowReturn(() => {
+            subscribePageReturn(() => {
               Queue.offerUnsafe(queue, "application-active");
             }),
           ),

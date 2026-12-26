@@ -9,7 +9,8 @@ function fakeWindow(visibilityState: DocumentVisibilityState) {
     document.visibilityState = next;
     document.dispatchEvent(new Event("visibilitychange"));
   };
-  return { view: { document } as unknown as Window, setVisibility };
+  const view = Object.assign(new EventTarget(), { document }) as unknown as Window;
+  return { view, setVisibility };
 }
 
 /** The desktop app's main window, with fresh modules that listen to its bridge. */
@@ -91,9 +92,9 @@ describe("visibleClock", () => {
   });
 
   it("counts no return while desktop keeps a hidden window's page running", async () => {
-    const { setHidden, setVisibility, subscribeWindowReturn } = await desktopWindow("hidden");
+    const { view, setHidden, setVisibility, subscribePageReturn } = await desktopWindow("hidden");
     const onReturn = vi.fn();
-    subscribeWindowReturn(onReturn);
+    subscribePageReturn(onReturn);
 
     setHidden(true);
     setVisibility("visible");
@@ -102,5 +103,17 @@ describe("visibleClock", () => {
 
     setVisibility("visible");
     expect(onReturn).toHaveBeenCalledTimes(1);
+
+    // A pop-out kept the page in use all along, so its main window coming back is no return.
+    setHidden(true);
+    setHidden(false);
+    expect(onReturn).toHaveBeenCalledTimes(1);
+
+    // The user comes back while a capture still runs.
+    setVisibility("hidden");
+    setHidden(true);
+    setVisibility("visible");
+    view.dispatchEvent(new Event("focus"));
+    expect(onReturn).toHaveBeenCalledTimes(2);
   });
 });
