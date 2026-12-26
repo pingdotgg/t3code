@@ -147,6 +147,17 @@ const layerTest = makeLayerTest(false);
 
 type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
 
+const startedWithModes = (ids: ReadonlyArray<string>) => ({
+  ...started,
+  sessionSetupResult: {
+    ...sessionSetupResult,
+    modes: {
+      currentModeId: "default",
+      availableModes: ids.map((id) => ({ id, name: id })),
+    },
+  },
+});
+
 const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
@@ -344,16 +355,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         "auto",
         "full-access",
       ];
-      const startedWithModes = (ids: ReadonlyArray<string>) => ({
-        ...started,
-        sessionSetupResult: {
-          ...sessionSetupResult,
-          modes: {
-            currentModeId: "default",
-            availableModes: ids.map((id) => ({ id, name: id })),
-          },
-        },
-      });
       const startedWithAuto = startedWithModes(["default", "accept-edits", "auto", "plan"]);
       const degraded = startedWithModes(["default", "accept-edits", "plan"]);
       expect(yield* supportedModes).toEqual(withoutAuto);
@@ -1083,8 +1084,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
           Effect.succeed(limits(10)),
         );
+        const accountEmail = yield* Ref.make<Effect.Effect<string | undefined>>(
+          Effect.succeed("person@example.com"),
+        );
         const harness = yield* makeHarness({
           usageAccess: Effect.sync(() => allowed),
+          readAccountEmail: Effect.flatten(Ref.get(accountEmail)),
           probeUsage: Ref.update(reads, (count) => count + 1).pipe(
             Effect.andThen(Ref.get(usage)),
             Effect.flatten,
@@ -1116,6 +1121,19 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         );
         const hungRefresh = yield* harness.provider.snapshot.refresh.pipe(Effect.forkChild);
         yield* Deferred.await(hungCheckEntered);
+        // A session is still reading the account's address.
+        const emailReadStarted = yield* Deferred.make<void>();
+        const emailResult = yield* Deferred.make<string>();
+        yield* Ref.set(
+          accountEmail,
+          Deferred.succeed(emailReadStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(emailResult)),
+          ),
+        );
+        const session = yield* harness.provider
+          .onSessionStarted(startedWithModes(["default", "auto"]))
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(emailReadStarted);
 
         allowed = false;
         const denied = yield* harness.nextPublish(
@@ -1125,6 +1143,14 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         // Forked and fresh, as the registry runs it when the permission changes.
         yield* refreshUsage({ fresh: true }).pipe(Effect.forkChild);
         expect((yield* denied)?.usageLimits?.windows).toEqual([]);
+        yield* Deferred.succeed(emailResult, "person@example.com");
+        yield* Fiber.join(session);
+        yield* Ref.set(accountEmail, Effect.undefined);
+        expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+        expect((yield* Ref.get(harness.savedRuntimeModes)).at(-1)).toEqual({
+          modes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
+          accountEmail: undefined,
+        });
         // Neither the read nor the check from before the revocation can restore limits.
         yield* Deferred.succeed(readResult, limits(20));
         yield* Deferred.succeed(hungCheck, initializeResult);
