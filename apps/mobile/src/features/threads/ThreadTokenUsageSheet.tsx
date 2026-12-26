@@ -87,15 +87,15 @@ function ModelRow({ row }: { readonly row: ThreadTokenUsageRow }) {
       </View>
       <Text className="text-sm tabular-nums text-foreground-muted">
         {[
-          gt`Input: ${{ tokens: formatTokens(row.inputTokens, locale) }}`,
+          gt`Input: ${{ tokens: row.inputTokens.toLocaleString(locale) }}`,
           ...(row.cachedInputTokens > 0
             ? [
                 gt({
                   context: "input tokens read from the cache",
-                })`Cached: ${{ tokens: formatTokens(row.cachedInputTokens, locale) }}`,
+                })`Cached: ${{ tokens: row.cachedInputTokens.toLocaleString(locale) }}`,
               ]
             : []),
-          gt`Output: ${{ tokens: formatTokens(row.outputTokens, locale) }}`,
+          gt`Output: ${{ tokens: row.outputTokens.toLocaleString(locale) }}`,
         ].join(" · ")}
       </Text>
     </View>

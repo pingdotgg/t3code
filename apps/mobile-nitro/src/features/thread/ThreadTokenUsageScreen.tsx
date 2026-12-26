@@ -94,17 +94,17 @@ function ModelRow({ row }: { readonly row: ThreadTokenUsageRow }) {
       </View>
       <Text fontSize={14} color={theme.muted} numberOfLines={0}>
         {[
-          m(msg`Input: ${{ tokens: formatTokens(row.inputTokens, locale) }}`),
+          m(msg`Input: ${{ tokens: row.inputTokens.toLocaleString(locale) }}`),
           ...(row.cachedInputTokens > 0
             ? [
                 m(
                   msg({
                     context: "input tokens read from the cache",
-                  })`Cached: ${{ tokens: formatTokens(row.cachedInputTokens, locale) }}`,
+                  })`Cached: ${{ tokens: row.cachedInputTokens.toLocaleString(locale) }}`,
                 ),
               ]
             : []),
-          m(msg`Output: ${{ tokens: formatTokens(row.outputTokens, locale) }}`),
+          m(msg`Output: ${{ tokens: row.outputTokens.toLocaleString(locale) }}`),
         ].join(" · ")}
       </Text>
     </View>
