@@ -3623,6 +3623,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const sessionsToDetach = releasableSessions.filter(
         (session) => !busySessionIds.has(session.id),
       );
+      // A handoff runs in its own session. The replaced one closes through its idle release, whose
+      // guards also find a dev server no adapter reports, and stays bound until it does.
+      const releasesIfIdle = !freshContext && switchPlan?.transition.type === "create_with_handoff";
       const canResumeAcrossInstances =
         !freshContext &&
         switchPlan?.instanceChanged === true &&
@@ -4144,7 +4147,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   payload: handoffTurnItem,
                 },
               ]),
-          ...sessionsToDetach.map((session) => ({
+          ...(releasesIfIdle ? [] : sessionsToDetach).map((session) => ({
             type: "provider-session.detached" as const,
             threadId,
             driver: session.driver,
@@ -4196,6 +4199,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               type: "provider-session.detach" as const,
               providerSessionId: session.id,
               detail: detachReason,
+              ...(releasesIfIdle ? { onlyIfIdle: true } : {}),
               ...(canResumeAcrossInstances && activeProviderThread.providerSessionId === session.id
                 ? { handoffProviderThread: activeProviderThread, handoffRunId: queuedRun.id }
                 : {}),
@@ -6198,6 +6202,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
+    // As for a handoff by message: the replaced session stays bound until its idle release closes it.
+    const releasesIfIdle = providerSwitchPlan?.transition.type === "create_with_handoff";
     const liveSessions = (providerContext?.providerSessions ?? []).filter(
       (session) =>
         detachSessionIds.has(session.id) &&
@@ -7359,6 +7365,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
             )
               return;
+            if (releasesIfIdle) {
+              yield* Ref.update(effects, (existing) => [
+                ...existing,
+                {
+                  id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+                  commandId: command.commandId,
+                  threadId: command.threadId,
+                  request: {
+                    type: "provider-session.detach",
+                    providerSessionId: session.id,
+                    onlyIfIdle: true,
+                  },
+                } satisfies PendingOrchestrationEffectV2,
+              ]);
+              return;
+            }
             yield* emit(
               events,
               command,
@@ -12045,19 +12067,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const detachDetail = canResumeAcrossInstances
       ? "Provider account changed; continuing the native thread."
       : "Provider or model selection changed.";
+    // As for a queued handoff: the replaced session stays bound until its idle release closes it.
+    const releasesIfIdle =
+      !freshContext && providerSwitchPlan?.transition.type === "create_with_handoff";
     for (const session of sessionsToDetach) {
-      yield* emitEvent({
-        type: "provider-session.detached",
-        threadId: command.threadId,
-        driver: session.driver,
-        providerInstanceId: session.providerInstanceId,
-        occurredAt: now,
-        payload: {
-          providerSessionId: session.id,
-          detachedAt: now,
-          reason: detachDetail,
-        },
-      });
+      if (!releasesIfIdle) {
+        yield* emitEvent({
+          type: "provider-session.detached",
+          threadId: command.threadId,
+          driver: session.driver,
+          providerInstanceId: session.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            providerSessionId: session.id,
+            detachedAt: now,
+            reason: detachDetail,
+          },
+        });
+      }
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -12068,6 +12095,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "provider-session.detach",
             providerSessionId: session.id,
             detail: detachDetail,
+            ...(releasesIfIdle ? { onlyIfIdle: true } : {}),
             ...(canResumeAcrossInstances && activeProviderThread.providerSessionId === session.id
               ? { handoffProviderThread: activeProviderThread, handoffRunId: runId }
               : {}),

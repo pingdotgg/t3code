@@ -341,6 +341,15 @@ export interface ProviderSessionManagerV2Shape {
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
+   * Runs the session's idle release now instead of at its timer, with the same guards: background
+   * work, a listening dev server. A session they keep stays on its timer. Returns at once; the
+   * check runs in the background.
+   */
+  readonly releaseIfIdle: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<void>;
+  /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
    * its checkpoint baseline is not released as idle.
    */
@@ -4521,6 +4530,30 @@ export const layerWithOptions = (
           // The stopped turn's markBusy cancelled the idle timer and its markIdle may never come.
           if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
           return released;
+        }),
+        releaseIfIdle: Effect.fn("ProviderSessionManager.releaseIfIdle")(function* (input) {
+          const key = sessionKey(input.providerSessionId);
+          const attached = (entry: LiveSessionEntry | undefined) =>
+            entry?.attachedThreadIds.has(input.threadId) === true ? entry : undefined;
+          let entry = attached((yield* Ref.get(sessions)).get(key));
+          if (entry === undefined) return;
+          // An interrupted turn's markBusy cancelled the idle timer and its markIdle may never come.
+          if (!entry.supportsMultipleProviderThreads && entry.idleFiber === null) {
+            yield* scheduleIdleReleaseInternal(input.providerSessionId);
+            entry = attached((yield* Ref.get(sessions)).get(key));
+            if (entry === undefined) return;
+          }
+          // The listener scan can take seconds, and the thread's next effect must not wait for it.
+          yield* dropIdleConnection(entry, input.threadId).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.driver-session.handoff-release-failed", {
+                providerSessionId: input.providerSessionId,
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+            Effect.forkIn(layerScope),
+          );
         }),
         otherWorkingThreads: Effect.fn("ProviderSessionManager.otherWorkingThreads")(
           function* (input) {

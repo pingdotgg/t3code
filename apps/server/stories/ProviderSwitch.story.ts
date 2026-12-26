@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as PortScanner from "../src/preview/PortScanner.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
@@ -630,6 +631,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
             scheduledTaskId: ScheduledTaskId.make("task:daily"),
           }),
         ),
+        // The switch releases the idle session and the fresh run detaches it; both unload the thread.
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
         Story.turnStarts(t, /daily check/, { provider: claude }),
@@ -655,6 +659,9 @@ describe("Spec: Provider Switch & Context Handoff", () => {
             scheduledTaskId: ScheduledTaskId.make("task:daily"),
           }),
         ),
+        // The switch releases the idle session and the fresh run detaches it; both unload the thread.
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
         Story.call(codex.unloadThread, { threadId: t }),
         Story.succeed(codex.unloadThread),
         Story.turnStarts(t, /daily check/, { provider: claude }),
@@ -1157,4 +1164,93 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+
+  it.effect.each(["direct", "queued", "switch", "steer"] as const)(
+    "a %s handoff leaves the replaced session up only while its dev server listens",
+    (mode) => {
+      let listening = true;
+      const devServerStory = Story.make({
+        name: `handoff-dev-server-${mode}`,
+        defaultModel: claudeModel,
+        portDiscoveryLayer: PortScanner.layerTestWith({
+          hasAgentServerForThreads: () => Effect.sync(() => listening),
+        }),
+        providers: {
+          claude: {
+            driver: "claudeAgent",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          },
+          codex: { driver: "codex" },
+        },
+      });
+      const t1 = Thread.ref(`handoff-dev-server-${mode}`);
+      const onCodex = { modelSelection: codexModel };
+      const handoff = {
+        direct: [
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.when(Thread.send(t1, "continue on codex", onCodex)),
+        ],
+        queued: [
+          Story.when(Thread.queue(t1, "continue on codex", onCodex)),
+          Story.emit(Provider.turnCompleted(t1)),
+        ],
+        switch: [
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.when(Thread.switchProvider(t1, codexModel)),
+          Story.when(Thread.send(t1, "continue on codex")),
+        ],
+        steer: [
+          Story.when(Thread.restart(t1, "continue on codex", onCodex)),
+          Story.turnInterrupts(t1),
+        ],
+      }[mode];
+      const claudeStatus = (expected: string) =>
+        Story.projection(t1, ({ providerSessions }) => {
+          const replaced = providerSessions.find(
+            (session) => session.providerInstanceId === claudeModel.instanceId,
+          );
+          assert.equal(replaced?.status, expected);
+        });
+      return devServerStory(
+        Story.runningTurn(t1, "start dev server"),
+        ...handoff,
+        Story.turnStarts(t1, /continue on codex/, { provider: devServerStory.providers.codex }),
+        Story.emit(Provider.turnCompleted(t1)),
+        claudeStatus("ready"),
+        // The server is gone, so the session's own idle timer closes it.
+        Story.projection(t1, () => {
+          listening = false;
+        }),
+        Story.advance("31 minutes"),
+        claudeStatus("stopped"),
+      );
+    },
+  );
+
+  it.effect("an explicit switch closes an idle replaced session before any message", () => {
+    const idleStory = Story.make({
+      name: "handoff-idle-switch",
+      defaultModel: claudeModel,
+      providers: {
+        claude: {
+          driver: "claudeAgent",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+        },
+        codex: { driver: "codex" },
+      },
+    });
+    const t1 = Thread.ref("handoff-idle-switch");
+    return idleStory(
+      Story.runningTurn(t1, "nothing left running"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.switchProvider(t1, codexModel)),
+      // Left up, it could wake by itself and start a run on the provider just selected.
+      Story.projection(t1, ({ providerSessions }) => {
+        assert.deepEqual(
+          providerSessions.filter(({ status }) => status !== "stopped"),
+          [],
+        );
+      }),
+    );
+  });
 });
