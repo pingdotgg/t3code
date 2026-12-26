@@ -63,7 +63,10 @@ const literal = (text: string) =>
       bullet === "" ? `${space}${digits}\\${dot}` : `${space}\\${bullet}`,
     );
 
-/** Quotes that stay in the text read as their words; code already draws those as written. */
+/**
+ * Quotes that stay in the text read as their words, on one line so they do not end the bold, list
+ * item or blockquote they are in. Code already draws them as written.
+ */
 function withLiteralCitations(source: string): string {
   let result = "";
   let cursor = 0;
@@ -72,7 +75,7 @@ function withLiteralCitations(source: string): string {
     result += source.slice(cursor, citation.start);
     result += isInsideMarkdownCode(source, citation.start + 1)
       ? plain
-      : plain.split("\n").map(literal).join("\n");
+      : literal(plain.replace(/\s*\n\s*/g, " "));
     cursor = citation.end;
   }
   return result + source.slice(cursor);

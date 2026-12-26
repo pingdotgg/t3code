@@ -68,7 +68,7 @@ describe("userMessageMarkdown", () => {
     });
     const plain = "[docs](https://example.com)\nComment: - why?";
     expect(userMessageMarkdown(`**see ${quote}**`, `**see ${plain}**`)).toBe(
-      "**see \\[docs\\](https://example.com)\nComment: - why?**",
+      "**see \\[docs\\](https://example.com) Comment: - why?**",
     );
     expect(userMessageMarkdown(`\`\`\`\n${quote}\n\`\`\``, plain)).toBe(`\`\`\`\n${plain}\n\`\`\``);
   });
