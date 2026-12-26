@@ -313,7 +313,7 @@ async function tryNativeBoundedZip(
 }
 
 function splitBackslashPaths(files: ZipFilesMap): ZipFilesMap {
-  return new Map(
+  const split: ZipFilesMap = new Map(
     [...files].map(([path, file]) => {
       const name = path.replaceAll("\\", "/");
       return isSafeLocalName(name)
@@ -321,6 +321,9 @@ function splitBackslashPaths(files: ZipFilesMap): ZipFilesMap {
         : [path, file];
     }),
   );
+  // These names come from the local headers and can differ from the checked directory, so two of
+  // them can become the same path.
+  return split.size === files.size ? split : files;
 }
 
 export async function boundedZip(
