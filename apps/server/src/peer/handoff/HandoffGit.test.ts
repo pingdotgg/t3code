@@ -1825,6 +1825,25 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         assert.equal(yield* sh(box, ["for-each-ref", "refs/t3code"]), "");
         assert.equal(yield* fileSystem.readFileString(path.join(taken, "keep.txt")), "mine\n");
 
+        // A path whose folder is away can still be registered and locked: the undo leaves that.
+        const away = path.join(root, "away");
+        yield* sh(box, ["worktree", "add", "-q", "-b", "elsewhere", away]);
+        yield* sh(box, ["worktree", "lock", "--reason", "offline drive", away]);
+        yield* fileSystem.rename(away, path.join(root, "unmounted"));
+        const refused = yield* handoff
+          .apply({
+            repoRoot: box,
+            worktreePath: away,
+            handoffId: "h3",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "HandoffGitStepError");
+        assert.include(yield* sh(box, ["worktree", "list", "--porcelain"]), "locked offline drive");
+
         // With a free path it moves forward and applies.
         const applied = yield* handoff.apply({
           repoRoot: box,

@@ -2212,6 +2212,22 @@ const make = Effect.gen(function* () {
       yield* fileSystem
         .makeDirectory(taskFolder.root, { recursive: true })
         .pipe(Effect.mapError(restoreFailed));
+      // The command adds its worktrees with Git, which refuses a path whose registration T3 kept
+      // locked. A checkout that is gone gives its registration up first.
+      const checkouts = [
+        { worktreePath: taskFolder.projectPath, repositoryPath: taskFolder.projectRoot },
+        ...repositories,
+      ];
+      yield* Effect.forEach(
+        checkouts.filter(
+          (checkout, index) => !present[index] && (index > 0 || taskFolder.projectIsWorktree),
+        ),
+        (checkout) =>
+          git
+            .pruneWorktrees({ cwd: checkout.repositoryPath, path: checkout.worktreePath })
+            .pipe(Effect.ignoreCause({ log: true })),
+        { discard: true },
+      );
       yield* runLayoutCommand(
         "create",
         layout.command,

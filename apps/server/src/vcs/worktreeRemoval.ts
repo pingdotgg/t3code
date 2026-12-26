@@ -126,6 +126,14 @@ export const releaseKeptLock = Effect.fn("WorktreeRemoval.releaseKeptLock")(func
   if (reason?.trim() === KEPT_LOCK_REASON) yield* fileSystem.remove(lockFile, { force: true });
 });
 
+/** `releaseKeptLock` for a checkout. */
+export const releaseCheckoutLock = Effect.fn("WorktreeRemoval.releaseCheckoutLock")(function* (
+  worktreePath: string,
+) {
+  const adminDir = yield* linkedAdminDir(worktreePath);
+  if (Option.isSome(adminDir)) yield* releaseKeptLock(adminDir.value);
+});
+
 /** Whether everything in `from` is now in `to`. What `to` already has is newer, so it stays. */
 const putBack = Effect.fnUntraced(function* (
   from: string,

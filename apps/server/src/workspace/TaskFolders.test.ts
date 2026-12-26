@@ -891,7 +891,6 @@ it.live.each([{ linked: false }])(
         // A folder that went missing is rebuilt by the same command, not as a bare checkout.
         const taskFolders = yield* TaskFolders.TaskFolders;
         yield* fileSystem.remove(taskFolder.root, { recursive: true });
-        yield* run(mono, "worktree", "unlock", taskFolder.projectPath);
         yield* run(mono, "worktree", "prune");
         yield* taskFolders.restore({
           taskFolder,
