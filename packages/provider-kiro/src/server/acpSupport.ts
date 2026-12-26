@@ -172,7 +172,7 @@ export function kiroApprovalPresentation(
   const resource = consent?.resource;
   if (typeof resource !== "string" || resource.trim().length === 0) return undefined;
   if (consent?.capability === "mcp") {
-    return { requestKind: "mcp-elicitation", prompt: kiroMcpApprovalPrompt(resource, request) };
+    return { prompt: kiroMcpApprovalPrompt(resource, request) };
   }
   const capability =
     typeof consent?.capability === "string"

@@ -245,7 +245,6 @@ describe("KiroDriver", () => {
       tracked({ text: "<b>hi</b>", count: 7 }),
     );
     assert.deepEqual(prompt(fromToolCall), {
-      requestKind: "mcp-elicitation",
       prompt: 'rigecho/echo_args\n{\n  "text": "<b>hi</b>",\n  "count": 7\n}',
     });
 
