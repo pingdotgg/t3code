@@ -12,6 +12,7 @@ import {
   goBackInActiveStack,
   openNewChatWithDraft,
   openTabDetail,
+  openThreadArrangement,
   toggleActiveInspector,
   toggleActiveSidebar,
 } from "../../navigation/rootNavigation.ts";
@@ -140,7 +141,7 @@ export function HardwareKeyboardCommandProvider() {
       }
 
       if (command === "arrangeThreads") {
-        openTabDetail("Chats", "ThreadArrangement");
+        openThreadArrangement();
         return;
       }
 
