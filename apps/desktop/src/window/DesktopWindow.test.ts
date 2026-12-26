@@ -81,6 +81,7 @@ function makeFakeBrowserWindow() {
       getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
       setSpellCheckerLanguages: vi.fn(),
       addWordToSpellCheckerDictionary: vi.fn(() => true),
+      isPersistent: vi.fn(() => true),
       webRequest: {
         onBeforeSendHeaders: vi.fn(),
       },
@@ -179,6 +180,7 @@ function makeFakeBrowserWindow() {
     setFullScreen: window.setFullScreen,
     setOpacity: window.setOpacity,
     addWordToSpellCheckerDictionary: webContents.session.addWordToSpellCheckerDictionary,
+    isPersistentSession: webContents.session.isPersistent,
     webContentsListeners,
     webContentsOnce: webContents.once,
     windowListeners,
@@ -1294,7 +1296,7 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("context-menu listener was not registered");
         }
 
-        contextMenu({ preventDefault: vi.fn() }, {
+        const params = {
           misspelledWord: "Roihu",
           dictionarySuggestions: ["Rohu", "Rohus"],
           linkURL: "",
@@ -1306,7 +1308,8 @@ describe("DesktopWindow", () => {
             canSelectAll: true,
           },
           menuSourceType: "mouse",
-        } as unknown as Electron.ContextMenuParams);
+        } as unknown as Electron.ContextMenuParams;
+        contextMenu({ preventDefault: vi.fn() }, params);
         yield* Effect.promise(() => Promise.resolve());
 
         assert.equal(popups.length, 1);
@@ -1316,6 +1319,16 @@ describe("DesktopWindow", () => {
         assert.isDefined(addItem.click);
         addItem.click({} as Electron.MenuItem, fakeWindow.window, {} as Electron.KeyboardEvent);
         assert.deepEqual(fakeWindow.addWordToSpellCheckerDictionary.mock.calls, [["Roihu"]]);
+
+        // In-memory sessions can't save words, so the item isn't offered there.
+        fakeWindow.isPersistentSession.mockReturnValue(false);
+        contextMenu({ preventDefault: vi.fn() }, params);
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.equal(popups.length, 2);
+        const labels = (popups[1]?.template ?? []).map((item) => item.label);
+        assert.include(labels, "Rohu");
+        assert.notInclude(labels, "Add to dictionary");
       }).pipe(Effect.provide(layer));
     }),
   );

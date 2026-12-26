@@ -798,18 +798,21 @@ export const make = Effect.gen(function* () {
           if (params.dictionarySuggestions.length === 0) {
             menuTemplate.push({ label: m(msg("No suggestions")), enabled: false });
           }
-          menuTemplate.push(
-            { type: "separator" },
-            {
-              label: m(msg("Add to dictionary")),
-              click: () => {
-                if (!contents.isDestroyed()) {
-                  contents.session.addWordToSpellCheckerDictionary(params.misspelledWord);
-                }
+          menuTemplate.push({ type: "separator" });
+          // Electron can't save words for in-memory sessions (incognito browser tabs).
+          if (contents.session.isPersistent()) {
+            menuTemplate.push(
+              {
+                label: m(msg("Add to dictionary")),
+                click: () => {
+                  if (!contents.isDestroyed()) {
+                    contents.session.addWordToSpellCheckerDictionary(params.misspelledWord);
+                  }
+                },
               },
-            },
-            { type: "separator" },
-          );
+              { type: "separator" },
+            );
+          }
         }
 
         if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
