@@ -3051,6 +3051,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "status",
           "--porcelain=v2",
           "--branch",
+          "--no-ahead-behind",
           "--untracked-files=normal",
           "--ignore-submodules=none",
         ],
