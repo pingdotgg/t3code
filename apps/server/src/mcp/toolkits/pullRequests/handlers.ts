@@ -100,6 +100,8 @@ import {
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
   snoozedUnwatchNext,
   CHILD_PULL_REQUEST_REPORT_NEXT,
+  OPENED_PULL_REQUEST_NEXT,
+  UNLINKED_PULL_REQUEST_NEXT,
 } from "./tools.ts";
 import { INLINE_PATCH_MAX_CHARS, patchFileName, patchFiles, savePatch } from "./patchFile.ts";
 import { shortenStatusComment } from "./shortenStatusComment.ts";
@@ -1235,6 +1237,7 @@ const make = Effect.gen(function* () {
             repository: target.repository,
             number: target.number,
             wasLinked: false,
+            next: UNLINKED_PULL_REQUEST_NEXT,
           };
         const wasLinked = yield* engine
           .dispatch({
@@ -1255,6 +1258,7 @@ const make = Effect.gen(function* () {
           repository: target.repository,
           number: target.number,
           wasLinked,
+          next: UNLINKED_PULL_REQUEST_NEXT,
         };
       }),
     ),
@@ -1654,9 +1658,10 @@ const make = Effect.gen(function* () {
                 },
               }),
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
-          ...(thread.lineage.relationshipToParent === "subagent"
-            ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+          next:
+            thread.lineage.relationshipToParent === "subagent"
+              ? CHILD_PULL_REQUEST_REPORT_NEXT
+              : OPENED_PULL_REQUEST_NEXT,
         };
       }),
     ),

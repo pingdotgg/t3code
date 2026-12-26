@@ -198,9 +198,10 @@ export function matrixColumnWidth(
   const scale = Math.max(1, fontScale);
   const available = cardWidth - CARD_PADDING;
   const widest = Math.floor((available - MIN_NAME * scale) / columns);
-  if (widest < LABEL_COLUMN * scale) return null;
+  const narrowest = Math.ceil(LABEL_COLUMN * scale);
+  if (widest < narrowest) return null;
   const roomy = Math.floor((available - ROOMY_NAME * scale) / columns);
-  return Math.min(widest, MAX_COLUMN, Math.max(LABEL_COLUMN, roomy));
+  return Math.max(narrowest, Math.min(MAX_COLUMN, roomy));
 }
 
 /** "Maya's MacBook Pro" reads as "MacBook Pro" while that stays unique. */

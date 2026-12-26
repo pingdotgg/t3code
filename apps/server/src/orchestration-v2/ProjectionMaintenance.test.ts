@@ -693,14 +693,14 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
         completedAt: now,
       },
     }));
-    const step = (name: string, attempt: number, ordinal: number) => {
+    const step = (name: string, attempt: number, ordinal: number, parentNodeId = root(attempt)) => {
       const nodeId = NodeId.make(`node:${name}`);
       return [
         nodeUpdatedEvent(
           `event:node:${name}`,
           makeNode(threadId, nodeId, now, {
             runId,
-            parentNodeId: root(attempt),
+            parentNodeId,
             rootNodeId: root(attempt),
             kind: "tool_call",
             status: "completed",
@@ -724,6 +724,7 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
       ),
       ...step("superseded", 1, 1),
       ...step("current", 2, 2),
+      ...step("nested", 2, 3, NodeId.make("node:current")),
     ]);
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const read = Effect.map(projections.getThreadProjection(threadId), (projection) => ({
@@ -731,7 +732,7 @@ it.effect("clients see the same thread after finished step nodes are dropped", (
       nodes: projection.nodes.toSorted((left, right) => left.id.localeCompare(right.id)),
     }));
     const before = yield* read;
-    // Only the last attempt can be told from the run alone, so the superseded step keeps its node.
+    // Only the current top-level step can recover its parent from the run.
     assert.equal((yield* pruneSteps).deletedNodeCount, 1);
     assert.deepEqual(yield* read, before);
     assert.equal((yield* pruneSteps).deletedNodeCount, 0);
