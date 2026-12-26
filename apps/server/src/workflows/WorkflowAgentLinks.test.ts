@@ -407,7 +407,11 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       ),
       stopped.layer,
     );
-    assert.deepInclude(stopped.calls.at(-1)?.arguments, { threadId: "thread-1", runId: "turn-1" });
+    assert.deepInclude(stopped.calls.at(-1)?.arguments, {
+      threadId: "thread-1",
+      runId: "turn-1",
+      reason: "Its workflow run was cancelled",
+    });
 
     const revoked = peer({
       t3_thread_wait: [
@@ -422,6 +426,25 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     ).pipe(Effect.flip);
     assert.match(error.reason, /link revoked/);
     assert.equal(revoked.calls.length, 1);
+    assert.equal(error.final, true);
+
+    // A link lost after the turn was seen at work is a new drop; one never reached is not.
+    const down = Array.from(
+      { length: 6 },
+      () => new OrchestratorMcpFailure({ code: "orchestration_error", message: "unreachable" }),
+    );
+    for (const seen of [true, false]) {
+      const dropped = peer({
+        t3_thread_wait: [...(seen ? [{ ...waited, timedOut: true }] : []), ...down],
+      });
+      const lost = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+        ),
+        dropped.layer,
+      ).pipe(Effect.flip, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+      assert.deepStrictEqual([lost.reached === true, lost.final === true], [seen, false]);
+    }
   }),
 );
 

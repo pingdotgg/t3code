@@ -65,7 +65,11 @@ import {
   STREAMED_TOOL_JSON_SCAN_LIMIT,
 } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
+import {
+  parsePiCompactCommand,
+  parsePiDiscoveredCommands,
+  type PiCompactCommand,
+} from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -116,6 +120,7 @@ const PI_INHERIT_MODEL_SLUG = "default";
 
 const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
+const PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS = 5_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -4369,10 +4374,27 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const compactCommand = continuation
               ? null
               : parsePiCompactCommand(turnInput.message.text);
+            // The offer came from a cached list; Pi's own list says whether the command still exists.
+            const bareCommand =
+              continuation || compactCommand !== null ? undefined : turnInput.bareCommand;
+            const bareCommandName = /^\s*\/(\S+)/u.exec(bareCommand?.text ?? "")?.[1];
+            const runsBareCommand =
+              bareCommand !== undefined &&
+              bareCommandName !== undefined &&
+              parsePiDiscoveredCommands(
+                yield* request({ type: "get_commands" }, PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                ),
+              ).slashCommands.some((command) => command.name === bareCommandName);
             const payload =
-              !continuation && compactCommand === null
-                ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
-                : null;
+              continuation || compactCommand !== null
+                ? null
+                : runsBareCommand
+                  ? yield* resolvePromptPayload(bareCommand.text, [])
+                  : yield* resolvePromptPayload(
+                      turnInput.message.text,
+                      turnInput.message.attachments,
+                    );
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {
@@ -4391,6 +4413,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               status: "running",
               startedAt,
               completedAt: null,
+              ...(runsBareCommand ? { contextDeferred: true as const } : {}),
             };
             const activeTurn: ActivePiTurn = {
               turnInput,
@@ -4430,7 +4453,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             // Lock only install/send/start events; correlated setup must leave the pump free for dialogs.
             while (true) {
               if (pendingPromptResponsesDrained === null) {
-                yield* turnInput.onPromptOffer ?? Effect.void;
+                yield* runsBareCommand
+                  ? bareCommand.onSend
+                  : (turnInput.onPromptOffer ?? Effect.void);
               }
               const pendingAck = yield* Effect.gen(function* () {
                 if (

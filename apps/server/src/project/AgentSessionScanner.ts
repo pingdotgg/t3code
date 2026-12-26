@@ -21,6 +21,7 @@ import {
   CodexSettings,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -114,6 +115,9 @@ const MAX_GIT_FILE_BYTES = 1024 * 1024;
 // Reads run concurrently, so each phase waits one deadline per batch of this
 // many blocked files rather than one per blocked file.
 const GIT_FILE_READ_CONCURRENCY = 16;
+// Files per child process. One blocked file costs its batch a deadline, then each file is read alone.
+const GIT_FILE_BATCH_SIZE = 16;
+const MAX_GIT_FILE_BATCH_BYTES = 4 * MAX_GIT_FILE_BYTES;
 // A blocked path is skipped for a while, then read again in case it was fixed.
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
 const MAX_BLOCKED_GIT_FILE_PATHS = 1024;
@@ -1289,14 +1293,50 @@ export const make = Effect.gen(function* () {
   ) {
     const unique = Array.from(new Set(filePaths));
     const now = yield* Clock.currentTimeMillis;
+    const isBlocked = (filePath: string) => (blockedGitFilePaths.get(filePath) ?? 0) > now;
+    const batched = new Map<string, string>();
+    if (!isWindows && unique.length > 1) {
+      yield* Effect.forEach(
+        Arr.chunksOf(
+          unique.filter((filePath) => !isBlocked(filePath)),
+          GIT_FILE_BATCH_SIZE,
+        ),
+        (batch) =>
+          processRunner
+            .run({
+              command: "sh",
+              // Text files hold no NUL, so one after each file keeps them apart.
+              args: ["-c", `for f do cat -- "$f" || exit 1; printf '\\0'; done`, "sh", ...batch],
+              timeout: GIT_FILE_READ_DEADLINE,
+              timeoutBehavior: "timedOutResult",
+              maxOutputBytes: MAX_GIT_FILE_BATCH_BYTES,
+              outputMode: "truncate",
+            })
+            .pipe(
+              Effect.map((result) => {
+                if (result.timedOut || result.code !== 0 || result.stdoutTruncated) return;
+                const texts = result.stdout.split("\0");
+                if (texts.length !== batch.length + 1) return;
+                batch.forEach((filePath, index) => {
+                  const text = texts[index]!;
+                  if (Buffer.byteLength(text) <= MAX_GIT_FILE_BYTES) batched.set(filePath, text);
+                });
+              }),
+              Effect.ignore,
+            ),
+        { concurrency: GIT_FILE_READ_CONCURRENCY, discard: true },
+      );
+    }
     const contents = yield* Effect.forEach(
       unique,
       (filePath) => {
+        const text = batched.get(filePath);
+        if (text !== undefined) return Effect.succeed(text);
         // No privacy prompts or FIFOs to block open() here.
         if (isWindows) {
           return fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
         }
-        if ((blockedGitFilePaths.get(filePath) ?? 0) > now) return Effect.succeed("");
+        if (isBlocked(filePath)) return Effect.succeed("");
         blockedGitFilePaths.delete(filePath);
         return processRunner
           .run({
