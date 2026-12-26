@@ -428,6 +428,7 @@ export function ThreadRowsScreen() {
                 {threadCardLines(
                   {
                     thread: sample.thread,
+                    pullRequests: sample.thread.pullRequests,
                     wokeAt: sample.wokeAt,
                     pinned: sample.pinned,
                     hasQueuedMessages: false,

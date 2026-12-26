@@ -1894,10 +1894,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       );
     }
   });
-  // Detail readers show a state the checks read found first, so tabs and badges must learn it too.
-  const announceChecksState: QueryAnswerHandler<PullRequestRef, PullRequestChecks | null> =
+  // The header shows a merge the checks read found first, so tabs and badges must learn it too.
+  // Only a merge is final: a published open or closed state could outlive the next checks answer.
+  const announceChecksMerge: QueryAnswerHandler<PullRequestRef, PullRequestChecks | null> =
     Effect.fnUntraced(function* (target, value, registry) {
-      if (value === null || onAnswer.detail === undefined) return;
+      if (value?.state !== "merged" || onAnswer.detail === undefined) return;
       for (const reader of loadedDetails(registry, target)) {
         const held = Option.getOrNull(
           loadedValue<PullRequestDetail>(registry, pullRequestHostAnswer(reader)),
@@ -1925,7 +1926,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.andThen(onAnswer.checks?.(target, value, registry) ?? Effect.void, () =>
-            announceChecksState(target, value, registry),
+            announceChecksMerge(target, value, registry),
           ),
       }),
       {
