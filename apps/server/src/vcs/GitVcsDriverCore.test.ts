@@ -10693,6 +10693,96 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("finishes a merge when the selected files are every change", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["checkout", "-b", "feature"]);
+        yield* writeTextFile(cwd, "feature.txt", "feature\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "Feature"]);
+        const featureHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["checkout", initialBranch]);
+        yield* writeTextFile(cwd, "main.txt", "main\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "Main"]);
+        const mainHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["merge", "--no-commit", "--no-ff", "feature"]);
+        yield* writeTextFile(cwd, "unrelated.txt", "unrelated\n");
+
+        yield* driver.commit(cwd, "Finish merge", "", {
+          stage: { filePaths: ["feature.txt", "unrelated.txt"] },
+        });
+
+        assert.equal(
+          yield* git(cwd, ["show", "-s", "--format=%P", "HEAD"]),
+          `${mainHead} ${featureHead}`,
+        );
+        assert.equal(yield* git(cwd, ["show", "HEAD:unrelated.txt"]), "unrelated");
+      }),
+    );
+
+    it.effect("skips a selected path deleted from the work tree", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "olddir/a.txt", "old\n");
+        yield* git(cwd, ["add", "olddir/a.txt"]);
+        yield* git(cwd, ["commit", "-m", "Add olddir"]);
+        NodeFS.rmSync(NodePath.join(cwd, "olddir"), { recursive: true });
+        yield* writeTextFile(cwd, "new.txt", "new\n");
+        yield* git(cwd, ["add", "new.txt"]);
+        NodeFS.rmSync(NodePath.join(cwd, "new.txt"));
+        yield* writeTextFile(cwd, "a.txt", "a\n");
+
+        // olddir/ still has tracked files to delete; the canceled addition new.txt matches nothing.
+        yield* driver.commit(cwd, "Listed", "", {
+          stage: { filePaths: ["a.txt", "olddir/", "new.txt"] },
+        });
+
+        assert.equal(
+          yield* git(cwd, ["show", "--name-status", "--format=", "HEAD"]),
+          "A\ta.txt\nD\tolddir/a.txt",
+        );
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      }),
+    );
+
+    it.effect("stages only the selected files when they were every change", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "listed.txt", "listed\n");
+          // A file created after the status read, just before staging runs.
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let lateFileWritten = false;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (!lateFileWritten && ChildProcess.isStandardCommand(command)) {
+                if (command.args.map(String).includes("add")) {
+                  lateFileWritten = true;
+                  NodeFS.writeFileSync(NodePath.join(cwd, "late.txt"), "late\n");
+                }
+              }
+              return yield* delegate.spawn(command);
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+
+          yield* driver.commit(cwd, "Listed", "", { stage: { filePaths: ["listed.txt"] } });
+
+          assert.isTrue(lateFileWritten);
+          assert.equal(yield* git(cwd, ["show", "--name-only", "--format=", "HEAD"]), "listed.txt");
+          assert.equal(yield* git(cwd, ["status", "--porcelain"]), "?? late.txt");
+        }),
+      ),
+    );
+
     it.effect.each([{ operation: "cherry-pick", head: "CHERRY_PICK_HEAD", refs: "files" }])(
       "rejects selected-file commits during a $operation ($refs)",
       ({ operation, head, refs }, ctx) =>
@@ -10786,6 +10876,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["commit", "-m", "Add other"]);
           yield* git(cwd, ["checkout", initialBranch]);
           yield* git(cwd, ["merge", "--no-commit", "--no-ff", "other"]);
+          // An unselected staged change keeps the selection partial.
+          yield* writeTextFile(cwd, "README.md", "unselected\n");
+          yield* git(cwd, ["add", "README.md"]);
           const error = yield* driver
             .commit(cwd, "Partial merge", "", {
               stage: { filePaths: ["other.txt"], unverified: true },
@@ -10884,9 +10977,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         });
         assert.equal(pop.exitCode, 1);
         const unmerged = yield* git(cwd, ["ls-files", "--unmerged"]);
+        const unchangedHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+        const conflicted = yield* driver
+          .commit(cwd, "Conflicted", "", { stage: { filePaths: ["README.md"] } })
+          .pipe(Effect.flip);
+        assert.equal(
+          conflicted.detail,
+          "Cannot commit with unresolved merge conflicts in README.md. Resolve them, then commit.",
+        );
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), unchangedHead);
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
 
         // A selected file staged and then reverted has nothing to commit despite the conflict.
-        const unchangedHead = yield* git(cwd, ["rev-parse", "HEAD"]);
         yield* writeTextFile(cwd, "same.txt", "staged\n");
         yield* git(cwd, ["add", "same.txt"]);
         yield* git(cwd, ["restore", "--source=HEAD", "--worktree", "--", "same.txt"]);

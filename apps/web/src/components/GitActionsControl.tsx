@@ -1430,7 +1430,8 @@ function CheckoutGitActionsControl({
     const committed = await runGitActionWithToast({
       action: "commit",
       ...(commitMessage ? { commitMessage } : {}),
-      ...(!allSelected ? { filePaths: selectedFiles.map((f) => f.path) } : {}),
+      // Files changed after the list loaded were never shown, so always send the list.
+      filePaths: selectedFiles.map((f) => f.path),
       ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),
       statusOverride: commitFilesStatus,
       featureBranch,
