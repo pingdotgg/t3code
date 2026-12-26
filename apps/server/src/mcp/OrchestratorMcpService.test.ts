@@ -1011,6 +1011,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       const taskId = NodeId.make("node:mcp-next-task");
       let finished = false;
       let firstRun = false;
+      let restarted = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         makeThreadProjection(parentThreadId, {
@@ -1031,7 +1032,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           id: RunId.make("run:mcp-next-child"),
           threadId: childThreadId,
           ordinal: 1,
-          status: finished && !firstRun ? "completed" : "running",
+          status: restarted ? "cancelled" : finished && !firstRun ? "completed" : "running",
           // A task's first run is untagged; the child's fork node names the task.
           ...(firstRun ? {} : { delegatedTaskId: taskId }),
         });
@@ -1093,6 +1094,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         pendingRequest = "message";
         const working = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(working.next, ORCHESTRATOR_MCP_RUNNING_TASK_NEXT);
+
+        // After a server restart nothing runs until that question is answered.
+        restarted = true;
+        const recovered = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.equal(recovered.status, "cancelled");
+        assert.isTrue(recovered.timedOut);
+        assert.notProperty(recovered, "next");
+        restarted = false;
         pendingRequest = null;
 
         firstRun = true;
@@ -1130,6 +1139,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                     run: childRun(),
                     timedOut: !finished || firstRun,
                   }),
+                recoveredQuestionPending: () =>
+                  Effect.succeed(restarted && pendingRequest === "message"),
                 dispatch: () => Effect.succeed(emptyDispatchResult),
               }),
           }),
@@ -5198,6 +5209,103 @@ describe("OrchestratorMcpService thread stop", () => {
           assert.deepEqual(yield* interrupts(childThreadId), [expected]);
         }).pipe(Effect.provide(layerTest));
       }),
+  );
+
+  // A linked workflow keeps the run it started, so its stop names the one the restart cut off.
+  it.effect("t3_thread_interrupt of a run that a restart cut off stops its continuation", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-thread-interrupt-restarted");
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-thread-interrupt-restarted",
+        adapters: [liveAdapter(cwd)],
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:mcp-interrupt-restarted"),
+          title: "Restarted",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:work"),
+          threadId,
+          messageId: MessageId.make("message:work"),
+          text: "work",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const cut = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.commitCommand({
+          commandId: CommandId.make("restart"),
+          threadId,
+          commandType: "provider-runtime.reconcile",
+          acceptedAt: now,
+          events: [
+            {
+              id: EventId.make("event:restart-cut"),
+              type: "run.updated",
+              threadId,
+              runId: cut.id,
+              occurredAt: now,
+              payload: { ...cut, status: "cancelled", completedAt: now },
+            },
+          ],
+          effects: [],
+        });
+        const running = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("continue"),
+          threadId,
+          messageId: MessageId.make("message:continue"),
+          text: "Note: the T3 server restarted.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          restartContinuationOfRunId: cut.id,
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+        assert.equal(continuation.status, "running");
+
+        assert.deepEqual(yield* service.interruptThread(client, { threadId, runId: cut.id }), {
+          threadId,
+          runId: continuation.id,
+          status: "interrupt_requested",
+        });
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).turnItems.flatMap((item) =>
+            item.type === "run_interrupt_request" ? [item.runId] : [],
+          ),
+          [continuation.id],
+        );
+      }).pipe(Effect.provide(layerTest));
+    }),
   );
 
   it.effect("t3_thread_send refuses a different message under a clientRequestId already used", () =>

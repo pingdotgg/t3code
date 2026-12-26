@@ -65,6 +65,8 @@ export const UsageBucket = Schema.Struct({
   sourcePath: Schema.optional(NonBlankString),
   totals: UsageTokenTotals,
   costUsd: Schema.Number,
+  /** The part of `costUsd` from sessions T3 Code is known to have run. Absent when there is none. */
+  t3CostUsd: Schema.optional(Schema.Number),
   cacheSavingsUsd: Schema.Number,
   /** Cached input with a known rate, even when the provider supplies the total. Absent on older servers. */
   pricedCachedInputTokens: Schema.optional(NonNegativeInt),

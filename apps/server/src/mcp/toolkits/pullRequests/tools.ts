@@ -296,6 +296,10 @@ const PullRequestIdentity = {
 export const CHILD_PULL_REQUEST_REPORT_NEXT =
   "End your reply with: PR <full URL>, head <SHA>, checks and reviews <state>.";
 
+/** Small models link despite the standing instructions, but act on what a call just returned. */
+export const OPENED_PULL_REQUEST_NEXT =
+  "T3 linked this PR to the thread, so do not call link_pull_request. If the user wants this thread open after merges, make both calls before merging: unlink_pull_request, then t3_thread_organize unsettle. If they want no PR links, call unlink_pull_request.";
+
 export const LinkPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   alreadyLinked: Schema.Boolean,
@@ -320,11 +324,16 @@ export const LinkPullRequestsResult = Schema.Struct({
 });
 export type LinkPullRequestsResult = typeof LinkPullRequestsResult.Type;
 
+/** A PR opened from a CLI never shows OPENED_PULL_REQUEST_NEXT. */
+export const UNLINKED_PULL_REQUEST_NEXT =
+  "Do not link it again. Its merge can still settle this thread: if the user wants the thread open, call t3_thread_organize unsettle before merging.";
+
 export const UnlinkPullRequestResult = Schema.Struct({
   host: Schema.String,
   repository: Schema.String,
   number: Schema.Int,
   wasLinked: Schema.Boolean,
+  next: Schema.optional(Schema.String),
 });
 export type UnlinkPullRequestResult = typeof UnlinkPullRequestResult.Type;
 
@@ -849,7 +858,7 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+    "Push this thread's branch, or `head`, then open and link its PR or return its open PR. First check `head` out in a worktree.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     head: Schema.optional(TrimmedNonEmptyString),
