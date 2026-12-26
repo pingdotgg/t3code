@@ -1,6 +1,6 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -191,6 +191,22 @@ it.effect("routes an unknown remote to the integration that claims its server", 
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
+const glabStatus = (args: ReadonlyArray<string>, loggedInTo: string) =>
+  TestSourceControlHost.processOutput(
+    args.at(-1) === loggedInTo
+      ? `${loggedInTo}\n  ✓ Logged in to ${loggedInTo} as user\n`
+      : `x ${args.at(-1)} has not been authenticated with glab\n`,
+  );
+const sshConfig = TestSourceControlHost.processOutput("hostname gitlab.example.com\nport 2222\n");
+const layerGitLab = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  FetchHttpClient.layer,
+  TestSourceControlHost.layer(),
+  SourceControlRateLimit.layer,
+  FeatureFlags.layerTest(),
+);
+
 it.effect.each([
   { remoteUrl: "git@gitlab-work:group/project.git", destination: "git@gitlab-work" },
   { remoteUrl: "gitlab-work:group/project.git", destination: "gitlab-work" },
@@ -199,29 +215,36 @@ it.effect.each([
   Effect.gen(function* () {
     const { discovery } = yield* gitLabDriver.make;
     const asked: Array<string> = [];
+    let sshAnswers = false;
     const registry = yield* makeRegistry({
       remotes: [{ name: "origin", url: scenario.remoteUrl }],
       discovery: [discovery],
       run: (input) => {
         asked.push([input.command, ...input.args].join(" "));
-        const host = input.args.at(-1);
-        if (input.command === "ssh") {
-          return Effect.succeed(
-            TestSourceControlHost.processOutput("hostname gitlab.example.com\nport 2222\n"),
-          );
+        if (input.command !== "ssh") {
+          return Effect.succeed(glabStatus(input.args, "gitlab.example.com"));
         }
-        return Effect.succeed(
-          TestSourceControlHost.processOutput(
-            host === "gitlab.example.com"
-              ? `${host}\n  ✓ Logged in to ${host} as user\n`
-              : `x ${host} has not been authenticated with glab\n`,
-          ),
-        );
+        return sshAnswers
+          ? Effect.succeed(sshConfig)
+          : Effect.fail(
+              new VcsProcessTimeoutError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                timeoutMs: 5_000,
+              }),
+            );
       },
     });
 
+    const unanswered = yield* registry.resolveHandle({ cwd: "/repo" });
+    assert.strictEqual(unanswered.context?.provider.kind, "unknown");
+
+    // Each minute is past the few seconds a checkout's own answer is kept, as a status poll is.
+    sshAnswers = true;
+    asked.length = 0;
+    yield* TestClock.adjust("1 minute");
     const handle = yield* registry.resolveHandle({ cwd: "/repo" });
-    // Past the few seconds a checkout's own answer is kept, as a later status poll is.
     yield* TestClock.adjust("1 minute");
     yield* registry.resolveHandle({ cwd: "/repo" });
 
@@ -236,21 +259,26 @@ it.effect.each([
     });
     assert.deepStrictEqual(asked, [
       `ssh -G ${scenario.destination}`,
+      "glab auth status --hostname gitlab-work",
       "glab auth status --hostname gitlab.example.com",
     ]);
-  }).pipe(
-    Effect.provideService(SpawnExecutableResolution, onPath),
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        FetchHttpClient.layer,
-        TestSourceControlHost.layer(),
-        SourceControlRateLimit.layer,
-        FeatureFlags.layerTest(),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath), Effect.provide(layerGitLab)),
+);
+
+it.effect("keeps a glab login held under the name an SSH alias shares", () =>
+  Effect.gen(function* () {
+    const { discovery } = yield* gitLabDriver.make;
+    const registry = yield* makeRegistry({
+      remotes: [{ name: "origin", url: "git@code:group/project.git" }],
+      discovery: [discovery],
+      run: ({ command, args }) =>
+        Effect.succeed(command === "ssh" ? sshConfig : glabStatus(args, "code")),
+    });
+
+    const { context } = yield* registry.resolveHandle({ cwd: "/repo" });
+    assert.strictEqual(context?.provider.kind, "gitlab");
+    assert.strictEqual(context?.provider.baseUrl, "https://code");
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath), Effect.provide(layerGitLab)),
 );
 
 it.effect("asks only the host that claims a remote to place it", () =>

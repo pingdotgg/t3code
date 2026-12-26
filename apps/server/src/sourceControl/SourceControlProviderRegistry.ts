@@ -301,7 +301,8 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
     cwd: string,
     context: SourceControlProvider.SourceControlProviderContext,
   ) {
-    if (context.provider.name.includes(".")) return context;
+    if (context.provider.name.includes(".")) return { context, answered: true };
+    let answered = true;
     const resolvedUrl = yield* sshResolvedRemoteUrl(context.remoteUrl, (args) =>
       process
         .run({
@@ -311,11 +312,21 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
           cwd,
           timeoutMs: 5_000,
         })
-        .pipe(Effect.map((result) => result.stdout)),
+        .pipe(
+          Effect.map((result) => result.stdout),
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              answered = false;
+            }),
+          ),
+        ),
     );
     const sshHostName =
       resolvedUrl === context.remoteUrl ? undefined : parseGitRemoteHost(resolvedUrl)?.hostname;
-    return sshHostName === undefined ? context : { ...context, sshHostName };
+    return {
+      context: sshHostName === undefined ? context : { ...context, sshHostName },
+      answered,
+    };
   });
 
   const refineContext = (
@@ -330,10 +341,15 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
             context,
             Effect.all({
               specs: input.discoverySpecs(claimingKind(context.remoteUrl)),
-              context: withSshHostName(cwd, context),
+              ssh: withSshHostName(cwd, context),
             }).pipe(
-              Effect.flatMap((resolved) =>
-                refineUnknownRemoteProvider({ ...resolved, process, cwd }),
+              Effect.flatMap(({ specs, ssh }) =>
+                refineUnknownRemoteProvider({ specs, process, cwd, context: ssh.context }).pipe(
+                  Effect.map(({ provider, settled }) => ({
+                    provider,
+                    settled: settled && (ssh.answered || provider !== null),
+                  })),
+                ),
               ),
             ),
           ),
