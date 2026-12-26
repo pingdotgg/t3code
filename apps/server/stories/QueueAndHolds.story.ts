@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PROVIDER_FAILURE_CONTEXT_WINDOW_FULL } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -43,6 +44,51 @@ describe("Spec: Queue and Holds", () => {
               Story.rejected("OrchestratorDispatchError", /Continue the limited thread/),
               Story.runs(t1, ["failed", "queued"]),
             ]),
+      );
+    },
+  );
+
+  it.effect.each(["completes", "is refused", "overflows too"] as const)(
+    "[#48668] compacts a full session once, ahead of held agent messages; the compaction %s",
+    (outcome) => {
+      const story = Story.make({ name: `queue-context-full-${outcome}` });
+      const t1 = Thread.ref(`context-full-${outcome}`);
+      const full = Provider.turnFailed(t1, {
+        message: "The context window is full",
+        class: "provider_error",
+        code: PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
+      });
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(
+          Thread.queue(t1, "delegate result", { createdBy: "agent", creationSource: "server" }),
+        ),
+        Story.emit(full),
+        Story.call(Provider.compactThread, { threadId: t1 }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(t1)),
+        ...(outcome === "completes"
+          ? [
+              Story.emit(
+                Provider.turnItem(t1, {
+                  id: "compaction",
+                  type: "compaction",
+                  driver: ProviderDriverKind.make("codex"),
+                  status: "completed",
+                }),
+              ),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.turnStarts(t1, "delegate result"),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["failed", "completed", "completed"]),
+            ]
+          : outcome === "is refused"
+            ? [
+                // Claude completes this turn without compacting.
+                Story.emit(Provider.turnCompleted(t1)),
+                Story.runs(t1, ["failed", "queued:held", "completed"]),
+              ]
+            : [Story.emit(full), Story.runs(t1, ["failed", "queued:held", "failed"])]),
       );
     },
   );

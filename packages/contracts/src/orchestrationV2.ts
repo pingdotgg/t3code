@@ -2071,6 +2071,22 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;
 
+/**
+ * Failure code for a session whose context window is full: it refuses every prompt until it
+ * compacts. Only adapters whose sessions support compaction report it.
+ */
+export const PROVIDER_FAILURE_CONTEXT_WINDOW_FULL = "context_window_full";
+
+export const CONTEXT_FULL_COMPACTION_PREFIX = "context-full-compact:";
+
+/** The `/compact` T3 Code sends itself after `failedRunId` filled the session's context window. */
+export const contextFullCompactionMessageId = (threadId: ThreadId, failedRunId: RunId): MessageId =>
+  MessageId.make(`${CONTEXT_FULL_COMPACTION_PREFIX}${threadId}:${failedRunId}`);
+
+/** Reads the run's message id, so callers need not load its message. */
+export const isContextFullCompactionRun = (run: { readonly userMessageId: MessageId }): boolean =>
+  run.userMessageId.startsWith(CONTEXT_FULL_COMPACTION_PREFIX);
+
 export const OrchestrationV2ProviderRetry = Schema.Struct({
   attempt: PositiveInt,
   maxAttempts: Schema.NullOr(PositiveInt),

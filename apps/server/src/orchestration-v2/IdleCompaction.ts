@@ -1,10 +1,17 @@
 import {
+  isCompactionCommandMessage,
   isListedThreadLineage,
+  isProviderNativeSubagentThread,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
   type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
 import { runOutcome } from "./RestartBackgroundNote.ts";
@@ -41,6 +48,18 @@ export type IdleCompactionRecords = Pick<
   | "turnItems"
   | "contextTransfers"
 >;
+
+/** A pending merge-back belongs to the user's next message, not to a `/compact`. */
+const awaitsMergeBack = (
+  thread: OrchestrationV2ThreadProjection["thread"],
+  contextTransfers: OrchestrationV2ThreadProjection["contextTransfers"],
+) =>
+  contextTransfers.some(
+    (transfer) =>
+      transfer.type === "merge_back" &&
+      transfer.targetThreadId === thread.id &&
+      transfer.status === "pending",
+  );
 
 /**
  * When an idle Claude thread should compact, or null when it should not. The
@@ -94,13 +113,7 @@ export function idleCompactionWindow(
   });
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
-    // A pending merge-back belongs to the user's next message.
-    contextTransfers.some(
-      (transfer) =>
-        transfer.type === "merge_back" &&
-        transfer.targetThreadId === thread.id &&
-        transfer.status === "pending",
-    ) ||
+    awaitsMergeBack(thread, contextTransfers) ||
     pendingNativeBackgroundWork.some(blocksIdleCompaction)
   )
     return null;
@@ -133,4 +146,43 @@ export function idleCompactionWindow(
     endMs,
     hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
   };
+}
+
+/**
+ * Whether the thread's session refuses every prompt until it compacts: its latest run failed on a
+ * full context window. A run that started since reports its own outcome.
+ */
+export function needsContextFullCompaction({
+  thread,
+  runs,
+  messages,
+  providerThreads,
+  turnItems,
+  contextTransfers,
+}: Pick<
+  OrchestrationV2ThreadProjection,
+  "thread" | "runs" | "messages" | "providerThreads" | "turnItems" | "contextTransfers"
+>): boolean {
+  if (thread.deletedAt !== null || thread.archivedAt !== null) return false;
+  // Nobody sends these another message.
+  if (isProviderNativeSubagentThread(thread) || thread.lineage.workflowStep === true) return false;
+  if (awaitsMergeBack(thread, contextTransfers)) return false;
+  const run = latestExecutedRun(runs);
+  if (
+    run?.status !== "failed" ||
+    latestRootProviderFailure(run, turnItems)?.code !== PROVIDER_FAILURE_CONTEXT_WINDOW_FULL
+  )
+    return false;
+  const message = messages.find((candidate) => candidate.id === run.userMessageId);
+  // A compaction that itself overflows must not start another.
+  if (message === undefined || isCompactionCommandMessage(message)) return false;
+  // After a provider switch the /compact would reach another session.
+  const providerThread = providerThreads.find(
+    (candidate) => candidate.id === thread.activeProviderThreadId,
+  );
+  return (
+    providerThread !== undefined &&
+    providerThread.id === run.providerThreadId &&
+    providerThread.providerInstanceId === thread.providerInstanceId
+  );
 }

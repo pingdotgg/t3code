@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_FAILURE_CONTEXT_WINDOW_FULL } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
@@ -271,6 +272,40 @@ describe("Spec: Delegated Completion Delivery", () => {
           const late = p.subagents[1];
           assert.equal(late?.status, "completed");
           assert.equal(late?.completionDelivery?.state, "disposed");
+        }),
+      );
+    },
+  );
+
+  it.effect.each(["at once", "after a waiting message is discarded"] as const)(
+    "[#48668] a child that fills its context and compacts reports the failure %s",
+    (reports) => {
+      const parent = Thread.ref(`context-full-parent-${reports}`);
+      const child = Thread.ref(`context-full-child-${reports}`);
+      const atOnce = reports === "at once";
+      const parentHears = Story.turnStarts(parent, /The context window is full/);
+      return story(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+        ...(atOnce ? [] : [Story.when(Thread.queue(child, "one more thing"))]),
+        Story.emit(
+          Provider.turnFailed(child, {
+            message: "The context window is full",
+            class: "provider_error",
+            code: PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
+          }),
+        ),
+        ...(atOnce ? [parentHears] : []),
+        Story.call(Provider.compactThread, { threadId: child }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(child)),
+        Story.emit(Provider.turnCompleted(child)),
+        ...(atOnce ? [] : [Story.when(Thread.cancelQueued(child)), parentHears]),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "failed");
         }),
       );
     },

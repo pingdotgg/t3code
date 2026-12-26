@@ -47,6 +47,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
@@ -7194,9 +7195,9 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       apiErrorStatus: 400,
       terminalReason: "prompt_too_long" as const,
       expected:
-        "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread.",
+        "Claude stopped: the prompt exceeds the model's context window. Send the message again after /compact, or start a new thread.",
       expectedClass: "provider_error" as const,
-      expectedCode: "api_error_400",
+      expectedCode: PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
     },
     {
       name: "model version error rewritten by custom endpoint",
@@ -8489,16 +8490,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     {
       windowStatus: "allowed",
       expectedClass: "provider_error" as const,
+      expectedCode: PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
       expectedMessage: "Claude stopped: the prompt exceeds the model's context window.",
     },
     {
       windowStatus: "rejected",
       expectedClass: "usage_limit" as const,
+      expectedCode: "blocking_limit",
       expectedMessage: "Claude usage limit reached. Send the message again once the limit resets.",
     },
   ])(
     "classifies blocking_limit by rate-limit evidence ($windowStatus)",
-    ({ windowStatus, expectedClass, expectedMessage }) =>
+    ({ windowStatus, expectedClass, expectedCode, expectedMessage }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         yield* h.startTurn("Continue.");
@@ -8516,7 +8519,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, expectedClass);
-        assert.equal(terminal.failure.code, "blocking_limit");
+        assert.equal(terminal.failure.code, expectedCode);
         assert.include(terminal.failure.message, expectedMessage);
         if (expectedClass === "provider_error")
           assert.include(terminal.failure.message, "/compact");

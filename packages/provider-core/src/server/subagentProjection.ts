@@ -20,6 +20,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  isContextFullCompactionRun,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
 } from "@t3tools/contracts/orchestrationV2";
@@ -261,7 +262,7 @@ type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notific
  * without a hold, and completed ones, which only acknowledged the update. One executing, or one
  * that ended without completing, may have stopped or lost the work the task waits on.
  */
-export function monitorUpdateRunIds(
+function monitorUpdateRunIds(
   messages: ReadonlyArray<MonitorNotice>,
   runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>,
 ) {
@@ -284,6 +285,20 @@ export function monitorUpdateRunIds(
 }
 
 /**
+ * Runs that are never a task's result: monitor updates as above, and T3 Code's own `/compact` after
+ * a full context window, where the failure before it is. While that one runs it is still work, or
+ * its session could be released under it.
+ */
+export function neverResultRunIds(
+  messages: ReadonlyArray<MonitorNotice>,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "userMessageId">>,
+) {
+  const ids = monitorUpdateRunIds(messages, runs);
+  for (const run of runs) if (isContextFullCompactionRun(run)) ids.add(run.id);
+  return ids;
+}
+
+/**
  * The same task's completed runs before `run`, latest first: where its report is when `run`
  * completed without saying anything. Ends at another task's run or at any other outcome.
  */
@@ -295,14 +310,14 @@ export function delegatedTaskReportRuns(
   run: OrchestrationV2Run,
 ): ReadonlyArray<OrchestrationV2Run> {
   if (run.status !== "completed") return [];
-  const monitorRuns = monitorUpdateRunIds(projection.messages, projection.runs);
+  const neverResult = neverResultRunIds(projection.messages, projection.runs);
   const earlier = projection.runs
     .filter(
       (candidate) =>
         candidate.id !== run.id &&
         candidate.startedAt !== null &&
         candidate.status !== "rolled_back" &&
-        !monitorRuns.has(candidate.id) &&
+        !neverResult.has(candidate.id) &&
         runRanAfter(run, candidate),
     )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1));
@@ -475,7 +490,12 @@ export function delegatedTaskProgress(
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
   const resultRun = workRuns
-    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
+    .filter(
+      (run) =>
+        terminal(run.status) &&
+        (run.startedAt !== null || run.ordinal === 1) &&
+        !isContextFullCompactionRun(run),
+    )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
   return {
     state:

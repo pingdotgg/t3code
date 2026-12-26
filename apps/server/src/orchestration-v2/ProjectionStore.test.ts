@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  contextFullCompactionMessageId,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -8824,6 +8825,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect.each([
     ["T3 Code's idle compaction", "agent", "server", undefined, true, "/compact"],
     ["compacting on return", "user", "web", "onReturn", true, "/compact"],
+    ["compacting a full context window", "agent", "server", "onReturn", true, "/compact"],
     ["a typed /compact", "user", "mobile", undefined, false, "/compact"],
   ] as const)(
     "keeps the shell on the user's last turn only during %s",
@@ -8834,7 +8836,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const key = name.replaceAll(/\W+/g, "-");
         const threadId = ThreadId.make(`thread:projection-shell-silent:${key}`);
         const runId = RunId.make(`run:projection-shell-silent:${key}`);
-        const messageId = MessageId.make(`message:projection-shell-silent:${key}`);
+        const recovery = name === "compacting a full context window";
+        const messageId = recovery
+          ? contextFullCompactionMessageId(threadId, RunId.make("failed-run"))
+          : MessageId.make(`message:projection-shell-silent:${key}`);
         yield* projectionStore.apply(
           threadCreatedEvent(
             `event:projection-shell-silent:${key}:thread`,
@@ -8957,6 +8962,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ),
           ),
         );
+        if (recovery) {
+          // The thread is still full, so the failure that asked for it stays presented.
+          assert.deepStrictEqual(
+            (yield* presented).map((shell) => shell.latestRunId),
+            [removedRunId, removedRunId],
+          );
+          return;
+        }
         // A failure needs the user, so it surfaces even though its prompt stays hidden.
         assert.deepStrictEqual(
           yield* presented,

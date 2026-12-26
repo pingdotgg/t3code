@@ -24,6 +24,8 @@ import {
   applyOrchestrationV2ThreadVisit,
   IDLE_COMPACTION_TEXT,
   idleCompactionOf,
+  isContextFullCompactionRun,
+  CONTEXT_FULL_COMPACTION_PREFIX,
   isProviderNativeSubagentThread,
   isQueuedProviderThreadPlaceholder,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -2830,9 +2832,11 @@ export function isSilentRunForShell(
     projection.messages.some(
       (message) => message.id === run.userMessageId && idleCompactionOf(message) !== undefined,
     ) &&
-    !projection.turnItems.some(
-      (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
-    )
+    // Refused, this one leaves the failure before it standing, so that stays presented.
+    (isContextFullCompactionRun(run) ||
+      !projection.turnItems.some(
+        (item) => item.runId === run.id && item.type === "compaction" && item.status === "failed",
+      ))
   );
 }
 
@@ -13184,11 +13188,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT 1 FROM orchestration_v2_projection_messages prompt
           WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
             AND ${isIdleCompactionMessage("prompt")}
-        ) AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_turn_items compaction
-          WHERE compaction.thread_id = ${run}.thread_id AND compaction.run_id = ${run}.run_id
-            AND compaction.type = 'compaction'
-            AND compaction.status = 'failed'
+        ) AND (
+          json_extract(${run}.payload_json, '$.userMessageId')
+            GLOB ${`${CONTEXT_FULL_COMPACTION_PREFIX}*`}
+          OR NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items compaction
+            WHERE compaction.thread_id = ${run}.thread_id AND compaction.run_id = ${run}.run_id
+              AND compaction.type = 'compaction'
+              AND compaction.status = 'failed'
+          )
         )
       )`;
     };

@@ -36,6 +36,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
+  isContextFullCompactionRun,
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isListedThreadLineage,
@@ -721,6 +722,10 @@ function latestRun(
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
+/** T3 Code's own `/compact` after a full context window answers nobody; the failure before it does. */
+const latestAnsweringRun = (runs: ReadonlyArray<OrchestrationV2Run>) =>
+  latestUnheldRun(runs.filter((run) => !isContextFullCompactionRun(run)));
+
 export function latestActiveRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
 ): OrchestrationV2Run | undefined {
@@ -1375,7 +1380,7 @@ const make = Effect.gen(function* () {
     const runs = yield* readRuns();
     const selectedRun =
       input.runId === undefined
-        ? (latestUnheldRun(runs) ?? undefined)
+        ? (latestAnsweringRun(runs) ?? undefined)
         : runs.find((candidate) => candidate.id === input.runId);
     if (input.runId !== undefined && selectedRun === undefined) {
       return yield* new ThreadManagementRunNotFoundError({
@@ -1422,7 +1427,7 @@ const make = Effect.gen(function* () {
       let current = found;
       let chain = runs;
       if (input.runId === undefined && found.status === "cancelled") {
-        current = latestUnheldRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
+        current = latestAnsweringRun(runs.filter((run) => run.ordinal <= found.ordinal)) ?? found;
       } else if (found.status === "cancelled") {
         // Send now cancels the queued run. Its message can move again if the turn
         // declines it or ends without reading it, so follow the message on each read.

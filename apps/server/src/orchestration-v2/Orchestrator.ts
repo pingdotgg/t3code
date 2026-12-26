@@ -60,8 +60,12 @@ import {
   sameThreadGroup,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  PROVIDER_FAILURE_CONTEXT_WINDOW_FULL,
+  IDLE_COMPACTION_TEXT,
   idleCompactionOf,
   isCompactionCommandMessage,
+  isContextFullCompactionRun,
+  contextFullCompactionMessageId,
   latestResultCompletedAt,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
@@ -194,7 +198,7 @@ import {
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import { idleCompactionWindow, needsContextFullCompaction } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
@@ -288,7 +292,7 @@ import {
   subagentResultForRun,
   delegatedTaskProgress,
   delegatedTaskReportRuns,
-  monitorUpdateRunIds,
+  neverResultRunIds,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
@@ -1683,7 +1687,7 @@ type DelegatedChildControls = ProjectionRecords<
 
 /**
  * Callers pass the task's latest work run. A cancel also covers it when the run the cancel stopped
- * can never be a result: it ended before starting, or it completed as a monitor acknowledgement.
+ * can never be a result: it ended before starting, or it is one of `neverResultRunIds`.
  */
 function cancelCoversRun(
   controls: Pick<DelegatedChildControls, "runs" | "messages">,
@@ -1696,8 +1700,7 @@ function cancelCoversRun(
   if (cancelled === undefined || cancelled.completedAt === null) return false;
   const neverResult =
     cancelled.startedAt === null ||
-    (cancelled.status === "completed" &&
-      monitorUpdateRunIds(controls.messages, [cancelled]).has(cancelled.id));
+    neverResultRunIds(controls.messages, [cancelled]).has(cancelled.id);
   return neverResult && runRanAfter(cancelled, run);
 }
 
@@ -1715,13 +1718,13 @@ function reportRunsRead(
   if (floor === undefined || run.status !== "completed") return true;
   const oldest = reportRuns.at(-1) ?? run;
   if (!ranSince(oldest, floor)) return false;
-  const monitorRuns = monitorUpdateRunIds(controls.messages, controls.runs);
+  const neverResult = neverResultRunIds(controls.messages, controls.runs);
   return controls.runs.some(
     (candidate) =>
       candidate.id !== run.id &&
       candidate.startedAt !== null &&
       candidate.status !== "rolled_back" &&
-      !monitorRuns.has(candidate.id) &&
+      !neverResult.has(candidate.id) &&
       runRanAfter(oldest, candidate) &&
       ranSince(candidate, floor),
   );
@@ -4329,16 +4332,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["runs", "messages", "turnItems"],
       {
         messageIds: held.map((run) => run.userMessageId),
-        turnItemTypes: ["run_interrupt_request"],
+        turnItemTypes: ["run_interrupt_request", "compaction"],
         turnItemStatuses: ["completed"],
         turnItemRunIds: [completedRunId],
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
+    const completedRun = latestExecutedRun(projection.runs);
     if (
-      latestExecutedRun(projection.runs)?.id !== completedRunId ||
-      projection.turnItems.length > 0 ||
+      completedRun?.id !== completedRunId ||
+      projection.turnItems.some((item) => item.type === "run_interrupt_request") ||
+      // Claude also completes the turn of a compaction it refused, and the session is still full.
+      (isContextFullCompactionRun(completedRun) &&
+        !projection.turnItems.some((item) => item.type === "compaction")) ||
       worktreeSetupPending(projection)
     )
       return;
@@ -9192,19 +9199,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // or new work since then drops the /compact. After a fresh-session schedule run it would
     // continue the thread's conversation instead: a cold session, or a handoff to an empty one.
     if (
-      command.idleCompaction === "beforeCacheExpires" &&
-      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
-        conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
-        projection.runs.some(
-          (run) =>
-            run.status === "queued" ||
-            isActiveRun(run) ||
-            (run.delegatedCompletion?.disposition === "open" &&
-              run.delegatedCompletion.delivery !== null &&
-              !projection.messages.some(
-                (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
-              )),
-        ))
+      (command.idleCompaction === "beforeCacheExpires" &&
+        (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
+          conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
+          projection.runs.some(
+            (run) =>
+              run.status === "queued" ||
+              isActiveRun(run) ||
+              (run.delegatedCompletion?.disposition === "open" &&
+                run.delegatedCompletion.delivery !== null &&
+                !projection.messages.some(
+                  (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
+                )),
+          ))) ||
+      // Queued behind a run that started since, the /compact would be held if that run fails too.
+      (command.idleCompaction === "onReturn" &&
+        command.creationSource === "server" &&
+        (conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
+          !needsContextFullCompaction(projection)))
     ) {
       yield* emit(
         events,
@@ -9282,11 +9294,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
     const continuedTaskId = taskOwnerRun?.delegatedTaskId;
 
-    // Idle compaction gives the agent no turn in which to keep its thread open again.
-    if (
-      projection.thread.settledOverride !== null &&
-      command.idleCompaction !== "beforeCacheExpires"
-    ) {
+    // T3 Code's own compaction is upkeep and gives the agent no turn to hold its thread open again,
+    // so the thread stays settled, held open or snoozed as it was.
+    const serverCompaction =
+      command.idleCompaction !== undefined && command.creationSource === "server";
+    if (projection.thread.settledOverride !== null && !serverCompaction) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -9313,6 +9325,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Background wakes, delegated completions and scheduled-task runs continue work the user
     // already snoozed, so only a message someone actually sent ends the snooze.
     const automaticWake =
+      serverCompaction ||
       command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
       command.scheduledTaskId !== undefined;
@@ -20941,6 +20954,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  // Whatever the idle compaction setting: a session with a full context window refuses every
+  // prompt, so this repairs it instead of saving cost.
+  const compactWhenContextFull = Effect.fn("Orchestrator.compactWhenContextFull")(
+    function* (run: OrchestrationV2Run) {
+      if (isContextFullCompactionRun(run)) return;
+      const { threadId } = run;
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["error"],
+      });
+      if (latestRootProviderFailure(run, turnItems)?.code !== PROVIDER_FAILURE_CONTEXT_WINDOW_FULL)
+        return;
+      yield* dispatchWithReceipt({
+        type: "message.dispatch",
+        // One compaction per failed run, however often that run is reported.
+        commandId: CommandId.make(`server:context-full-compact:${threadId}:${run.id}`),
+        messageId: contextFullCompactionMessageId(threadId, run.id),
+        threadId,
+        text: IDLE_COMPACTION_TEXT,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        idleCompaction: "onReturn",
+        dispatchMode: { type: "start_immediately" },
+      });
+    },
+    (effect, { threadId, id }) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to compact a full context window", {
+            threadId,
+            runId: id,
+            cause,
+          }),
+        ),
+      ),
+  );
   const activated = (yield* ServerActivation) ?? Effect.void;
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
@@ -21044,7 +21094,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
       }
-      yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
+      // A parent reads its child's newest run as the result, so it hears of the failure first.
+      yield* parentUpdates.run(
+        threadId,
+        updateDelegatedParentTask(threadId, run.id).pipe(
+          Effect.andThen(run.status === "failed" ? compactWhenContextFull(run) : Effect.void),
+        ),
+      );
     },
     (effect, stored, _afterCaptureFailure?: boolean) =>
       effect.pipe(

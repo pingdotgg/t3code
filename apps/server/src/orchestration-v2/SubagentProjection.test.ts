@@ -12,15 +12,17 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2AppThread,
+import {
+  contextFullCompactionMessageId,
+  type OrchestrationV2Run,
+  type OrchestrationV2AppThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {
   delegatedTaskProgress,
+  neverResultRunIds,
   subagentResultForRun,
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -301,6 +303,25 @@ it("waits for nested work and retains the report across monitor acknowledgements
     ],
   });
   assert.equal(afterMonitorEnded.resultRun?.id, ended.id);
+});
+
+it("[#48668] never reads the /compact after a full context window as the result, however it ends", () => {
+  const { projection, run } = taskFixture();
+  const failed = { ...run, status: "failed" as const };
+  const compaction = {
+    ...run,
+    id: RunId.make("recovery"),
+    ordinal: 2,
+    userMessageId: contextFullCompactionMessageId(parentThreadId, run.id),
+  };
+  for (const status of ["completed", "failed", "interrupted", "cancelled"] as const) {
+    const runs = [failed, { ...compaction, status }];
+    assert.equal(delegatedTaskProgress({ ...projection, runs }).resultRun?.id, run.id);
+    assert.deepEqual([...neverResultRunIds([], runs)], [compaction.id]);
+  }
+  // Work while it runs: a task with its result available can have its session released.
+  const running = { ...compaction, status: "running" as const, completedAt: null };
+  assert.equal(delegatedTaskProgress({ ...projection, runs: [failed, running] }).state, "working");
 });
 
 it("keeps the report when a run queued behind it ends without assistant text", () => {
