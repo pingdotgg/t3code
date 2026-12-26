@@ -5,7 +5,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -458,6 +459,7 @@ it.layer(
         ]);
         // A version manager's Node, which only the provider's settings put on PATH.
         const providerEnv = { PATH: NodePath.join(tempDir, "bin") };
+        writeExecutable(NodePath.join(tempDir, "bin", "npm"));
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
           packageToolUpdate,
@@ -525,6 +527,7 @@ it.layer(
             "@example",
             "package-tool",
           ]);
+          writeExecutable(NodePath.join(tempDir, "bin", "npm"));
           const dispatcherDir = NodePath.join(tempDir, base, "omarchy/agent-accounts/bin");
           NodeFS.mkdirSync(dispatcherDir, { recursive: true });
           NodeFS.writeFileSync(
@@ -660,6 +663,7 @@ it.layer(
       const shim = NodePath.join(tempDir, "package-tool.cmd");
       NodeFS.mkdirSync(tempDir, { recursive: true });
       NodeFS.writeFileSync(shim, "@echo off\r\n");
+      NodeFS.writeFileSync(NodePath.join(tempDir, "npm.cmd"), "@echo off\r\n");
       NodeFS.mkdirSync(NodePath.join(tempDir, "node_modules", "@example", "package-tool"), {
         recursive: true,
       });
@@ -670,7 +674,7 @@ it.layer(
 
       const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
         binaryPath: shim,
-        env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        env: { PATH: tempDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
       }).pipe(
         Effect.provideService(HostProcess.Platform, "win32"),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
@@ -710,10 +714,16 @@ it.layer(
           "package-tool",
         ]);
 
-        const updateCommand = (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) =>
+        const pnpmBinDir = NodePath.join(tempDir, "pnpm-bin");
+        writeExecutable(NodePath.join(pnpmBinDir, windowsHost ? "pnpm.cmd" : "pnpm"));
+
+        const updateCommand = (
+          spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+          path = pnpmBinDir,
+        ) =>
           resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
             binaryPath: link,
-            env: { PATH: "" },
+            env: { PATH: path },
           }).pipe(
             Effect.map((capabilities) => capabilities.update),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -735,6 +745,8 @@ it.layer(
         expect((yield* updateCommand(noSpawn))?.command).toBe(
           "pnpm add -g @example/package-tool@latest",
         );
+        // Without pnpm on PATH the update could only fail, so it stays manual.
+        expect(yield* updateCommand(noSpawn, "")).toBeNull();
       }),
   );
 
@@ -997,6 +1009,7 @@ it.layer(
       Effect.gen(function* () {
         const tempDir = yield* makeTempDir("t3-bun-capabilities");
         const bunBinDir = NodePath.join(tempDir, ".bun", "bin");
+        writeExecutable(NodePath.join(bunBinDir, "bun"));
         writeExecutable(NodePath.join(bunBinDir, "package-tool"));
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
@@ -1309,6 +1322,7 @@ it.layer(
         writeExecutable(target);
         NodeFS.mkdirSync(NodePath.dirname(binaryPath), { recursive: true });
         NodeFS.symlinkSync(target, binaryPath);
+        writeExecutable(NodePath.join(mise.miseBinDir, "npm"));
 
         const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
           binaryPath,
@@ -1518,7 +1532,9 @@ it.layer(
             ),
           );
         };
-        const refresh = (yield* resolveKeg("package-tool")).refreshLatestVersionSource!;
+        const capabilities = yield* resolveKeg("package-tool");
+        const refresh = capabilities.refreshLatestVersionSource!;
+        expect(refresh.lockKey).toBe(capabilities.update?.lockKey);
         // Both kegs take the same update lock, so an explicit check runs one refresh for them.
         expect((yield* resolveKeg("other-tool")).refreshLatestVersionSource!.key).toBe(refresh.key);
 

@@ -1,5 +1,8 @@
 export type RichTextMark = "bold" | "italic" | "strike" | "code";
 
+/** A line the composer draws as a divider. */
+export const RULE_LINE = /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/;
+
 interface RichTextSpan {
   text: string;
   marks: RichTextMark[];
@@ -37,6 +40,10 @@ const PUNCTUATION = /^(?!\uFFFC)[\p{P}\p{S}]/u;
 // stand in for space, so `**重要。**请` stays bold.
 const CJK =
   /^[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u;
+
+/** Whether a delimiter run with `c` on one side may still open or close before punctuation on the other. */
+export const flanksPunctuation = (c: string) =>
+  c === "" || /\s/.test(c) || PUNCTUATION.test(c) || CJK.test(c);
 
 /**
  * Starts of underscore runs that belong to a URL, path, or filename, not to emphasis.
@@ -157,8 +164,6 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     const wordBefore = WORD_CHARACTER_BEFORE.test(beforeUnits);
     // A run between a word and punctuation only closes after it or opens before it, as in `2*(a+b)*c`.
     const punctuation = (c: string) => PUNCTUATION.test(c) && !CJK.test(c);
-    const flanksPunctuation = (c: string) =>
-      c === "" || /\s/.test(c) || PUNCTUATION.test(c) || CJK.test(c);
     const canClose =
       before !== "" &&
       !/\s/.test(before) &&
