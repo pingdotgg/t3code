@@ -5,7 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
-import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  T3_LATE_TOOLS_INSTRUCTION,
+  t3CodeOrchestrationSections,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -292,6 +295,7 @@ describe("Pi MCP tool exposure", () => {
     const bridge = await loadMcpBridge({
       modern: true,
       toolSearchAvailable: true,
+      codemode: "replaced",
       allowsTool: (name) => name !== "mcp__t3-code__delegate_task",
       activatesOnRegistration: true,
     });
@@ -325,6 +329,67 @@ describe("Pi MCP tool exposure", () => {
       "deferred",
     );
     assert.include(bridge.getActiveTools(), "mcp__t3-code__preview_snapshot");
+  });
+
+  it("reaches optional tools through codemode on completion gateways without declaring them", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      codemode: "builtin",
+      activatesOnRegistration: true,
+    });
+    const event = { systemPrompt: "" };
+    const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    const optional = "mcp__t3-code__preview_snapshot";
+    await bridge.handlers.get("model_select")!(event, discoveryContext);
+    assert.notInclude(bridge.getActiveTools(), "codemode");
+    await bridge.handlers.get("model_select")!(event, gatewayContext);
+    assert.include(bridge.getActiveTools(), "codemode");
+    assert.notInclude(bridge.declaredTools(), optional);
+    assert.include(bridge.callableTools(), optional);
+    // Codemode's prompt section lists deferred tools by namespace only.
+    assert.equal(
+      bridge.tools.find((tool) => tool.name === optional)?.namespace?.name,
+      "mcp__t3-code",
+    );
+
+    bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
+    await bridge.handlers.get("session_tree")!(event, gatewayContext);
+    assert.include(bridge.getActiveTools(), "codemode");
+    assert.notInclude(bridge.declaredTools(), optional);
+
+    // The gateway drops undeclared calls, so the prompt must not suggest one, and a tool a script
+    // looked up is declared before the model can call it directly.
+    const start = bridge.handlers.get("before_agent_start")!;
+    assert.notInclude(
+      (await start(event, gatewayContext))!.systemPrompt,
+      T3_LATE_TOOLS_INSTRUCTION,
+    );
+    assert.include((await start(event, discoveryContext))!.systemPrompt, T3_LATE_TOOLS_INSTRUCTION);
+    const toolResult = bridge.handlers.get("tool_result") as unknown as (
+      event: { toolName: string; input: unknown; content: ReadonlyArray<unknown> },
+      ctx: typeof gatewayContext,
+    ) => void;
+    const code = 'return await api("preview_snapshot")';
+    toolResult({ toolName: "codemode", input: { code }, content: [] }, gatewayContext);
+    assert.include(bridge.declaredTools(), optional);
+  });
+
+  it("lets the user decline a builtin codemode script, whose model calls no hook sees", async () => {
+    const bridge = await loadMcpBridge({
+      codemode: "builtin",
+      runtimeMode: "approval-required",
+    });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    const code = 'return await this["mod" + "els"].generateImages(model, context)';
+    const result = await hook(
+      { toolName: "codemode", input: { code } },
+      { ui: { confirm: async () => false } },
+    );
+    assert.isTrue(result?.block);
   });
 
   it("keeps Pi's canonical MCP tool names callable by the model without declaring them twice", async () => {
