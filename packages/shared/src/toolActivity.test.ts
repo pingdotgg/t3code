@@ -5,13 +5,30 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyToolActivity,
+  collectToolFilePaths,
   commandNotificationLabel,
   fileChangeOperation,
   mergeToolActivityData,
   truncatedCommandNotificationPrefix,
 } from "./toolActivity.ts";
+import { dynamicToolTitle } from "./toolActivityCopy.ts";
 
 describe("toolActivity", () => {
+  it("keeps local paths and file URLs but excludes remote resources", () => {
+    expect(
+      collectToolFilePaths({
+        input: { path: "viking://~/doc" },
+        changes: [{ path: "C:\\dir\\a" }, { path: "file:///tmp/a%20b" }],
+      }),
+    ).toEqual(["C:\\dir\\a", "/tmp/a b"]);
+  });
+
+  it("keeps URL credentials out of resource and query labels", () => {
+    const uri = "https://user:secret@example.org/doc?token=abc#xyz";
+    expect(dynamicToolTitle("lookup", { uri })).toBe("lookup · https://example.org/doc");
+    expect(dynamicToolTitle("lookup", { query: `see ${uri}` })).toBeUndefined();
+  });
+
   it("classifies from kind and toolName without sniffing titles", () => {
     expect(classifyToolActivity({ data: { kind: "read" } })).toBe("read");
     expect(classifyToolActivity({ data: { toolName: "Grep" } })).toBe("search");

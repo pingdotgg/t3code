@@ -2277,6 +2277,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
                 "my.server_with_underscores": { status: "connected" },
                 ambiguous: { status: "connected" },
                 ambiguous_server: { status: "connected" },
+                openviking: { status: "connected" },
                 code: { status: "connected" },
                 apply: { status: "connected" },
               })
@@ -2308,6 +2309,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ),
         ),
         ev.doneTool("ambig", "ambiguous_server_edit_document", {}, "", "Ambiguous tool"),
+        ev.doneTool("remote", "openviking_write", { uri: "viking://~/notes" }, "Saved"),
         ev.doneTool("code", "code_search", { query: "needle" }, "done", "Native code_search"),
         ev.doneTool("patch", "apply_patch", { filePath: "local.ts" }, "done", "Native apply_patch"),
         ev.compacted(),
@@ -2335,6 +2337,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       ]);
       assert.equal(dyn[3]?.toolName, "ambiguous_server_edit_document");
       assert.isUndefined(dyn[3]?.toolSource);
+      assert.equal(dyn[4]?.title, "openviking_write · viking://~/notes");
       assert.equal(statusReads, 1);
     }),
   );

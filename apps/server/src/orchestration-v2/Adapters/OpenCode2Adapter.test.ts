@@ -3905,6 +3905,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             },
             true,
           ),
+          ...toolOk("call-edit", "edit", { filePath: "README" }, []),
           ...toolOk(
             "call-exit",
             "shell",
@@ -3955,6 +3956,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ["active", "completed", "completed", "completed", "active"],
         );
         const all = harness.eventsOf("turn_item.updated").map((e) => e.turnItem);
+        const edit = all.filter((i) => i.nativeItemRef?.nativeId === "call-edit");
+        assert.deepEqual(
+          edit.map((i) => i.type),
+          ["dynamic_tool", "file_change", "file_change"],
+        );
+        assert.equal(new Set(edit.map((i) => i.id)).size, 1);
+        assert.equal(new Set(edit.map((i) => i.ordinal)).size, 1);
         const lists = all.filter((i) => i.type === "todo_list");
         assert.equal(new Set(lists.map((i) => i.id)).size, 1);
         assert.deepEqual(

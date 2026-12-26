@@ -77,6 +77,7 @@ import {
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { dynamicToolTargetTitle } from "@t3tools/shared/toolActivity";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -2324,7 +2325,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               : mcpToolPresentation({
                   serverName,
                   toolName: part.tool.slice(serverName.replace(/[^a-zA-Z0-9_-]/g, "_").length + 1),
-                  title: toolTitle(part) === part.tool ? undefined : toolTitle(part),
+                  title:
+                    dynamicToolTargetTitle(part.tool, input, base.title) ??
+                    (base.title === part.tool ? undefined : base.title),
                 });
           const files =
             part.state.status === "completed"

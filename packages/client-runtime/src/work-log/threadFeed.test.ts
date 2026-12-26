@@ -109,6 +109,7 @@ it("keeps an MCP app call's tool activity beside its app card", () => {
     entry.type === "activity-group" ? entry.activities : [],
   );
   expect(activities).toHaveLength(1);
+  expect(activities[0]?.summary).toBe("repro.aggregate_rum_events · @type:view");
   expect(activities[0]?.getFullDetail()).toContain("@type:view");
 });
 
