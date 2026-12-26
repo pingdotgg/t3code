@@ -3977,11 +3977,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly hiddenModels?: ReadonlyArray<string>;
+        readonly providers?: McpServiceOverrides["providers"];
       } = { project: existing.modelSelection },
     ) =>
       layerOrchestratorMcp({
         settings:
-          defaults.environment === undefined ? {} : { defaultModelSelection: defaults.environment },
+          defaults.environment === undefined
+            ? {}
+            : {
+                defaultModelSelection: defaults.environment,
+                providerModelPreferences: {
+                  [defaults.environment.instanceId]: {
+                    hiddenModels: defaults.hiddenModels ?? [],
+                    modelOrder: [],
+                  },
+                },
+              },
+        ...(defaults.providers === undefined ? {} : { providers: defaults.providers }),
         wrapGit: (real) => GitVcsDriver.GitVcsDriver.of({ ...real, ...git }),
         wrapThreads: (real) =>
           ThreadManagementService.ThreadManagementService.of({
@@ -4079,6 +4092,52 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepEqual(
           (yield* Ref.get(inputs)).map((input) => input.modelSelection),
           [environmentDefault],
+        );
+      }),
+    );
+
+    it.effect("passes over a hidden environment default", () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              inputs,
+              {
+                project: null,
+                environment: { instanceId, model: "claude-opus" },
+                hiddenModels: ["claude-opus"],
+                providers: [
+                  {
+                    instanceId,
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    enabled: true,
+                    installed: true,
+                    status: "ready",
+                    version: null,
+                    auth: { status: "authenticated" },
+                    checkedAt: "2026-01-01T00:00:00Z",
+                    models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+                      slug,
+                      name: slug,
+                      isCustom: false,
+                      capabilities: null,
+                    })),
+                    slashCommands: [],
+                    skills: [],
+                  },
+                ],
+              },
+            ),
+          ),
+        );
+        yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+        assert.deepEqual(
+          (yield* Ref.get(inputs)).map((input) => input.modelSelection),
+          [{ instanceId, model: "claude-sonnet" }],
         );
       }),
     );
@@ -4920,6 +4979,49 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
     }).pipe(Effect.provide(service)),
   );
+
+  it.effect("never holds every thread's shell at once to fill a page of finished threads", () => {
+    const projectId = ProjectId.make("project:many-finished");
+    const threadCount = 1_200;
+    const requestSizes: Array<number> = [];
+    const recorded = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          getShellSnapshot: (options) => {
+            requestSizes.push(options?.threadIds?.length ?? Number.POSITIVE_INFINITY);
+            return real.getShellSnapshot(options);
+          },
+        }),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      for (let index = 0; index < threadCount; index += 1) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:many-finished-${index}`),
+          threadId: ThreadId.make(`thread:many-finished-${index}`),
+          projectId,
+          title: `Thread ${index}`,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+        });
+      }
+      const listed = yield* mcp.listThreads(client, {
+        allProjects: true,
+        statuses: ["failed", "interrupted", "cancelled"],
+        limit: 12,
+      });
+      assert.deepStrictEqual([listed.threads, listed.total], [[], 0]);
+      assert.isBelow(Math.max(0, ...requestSizes), threadCount);
+    }).pipe(Effect.provide(recorded));
+  });
 
   it.effect("keeps a page within the result budget and resumes at the thread left out", () => {
     // One page by `limit`, so only the size cap can split it.
