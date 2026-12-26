@@ -1,6 +1,6 @@
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 
-import { FAMILIES, familyColor, familyLogo, familyName, shownFamilies } from "./families";
+import { FAMILIES, familyColor, familyLogo, familyName, shownFamilies } from "./wrappedFamilies.ts";
 import {
   CARD_INSET,
   type CardFrame,
@@ -16,8 +16,8 @@ import {
   type Scene,
   T3_MARK,
   text,
-} from "./scene";
-import * as format from "./format";
+} from "./wrappedScene.ts";
+import * as format from "./wrappedFormat.ts";
 
 export interface ShareCardCopy {
   readonly locale: string;

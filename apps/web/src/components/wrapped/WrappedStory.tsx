@@ -17,8 +17,12 @@ import { observeResize } from "~/lib/observeResize";
 
 import { Button } from "../ui/button";
 import * as format from "./format";
-import { type CardFrame, ensureWrappedFonts } from "./scene";
-import { buildShareCard, exportShareCard, type ShareCardCopy } from "./shareCard";
+import { type CardFrame, ensureWrappedFonts } from "@t3tools/client-runtime/state/wrapped-scene";
+import {
+  buildShareCard,
+  exportShareCard,
+  type ShareCardCopy,
+} from "@t3tools/client-runtime/state/wrapped-share-card";
 import {
   AgentsSlide,
   AwaySlide,

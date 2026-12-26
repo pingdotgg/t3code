@@ -7,7 +7,14 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { isElectron } from "~/env";
 
 import { Button } from "../ui/button";
-import { CARD_INSET, type CardFrame, exportFilename, fit, measure, type Scene } from "./scene";
+import {
+  CARD_INSET,
+  type CardFrame,
+  exportFilename,
+  fit,
+  measure,
+  type Scene,
+} from "@t3tools/client-runtime/state/wrapped-scene";
 
 /* The height of Button's `touch` size, and the least width of a control in the grid. */
 const TOUCH = 44;
