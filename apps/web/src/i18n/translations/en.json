@@ -3586,6 +3586,7 @@
   "80d6f348b2263cd0": "Setting saved on some environments",
   "e75521c17d51ef09": ["Saved on ", ["environments"], "."],
   "9b85cddd49582738": ["Model unavailable on ", ["environments"], ". Kept the existing selection there."],
+  "46a7fad785fb6d0d": ["Kept the existing permissions on ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Open in side panel",
   "8d739f39efade9eb": ["Could not copy. Type ", ["command"], " instead."],
   "5d3ec9d6b326fe06": "Could not start triage",

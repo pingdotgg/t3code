@@ -4111,6 +4111,7 @@
   "80d6f348b2263cd0": "Paramètre enregistré sur certains environnements",
   "e75521c17d51ef09": ["Enregistré sur ", ["environments"], "."],
   "9b85cddd49582738": ["Modèle indisponible sur ", ["environments"], ". La sélection actuelle y est conservée."],
+  "46a7fad785fb6d0d": ["Les autorisations actuelles sont conservées sur ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Ouvrir dans le panneau latéral",
   "8d739f39efade9eb": ["Copie impossible. Saisissez plutôt ", ["command"], "."],
   "5d3ec9d6b326fe06": "Impossible de lancer le tri",

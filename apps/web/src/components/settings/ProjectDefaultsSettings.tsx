@@ -1,4 +1,4 @@
-import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { firstManagedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -17,7 +17,6 @@ import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
 } from "../../state/environments";
-import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -420,11 +419,12 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                   {runtimeModeOptions.map((mode) => {
                     const option = runtimeModeConfig[mode];
                     const Icon = option.icon;
-                    const managedReason = firstManagedDenial(
+                    const managedReason = firstManagedRuntimeModeDenial(
                       connectedEnvironments.map(
                         (environment) => environment.serverConfig?.managedPolicy,
                       ),
-                      (policy) => managedRuntimeModeDenial(policy, mode, m),
+                      mode,
+                      m,
                     );
                     return (
                       <SelectItem

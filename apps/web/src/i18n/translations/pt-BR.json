@@ -4044,6 +4044,7 @@
   "80d6f348b2263cd0": "Configuração salva em alguns ambientes",
   "e75521c17d51ef09": ["Salvo em ", ["environments"], "."],
   "9b85cddd49582738": ["Modelo indisponível em ", ["environments"], ". A seleção anterior foi mantida nesses ambientes."],
+  "46a7fad785fb6d0d": ["As permissões anteriores foram mantidas em ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Abrir no painel lateral",
   "8d739f39efade9eb": ["Não foi possível copiar. Digite ", ["command"], "."],
   "5d3ec9d6b326fe06": "Não foi possível iniciar a triagem",

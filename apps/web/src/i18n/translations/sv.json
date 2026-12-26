@@ -3838,6 +3838,7 @@
   "80d6f348b2263cd0": "Inställningen sparades i vissa miljöer",
   "e75521c17d51ef09": ["Sparat på ", ["environments"], "."],
   "9b85cddd49582738": ["Modellen är inte tillgänglig i ", ["environments"], ". Det tidigare valet behölls där."],
+  "46a7fad785fb6d0d": ["De tidigare behörigheterna behölls i ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Öppna i sidopanelen",
   "8d739f39efade9eb": ["Kunde inte kopiera. Skriv ", ["command"], " i stället."],
   "5d3ec9d6b326fe06": "Kunde inte starta felsökningen",

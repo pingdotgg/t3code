@@ -4080,6 +4080,7 @@
   "80d6f348b2263cd0": "Ajuste guardado en algunos entornos",
   "e75521c17d51ef09": ["Guardado en ", ["environments"], "."],
   "9b85cddd49582738": ["Modelo no disponible en ", ["environments"], ". Se mantuvo la selección anterior en esos entornos."],
+  "46a7fad785fb6d0d": ["Se mantuvieron los permisos anteriores en ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Abrir en el panel lateral",
   "8d739f39efade9eb": ["No se pudo copiar. Escribe ", ["command"], " en su lugar."],
   "5d3ec9d6b326fe06": "No se pudo iniciar el análisis",

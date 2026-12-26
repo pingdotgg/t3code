@@ -4245,6 +4245,7 @@
   "80d6f348b2263cd0": "Einstellung in einigen Umgebungen gespeichert",
   "e75521c17d51ef09": ["Gespeichert auf ", ["environments"], "."],
   "9b85cddd49582738": ["Modell nicht verfügbar auf ", ["environments"], ". Die bisherige Auswahl bleibt dort erhalten."],
+  "46a7fad785fb6d0d": ["Die bisherigen Berechtigungen auf ", ["environments"], " bleiben erhalten."],
   "5ddd22b70b76ed3e": "In Seitenleiste öffnen",
   "8d739f39efade9eb": ["Kopieren fehlgeschlagen. Gib stattdessen ", ["command"], " ein."],
   "5d3ec9d6b326fe06": "Einordnung konnte nicht gestartet werden",

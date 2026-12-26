@@ -4595,6 +4595,7 @@
   "80d6f348b2263cd0": "Ustawienie zapisane na części środowisk",
   "e75521c17d51ef09": ["Zapisano na ", ["environments"], "."],
   "9b85cddd49582738": ["Model jest niedostępny w środowiskach ", ["environments"], ". Zachowano tam dotychczasowy wybór."],
+  "46a7fad785fb6d0d": ["Zachowano dotychczasowe uprawnienia w środowiskach ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Otwórz w panelu bocznym",
   "8d739f39efade9eb": ["Nie udało się skopiować. Wpisz zamiast tego ", ["command"], "."],
   "5d3ec9d6b326fe06": "Nie udało się rozpocząć triażu",
