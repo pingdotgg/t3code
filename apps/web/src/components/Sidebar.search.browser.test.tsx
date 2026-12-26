@@ -139,6 +139,25 @@ it("reopens and clears recent searches", async () => {
   await expect.element(recent).not.toBeInTheDocument();
 });
 
+it("brings the thread list back when a search is cleared", async () => {
+  const { app, search, results, clearSearch } = await openSearchApp();
+  await using _app = app;
+  const threadRows = page.getByTestId("sidebar-row-card");
+  await expect.element(threadRows).toHaveLength(2);
+
+  await userEvent.fill(search, "search-first");
+  await expect.element(results.getByRole("option")).toHaveLength(1);
+  await clearSearch.click();
+  await expect.element(search).toHaveValue("");
+  await expect.element(threadRows).toHaveLength(2);
+
+  await userEvent.fill(search, "search-second");
+  await expect.element(results.getByRole("option")).toHaveLength(1);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(threadRows).toHaveLength(2);
+});
+
 it("shares recent searches across tabs and keeps them for the session when storage is full", async () => {
   const { app, router, search, results, recent, clearHistory } = await openSearchApp();
   await using _app = app;
