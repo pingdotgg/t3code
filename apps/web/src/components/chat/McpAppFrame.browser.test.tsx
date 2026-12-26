@@ -350,9 +350,11 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     );
     frame.focus();
     // Electron's openExternal, unlike window.open, leaves the tap's activation in place.
-    Object.defineProperty(navigator, "userActivation", {
-      configurable: true,
-      value: { isActive: true, hasBeenActive: true },
+    const activation = { isActive: true, hasBeenActive: true };
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: activation });
+    using _open = vi.spyOn(window, "open").mockImplementation(() => {
+      activation.isActive = false;
+      return null;
     });
     Object.defineProperty(window, "desktopBridge", {
       configurable: true,
