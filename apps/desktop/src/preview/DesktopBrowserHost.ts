@@ -245,6 +245,10 @@ export class DesktopBrowserHost extends Context.Service<
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
+    /** Separate from `attach`, which comes later and not at all while DevTools is open. */
+    readonly registerGuest: (key: DesktopBrowserTabKey, guest: Electron.WebContents) => void;
+    /** False for contents that are not a registered tab, such as a popup window. */
+    readonly isHiddenGuest: (source: Electron.WebContents) => boolean;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
@@ -301,6 +305,14 @@ export const make = Effect.gen(function* () {
   const shownTabs = new Map<string, boolean>();
   const recordingTabs = new Set<string>();
   const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
+  const guests = new WeakMap<Electron.WebContents, DesktopBrowserTabKey>();
+  const registerGuest = (key: DesktopBrowserTabKey, guest: Electron.WebContents) => {
+    guests.set(guest, key);
+  };
+  const isHiddenGuest = (source: Electron.WebContents) => {
+    const key = guests.get(source);
+    return key !== undefined && !isShown(key);
+  };
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
@@ -1198,6 +1210,8 @@ export const make = Effect.gen(function* () {
     loadFailed,
     isShown,
     setShown,
+    registerGuest,
+    isHiddenGuest,
     setRecording,
     setCaptureDrawn,
     placeDownload,

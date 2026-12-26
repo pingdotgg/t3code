@@ -20,6 +20,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
+import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
@@ -349,6 +350,7 @@ const previewHostWindow = (guest: WebContents | null): BrowserWindow | undefined
 
 /** @public */
 export const make = Effect.gen(function* BrowserSessionMake() {
+  const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const crypto = yield* Digest.Digest;
   const electronApp = yield* ElectronApp.ElectronApp;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
@@ -356,6 +358,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  // Chromium grants a hidden guest the lock: it reports focus whenever the app's window has it.
+  const isAllowed = (requester: WebContents | null, permission: string): boolean =>
+    ALLOWED_PREVIEW_PERMISSIONS.has(permission) &&
+    !(permission === "pointerLock" && requester !== null && browserHost.isHiddenGuest(requester));
   // One prompt at a time, so a page cannot stack dialogs by looping a deep link.
   let permissionPromptOpen = false;
   let mediaRecoveryOpen = false;
@@ -897,11 +903,11 @@ ${{ url: truncateForPrompt(url) }}`),
                 );
                 return;
               }
-              callback(ALLOWED_PREVIEW_PERMISSIONS.has(permission));
+              callback(isAllowed(webContents, permission));
             },
           );
           browserSession.setPermissionCheckHandler(
-            (_webContents, permission, requestingOrigin, details) => {
+            (webContents, permission, requestingOrigin, details) => {
               if (permission === "clipboard-read" || permission === "geolocation") {
                 return (
                   permissionDecisions[permission].get(permissionOrigin(requestingOrigin) ?? "") ===
@@ -919,7 +925,7 @@ ${{ url: truncateForPrompt(url) }}`),
                     systemPreferences.getMediaAccessStatus(device) === "granted")
                 );
               }
-              return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
+              return isAllowed(webContents, permission);
             },
           );
           const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
