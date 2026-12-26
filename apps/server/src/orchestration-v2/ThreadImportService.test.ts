@@ -4,7 +4,9 @@ import { type CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/con
 import { threadMoveMessageId } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -194,5 +196,40 @@ it.effect("a continuation failure still confirms the imported thread", () =>
       const retried = yield* imports.importThread(request);
       assert.deepEqual(retried, { ...first, created: false });
     }).pipe(Effect.provide(layerFor(dispatched, true)));
+  }),
+);
+
+it.effect("a retry waits for the import it repeats before it can report a miss", () =>
+  Effect.gen(function* () {
+    const dispatched = yield* Ref.make<ReadonlyArray<CommandId>>([]);
+    yield* Effect.gen(function* () {
+      const imports = yield* ThreadImportService.ThreadImportService;
+      const preparing = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const first = yield* imports
+        .importThread({
+          ...request,
+          workspace: () =>
+            Deferred.succeed(preparing, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+              Effect.as({ worktreePath: "/moved", branch: null, undo: Effect.void }),
+            ),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(preparing);
+      // The provider was turned off meanwhile, so only a thread that landed can continue.
+      const retry = yield* imports
+        .importThread({
+          ...request,
+          resolveSelection: (landed) =>
+            landed === null ? Effect.fail("missing" as const) : Effect.succeed(landed),
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(resume, undefined);
+      const { threadId } = yield* Fiber.join(first);
+      const retried = yield* Fiber.join(retry);
+      assert.equal(retried.threadId, threadId);
+      assert.isFalse(retried.created);
+    }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );

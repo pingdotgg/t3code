@@ -277,7 +277,6 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   success: OrchestratorMcpThreadImportResult,
   dependencies: [
     ...shared.dependencies,
-    Digest.Digest,
     ThreadImportService.ThreadImportService,
     ProviderRegistry.ProviderRegistry,
     HandoffImport.HandoffImport,

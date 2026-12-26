@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -9,7 +8,6 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -56,7 +54,6 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
-  readonly importedThread?: OrchestrationV2ThreadShell;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
@@ -149,7 +146,6 @@ const clientLaunchHarness = (input: {
         ...real,
         // A thread exists once a launch started it.
         getThreadShell: (threadId) => {
-          if (threadId === input.importedThread?.id) return Effect.succeed(input.importedThread);
           if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
           const launch = input.launched.find((candidate) => candidate.threadId === threadId);
           return Effect.succeed(
@@ -761,12 +757,11 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     yield* fileSystem.makeDirectory(outside);
 
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, built, call } = yield* clientLaunchHarness({
+    const { projectId, modelSelection, built, call } = yield* clientLaunchHarness({
       runtimeModeCeiling: "auto",
       launched,
       workspaceRoot: repo,
       linked: true,
-      providers: [login],
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
         return Effect.succeed({
@@ -822,7 +817,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       },
       projectId,
       title: "Moved",
-      modelSelection: { instanceId: login.instanceId, model: "gpt-5.4" },
+      modelSelection,
       messages: [],
       worktreePath: alias,
     });
@@ -1175,28 +1170,28 @@ it("a move prefers the same account, then the usable instance with the same id",
 it.effect("a move maps the login once and a limited retry excludes the saved agent mode", () =>
   Effect.gen(function* () {
     const source = { environmentId, threadId: ThreadId.make("remote"), handoffId: "accepted" };
-    const id = yield* ThreadImportService.importedThreadId(yield* Digest.Digest, source);
+    const id = ThreadId.make("thread:import:accepted");
     const modelSelection = { instanceId: login.instanceId, model: "gpt-5.4" };
     const ordinary = { id: "reasoningEffort", value: "high" };
     const saved = {
       ...modelSelection,
       options: [ordinary, { id: "_t3/session-mode", value: "yolo" }],
     };
+    const landed = { ...liveThreadShell(id), modelSelection: saved };
     const captured: ModelSelection[] = [];
     const { projectId, call } = yield* clientLaunchHarness({
       linked: true,
       runtimeModeCeiling: "auto",
       launched: [],
       providers: [login],
-      importedThread: { ...liveThreadShell(id), modelSelection: saved },
       importThread: (input) => {
-        captured.push(input.modelSelection);
-        return Effect.succeed({
-          threadId: id,
-          projectId: input.projectId,
-          created: input.source.handoffId !== source.handoffId,
-          runId: null,
-        });
+        const created = input.source.handoffId !== source.handoffId;
+        return input.resolveSelection!(created ? null : landed).pipe(
+          Effect.map(({ modelSelection }) => {
+            captured.push(modelSelection);
+            return { threadId: id, projectId: input.projectId, created, runId: null };
+          }),
+        );
       },
     });
     const input = { projectId, title: "Move", messages: [], modelSelection, source };
@@ -1213,6 +1208,9 @@ it.effect("a move maps the login once and a limited retry excludes the saved age
       code: "thread_not_found",
     });
     const denied = yield* call("t3_thread_import", { ...fresh, modelSelection: saved });
-    expect(denied.at(-1)?.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
-  }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
+    expect(denied.at(-1)?.result).toMatchObject({
+      code: "thread_not_found",
+      message: expect.stringContaining("Only a full-access caller may set it"),
+    });
+  }).pipe(Effect.scoped),
 );
