@@ -72,6 +72,8 @@ function createVisitScrollState(
     // thread switches. LegendList fires scroll events with isAtEnd=false while
     // initialScrollAtEnd is settling; hiding is always immediate.
     showScrollDebouncer: new Debouncer(() => showScrollToBottom(visit), { wait: 150 }),
+    /** Where the view was when last seen away from the end. */
+    awayOffset: null as number | null,
     positionedAnchor: null as MessageId | null,
     settledAnchor: null as MessageId | null,
     releaseAnchorScrollHold: null as (() => void) | null,
@@ -578,8 +580,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       setShowScrollToBottom(false);
       return;
     }
+    const offset = legendListRef.current?.getState().scroll ?? null;
+    const movedDown = offset === null || scroll.awayOffset === null || offset > scroll.awayOffset;
+    if (!isAtEnd) scroll.awayOffset = offset;
     const { before, after } = followStore.dispatch(visit, {
-      type: isAtEnd ? "reachedEnd" : "leftEnd",
+      type: !isAtEnd ? "leftEnd" : movedDown ? "reachedEnd" : "endReachedView",
     });
     if (after === before) return;
     if (after.mode === "following") {

@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85949ac645 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..4909b857081c05428469acbfd47d4c89a0fb9da9 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1115,6 +1115,10 @@ function requestAdjust(ctx, positionDiff, source) {
@@ -13,7 +13,15 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
        if (Platform.OS !== "web" && source !== "item-size") {
          const threshold = state.scroll - positionDiff / 2;
          if (!state.ignoreScrollFromMVCP) {
-@@ -1344,7 +1348,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1174,6 +1178,7 @@ function rearmEndFollowIfSettled(ctx) {
+   const { state } = ctx;
+   if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
+     state.endFollowInterrupted = false;
++    state.readerLeftEnd = false;
+     if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+   }
+ }
+@@ -1344,7 +1349,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -23,7 +31,32 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3717,7 +3722,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -1428,7 +1434,8 @@ function checkThresholds(ctx, allowedEdge) {
+   const allowGateCreatedInCurrentCheck = !ctx.state.edgeReachedGate;
+   checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck);
+   checkAtTop(ctx, allowedEdge, allowGateCreatedInCurrentCheck);
+-  rearmEndFollowIfSettled(ctx);
++  // T3 patch: rows folding away can bring the end to a reader who left it; only their own scroll follows again.
++  if (!ctx.state.readerLeftEnd) rearmEndFollowIfSettled(ctx);
+ }
+ 
+ // src/core/recalculateSettledScroll.ts
+@@ -2177,12 +2184,14 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
+       ctx.interruptUserScroll();
+     } else {
+       interruptMaintainScrollAtEnd(ctx);
++      state.readerLeftEnd = true;
+     }
+   }
+   if (isUserScrollEvent) {
+     state.visibleContentAnchor = void 0;
+     if (!state.isDragging && !state.isMomentumScrolling && state.userScrollContentSize === void 0 && newScroll > prevScroll && getContentSize(ctx) - newScroll - state.scrollLength <= 1) {
+       state.endFollowInterrupted = false;
++      state.readerLeftEnd = false;
+       if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+     }
+   }
+@@ -3717,7 +3726,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -32,7 +65,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3812,7 +3817,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3812,7 +3821,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -46,7 +79,15 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -7486,6 +7496,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -3958,6 +3972,7 @@ function handleInitialScrollDataChange(ctx, options) {
+     cancelImperativeScroll(state);
+     syncScrollActive(ctx);
+     state.endFollowInterrupted = false;
++    state.readerLeftEnd = false;
+     state.userScrollContentSize = void 0;
+     state.visibleContentAnchor = void 0;
+     state.pendingEndMeasurements = void 0;
+@@ -7486,6 +7501,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -57,7 +98,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7597,6 +7611,38 @@ function cloneScrollEvent(event) {
+@@ -7597,6 +7616,38 @@ function cloneScrollEvent(event) {
      }
    };
  }
@@ -96,7 +137,19 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
  function onScroll(ctx, event, notify = true) {
    var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
    const state = ctx.state;
-@@ -7671,6 +7717,7 @@ function onScroll(ctx, event, notify = true) {
+@@ -7648,7 +7699,10 @@ function onScroll(ctx, event, notify = true) {
+         const direction = previous ? Math.sign(newScroll - previous.scroll) : 0;
+         const accepted = previous && !blocked && !previous.blocked && content === previous.content && length === previous.length && adjust === previous.adjust && Math.abs(newScroll - previous.scroll) > 1;
+         if (accepted) {
+-          if (direction < 0) interruptUserScroll(ctx);
++          if (direction < 0) {
++            interruptUserScroll(ctx);
++            state.readerLeftEnd = true;
++          }
+           if (previous.time === void 0 || time - previous.time > 250 || direction !== previous.direction) {
+             (_k = (_j = state.props).onUserScroll) == null ? void 0 : _k.call(_j);
+           }
+@@ -7671,6 +7725,7 @@ function onScroll(ctx, event, notify = true) {
    const previousNativeScroll = state.lastNativeScroll;
    state.lastNativeScroll = newScroll;
    state.lastNativeScrollTime = Date.now();
@@ -104,7 +157,15 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
    if (state.scheduledWork.has("appScrollRearm")) armAppScrollRearm(ctx);
    if (!state.props.hasExternalScroll && state.scrollingTo && !state.scrollingTo.animated && state.scrollingTo.offset >= newScroll) {
      const maxOffset = clampScrollOffset(ctx, newScroll, state.scrollingTo);
-@@ -8288,7 +8335,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7937,6 +7992,7 @@ function settleUserScroll(ctx) {
+     distance - credit <= Math.max(EDGE_POSITION_EPSILON, ((_b = state.props.maintainScrollAtEndThreshold) != null ? _b : 0) * state.scrollLength)
+   );
+   state.endFollowInterrupted = true;
++  state.readerLeftEnd = !peek$(ctx, "isWithinMaintainScrollAtEndThreshold");
+   set$(ctx, "isFollowingEnd", false);
+   rearmEndFollowIfSettled(ctx);
+   if (peek$(ctx, "isFollowingEnd") && credit > 0 && distance > EDGE_POSITION_EPSILON) doMaintainScrollAtEnd(ctx);
+@@ -8288,7 +8344,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -116,8 +177,16 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8362,6 +8421,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       }
+       const token = scrollRequestTracker.start(resolve);
+       state.endFollowInterrupted = false;
++      state.readerLeftEnd = false;
+       if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+       state.pendingScrollToEnd = {
+         options,
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd20991c0d 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..50be9884cbfe80ffc63e509d56395f558d464b22 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1094,6 +1094,10 @@ function requestAdjust(ctx, positionDiff, source) {
@@ -131,7 +200,15 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
        if (Platform.OS !== "web" && source !== "item-size") {
          const threshold = state.scroll - positionDiff / 2;
          if (!state.ignoreScrollFromMVCP) {
-@@ -1323,7 +1327,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1153,6 +1157,7 @@ function rearmEndFollowIfSettled(ctx) {
+   const { state } = ctx;
+   if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
+     state.endFollowInterrupted = false;
++    state.readerLeftEnd = false;
+     if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+   }
+ }
+@@ -1323,7 +1328,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -141,7 +218,32 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3696,7 +3701,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -1407,7 +1413,8 @@ function checkThresholds(ctx, allowedEdge) {
+   const allowGateCreatedInCurrentCheck = !ctx.state.edgeReachedGate;
+   checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck);
+   checkAtTop(ctx, allowedEdge, allowGateCreatedInCurrentCheck);
+-  rearmEndFollowIfSettled(ctx);
++  // T3 patch: rows folding away can bring the end to a reader who left it; only their own scroll follows again.
++  if (!ctx.state.readerLeftEnd) rearmEndFollowIfSettled(ctx);
+ }
+ 
+ // src/core/recalculateSettledScroll.ts
+@@ -2156,12 +2163,14 @@ function updateScroll(ctx, newScroll, forceUpdate, options) {
+       ctx.interruptUserScroll();
+     } else {
+       interruptMaintainScrollAtEnd(ctx);
++      state.readerLeftEnd = true;
+     }
+   }
+   if (isUserScrollEvent) {
+     state.visibleContentAnchor = void 0;
+     if (!state.isDragging && !state.isMomentumScrolling && state.userScrollContentSize === void 0 && newScroll > prevScroll && getContentSize(ctx) - newScroll - state.scrollLength <= 1) {
+       state.endFollowInterrupted = false;
++      state.readerLeftEnd = false;
+       if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+     }
+   }
+@@ -3696,7 +3705,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -150,7 +252,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3791,7 +3796,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3791,7 +3800,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -164,7 +266,15 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -7465,6 +7475,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -3937,6 +3951,7 @@ function handleInitialScrollDataChange(ctx, options) {
+     cancelImperativeScroll(state);
+     syncScrollActive(ctx);
+     state.endFollowInterrupted = false;
++    state.readerLeftEnd = false;
+     state.userScrollContentSize = void 0;
+     state.visibleContentAnchor = void 0;
+     state.pendingEndMeasurements = void 0;
+@@ -7465,6 +7480,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -175,7 +285,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7576,6 +7590,38 @@ function cloneScrollEvent(event) {
+@@ -7576,6 +7595,38 @@ function cloneScrollEvent(event) {
      }
    };
  }
@@ -214,7 +324,19 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
  function onScroll(ctx, event, notify = true) {
    var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
    const state = ctx.state;
-@@ -7650,6 +7696,7 @@ function onScroll(ctx, event, notify = true) {
+@@ -7627,7 +7678,10 @@ function onScroll(ctx, event, notify = true) {
+         const direction = previous ? Math.sign(newScroll - previous.scroll) : 0;
+         const accepted = previous && !blocked && !previous.blocked && content === previous.content && length === previous.length && adjust === previous.adjust && Math.abs(newScroll - previous.scroll) > 1;
+         if (accepted) {
+-          if (direction < 0) interruptUserScroll(ctx);
++          if (direction < 0) {
++            interruptUserScroll(ctx);
++            state.readerLeftEnd = true;
++          }
+           if (previous.time === void 0 || time - previous.time > 250 || direction !== previous.direction) {
+             (_k = (_j = state.props).onUserScroll) == null ? void 0 : _k.call(_j);
+           }
+@@ -7650,6 +7704,7 @@ function onScroll(ctx, event, notify = true) {
    const previousNativeScroll = state.lastNativeScroll;
    state.lastNativeScroll = newScroll;
    state.lastNativeScrollTime = Date.now();
@@ -222,7 +344,15 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
    if (state.scheduledWork.has("appScrollRearm")) armAppScrollRearm(ctx);
    if (!state.props.hasExternalScroll && state.scrollingTo && !state.scrollingTo.animated && state.scrollingTo.offset >= newScroll) {
      const maxOffset = clampScrollOffset(ctx, newScroll, state.scrollingTo);
-@@ -8267,7 +8314,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -7916,6 +7971,7 @@ function settleUserScroll(ctx) {
+     distance - credit <= Math.max(EDGE_POSITION_EPSILON, ((_b = state.props.maintainScrollAtEndThreshold) != null ? _b : 0) * state.scrollLength)
+   );
+   state.endFollowInterrupted = true;
++  state.readerLeftEnd = !peek$(ctx, "isWithinMaintainScrollAtEndThreshold");
+   set$(ctx, "isFollowingEnd", false);
+   rearmEndFollowIfSettled(ctx);
+   if (peek$(ctx, "isFollowingEnd") && credit > 0 && distance > EDGE_POSITION_EPSILON) doMaintainScrollAtEnd(ctx);
+@@ -8267,7 +8323,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -234,6 +364,14 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8341,6 +8400,7 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+       }
+       const token = scrollRequestTracker.start(resolve);
+       state.endFollowInterrupted = false;
++      state.readerLeftEnd = false;
+       if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+       state.pendingScrollToEnd = {
+         options,
 diff --git a/react-native.web.js b/react-native.web.js
 index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
 --- a/react-native.web.js

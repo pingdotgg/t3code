@@ -14,6 +14,7 @@ const require = NodeModule.createRequire(import.meta.url);
 
 interface ListInternals {
   readonly checkAtBottom: (ctx: unknown) => void;
+  readonly checkThresholds: (ctx: unknown) => void;
   readonly settleUserScroll: (ctx: unknown) => void;
 }
 
@@ -21,7 +22,7 @@ interface ListInternals {
 function loadPatchedListInternals(): ListInternals {
   const webBundlePath = require.resolve("@legendapp/list/react-native");
   const bundlePath = NodePath.join(NodePath.dirname(webBundlePath), "react-native.js");
-  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, settleUserScroll };`;
+  const source = `${NodeFS.readFileSync(bundlePath, "utf8")}\nmodule.exports.internals = { checkAtBottom, checkThresholds, settleUserScroll };`;
   const inert: object = new Proxy(function () {}, {
     get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
     apply: () => inert,
@@ -43,7 +44,7 @@ function loadPatchedListInternals(): ListInternals {
   return internals;
 }
 
-const { checkAtBottom } = loadPatchedListInternals();
+const { checkAtBottom, checkThresholds, settleUserScroll } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -92,5 +93,23 @@ describe("patched LegendList end detection in the thread feed", () => {
       "a feed pulled to its start edge (scroll -116) is 77.8pt from its end",
     ).toBe(false);
     expect(isAtEnd(-114), "a feed just below its start edge is 75.8pt from its end").toBe(false);
+  });
+});
+
+describe("patched LegendList end following in the thread feed", () => {
+  it("stays released when a finished turn folds up to a reader who scrolled away, until they return", () => {
+    const { ctx, values } = createFeedList(8400, 9800 - insetBottom);
+    const releaseDrag = () => {
+      Object.assign(ctx.state, { userScrollContentSize: values.get("totalSize") });
+      settleUserScroll(ctx);
+    };
+    releaseDrag();
+    values.set("totalSize", 8400 + scrollLength - insetBottom);
+    checkThresholds(ctx);
+    expect(values.get("isAtEnd")).toBe(true);
+    expect(values.get("isFollowingEnd")).toBe(false);
+
+    releaseDrag();
+    expect(values.get("isFollowingEnd")).toBe(true);
   });
 });
