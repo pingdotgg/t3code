@@ -1512,6 +1512,49 @@ describe("agent session release on close", () => {
     }),
   );
 
+  it.effect.each([false, true])(
+    "closes an iOS simulator that is already off without booting it, shutdown=%s",
+    (shutdown) =>
+      Effect.gen(function* () {
+        const simulator = {
+          id: DeviceId.make("SIM-UDID"),
+          name: "iPhone",
+          platform: "ios" as const,
+          version: "iOS 27.0",
+          booted: true,
+          physical: false,
+        };
+        const { service, devices } = yield* fixture(
+          Effect.void,
+          undefined,
+          false,
+          undefined,
+          false,
+          undefined,
+          {
+            // agent-device 0.22.0 boots a simulator that is off before it terminates the session's app,
+            // which outlasts the close request.
+            onClose: Effect.suspend(() => {
+              if (devices[0]?.booted) return Effect.succeed("ok" as const);
+              devices[0] = simulator;
+              return Effect.succeed("http_error" as const);
+            }),
+          },
+        );
+        devices.push(simulator);
+        yield* service.configure({ enabled: true, agentAccessEnabled: true });
+        const threadId = ThreadId.make("already-off");
+        yield* service.open({ threadId, deviceId: simulator.id, platform: "ios" });
+        devices[0] = { ...simulator, booted: false };
+
+        const exit = yield* Effect.exit(service.close({ threadId, shutdown }));
+
+        expect(devices[0]?.booted).toBe(false);
+        expect(Exit.isSuccess(exit)).toBe(true);
+        expect((yield* service.state).sessions).toEqual([]);
+      }),
+  );
+
   it.effect.each(["reject"] as const)("retains retryable state on %s", (failure) =>
     Effect.gen(function* () {
       let fail = true;
