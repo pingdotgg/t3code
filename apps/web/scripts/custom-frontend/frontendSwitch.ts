@@ -3,6 +3,7 @@
  * Swaps the folder the app loads, which reloads its window: ⇧⌘F switches between this fork and the
  * app's bundled client.
  * CLI: status | toggle | custom | standard | install-custom <dir> | refresh-standard
+ * With downloaded builds also: update | auto-update on|off
  */
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -16,14 +17,15 @@ const BADGES: Record<FrontendMode, string> = {
   standard: "Standard frontend",
 };
 
-export const STATE_DIR = NodePath.join(
-  NodeOS.homedir(),
-  "Library/Application Support/T3 Code Custom Frontend",
-);
+export const STATE_DIR =
+  process.env.T3CODE_CUSTOM_FRONTEND_STATE ??
+  NodePath.join(NodeOS.homedir(), "Library/Application Support/T3 Code Custom Frontend");
 /** The folder the desktop app loads. */
 export const FRONTEND_DIR = NodePath.join(STATE_DIR, "frontend");
 const BUILDS_DIR = NodePath.join(STATE_DIR, "builds");
 const MODE_FILE = NodePath.join(STATE_DIR, "mode");
+/** Present while the standard frontend only stands in until the first custom build arrives. */
+export const RESUME_FILE = NodePath.join(STATE_DIR, "resume-custom");
 const STANDARD_VERSION_FILE = NodePath.join(STATE_DIR, "standard-version");
 const DEFAULT_APP = "/Applications/T3 Code (Nightly).app";
 const BUNDLED_CLIENT = "apps/server/dist/client";
@@ -32,15 +34,21 @@ export const SERVICE_PORT = Number(process.env.T3CODE_CUSTOM_FRONTEND_PORT ?? 57
 
 const buildDir = (mode: FrontendMode) => NodePath.join(BUILDS_DIR, mode);
 
-function appPath(): string {
+export function readConfig(key: string): string | undefined {
   try {
     const config = NodeFS.readFileSync(NodePath.join(STATE_DIR, "config"), "utf8");
-    const line = /^APP=(.*)$/m.exec(config)?.[1];
-    // install.sh writes shell-quoted values (printf %q): undo backslash escapes.
-    if (line) return line.replace(/\\(.)/g, "$1");
-  } catch {}
-  return DEFAULT_APP;
+    const line = new RegExp(`^${key}=(.*)$`, "m").exec(config)?.[1];
+    // The installers write shell-quoted values (printf %q): undo backslash escapes.
+    return line?.replace(/\\(.)/g, "$1") || undefined;
+  } catch {
+    return undefined;
+  }
 }
+
+const appPath = () => readConfig("APP") ?? DEFAULT_APP;
+
+/** Installed by get.sh, which downloads finished builds instead of building a checkout. */
+export const usesDownloads = () => readConfig("SOURCE") === "download";
 
 export function readMode(): FrontendMode {
   try {
@@ -51,7 +59,7 @@ export function readMode(): FrontendMode {
   }
 }
 
-function installedVersion(): string | null {
+export function installedVersion(): string | null {
   const plist = NodeFS.readFileSync(NodePath.join(appPath(), "Contents/Info.plist"), "utf8");
   return (
     /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)?.[1] ?? null
@@ -74,7 +82,7 @@ export function status() {
 }
 
 /** Puts `next` in place of `target` with renames only, so the app never sees a half-written build. */
-function replaceDir(target: string, next: string) {
+export function replaceDir(target: string, next: string) {
   const old = `${target}.old-${process.pid}`;
   if (NodeFS.existsSync(target)) NodeFS.renameSync(target, old);
   NodeFS.renameSync(next, target);
@@ -82,7 +90,8 @@ function replaceDir(target: string, next: string) {
 }
 
 /** Where the build for `mode` lives right now: in the app's folder when active, else beside it. */
-const locationOf = (mode: FrontendMode) => (readMode() === mode ? FRONTEND_DIR : buildDir(mode));
+export const locationOf = (mode: FrontendMode) =>
+  readMode() === mode ? FRONTEND_DIR : buildDir(mode);
 
 /** Installs a freshly built folder, keeping the current mode. */
 function installBuild(mode: FrontendMode, staged: string) {
@@ -128,8 +137,14 @@ export function use(mode: FrontendMode): FrontendMode {
   if (current === mode) return mode;
   const next = buildDir(mode);
   if (!NodeFS.existsSync(NodePath.join(next, "index.html"))) {
-    throw new Error(`No ${mode} build yet. Run update.sh --force first.`);
+    throw new Error(
+      usesDownloads()
+        ? "Better T3 for this version of T3 Code isn't ready yet. It installs by itself once it is."
+        : `No ${mode} build yet. Run update.sh --force first.`,
+    );
   }
+  // Whoever switches has chosen, so nothing switches back later.
+  NodeFS.rmSync(RESUME_FILE, { force: true });
   // Park the active build, then move the other one into the app's folder.
   NodeFS.rmSync(buildDir(current), { recursive: true, force: true });
   if (NodeFS.existsSync(FRONTEND_DIR)) NodeFS.renameSync(FRONTEND_DIR, buildDir(current));
@@ -216,7 +231,10 @@ function injectSwitcher(directory: string, mode: FrontendMode) {
   );
 }
 
-if (import.meta.main) {
+// Not a top-level await: frontendDownload.ts imports this module, so each would wait for the other.
+if (import.meta.main) void main();
+
+async function main() {
   const [command = "status", argument] = process.argv.slice(2);
   try {
     switch (command) {
@@ -238,6 +256,17 @@ if (import.meta.main) {
       case "refresh-standard":
         console.log(refreshStandard(argument === "--force") ? "Refreshed." : "Already current.");
         break;
+      case "update":
+      case "auto-update": {
+        if (!usesDownloads()) throw new Error("This setup builds from a checkout: use update.sh.");
+        const downloads = await import("./frontendDownload.ts");
+        if (command === "auto-update") {
+          if (argument === "on" || argument === "off") downloads.setAutoUpdate(argument === "on");
+          else if (argument) throw new Error("Usage: auto-update [on|off]");
+          console.log(`Automatic updates are ${downloads.autoUpdate() ? "on" : "off"}.`);
+        } else console.log(await downloads.update({ force: true }));
+        break;
+      }
       default:
         throw new Error(`Unknown command ${command}`);
     }

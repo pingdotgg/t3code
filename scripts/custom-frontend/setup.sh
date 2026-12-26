@@ -3,6 +3,8 @@
 #
 #   scripts/custom-frontend/setup.sh
 #
+# This one builds from the checkout, for people who change the code. get.sh installs finished builds.
+#
 # Checks the prerequisites, links the official repo for release tags, runs install.sh, then
 # builds the frontend for the installed app version and waits until it is in place. Safe to
 # rerun. Prints the one step left for you: pointing the app at the build folder.

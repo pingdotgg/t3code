@@ -1,14 +1,71 @@
 # Agent playbook: switch an existing T3 Code to Better T3
 
-This is a step-by-step guide for a coding agent (Claude Code, Codex, T3 Code itself…) installing
-Better T3, this fork's unofficial frontend, on a Mac that already runs T3 Code. Follow it in order and don't skip the
-checks. One step at the end needs the person: an agent can't click the app's trust dialog.
+For a coding agent installing Better T3, this fork's unofficial frontend, on a Mac that already runs
+T3 Code. One step at the end needs the person: an agent can't click the app's trust dialog.
 
 > **What this changes.** Only the UI that the T3 Code desktop app loads. The app, its server, the
 > threads, settings and running agents stay as they are. The switch reloads the window, so ask
 > the person to send any unsent message first. One menu item undoes it.
 
-## 0. Ground rules for the agent
+## Install
+
+Don't use `sudo`, and never edit `~/.t3/userdata`, the app's live database and settings.
+
+1. Run this. It needs T3 Code (Nightly) and nothing else:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/paolo-auletta/better-t3/my-frontend/scripts/custom-frontend/get.sh | bash
+   ```
+
+   It installs one folder, `~/Library/Application Support/T3 Code Custom Frontend`, with its own copy
+   of Node, plus a small background helper and the `~/.local/bin/t3-frontend` command. If a step
+   fails, stop and report the error with the fix it printed.
+
+2. If it says there is no Better T3 build for this version yet, that is fine. The folder holds the
+   standard frontend until the build is out, so continue.
+
+3. Send the person exactly this:
+
+   > In T3 Code, choose **View → Use Custom Frontend…**, paste
+   > `~/Library/Application Support/T3 Code Custom Frontend/frontend` (or use **Browse…** to pick that
+   > folder) and choose **Trust and Use**. The window reloads into Better T3. From then on it updates
+   > itself, which means trusting future versions too. `~/.local/bin/t3-frontend auto-update off`
+   > turns that off.
+
+4. Check with `~/.local/bin/t3-frontend status`, and ask the person whether they see it.
+
+## How it stays up to date
+
+The helper notices a T3 Code update within seconds and asks GitHub for a build every 10 minutes. It
+installs only a build signed by the maintainer and made for exactly the installed version. Files that
+are the same in T3 Code are copied from the app, so downloads stay small.
+
+- **T3 Code updated, and the build is already out:** it installs within seconds.
+- **No build for this version yet:** the Better T3 in place stays on, even though it was made for the
+  version before. If it misbehaves, ⇧⌘F shows the standard frontend, which always matches the app.
+- **A build that comes out later** waits until the person is away, since it reloads the window.
+  Meanwhile a button at the bottom right of the sidebar shows what changed and installs it at once.
+  So does `~/.local/bin/t3-frontend update`.
+- **A download that fails or doesn't check out** changes nothing. The next check tries again.
+
+| Symptom                                | Fix                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Still the standard frontend            | Run `~/.local/bin/t3-frontend update` to see why. Often the build for this version isn't out yet. |
+| ⇧⌘F says the service isn't running     | Run the install command again.                                                                    |
+| Blank or broken window                 | **View → Restore Bundled Frontend** always works, even when the page is stuck.                    |
+| The calendar in the sidebar is missing | It needs the GitHub CLI: `brew install gh && gh auth login`.                                      |
+| Anything else                          | See `~/Library/Logs/t3code-custom-frontend-service.log`.                                          |
+
+To remove it, choose **View → Restore Bundled Frontend** in the app, then run
+`~/.local/bin/t3-frontend uninstall`.
+
+## Build from source instead
+
+For people who want to change the code. This setup merges every T3 Code release into a checkout and
+builds it on their Mac, so it needs build tools, and an agent when a merge conflicts. To move from the
+downloaded one, uninstall that first.
+
+### 0. Ground rules for the agent
 
 - Run every command in a Bash shell on the person's Mac. Don't use `sudo`.
 - Never edit `~/.t3/userdata` (the app's live database and settings). The person points the app
@@ -16,7 +73,7 @@ checks. One step at the end needs the person: an agent can't click the app's tru
 - If a step fails, stop and report the exact error with the fix the script printed. Don't work
   around a check: each one guards against a broken or mismatched UI.
 
-## 1. Check what's installed
+### 1. Check what's installed
 
 ```bash
 ls -d "/Applications/T3 Code (Nightly).app" "/Applications/T3 Code.app" 2>/dev/null
@@ -30,7 +87,7 @@ defaults read "/Applications/T3 Code (Nightly).app/Contents/Info" CFBundleShortV
   Frontend` exists and its `config` names another repo), stop and ask before continuing. This
   setup replaces it.
 
-## 2. Install the prerequisites the script can't install
+### 2. Install the prerequisites the script can't install
 
 The script checks all of these and prints the fix for anything missing. Install up front what
 you can see is missing:
@@ -44,7 +101,7 @@ you can see is missing:
 
 The script installs the Node version the repo asks for through nvm.
 
-## 3. Clone the fork and run the setup script
+### 3. Clone the fork and run the setup script
 
 Clone outside `~/Documents`, `~/Desktop` and `~/Downloads`. Those folders make macOS ask for
 permission before the background updater can open the checkout.
@@ -73,7 +130,7 @@ watch that log.
 
 **Success looks like** the script ending with `✓ Built v<version>` and the "One step left" box.
 
-## 4. The person points the app at the build (manual)
+### 4. The person points the app at the build (manual)
 
 Send the person exactly this:
 
@@ -84,7 +141,7 @@ Send the person exactly this:
 Don't write the app's settings yourself. Trust and Use is the app's own confirmation that the
 person trusts this code. It also remembers the folder.
 
-## 5. Verify
+### 5. Verify
 
 ```bash
 STATE="$HOME/Library/Application Support/T3 Code Custom Frontend"
@@ -99,7 +156,7 @@ Then ask the person to confirm they see the custom UI. The quickest sign is the 
 contribution calendar at the bottom of the sidebar (if `gh` is signed in), and a count on the
 sidebar toggle when threads finish while the sidebar is collapsed.
 
-## Day-to-day
+### Day-to-day
 
 - **Switch** between this frontend and the standard one: **⇧⌘F** in the app, or
   `~/.local/bin/t3-frontend [toggle|custom|standard|status]`. It replaces the app's own ⇧⌘F.
@@ -115,7 +172,7 @@ sidebar toggle when threads finish while the sidebar is collapsed.
 - **Don't leave edits uncommitted** in the checkout. The updater postpones builds until it's
   clean.
 
-## Troubleshooting
+### Troubleshooting
 
 | Symptom                                                    | Fix                                                                                                                                                          |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -127,7 +184,7 @@ sidebar toggle when threads finish while the sidebar is collapsed.
 | Blank or broken window                                     | **View → Restore Bundled Frontend** always works, even when the page is stuck.                                                                               |
 | Calendar is empty                                          | `gh auth login`. To show another account, put `T3CODE_GITHUB_LOGIN=<login>` in the checkout's `.env` and rerun `scripts/custom-frontend/install.sh`.         |
 
-## Uninstall
+### Uninstall
 
 1. In the app: **View → Restore Bundled Frontend**.
 2. `~/Developer/better-t3/scripts/custom-frontend/uninstall.sh` removes the launchd agents,

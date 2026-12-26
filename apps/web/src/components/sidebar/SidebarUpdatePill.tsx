@@ -15,6 +15,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
+import { useBetterT3Update } from "../../state/betterT3Update";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -46,6 +47,7 @@ import {
 } from "../ui/popover";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { BetterT3UpdateButton } from "./BetterT3UpdateButton";
 import {
   DesktopUpdateStatusIcon,
   type DesktopUpdateStatusIconState,
@@ -327,6 +329,9 @@ function SidebarUpdateControl() {
   const isDownloading = state?.status === "downloading";
   const localUpdateVersion =
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
+  const hasAppUpdate = action !== "none" || isDownloading;
+  // Loaded before the release notes open, so their Better T3 part doesn't make them jump.
+  useBetterT3Update(hasAppUpdate && state ? getDesktopUpdateDownloadedVersion(state) : null);
   // A ready installer stays on the version the user confirmed. Only a download refreshes the feed.
   const everything = useUpdateEverything(
     localUpdateVersion,
@@ -728,6 +733,8 @@ function SidebarUpdateControl() {
       {manualVersion && state && !run ? (
         <ManualUpdateNotice version={manualVersion} channel={state.channel} />
       ) : null}
+      {/* An app update brings Better T3 along: the release notes say so instead. */}
+      {!hasAppUpdate && !run && !manualVersion ? <BetterT3UpdateButton /> : null}
       {control}
       {confirmDialog}
     </>

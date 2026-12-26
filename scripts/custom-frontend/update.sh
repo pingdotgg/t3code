@@ -20,8 +20,9 @@ lock=
 trap 'rc=$?; [ -z "${staging:-}" ] || rm -rf "$staging"; [ -z "${lock:-}" ] || [ "$(cat "$lock/pid" 2>/dev/null)" != "$$" ] || rm -rf "$lock"; [ "$FORCE" = 0 ] && exit 0; exit "$rc"' EXIT
 
 CONFLICT_PUSH=
+PUBLISH=
 # shellcheck source=/dev/null
-. "$STATE/config" || exit 1 # REPO, APP, BRANCH, NODE_VERSION, SERVICE_LABEL, CONFLICT_PUSH
+. "$STATE/config" || exit 1 # REPO, APP, BRANCH, NODE_VERSION, SERVICE_LABEL, CONFLICT_PUSH, PUBLISH
 
 log() { echo "[$(date '+%F %T')] $*"; }
 notify() {
@@ -51,8 +52,38 @@ installed="$STATE/frontend"
 case "$(cat "$STATE/mode" 2>/dev/null)" in
   standard) installed="$STATE/builds/custom" ;;
 esac
+NODE_BIN="$HOME/.nvm/versions/node/v$NODE_VERSION/bin/node"
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+# Uploads the packed build for everyone who installed with get.sh. A failed upload keeps the pack,
+# and the next run tries again. The commit is pushed first, so its source is public too.
+publish_packed() {
+  [ -n "$PUBLISH" ] && [ -f "$STATE/publish/latest.json" ] || return 0
+  local url slug commit
+  url=$(git -C "$REPO" config --get "remote.$PUBLISH.url") || {
+    log "Couldn't publish: $REPO has no remote named $PUBLISH"
+    return 1
+  }
+  slug=$(sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##' <<<"$url")
+  commit=$(cut -d' ' -f2 "$STATE/built")
+  if git -C "$REPO" push "$PUBLISH" "$commit:refs/heads/$BRANCH" &&
+    "$NODE_BIN" "$REPO/apps/web/scripts/custom-frontend/frontendPublish.ts" upload "$STATE/publish" "$slug"; then
+    rm -rf "${STATE:?}/publish" "${STATE:?}/publish-failed"
+    log "Published $(cat "$STATE/built") to $slug"
+  else
+    log "Couldn't publish to $slug. Will retry."
+    [ -e "$STATE/publish-failed" ] || notify "Couldn't publish the build" "See $LOG. Will retry."
+    touch "$STATE/publish-failed"
+    return 1
+  fi
+}
+
 if [ "$FORCE" = 0 ] && [ "$(cut -d' ' -f1 "$STATE/built" 2>/dev/null)" = "$tag" ] &&
-  [ -f "$installed/index.html" ]; then exit 0; fi
+  [ -f "$installed/index.html" ]; then
+  publish_packed
+  exit 0
+fi
 head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null) || {
   log "Can't read $REPO (allow T3 Code Frontend Updater in System Settings → Privacy & Security → Files & Folders)"
   exit "$FORCE"
@@ -61,7 +92,6 @@ want="$tag $head"
 
 # The standard copy follows the app even when the fork can't, so ⇧⌘F always reaches a
 # frontend that matches the installed version.
-NODE_BIN="$HOME/.nvm/versions/node/v$NODE_VERSION/bin/node"
 SWITCH="$STATE/service/apps/web/scripts/custom-frontend/frontendSwitch.ts"
 "$NODE_BIN" "$SWITCH" refresh-standard | grep -q Refreshed && log "Refreshed the standard frontend to $version"
 
@@ -75,7 +105,6 @@ fail() {
   exit 1
 }
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export NVM_DIR="$HOME/.nvm"
 # shellcheck source=/dev/null
 . "$NVM_DIR/nvm.sh" && nvm use "$NODE_VERSION" >/dev/null || fail "Node $NODE_VERSION missing" "Run: nvm install $NODE_VERSION"
@@ -174,8 +203,19 @@ clean && [ "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = 
 mkdir -p "$STATE/service/apps/web/scripts/custom-frontend" "$STATE/service/apps/web/vite"
 cp apps/web/scripts/custom-frontend/service.ts apps/web/scripts/custom-frontend/frontendSwitch.ts \
   "$STATE/service/apps/web/scripts/custom-frontend/"
+# A new file, then a rename: Bash is still reading the old one.
+cp scripts/custom-frontend/update.sh "$STATE/update.sh.next" && chmod 755 "$STATE/update.sh.next" &&
+  mv "$STATE/update.sh.next" "$STATE/update.sh"
 cp apps/web/vite/githubContributionsData.ts "$STATE/service/apps/web/vite/"
 launchctl kickstart -k "gui/$(id -u)/$SERVICE_LABEL" 2>/dev/null
+
+if [ -n "$PUBLISH" ]; then
+  # pack writes latest.json last, so a pack that failed is never uploaded.
+  "$NODE_BIN" apps/web/scripts/custom-frontend/frontendPublish.ts pack "$staging" "$STATE/publish" "$version" "$head" || {
+    log "Couldn't pack the build, so it stays unpublished"
+    notify "Couldn't pack the build" "It works here but isn't published. See $LOG"
+  }
+fi
 
 # The build moves straight into place: no copy stays in the repo, and none touches ~/Documents.
 "$NODE_BIN" "$SWITCH" install-custom "$staging" --move || fail "Couldn't install the build" "See $LOG"
@@ -184,5 +224,6 @@ echo "$tag" >"$STATE/base-tag"
 echo "$want" >"$STATE/built"
 rm -f "$STATE/failed" "$STATE/conflict-thread"
 log "Built $tag"
+publish_packed
 [ "$base" != "$tag" ] && notify "Updated to $version" "Your custom frontend now matches the app"
 exit 0

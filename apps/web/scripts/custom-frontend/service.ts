@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A tiny always-on Node service run by launchd, outside the Effect runtime.
 /**
  * Serves the sidebar's GitHub calendar (GET /github-contributions.json) and the frontend switch
- * (GET /frontend, POST /frontend/{toggle,custom,standard}) to the desktop app's pages only.
+ * (GET /frontend, POST /frontend/{toggle,custom,standard}) to the desktop app's pages only. The
+ * sidebar's update button reads GET /frontend/update?app=<version on offer> and posts to it.
  */
 import * as NodeHttp from "node:http";
 
@@ -13,6 +14,7 @@ import {
   status,
   toggle,
   use,
+  usesDownloads,
 } from "./frontendSwitch.ts";
 
 /** The desktop app's page origins (production and development builds). */
@@ -72,6 +74,24 @@ const server = NodeHttp.createServer((req, res) => {
     json(200, JSON.stringify(status()));
     return;
   }
+  if (path === "/frontend/update" && (req.method === "GET" || req.method === "POST")) {
+    const failed = (error: unknown) => {
+      console.warn(`[update] ${String(error)}`);
+      json(409, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+    };
+    if (!usesDownloads()) {
+      json(200, JSON.stringify({ ready: null, next: null }));
+      return;
+    }
+    const version = new URL(req.url ?? "", "http://localhost").searchParams.get("app");
+    const next = version !== null && /^\d[\w.-]*$/.test(version) ? version : null;
+    import("./frontendDownload.ts")
+      .then(({ installNow, updateStatus }): Promise<unknown> =>
+        req.method === "GET" ? updateStatus(next) : installNow().then(() => ({ installed: true })),
+      )
+      .then((body) => json(200, JSON.stringify(body)), failed);
+    return;
+  }
   const action =
     req.method === "POST"
       ? /^\/frontend\/(toggle|custom|standard)$/.exec(path ?? "")?.[1]
@@ -89,6 +109,12 @@ const server = NodeHttp.createServer((req, res) => {
   res.writeHead(404, headers).end();
 });
 
+// `--check` proves a downloaded copy of this service loads before it replaces the running one.
+if (process.argv.includes("--check")) {
+  await import("./frontendDownload.ts");
+  process.exit(0);
+}
+
 server.listen(SERVICE_PORT, "127.0.0.1", () => {
   console.log(`[custom-frontend] http://127.0.0.1:${SERVICE_PORT}`);
   // Keep a standard copy ready, so the first ⇧⌘F switches instantly.
@@ -96,5 +122,12 @@ server.listen(SERVICE_PORT, "127.0.0.1", () => {
     refreshStandard();
   } catch (error) {
     console.warn(`[frontend] ${String(error)}`);
+  }
+  // Loaded on demand: checkouts installed by an older update.sh don't copy this file.
+  if (usesDownloads()) {
+    import("./frontendDownload.ts").then(
+      ({ watchForUpdates }) => watchForUpdates(),
+      (error: unknown) => console.warn(`[update] ${String(error)}`),
+    );
   }
 });
