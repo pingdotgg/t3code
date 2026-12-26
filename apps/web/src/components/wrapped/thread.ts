@@ -1,7 +1,5 @@
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 
-import { clamp } from "./stage";
-
 /** How much of the room between two rows the thread fills. */
 const THICK = 0.62;
 const MOST_ROWS = 81;
@@ -33,8 +31,6 @@ export interface Thread {
   readonly pieces: ReadonlyArray<Piece>;
   /** One for every prompt, first to last. */
   readonly blocks: ReadonlyArray<Block>;
-  /** What the thread says, and where it says it. */
-  readonly words: { readonly x: number; readonly y: number; readonly size: number };
 }
 
 /** Folds the thread into as many rows as give its prompts the biggest blocks. */
@@ -42,27 +38,23 @@ export function layThread(
   { prompts, days }: NonNullable<WrappedReport["longestThread"]>,
   w: number,
   h: number,
-  /** The width of its last words at a size. */
-  wordsAt: (size: number) => number,
 ): Thread {
   const fold = (rows: number) => {
     const row = h / (rows - 1 + THICK);
     const thick = row * THICK;
-    const size = clamp(24, row * 0.9, 64);
     const [left, right] = [(row + thick) / 2, w - (row + thick) / 2];
-    const end = w - wordsAt(size) - size * 0.4;
     const length =
-      right + (right - left) * (rows - 2) + (end - left) + ((rows - 1) * Math.PI * row) / 2;
-    const block = end - left < row ? 0 : Math.min(length / prompts, thick);
-    return { rows, row, thick, size, left, right, end, length, block };
+      right + (right - left) * (rows - 2) + (w - left) + ((rows - 1) * Math.PI * row) / 2;
+    const block = w - left < row ? 0 : Math.min(length / prompts, thick);
+    return { rows, row, thick, left, right, length, block };
   };
-  // The last row of an odd number runs to the right, like the words after it.
+  // The last row of an odd number runs to the right.
   let best = fold(3);
   for (let rows = 5; rows <= MOST_ROWS; rows += 2) {
     const next = fold(rows);
     if (next.block > best.block) best = next;
   }
-  const { rows, row, thick, size, left, right, end, length } = best;
+  const { rows, row, thick, left, right, length } = best;
   const pieces: Piece[] = [];
   let at = 0;
   const add = (long: number, piece: { x: number; y: number; right: boolean; bend?: number }) => {
@@ -73,7 +65,7 @@ export function layThread(
     const forward = index % 2 === 0;
     const y = thick / 2 + index * row;
     const start = index === 0 ? 0 : forward ? left : right;
-    const stop = index === rows - 1 ? end : forward ? right : left;
+    const stop = index === rows - 1 ? w : forward ? right : left;
     add(Math.abs(stop - start), { x: start, y, right: forward });
     if (index < rows - 1) {
       add((Math.PI * row) / 2, { x: stop, y: y + row / 2, right: forward, bend: row / 2 });
@@ -96,12 +88,6 @@ export function layThread(
       from: index === 0 ? -gap / 2 : index * each,
       to: index === prompts - 1 ? length + gap / 2 : (index + 1) * each,
     })),
-    words: {
-      x: end + size * 0.4,
-      // Between very thin rows, the words move down until they clear the row above.
-      y: thick / 2 + (rows - 1) * row + Math.max(0, size * 0.36 - row + thick / 2 + 2),
-      size,
-    },
   };
 }
 

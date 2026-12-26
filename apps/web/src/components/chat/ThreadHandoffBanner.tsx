@@ -11,11 +11,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { mSource, msg, useGT } from "gt-react";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 import { FolderInputIcon, ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
+import { reportProjectFailure } from "~/hooks/useProjectGroupUpdate";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
@@ -26,6 +27,7 @@ import {
   threadHandoffEnvironment,
 } from "~/state/threadHandoff";
 import { useProject } from "~/state/entities";
+import { projectEnvironment } from "~/state/projects";
 import { canMoveThreadWorkspaceAtom, openThreadWorkspaceDialog } from "~/state/threadWorkspace";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { isolateTextDirection } from "~/textDirection";
@@ -88,7 +90,11 @@ export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
+  const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
+    reportFailure: false,
+  });
   const cancel = useAtomCommand(threadHandoffEnvironment.cancel, { reportFailure: false });
   const adopt = useAtomCommand(threadHandoffEnvironment.adopt, { reportFailure: false });
   const [adopting, setAdopting] = useState(false);
@@ -119,13 +125,33 @@ export function useThreadHandoffBannerItem(
         ? gt`Could not move to ${{ machine }}`
         : gt`Moving to ${{ machine }} when this turn ends`,
       actions: canChangeProject ? (
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() =>
-            openThreadWorkspaceDialog(scopeThreadRef(shell.environmentId, shell.id), "project")
-          }
-        >{gt`Move to project…`}</Button>
+        <>
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() =>
+              openThreadWorkspaceDialog(scopeThreadRef(shell.environmentId, shell.id), "project")
+            }
+          >{gt`Move to project…`}</Button>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={cancelling}
+            onClick={() => {
+              setCancelling(true);
+              void moveWorkspace({
+                environmentId: shell.environmentId,
+                input: {
+                  threadId: shell.id,
+                  target: { type: "cancel", projectId: move.projectId },
+                },
+              }).then((result) => {
+                setCancelling(false);
+                reportProjectFailure(gt`Could not cancel the move`, result, m);
+              });
+            }}
+          >{gt`Keep it here`}</Button>
+        </>
       ) : null,
     };
   }

@@ -32,7 +32,7 @@ Threads don't require a project. Pick **No project** (or press `mod+alt+n` on we
 
 Choose **Move to project…** from the thread's menu or the command palette. The thread keeps its conversation and link. Files stay in the folder where you left them.
 
-If the agent is working, choose **Move after this turn**. The current turn finishes in the original folder. Once its checkpoint is saved, the thread moves and queued messages run in the destination project. Reopen **Move to project…** to change the destination or choose **Keep it here** to cancel. If the destination becomes unavailable, queued messages wait until you choose another project or cancel the move.
+You can also pick a project while the agent is working. The current turn finishes in the original folder. Once its checkpoint is saved, the thread moves and queued messages run in the destination project. Reopen **Move to project…** to change the destination. To cancel, choose **Keep it here** above the message box (web/desktop) or in **Move to project…** (mobile). If the destination becomes unavailable, queued messages wait until you choose another project or cancel the move.
 
 If a turn fails because its workspace folder is missing, T3 pauses sending and shows recovery options at the end of the conversation. If you restore the folder yourself, use **Check again** to re-enable sending.
 
@@ -78,7 +78,7 @@ Mobile cannot drag threads or add several selected threads to a group; use web o
 
 ### Group threads by project (beta)
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
+Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project first.
 
 On web and desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
 
