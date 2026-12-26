@@ -703,6 +703,8 @@ function makeManager(input?: {
   sourceControlProvider?: SourceControlProvider["Service"];
   /** Other forges, reached by kind, beside the one the checkout's remotes resolve to. */
   providersByKind?: Readonly<Record<string, SourceControlProvider["Service"]>>;
+  unknownRemoteGeneration?: () => number;
+  hasUnansweredRemote?: () => boolean;
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -813,6 +815,8 @@ function makeManager(input?: {
           },
           resolve: () => Effect.succeed(provider),
           discover: Effect.succeed([]),
+          unknownRemoteGeneration: () => input?.unknownRemoteGeneration?.() ?? 0,
+          hasUnansweredRemote: () => input?.hasUnansweredRemote?.() ?? false,
         }),
       ),
     ),
@@ -1973,6 +1977,60 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         state: "all",
         limit: 100,
       });
+    }),
+  );
+
+  it.effect("status looks a pull request up again once the remote's host has answered", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature"]);
+      let generation = 0;
+      const { manager } = yield* makeManager({
+        unknownRemoteGeneration: () => generation,
+        hasUnansweredRemote: () => generation === 0,
+        providerScenario: {
+          prListSequence: [
+            [],
+            [
+              {
+                number: 12,
+                title: "Feature",
+                url: "https://git.example.test/team/repo/-/merge_requests/12",
+                baseRefName: "main",
+                headRefName: "feature",
+                state: "open",
+              },
+            ],
+          ],
+          prListOtherwise: [
+            {
+              number: 12,
+              title: "Feature",
+              url: "https://git.example.test/team/repo/-/merge_requests/12",
+              baseRefName: "main",
+              headRefName: "feature",
+              state: "open",
+            },
+          ],
+        },
+      });
+
+      expect((yield* manager.status({ cwd: repoDir })).pr).toBeNull();
+      yield* TestClock.adjust("2 seconds");
+      expect((yield* manager.status({ cwd: repoDir })).pr).toBeNull();
+      // A read that waits for the host is not handed what status settled for.
+      const waited = yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature" });
+      expect(waited?.number).toBe(12);
+      expect((yield* manager.status({ cwd: repoDir })).pr).toBeNull();
+
+      generation += 1;
+      yield* TestClock.adjust("2 seconds");
+      expect((yield* manager.status({ cwd: repoDir })).pr?.number).toBe(12);
     }),
   );
 

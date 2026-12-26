@@ -1,6 +1,6 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -364,6 +364,156 @@ it.effect("asks once for every checkout of a server no integration claims", () =
     yield* TestClock.adjust("1 minute");
     yield* resolveUnknown(registry, "a");
     assert.deepStrictEqual(asked, [...once, ...once]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+/** A host CLI whose own files still name a server that does not answer, as `glab config` does. */
+const offlineClaimingCli = (claims: string): SourceControlCliDiscoverySpec => ({
+  ...claimingCli(claims),
+  offlineRemoteArgs: ({ provider }) => [["config", "get", "user", "--host", provider.name]],
+  refineOfflineRemote: ({ context, outputs }) =>
+    outputs[0]?.trim()
+      ? { kind: kind(claims), name: `${claims} Self-Hosted`, baseUrl: context.provider.baseUrl }
+      : null,
+});
+
+const timedOut = ({ operation, command, cwd }: VcsProcess.VcsProcessInput) =>
+  Effect.fail(new VcsProcessTimeoutError({ operation, command, cwd, timeoutMs: 5_000 }));
+
+it.effect("prefers a server that answers over a login for a server that does not", () =>
+  Effect.gen(function* () {
+    let probes = 0;
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [
+        offlineClaimingCli("gitlab"),
+        managedCli("forgejo", ({ context }) =>
+          Effect.succeed({
+            kind: kind("forgejo"),
+            name: "Forgejo",
+            baseUrl: context.provider.baseUrl,
+          }),
+        ),
+      ],
+      run: (input) => {
+        if (input.args[0] === "config") return signedIn("unused");
+        probes += 1;
+        return timedOut(input);
+      },
+    });
+
+    const handle = yield* resolveUnknown(registry, "a");
+    assert.strictEqual(handle.provider.kind, "forgejo");
+    assert.strictEqual(handle.offlineProvider, undefined);
+    // The earlier host may still claim the server once it answers, so it is asked again.
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "forgejo");
+    assert.strictEqual(probes, 2);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect.each([
+  { name: "its CLI's files name", spec: offlineClaimingCli("gitlab"), named: "gitlab" },
+  { name: "nothing names", spec: claimingCli("gitlab"), named: undefined },
+] as const)(
+  "a status read does not wait again on an unanswering server that $name until it answers",
+  ({ spec, named }) =>
+    Effect.gen(function* () {
+      let host: "down" | "stalled" | "up" = "down";
+      let probes = 0;
+      const stalled = yield* Deferred.make<void>();
+      const registry = yield* makeRegistry({
+        remotes: [],
+        discovery: [spec],
+        run: (input) => {
+          if (input.args[0] === "config") return signedIn("unused");
+          probes += 1;
+          return (host === "stalled" ? Deferred.await(stalled) : Effect.void).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                host === "up" ? signedIn("git.example.internal") : timedOut(input),
+              ),
+            ),
+          );
+        },
+      });
+      const kinds = (
+        handle: SourceControlProviderRegistry.SourceControlProviderHandle,
+      ): ReadonlyArray<string | undefined> => [
+        handle.provider.kind,
+        handle.context?.provider.kind,
+        handle.offlineProvider?.kind,
+      ];
+      const unanswered = ["unknown", "unknown", named];
+      const statusRead = (repository: string) =>
+        resolveUnknown(registry, repository).pipe(
+          Effect.provideService(SourceControlProviderRegistry.StatusRead, true),
+        );
+
+      assert.deepStrictEqual(kinds(yield* statusRead("a")), unanswered);
+      yield* TestClock.adjust("4 seconds");
+      assert.deepStrictEqual(kinds(yield* statusRead("b")), unanswered);
+      assert.strictEqual(probes, 1);
+
+      // Still down: reads share one probe and wait only through its first second.
+      yield* TestClock.adjust("1 second");
+      host = "stalled";
+      const reads = yield* Effect.forEach(["a", "b"], (name) => statusRead(name), {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual((yield* Fiber.join(reads)).map(kinds), [unanswered, unanswered]);
+      assert.deepStrictEqual(kinds(yield* statusRead("a")), unanswered);
+      assert.strictEqual(probes, 2);
+      assert.strictEqual(registry.unknownRemoteGeneration(), 0);
+      assert.strictEqual(registry.hasUnansweredRemote(), true);
+
+      // Back up: the next read uses the host, and a settled answer is not asked for again.
+      host = "up";
+      yield* Deferred.succeed(stalled, undefined);
+      yield* Effect.yieldNow;
+      assert.strictEqual(registry.unknownRemoteGeneration(), 1);
+      assert.strictEqual(registry.hasUnansweredRemote(), true);
+      const answered = ["gitlab", "gitlab", undefined];
+      assert.deepStrictEqual(kinds(yield* statusRead("a")), answered);
+      assert.strictEqual(registry.hasUnansweredRemote(), false);
+      yield* TestClock.adjust("10 seconds");
+      assert.deepStrictEqual(kinds(yield* statusRead("b")), answered);
+      assert.strictEqual(probes, 2);
+    }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("an action waits for a server that had not answered, past what a status read does", () =>
+  Effect.gen(function* () {
+    let answersIn: "never" | "1500 millis" = "never";
+    let probes = 0;
+    const registry = yield* makeRegistry({
+      remotes: [],
+      run: (input) => {
+        probes += 1;
+        return answersIn === "never"
+          ? timedOut(input)
+          : Effect.sleep(answersIn).pipe(Effect.andThen(signedIn("git.example.internal")));
+      },
+    });
+    const status = resolveUnknown(registry, "a").pipe(
+      Effect.provideService(SourceControlProviderRegistry.StatusRead, true),
+    );
+
+    assert.strictEqual((yield* status).provider.kind, "unknown");
+    yield* TestClock.adjust("1 minute");
+    answersIn = "1500 millis";
+    const reads = yield* Effect.all([status, resolveUnknown(registry, "a")], {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1500 millis");
+    assert.deepStrictEqual(
+      (yield* Fiber.join(reads)).map((handle) => handle.provider.kind),
+      ["unknown", "gitlab"],
+    );
+    // Nothing the status read was given outlives the answer.
+    assert.strictEqual((yield* status).provider.kind, "gitlab");
+    assert.strictEqual(probes, 2);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 

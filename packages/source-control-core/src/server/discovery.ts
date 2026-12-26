@@ -63,6 +63,15 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly refineUnknownRemote?: (
     input: SourceControlUnknownRemoteRefinementInput,
   ) => SourceControlProviderInfo | null | undefined;
+  /** Reads of the CLI's own files, run only when the remote probe gave no answer. */
+  readonly offlineRemoteArgs?: (
+    context: SourceControlProvider.SourceControlProviderContext,
+  ) => ReadonlyArray<ReadonlyArray<string>>;
+  /** The host those reads name for the remote; `outputs` holds one stdout per read, in order. */
+  readonly refineOfflineRemote?: (input: {
+    readonly context: SourceControlProvider.SourceControlProviderContext;
+    readonly outputs: ReadonlyArray<string>;
+  }) => SourceControlProviderInfo | null;
 };
 
 export type SourceControlApiDiscoverySpec = SourceControlDiscoverySpecBase & {
@@ -438,6 +447,13 @@ class UnknownRemoteUnanswered extends Schema.TaggedError<UnknownRemoteUnanswered
 export interface UnknownRemoteVerdict {
   readonly provider: SourceControlProviderInfo | null;
   readonly settled: boolean;
+  /** The CLI's own files name the host, which did not answer: an identity, not a live host. */
+  readonly offline?: true;
+}
+
+interface RemoteClaim {
+  readonly provider: SourceControlProviderInfo | null;
+  readonly offline?: true;
 }
 
 function refineWithSpec(input: {
@@ -445,40 +461,70 @@ function refineWithSpec(input: {
   readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
   readonly cwd: string;
   readonly context: SourceControlProvider.SourceControlProviderContext;
-}): Effect.Effect<SourceControlProviderInfo | null, Cause.YieldableError> {
+}): Effect.Effect<RemoteClaim, Cause.YieldableError> {
   const { spec, context } = input;
+  const confirmed = (provider: SourceControlProviderInfo | null): RemoteClaim => ({ provider });
   if (spec.type === "managed-cli") {
-    return spec.refineUnknownRemote({ cwd: input.cwd, context });
+    return spec.refineUnknownRemote({ cwd: input.cwd, context }).pipe(Effect.map(confirmed));
   }
   if (spec.type === "api") {
-    return spec.refineUnknownRemote?.({ cwd: input.cwd, context }) ?? Effect.succeed(null);
+    return (spec.refineUnknownRemote?.({ cwd: input.cwd, context }) ?? Effect.succeed(null)).pipe(
+      Effect.map(confirmed),
+    );
   }
-  if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
+  if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(confirmed(null));
   const args = spec.remoteRefinementArgs?.(context) ?? spec.authArgs;
   return Effect.service(HostProcess.Environment).pipe(
-    Effect.flatMap((environment) =>
-      input.process.run({
-        operation: "source-control.discovery.refine-unknown-remote",
-        command: spec.executable,
-        args,
-        cwd: input.cwd,
-        ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
-        allowNonZeroExit: true,
-        timeoutMs: probeTimeoutMs(spec),
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
-      }),
-    ),
-    Effect.catchIf(isMissingExecutable, () => Effect.void),
-    Effect.flatMap((auth) => {
-      const provider =
-        auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });
-      return provider === undefined
-        ? Effect.fail(new UnknownRemoteUnanswered())
-        : Effect.succeed(provider);
+    Effect.flatMap((environment) => {
+      const run = (operation: string, args: ReadonlyArray<string>) =>
+        input.process.run({
+          operation,
+          command: spec.executable,
+          args,
+          cwd: input.cwd,
+          ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
+          allowNonZeroExit: true,
+          timeoutMs: probeTimeoutMs(spec),
+          maxOutputBytes: 8_000,
+          appendTruncationMarker: true,
+        });
+      const offline = Effect.forEach(
+        spec.offlineRemoteArgs?.(context) ?? [],
+        (args) => run("source-control.discovery.offline-remote", args),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.map((reads) =>
+          reads.length === 0 || reads.some((read) => read.exitCode !== 0)
+            ? null
+            : (spec.refineOfflineRemote?.({
+                context,
+                outputs: reads.map((read) => read.stdout),
+              }) ?? null),
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+      return run("source-control.discovery.refine-unknown-remote", args).pipe(
+        Effect.catchIf(isMissingExecutable, () => Effect.void),
+        Effect.flatMap((auth) => {
+          const provider =
+            auth === undefined ? null : spec.refineUnknownRemote({ cwd: input.cwd, context, auth });
+          return provider === undefined
+            ? Effect.fail(new UnknownRemoteUnanswered())
+            : Effect.succeed(confirmed(provider));
+        }),
+        // The CLI's files are read only once its host gave no answer, so a host that answers
+        // costs the one probe it always did.
+        Effect.catch((unanswered) =>
+          Effect.flatMap(offline, (provider) =>
+            provider === null
+              ? Effect.fail(unanswered)
+              : Effect.succeed<RemoteClaim>({ provider, offline: true }),
+          ),
+        ),
+      );
     }),
     Effect.when(isExecutableOnPath(spec.executable)),
-    Effect.map(Option.getOrNull),
+    Effect.map(Option.getOrElse(() => confirmed(null))),
   );
 }
 
@@ -492,12 +538,19 @@ export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvide
     const results = yield* Effect.forEach(input.specs, (spec) =>
       refineWithSpec({ ...input, spec }).pipe(Effect.result),
     );
-    // An earlier integration that could not answer might have claimed this host.
+    // An earlier integration that could not answer might have claimed this host. One that only
+    // holds the host in its own files gives way to any later integration whose host answers.
     let settled = true;
+    let offline: SourceControlProviderInfo | null = null;
     for (const result of results) {
       if (Result.isFailure(result)) settled = false;
-      else if (result.success !== null) return { provider: result.success, settled };
+      else if (result.success.offline) offline ??= result.success.provider;
+      else if (result.success.provider !== null) {
+        return { provider: result.success.provider, settled: settled && offline === null };
+      }
     }
-    return { provider: null, settled };
+    return offline === null
+      ? { provider: null, settled }
+      : { provider: offline, settled, offline: true };
   },
 );
