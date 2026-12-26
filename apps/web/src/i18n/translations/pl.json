@@ -2943,6 +2943,8 @@
   "897828fd7229e34a": "Grok, Composer i Auto korzystają z tego limitu.",
   "d434264a12bbb47c": "Inne modele",
   "8fd193dc021bfb86": "Limit użycia dla modeli zewnętrznych, takich jak Claude, GPT i Gemini.",
+  "cd69e8e215d7aac8": "Wydatki zespołu",
+  "2931bfb53e4b6744": ["Wykorzystano ", ["used"], " z ", ["limit"], " · Pozostało ", ["remaining"]],
   "0f3a7823d6ec8641": [["provider"], " na ", ["environment"]],
   "bab82f0afb2e27af": "Zezwól na dostęp do użycia, aby zobaczyć limity tego agenta.",
   "8d4299c18369f2e4": "To konto nie ma limitów subskrypcji.",

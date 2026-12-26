@@ -15,6 +15,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  displayLimitWindows,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
@@ -23,6 +24,7 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { cursorUsageWindowDetails } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -171,6 +173,8 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
+    ["cursor", ["teamSpend"], "claude-opus-5-5", false, undefined, undefined],
+    ["cursor", ["teamSpend"], "composer-2.5", false, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
@@ -1068,6 +1072,70 @@ describe("pooled account columns", () => {
     expect.soft(claude?.windows.map((row) => row.remainingPercent)).toEqual([40, 1, 70]);
     expect.soft(cursor?.windows.map((row) => row.remainingPercent)).toEqual([60, 0, 80]);
     expect(accounts).toEqual(snapshot);
+  });
+
+  it("formats Cursor team spend without summing across logins or hiding labels", () => {
+    const cursor = ProviderDriverKind.make("cursor");
+    const teamWindow = (usedCents: number, limitCents: number) => ({
+      id: "teamSpend",
+      kind: "monthly" as const,
+      label: "Team spend",
+      usedPercent: Math.min(100, (usedCents / limitCents) * 100),
+      spend: { usedCents, limitCents },
+    });
+    const cursorAccount = (
+      key: string,
+      windows: LimitAccount["limits"]["windows"],
+    ): LimitAccount => ({
+      ...account(key, windows),
+      driver: cursor,
+    });
+
+    // Duplicate total+auto alongside teamSpend hides total but keeps auto's label.
+    const [withDuplicateTotal] = collectLimitPools(
+      [
+        cursorAccount("a", [
+          { id: "totalPercentUsed", kind: "monthly", label: "Overall", usedPercent: 30 },
+          { id: "autoPercentUsed", kind: "monthly", label: "Cursor Models", usedPercent: 30 },
+          teamWindow(12500, 100000),
+        ]),
+      ],
+      now,
+    );
+    expect(displayLimitWindows(withDuplicateTotal!).map((row) => row.id)).toEqual([
+      "autoPercentUsed",
+      "teamSpend",
+    ]);
+    expect(cursorUsageWindowDetails("autoPercentUsed", withDuplicateTotal!)).toMatchObject({
+      label: "Cursor Models",
+    });
+    expect(cursorUsageWindowDetails("teamSpend", withDuplicateTotal!)).toEqual({
+      id: "teamSpend",
+      label: "Team spend",
+      description: "$125.00 of $1,000.00 used · $875.00 left",
+    });
+
+    // Over-budget spend clamps remaining dollars to $0.00.
+    const [overBudget] = collectLimitPools([cursorAccount("a", [teamWindow(12500, 10000)])], now);
+    expect(cursorUsageWindowDetails("teamSpend", overBudget!)).toEqual({
+      id: "teamSpend",
+      label: "Team spend",
+      description: "$125.00 of $100.00 used · $0.00 left",
+    });
+
+    // Multiple logins may share the same team; never sum their dollar budgets.
+    const [multiLogin] = collectLimitPools(
+      [
+        cursorAccount("a", [teamWindow(12500, 100000)]),
+        cursorAccount("b", [teamWindow(12500, 100000)]),
+      ],
+      now,
+    );
+    expect(cursorUsageWindowDetails("teamSpend", multiLogin!)).toEqual({
+      id: "teamSpend",
+      label: "Team spend",
+      description: undefined,
+    });
   });
 
   it.each([false, true])("groups Antigravity model families (unnamed: %s)", (unnamed) => {

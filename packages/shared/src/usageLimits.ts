@@ -33,6 +33,8 @@ export function planUsageWindows(
   driver: string | undefined,
   windows: ReadonlyArray<ServerProviderUsageWindow>,
 ) {
+  // The on-demand team budget has no bearing on included model allowances.
+  if (driver === "cursor") return windows.filter(({ id }) => id !== "teamSpend");
   return driver === "codex" && windows.some(({ id }) => id === "primary" || id === "secondary")
     ? windows.filter(({ id }) => id !== "individual")
     : windows;
@@ -226,7 +228,8 @@ export const CURSOR_USAGE_WINDOWS = [
 export function cursorUsageWindowDetails(id: string, pool: LimitPool) {
   const details = CURSOR_USAGE_WINDOWS.find((window) => window.id === id);
   return details &&
-    ((pool.windows.length === 1 && id === "totalPercentUsed") || hasDuplicateCursorTotal(pool))
+    ((pool.windows.length === 1 && id === "totalPercentUsed") ||
+      (pool.windows.length === 2 && hasDuplicateCursorTotal(pool)))
     ? { ...details, label: null, description: undefined }
     : details;
 }
@@ -633,7 +636,7 @@ export interface LimitPool {
 }
 
 function hasDuplicateCursorTotal(pool: LimitPool): boolean {
-  if (pool.windows.length !== 2) return false;
+  if (pool.windows.some(({ id }) => id === "apiPercentUsed")) return false;
   const total = pool.windows.find((window) => window.id === "totalPercentUsed");
   const auto = pool.windows.find((window) => window.id === "autoPercentUsed");
   return (
