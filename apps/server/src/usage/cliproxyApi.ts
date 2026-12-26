@@ -197,10 +197,23 @@ function grokUsageResponseToLimits(response: typeof GrokUsageResponse.Type, chec
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 
-class ProviderRefusalError extends Schema.TaggedError<ProviderRefusalError>()(
-  "ProviderRefusalError",
-  { detail: Schema.String, reason: Schema.Literals(["missingScope", "rateLimited", "other"]) },
-) {}
+class ProviderMissingScopeError extends Schema.TaggedError<ProviderMissingScopeError>()(
+  "ProviderMissingScopeError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+class ProviderRateLimitedError extends Schema.TaggedError<ProviderRateLimitedError>()(
+  "ProviderRateLimitedError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 
 // Hub responses can contain credentials; expose only failure kind, HTTP status or Node code.
 const describeManagementFailure = (error: unknown) => {
@@ -253,7 +266,11 @@ const creditRedeemRequestId = Effect.fn("CliproxyApi.creditRedeemRequestId")(fun
 type AuthFile = typeof AuthFile.Type;
 /** Sends one upstream request with the account's token, as GET or as a JSON POST of `data`. */
 type HubCall = (url: string, data?: unknown) => Effect.Effect<string, HubCallError>;
-type HubCallError = UsageLimitSourceError | ProviderRefusalError | Schema.SchemaError;
+type HubCallError =
+  | UsageLimitSourceError
+  | ProviderMissingScopeError
+  | ProviderRateLimitedError
+  | Schema.SchemaError;
 type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
 interface HubProvider {
   readonly driver: ProviderDriverKind;
@@ -394,17 +411,18 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         "User-Agent": "claude-code/2.1.273",
       }),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
+        const usageFromQuota = (error: ProviderMissingScopeError | ProviderRateLimitedError) =>
+          Effect.fromOption(claudeUsageFromQuota(account.quota, checkedAt)).pipe(
+            Effect.mapError(() => error),
+          );
         const usage = yield* call("https://api.anthropic.com/api/oauth/usage").pipe(
           Effect.flatMap(decodeClaudeUsage),
           Effect.catchTags({
             // Tokens from `claude setup-token` cannot read their usage, and repeated tries get rate-limited.
-            // A rate-limited account with an email keeps its last full reading instead.
-            ProviderRefusalError: (error) =>
-              error.reason === "missingScope" || (error.reason === "rateLimited" && !account.email)
-                ? Effect.fromOption(claudeUsageFromQuota(account.quota, checkedAt)).pipe(
-                    Effect.mapError(() => error),
-                  )
-                : Effect.fail(error),
+            ProviderMissingScopeError: usageFromQuota,
+            // An account with an email keeps its last full reading instead.
+            ProviderRateLimitedError: (error) =>
+              account.email ? Effect.fail(error) : usageFromQuota(error),
           }),
         );
         const model_scoped = (usage.limits ?? []).flatMap((limit) =>
@@ -530,15 +548,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
       if (response.status_code === 429) {
-        return yield* new ProviderRefusalError({ detail: rateLimitDetail, reason: "rateLimited" });
+        return yield* new ProviderRateLimitedError({ detail: rateLimitDetail });
       }
-      return yield* new ProviderRefusalError({
-        detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
-        reason:
-          response.status_code === 403 && response.body.includes("user:profile")
-            ? "missingScope"
-            : "other",
-      });
+      const detail = `The provider refused the hub request (HTTP ${response.status_code}).`;
+      return yield* response.status_code === 403 && response.body.includes("user:profile")
+        ? new ProviderMissingScopeError({ detail })
+        : new UsageLimitSourceError({ detail });
     }
     return response.body;
   });
@@ -689,9 +704,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
           ? error
           : new UsageLimitSourceError({
               detail:
-                error._tag === "ProviderRefusalError"
-                  ? error.detail
-                  : "The hub returned an unexpected reset-credit response.",
+                error._tag === "SchemaError"
+                  ? "The hub returned an unexpected reset-credit response."
+                  : error.detail,
             }),
       ),
     );
