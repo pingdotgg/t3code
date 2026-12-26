@@ -5,7 +5,7 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { textDirection } from "~/textDirection";
@@ -118,6 +118,7 @@ export default function BinaryViewer(props: {
   readonly src: string;
   readonly name: string;
   readonly kind: "archive" | "sqlite";
+  readonly archiveLimitAction?: ReactNode;
   readonly onRetry?: () => void;
   readonly onLoad?: () => void;
   readonly allowLargeFile?: boolean;
@@ -139,8 +140,7 @@ export default function BinaryViewer(props: {
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(true);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
+  const [error, setError] = useState<string | PreviewFailure | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextEntryIdRef = useRef(0);
@@ -168,10 +168,10 @@ export default function BinaryViewer(props: {
       type: "module",
     });
     workerRef.current = worker;
-    const fail = (message: string) => {
+    const fail = (failure: string | PreviewFailure) => {
       if (controller.signal.aborted) return;
       activeEntryIdRef.current = null;
-      setError(message);
+      setError(failure);
       setBusy(false);
       controller.abort();
       worker.terminate();
@@ -199,10 +199,8 @@ export default function BinaryViewer(props: {
       setBusy(false);
       if (result.type !== "error") handleLoad();
       if (result.type === "password") setIncorrectPassword(result.incorrect);
-      else if (result.type === "error") {
-        setDownloadTooLarge(result.code === "document-too-large" ? result : null);
-        setError(previewFailureText(result, resolve));
-      } else if (result.type === "archive") {
+      else if (result.type === "error") setError(result);
+      else if (result.type === "archive") {
         setArchive(result);
         if (result.sizeBytes !== undefined) setSizeBytes(result.sizeBytes);
       } else if (result.type === "entry") setEntry(result);
@@ -241,8 +239,10 @@ export default function BinaryViewer(props: {
         })
         .catch((cause: unknown) => {
           if (controller.signal.aborted) return;
-          setDownloadTooLarge(previewDownloadFailure(cause));
-          fail(previewErrorText(cause, resolve(msg("Could not read this file.")), resolve));
+          fail(
+            previewDownloadFailure(cause) ??
+              previewErrorText(cause, resolve(msg("Could not read this file.")), resolve),
+          );
         });
     return () => {
       controller.abort();
@@ -264,6 +264,15 @@ export default function BinaryViewer(props: {
   const formatArchiveModifiedDate = createArchiveModifiedDateFormatter(locale);
   const archiveRows = archive ? listArchiveFolderRows(archive.entries, folder) : [];
   const heading = selectedPath ?? (folder || archive?.volume || gt`Archive contents`);
+  const failure = typeof error === "string" ? { message: error } : error;
+  const downloadTooLarge = failure?.code === "document-too-large";
+  const archiveLimit =
+    failure?.code === "archive-too-many-entries" ||
+    failure?.code === "archive-expanded-too-large" ||
+    failure?.code === "archive-path-too-long" ||
+    failure?.code === "archive-metadata-too-large" ||
+    failure?.code === "disk-image-too-many-entries" ||
+    (!archive && failure?.code === "disk-image-too-large");
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
@@ -382,11 +391,12 @@ export default function BinaryViewer(props: {
             send({ type: "unlock", password });
           }}
         />
-      ) : error ? (
+      ) : failure ? (
         <FileSurfaceFailure
-          message={error}
-          onRetry={downloadTooLarge ? undefined : props.onRetry}
-          downloadSize={{ src: props.src, sizeBytes: downloadTooLarge?.sizeBytes }}
+          message={previewFailureText(failure, messages)}
+          onRetry={downloadTooLarge || archiveLimit ? undefined : props.onRetry}
+          actions={archiveLimit ? props.archiveLimitAction : null}
+          downloadSize={{ src: props.src, sizeBytes: failure.sizeBytes }}
           onLoadAnyway={downloadTooLarge && !props.allowLargeFile ? props.onLoadAnyway : undefined}
         />
       ) : busy ? (

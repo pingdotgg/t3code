@@ -430,6 +430,13 @@ export function AttachmentFilePreview(props: {
     loadedViewerUrl.current = url;
   };
 
+  const revealButton = revealLabel ? (
+    <Button variant="outline" size="sm" onClick={reveal}>
+      <FolderOpenIcon />
+      {revealLabel}
+    </Button>
+  ) : null;
+
   const body = failure ? (
     <FileSurfaceFailure
       message={failure}
@@ -497,6 +504,15 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       kind={kind}
+      archiveLimitAction={
+        revealButton ??
+        (props.hideSave ? null : (
+          <Button variant="outline" size="sm" disabled={saving} onClick={save}>
+            <DownloadIcon />
+            {saving ? gt`Preparing file…` : gt({ context: "verb, saves a file" })`Download`}
+          </Button>
+        ))
+      }
       isLocalFile={isLocalFile}
       onRetry={() => setRevision((value) => value + 1)}
       onLoad={handleViewerLoad}
@@ -579,12 +595,7 @@ export function AttachmentFilePreview(props: {
           <T>Save it to open in an app that supports this format.</T>
         )}
       </p>
-      {revealLabel ? (
-        <Button variant="outline" size="sm" className="mt-3" onClick={reveal}>
-          <FolderOpenIcon />
-          {revealLabel}
-        </Button>
-      ) : null}
+      {revealButton ? <div className="mt-3">{revealButton}</div> : null}
     </div>
   );
 
