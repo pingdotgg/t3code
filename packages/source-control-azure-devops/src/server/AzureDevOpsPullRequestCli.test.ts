@@ -322,6 +322,34 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("does not send a token sign-in with no authored pull requests to az login", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation(({ args }) =>
+        args[0] === "repos"
+          ? Effect.succeed(output("[]"))
+          : Effect.fail(
+              new AzureDevOpsCli.AzureDevOpsCliAuthenticationError({
+                operation: "execute",
+                command: "az",
+                cwd: "/w",
+                argumentCount: args.length,
+                cause: "Please run 'az login' to setup account.",
+              }),
+            ),
+      );
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+      const failure = yield* cli.getViewer({ cwd: "/w" }).pipe(
+        Effect.match({
+          onFailure: (error) => error.detail,
+          onSuccess: () => null,
+        }),
+      );
+
+      expect(failure ?? "").not.toContain("az login");
+    }),
+  );
+
   it.effect("sends a description that starts with a dash as one value, not as a flag", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(output("{}")));
