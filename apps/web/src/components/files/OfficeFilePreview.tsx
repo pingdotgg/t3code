@@ -1,9 +1,14 @@
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 
+import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 
-const OfficeViewer = lazy(() => import("./OfficeViewer"));
+const OfficeViewer = lazyPanel(() => import("./OfficeViewer"), <FileSurfaceLoading />);
+const OpenXmlOfficeViewer = lazyPanel(
+  () => import("./OpenXmlOfficeViewer"),
+  <FileSurfaceLoading />,
+);
 
 export function OfficeFilePreview(props: {
   readonly src: string;
@@ -15,14 +20,11 @@ export function OfficeFilePreview(props: {
 }) {
   const [loadAnyway, setLoadAnyway] = useState(false);
   const allowLargeFile = props.isLocalFile === true || loadAnyway;
-  return (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <OfficeViewer
-        key={JSON.stringify([props.src, props.kind, props.sizeBytes, allowLargeFile])}
-        {...props}
-        allowLargeFile={allowLargeFile}
-        onLoadAnyway={() => setLoadAnyway(true)}
-      />
-    </Suspense>
+  const key = JSON.stringify([props.src, props.kind, props.sizeBytes, allowLargeFile]);
+  const source = { ...props, allowLargeFile, onLoadAnyway: () => setLoadAnyway(true) };
+  return props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx" ? (
+    <OpenXmlOfficeViewer key={key} {...source} kind={props.kind} />
+  ) : (
+    <OfficeViewer key={key} {...source} kind={props.kind} />
   );
 }
