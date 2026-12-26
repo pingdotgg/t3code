@@ -96,7 +96,7 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const readCredits = yield* ClaudeResetCredits.makeClaudeResetCreditsReader;
+      const readCredits = yield* ClaudeResetCredits.makeClaudeResetCreditsReader("login");
       const credits = yield* readCredits(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
@@ -129,7 +129,7 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const makeRead = ClaudeResetCredits.makeClaudeResetCreditsReader.pipe(
+      const makeRead = ClaudeResetCredits.makeClaudeResetCreditsReader("login").pipe(
         Effect.map((readCredits) =>
           readCredits(configDir, "2.1.0").pipe(
             Effect.map((result) => result?.nextCreditId),
@@ -162,13 +162,13 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       expect(yield* read).toBeUndefined();
       expect(requests).toBe(5);
 
-      // A credit spent through one instance is gone from every instance on the same login
-      // directory, even if Claude refuses their next read.
+      // A credit spent through one instance is gone from every instance on the same login,
+      // even if Claude refuses their next read.
       answer = { status: 200, body: credits };
       yield* TestClock.adjust("5 minutes");
       expect(yield* read).toBe("grant_a");
       expect(yield* readOther).toBe("grant_a");
-      yield* redeem(configDir, () => Effect.succeed("reset"));
+      yield* redeem("login", () => Effect.succeed("reset"));
       answer = { status: 429, body: {} };
       expect(yield* read).toBeUndefined();
       expect(yield* readOther).toBeUndefined();

@@ -258,10 +258,12 @@ interface KnownCredits {
 
 /**
  * Reads one login's reset credits. A read that fails says nothing about the credits, so the last
- * answer stands until Claude gives a new one, the token changes, or any instance sharing the login
- * directory redeems a credit.
+ * answer stands until Claude gives a new one, the token changes, or any instance with the same
+ * `loginKey` redeems a credit.
  */
-export const makeClaudeResetCreditsReader = Effect.gen(function* () {
+export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsReader")(function* (
+  loginKey: string,
+) {
   const coordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
   const known = yield* Ref.make<KnownCredits | undefined>(undefined);
 
@@ -269,7 +271,7 @@ export const makeClaudeResetCreditsReader = Effect.gen(function* () {
     function* (configDir: string, version: string) {
       const token = yield* readAccessToken(configDir);
       if (!token) return undefined;
-      const redemptions = yield* coordinator.redemptions(configDir);
+      const redemptions = yield* coordinator.redemptions(loginKey);
       const stillKnown = (previous: KnownCredits | undefined): KnownCredits =>
         previous?.token === token && previous.redemptions === redemptions
           ? previous
@@ -281,7 +283,7 @@ export const makeClaudeResetCreditsReader = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
         // A credit was redeemed meanwhile, so this answer may still list it.
-        if ((yield* coordinator.redemptions(configDir)) !== redemptions) return undefined;
+        if ((yield* coordinator.redemptions(loginKey)) !== redemptions) return undefined;
         const nowMs = yield* Clock.currentTimeMillis;
         current = yield* Ref.modify(known, (latest) => {
           let next = stillKnown(latest);

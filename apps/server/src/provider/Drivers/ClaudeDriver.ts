@@ -241,7 +241,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
       ),
     );
-    const readResetCredits = yield* ClaudeResetCredits.makeClaudeResetCreditsReader;
+    const readResetCredits =
+      yield* ClaudeResetCredits.makeClaudeResetCreditsReader(continuationGroupKey);
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -481,7 +482,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         if (!grantId || !current.version) return "noCredit" as const;
         const version = current.version;
         return yield* resetCreditCoordinator.redeem(
-          configDir,
+          continuationGroupKey,
           (requestId) =>
             ClaudeResetCredits.consumeClaudeResetCredit({
               configDir,
