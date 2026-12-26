@@ -8642,73 +8642,123 @@ describe("ClaudeAdapter rollback", () => {
   );
 
   it.effect.each([
-    { when: "after a reply", clearsHead: true },
-    { when: "before Claude starts it", clearsHead: false },
-    { when: "before any reply", clearsHead: true },
-    { when: "before any reply, with a steer", clearsHead: false },
-    { when: "during /compact", clearsHead: false },
-  ] as const)("a turn stopped $when after a rollback resumes at the right head", (scenario) =>
+    { withOutput: true, expectedHeadAfterInterrupt: undefined },
+    { withOutput: false, expectedHeadAfterInterrupt: "00000000-0000-4000-8000-000000025510" },
+  ])(
+    "interrupted turn after rollback (withOutput=$withOutput) updates resumeSessionAt",
+    ({ withOutput, expectedHeadAfterInterrupt }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const pinnedHead = "00000000-0000-4000-8000-000000025510";
+        const pinnedThread: OrchestrationV2ProviderThread = {
+          ...h.providerThread,
+          nativeConversationHeadRef: {
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
+            nativeId: pinnedHead,
+            strength: "weak",
+          },
+        };
+        yield* h.startTurn("Run sleep 60.", {
+          providerThread: pinnedThread,
+          providerTurnOrdinal: 2,
+          nativeThreadHasTurns: true,
+        });
+        assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
+        if (withOutput) {
+          yield* h.claude.emitAndWait(F.assistantText("Noted. Running sleep."));
+        }
+        const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
+        yield* h.runtime.interruptTurn({
+          providerThread: pinnedThread,
+          providerTurnId: activeTurn.providerTurn.id,
+        });
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+        const afterInterrupt = h.lastProviderThread();
+        assert.equal(
+          afterInterrupt.nativeConversationHeadRef?.nativeId,
+          expectedHeadAfterInterrupt,
+        );
+
+        yield* h.startTurn("What is the secret word?", {
+          providerThread: afterInterrupt,
+          providerTurnOrdinal: 3,
+          nativeThreadHasTurns: true,
+        });
+        assert.equal(h.claude.processCount(), 2);
+        assert.equal(h.claude.latestOptions()?.resumeSessionAt, expectedHeadAfterInterrupt);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { when: "before any reply", resumes: true },
+    { when: "while a prompt hook runs", resumes: false },
+    { when: "before any reply, with a steer", resumes: false },
+    { when: "during /compact", resumes: false },
+  ] as const)("a turn stopped $when is a rollback and fork point: $resumes", ({ when, resumes }) =>
     Effect.gen(function* () {
-      const { when, clearsHead } = scenario;
-      const h = yield* makeClaudeHarness();
-      const pinnedHead = "00000000-0000-4000-8000-000000025510";
-      const pinnedThread: OrchestrationV2ProviderThread = {
-        ...h.providerThread,
-        nativeConversationHeadRef: {
-          driver: ClaudeAdapter.CLAUDE_PROVIDER,
-          nativeId: pinnedHead,
-          strength: "weak",
-        },
-      };
-      const input = yield* h.startTurn(when === "during /compact" ? "/compact" : "Run sleep 60.", {
-        providerThread: pinnedThread,
-        providerTurnOrdinal: 2,
-        nativeThreadHasTurns: true,
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const environment = yield* savedClaudeHome(NATIVE_SESSION);
+      const h = yield* makeClaudeHarness({
+        environment,
+        query: { onForkSession: () => Effect.succeed({ sessionId: "forked" }) },
       });
-      assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
+      const input = yield* h.startTurn(when === "during /compact" ? "/compact" : "Write an essay.");
       const prompt = h.claude.promptUuid(0);
-      if (when !== "before Claude starts it") {
-        yield* h.claude.emitAndWait(F.commandLifecycle(prompt, "started"));
+      yield* h.claude.emitAndWait(F.commandLifecycle(prompt, "started"));
+      if (when === "before any reply, with a steer") yield* h.steerTurn(input, "Keep it short.");
+      // Claude stores a started prompt only once its UserPromptSubmit hooks finish.
+      if (when !== "while a prompt hook runs") {
+        yield* fileSystem.writeFileString(
+          path.join(
+            environment.CLAUDE_CONFIG_DIR,
+            "projects",
+            "-workspace",
+            `${NATIVE_SESSION}.jsonl`,
+          ),
+          `${encodeJsonString({ type: "user", uuid: prompt, parentUuid: null })}\n`,
+          { flag: "a" },
+        );
       }
-      if (when === "before any reply, with a steer") yield* h.steerTurn(input, "Use 30 seconds.");
-      if (when === "after a reply") {
-        yield* h.claude.emitAndWait(F.assistantText("Noted. Running sleep."));
-      }
-      const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
       yield* h.runtime.interruptTurn({
-        providerThread: pinnedThread,
-        providerTurnId: activeTurn.providerTurn.id,
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
       });
       assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
-      let providerThread = h.lastProviderThread();
-      let expectedHead = clearsHead ? undefined : pinnedHead;
-      assert.equal(providerThread.nativeConversationHeadRef?.nativeId, expectedHead);
 
-      if (when === "before any reply") {
-        const stopped = h.lastProviderTurn();
-        ({ providerThread } = yield* h.runtime.rollbackThread({
-          providerThread,
-          target: {
-            type: "provider_turn",
-            checkpointId: CheckpointId.make("checkpoint-stopped-before-reply"),
-            appRunOrdinal: 2,
-            providerTurn: stopped,
-          },
-          providerThreadTurns: [
-            stopped,
-            { ...stopped, id: ProviderTurnId.make("turn-after-stopped"), ordinal: 3 },
-          ],
-        }));
-        expectedHead = prompt;
-      }
-
-      yield* h.startTurn("What is the secret word?", {
-        providerThread,
-        providerTurnOrdinal: 3,
-        nativeThreadHasTurns: true,
+      const stopped = h.lastProviderTurn();
+      const turns = [stopped, { ...stopped, id: ProviderTurnId.make("next"), ordinal: 2 }];
+      const message = { ...input.message, role: "user" as const };
+      const rollback = h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-stopped"),
+          appRunOrdinal: 1,
+          providerTurn: stopped,
+          message,
+        },
+        providerThreadTurns: turns,
       });
-      assert.equal(h.claude.processCount(), 2);
-      assert.equal(h.claude.latestOptions()?.resumeSessionAt, expectedHead);
+      const fork = h.runtime.forkThread({
+        sourceProviderThread: h.lastProviderThread(),
+        sourceProviderTurns: turns,
+        providerTurnId: stopped.id,
+        message,
+        targetThreadId: ThreadId.make("side"),
+      });
+      if (!resumes) {
+        assert.instanceOf(
+          yield* Effect.flip(rollback),
+          ProviderAdapter.ProviderAdapterRollbackThreadError,
+        );
+        assert.instanceOf(yield* Effect.flip(fork), ProviderAdapter.ProviderAdapterForkThreadError);
+        return;
+      }
+      const { providerThread } = yield* rollback;
+      assert.equal(providerThread.nativeConversationHeadRef?.nativeId, prompt);
+      yield* fork;
+      assert.equal(h.claude.forkCalls()[0]?.options.upToMessageId, prompt);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
