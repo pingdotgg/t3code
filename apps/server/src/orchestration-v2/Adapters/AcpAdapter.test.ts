@@ -4218,7 +4218,17 @@ describe("AcpAdapter", () => {
           appRunOrdinal: 0,
         },
       });
-      assert.isString(rolledBack.providerThread.nativeThreadRef?.nativeId);
+      assert.isNull(rolledBack.providerThread.nativeThreadRef);
+      assert.deepEqual(
+        (yield* acp.harness.session.readThreadSnapshot({
+          providerThread: rolledBack.providerThread,
+        })).messages,
+        [],
+      );
+      const eventsBeforeSecond = sessionEventCount;
+      yield* acp.harness.session.startTurn(
+        yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2, rollbackThreadId),
+      );
       assert.equal(
         acp.runtimeInputs[1]?.processEnvironment?.T3_ACP_MCP_AUTHORIZATION,
         "Bearer rollback-target-token",
@@ -4233,16 +4243,6 @@ describe("AcpAdapter", () => {
           (v) => v.name === "T3_ACP_MCP_AUTHORIZATION",
         )?.value,
         "Bearer rollback-target-token",
-      );
-      assert.deepEqual(
-        (yield* acp.harness.session.readThreadSnapshot({
-          providerThread: rolledBack.providerThread,
-        })).messages,
-        [],
-      );
-      const eventsBeforeSecond = sessionEventCount;
-      yield* acp.harness.session.startTurn(
-        yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2, rollbackThreadId),
       );
       assert.equal(
         (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
