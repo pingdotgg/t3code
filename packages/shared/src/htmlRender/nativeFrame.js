@@ -1,11 +1,14 @@
 import { contentHeight } from "./contentHeight.js";
 import { NATIVE_FRAME_METHOD } from "./protocol.ts";
 
-// The height is reported only this long after the reader taps in the page. A page that loads,
-// scrolls past or resizes by itself posts nothing beyond its overflow.
+// A height is first reported only this long after the reader taps in the page. A page that
+// loads, scrolls past or resizes by itself posts nothing beyond its overflow.
 const FOLLOW_MS = 2000;
 
 let followUntil = 0;
+// Once a tap has moved the frame it also follows the page back down, whenever that happens, so
+// what the reader opened cannot leave the frame taller than the page.
+let live = false;
 let lastOverflow;
 let observedHeight;
 let lastHeight;
@@ -17,9 +20,11 @@ function report() {
   const y = Math.max(root.scrollHeight, body?.scrollHeight ?? 0) > window.innerHeight + 1;
   const overflow = `${x},${y}`;
   observedHeight = contentHeight();
-  const height = performance.now() < followUntil ? observedHeight : lastHeight;
+  const follows = performance.now() < followUntil || (live && observedHeight < lastHeight);
+  const height = follows ? observedHeight : lastHeight;
   if (overflow === lastOverflow && height === lastHeight) return;
   const params = height === lastHeight ? { x, y } : { x, y, height };
+  if (height !== lastHeight) live = true;
   lastOverflow = overflow;
   lastHeight = height;
   const message = JSON.stringify({ jsonrpc: "2.0", method: NATIVE_FRAME_METHOD, params });
@@ -32,7 +37,7 @@ function follow(event) {
   const now = performance.now();
   // A checkbox is already checked when its click arrives, so the height to compare with is the
   // last one seen, not the one now. Only what the reader changed moves the frame.
-  if (now >= followUntil) lastHeight = observedHeight;
+  if (!live && now >= followUntil) lastHeight = observedHeight;
   followUntil = now + FOLLOW_MS;
 }
 
