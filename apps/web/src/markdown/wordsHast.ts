@@ -13,6 +13,7 @@ import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
@@ -511,6 +512,7 @@ interface MarkdownHtml {
 }
 
 function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
+  const source = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
   return {
     markdown,
     options,
@@ -518,7 +520,7 @@ function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
     render: (respell, escapeHtml) =>
       decoder.decode(
         renderToHtml(
-          respell ? respell(markdown) : markdown,
+          respell ? respell(source) : source,
           { ...options, ...(escapeHtml && { escapeHtml }), sourcePositions: true },
           markdown,
         ),

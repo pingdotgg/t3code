@@ -566,6 +566,34 @@ it.each([
   expect(serializeEditorDoc(editor.state.doc).value).toBe(pasted);
 });
 
+// A drag leaves the code styled; a caret in it shows its backticks, one position each.
+it.each([
+  { place: "at the caret", from: 9, to: 9, expected: "run `fooone $babysit bar` out" },
+  { place: "over a keyboard selection", from: 6, to: 9, expected: "run `one $babysit bar` out" },
+  { place: "over a mouse selection", from: 5, to: 8, expected: "run `one $babysit bar` out" },
+])("keeps a paste $place in inline code", async ({ place, from, to, expected }) => {
+  const value = "run `foo bar` out";
+  await using screen = await mountEditor(value, true, [babysit]);
+  const { editor } = screen;
+  await act(async () => {
+    if (place.includes("mouse")) editor.view.dom.dispatchEvent(new MouseEvent("mousedown"));
+    else editor.commands.setTextSelection(7);
+    editor.commands.setTextSelection({ from, to });
+  });
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "one\n$babysit");
+    clipboardData.setData("text/html", 'one<br><a href="https://example.com/">$babysit</a>');
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  window.dispatchEvent(new MouseEvent("mouseup"));
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+});
+
 // Pasted lines land as if typed: the first continues the caret's line, the last runs into the text after it.
 it.each([{ value: "before after", caret: "before ".length, expected: "before foo\nbarafter" }])(
   "pastes two lines into $value at $caret",
@@ -1328,3 +1356,22 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+it("focuses the composer while a voice typing edit is still unread", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using screen = await render(
+    <Composer value="hello send" richTextEnabled skills={[]} editorRef={editorRef} />,
+  );
+  const editor = editorIn(screen.container);
+  await act(async () => editorRef.current!.focusAtEnd());
+  const text = editor.view.dom.querySelector("p")!.firstChild!;
+
+  await act(async () => {
+    window.getSelection()!.setBaseAndExtent(text, 5, text, 10);
+    // Voice typing takes a spoken command back out; ProseMirror reads the DOM only after this task.
+    document.execCommand("delete");
+    editorRef.current!.focusAtEnd();
+  });
+
+  await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("hello"));
+});
