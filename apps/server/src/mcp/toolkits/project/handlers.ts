@@ -967,10 +967,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 "A project started from its title takes only a title; set scripts or defaultModelSelection afterwards with t3_project_update. It also takes parentDirectory.",
             });
           const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const { newProjectParentDirectory } = yield* ServerSettings.ServerSettingsService.pipe(
+            Effect.flatMap((settings) => settings.getSettings),
+            Effect.mapError(unavailable),
+          );
+          const parent = parentDirectory ?? newProjectParentDirectory;
           const created = yield* folders
             .createNamedProject({
               name: input.title,
-              ...(parentDirectory === undefined ? {} : { parentDirectory }),
+              ...(parent === "" ? {} : { parentDirectory: parent }),
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(

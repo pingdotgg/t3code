@@ -142,6 +142,7 @@ const withScratch = <A, E>(
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
     | GitWorkflow.GitWorkflowService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -615,6 +616,9 @@ it.effect("starts a named project in a chosen folder without touching what is al
             .createNamedProject({ name: "Pinball Stats", parentDirectory: "~/code" })
             .pipe(Effect.provideService(HostProcess.HomeDirectory, home));
           assert.equal(created.workspaceRoot, path.join(parentDirectory, "pinball-stats-2"));
+          const { getSettings } = yield* ServerSettings.ServerSettingsService;
+          const remembered = getSettings.pipe(Effect.map((s) => s.newProjectParentDirectory));
+          assert.equal(yield* remembered, parentDirectory);
           assert.equal(
             yield* gitOutput(created.workspaceRoot, ["log", "--format=%s"]),
             "Initial commit",
@@ -644,6 +648,9 @@ it.effect("starts a named project in a chosen folder without touching what is al
           }
           assert.isFalse(yield* fileSystem.exists(path.join(home, "missing")));
           assert.isFalse(yield* fileSystem.exists(folders.namedProjectsRoot));
+          // Neither a failed project nor one that names no folder changes it.
+          yield* folders.createNamedProject({ name: "Default" });
+          assert.equal(yield* remembered, parentDirectory);
           assert.sameMembers(yield* fileSystem.readDirectory(parentDirectory), [
             "pinball-stats",
             "pinball-stats-2",
@@ -672,9 +679,7 @@ it.effect("starts projects in T3 Code's own data folder only where it keeps proj
         const link = path.join(home, "link");
         yield* fileSystem.symlink(baseDir, link);
         const internal = path.join(baseDir, "internal");
-        for (const folder of [internal, folders.namedProjectsRoot]) {
-          yield* fileSystem.makeDirectory(folder);
-        }
+        yield* fileSystem.makeDirectory(internal);
         for (const parentDirectory of [baseDir, link, internal, path.join(link, "internal")]) {
           const error = yield* folders
             .createNamedProject({ name: "Secrets", parentDirectory })
@@ -683,11 +688,14 @@ it.effect("starts projects in T3 Code's own data folder only where it keeps proj
         }
         assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "secrets")));
         assert.deepEqual(yield* fileSystem.readDirectory(internal), []);
-        const created = yield* folders.createNamedProject({
-          name: "Secrets",
-          parentDirectory: folders.namedProjectsRoot,
-        });
-        assert.equal(path.basename(created.workspaceRoot), "secrets");
+        const settings = yield* ServerSettings.ServerSettingsService;
+        // The default folder is made when missing, and remembered as "" in case the data folder moves.
+        for (const parentDirectory of [folders.namedProjectsRoot, path.join(link, "projects")]) {
+          yield* settings.updateSettings({ newProjectParentDirectory: home });
+          const created = yield* folders.createNamedProject({ name: "Secrets", parentDirectory });
+          assert.equal(path.basename(path.dirname(created.workspaceRoot)), "projects");
+          assert.equal((yield* settings.getSettings).newProjectParentDirectory, "");
+        }
       }),
     ),
   ),

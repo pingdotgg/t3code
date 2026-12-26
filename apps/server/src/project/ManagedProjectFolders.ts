@@ -33,6 +33,7 @@ import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -178,7 +179,7 @@ export class ManagedProjectFolders extends Context.Service<
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
       readonly name: string;
-      /** An existing folder; defaults to `namedProjectsRoot`. */
+      /** An existing folder, remembered for the next project; defaults to `namedProjectsRoot`. */
       readonly parentDirectory?: string;
       readonly scripts?: readonly ProjectScript[];
     }) => Effect.Effect<
@@ -316,6 +317,7 @@ const make = Effect.gen(function* () {
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const random = yield* SecureRandom.SecureRandom;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
   const resolveRealPath = yield* WorkspaceFileSystem.Realpath;
 
@@ -652,7 +654,7 @@ const make = Effect.gen(function* () {
     parentDirectory: string | undefined,
   ) {
     const { root, target: rootTarget } =
-      parentDirectory === undefined
+      parentDirectory === undefined || parentDirectory === namedProjectsRoot
         ? yield* fileSystem.makeDirectory(namedProjectsRoot, { recursive: true }).pipe(
             Effect.andThen(realPath(namedProjectsRoot)),
             Effect.map((target) => ({ root: namedProjectsRoot, target })),
@@ -795,6 +797,19 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError((cause) => new NamedProjectCreateError({ workspaceRoot, cause })),
       );
+    if (input.parentDirectory !== undefined) {
+      yield* realPath(namedProjectsRoot).pipe(
+        Effect.orElseSucceed(() => namedProjectsRoot),
+        Effect.flatMap((root) =>
+          settings.updateSettings({
+            newProjectParentDirectory: isSamePath(root, path.dirname(claimed.target))
+              ? ""
+              : path.dirname(workspaceRoot),
+          }),
+        ),
+        Effect.ignoreCause({ log: true }),
+      );
+    }
     return {
       projectId: project.id,
       workspaceRoot,

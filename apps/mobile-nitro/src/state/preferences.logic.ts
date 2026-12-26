@@ -300,8 +300,6 @@ const Preferences = Schema.Struct({
   reviewPrompt: Schema.NullOr(ReviewPromptHistory),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
-  /** Parent folders picked for New project, by environment. */
-  newProjectParents: Schema.Record(Schema.String, Schema.String),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
   dictationEnabled: Schema.Boolean,
@@ -371,7 +369,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   openedWrapped2026: false,
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
-  newProjectParents: {},
   microphones: [],
   dictationEnabled: true,
   rawAudioEnabled: null,
@@ -623,11 +620,6 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Object.values(record.connectDevicesSeenThrough).every((v) => typeof v === "number")
         ? (record.connectDevicesSeenThrough as Record<string, number>)
         : DEFAULT_PREFERENCES.connectDevicesSeenThrough,
-    newProjectParents: fieldOr(
-      Schema.Record(Schema.String, Schema.String),
-      record.newProjectParents,
-      DEFAULT_PREFERENCES.newProjectParents,
-    ),
     microphones:
       Array.isArray(record.microphones) && record.microphones.length > 0
         ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))

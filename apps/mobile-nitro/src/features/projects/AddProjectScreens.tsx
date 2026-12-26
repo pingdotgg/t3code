@@ -17,7 +17,6 @@ import {
   getNewProjectPathPreview,
   PICKED_NEW_PROJECT_PARENT,
   pickNewProjectParent,
-  rememberNewProjectParent,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
   getNewProjectRepository,
@@ -64,7 +63,6 @@ import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/file
 import { randomUUID } from "../../platform/native.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { listedCloneStarts, waitForProjectClone } from "../../state/projectClones.ts";
-import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -572,30 +570,10 @@ function LocalFolderScreen(props: {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const saveParent = async (
-    { environmentId, newProjectsRoot }: AddProjectEnvironment,
-    parentDirectory: string,
-  ) => {
-    const { newProjectParents } = readPreferences();
-    return savePreferences({
-      newProjectParents: rememberNewProjectParent(
-        newProjectParents,
-        environmentId,
-        parentDirectory,
-        newProjectsRoot,
-      ),
-    }).then(
-      () => null,
-      (cause) => formatQueryError(Cause.fail(cause)),
-    );
-  };
-  const pickParent = async (pick: () => Promise<string | null>) => {
-    setError(null);
-    setSubmitting(true);
-    const failure = await pick();
-    setSubmitting(false);
-    if (failure !== null) setError(failure);
-    else if (navigation.isFocused()) navigation.goBack();
+  const pickParent = (newProjectParent: string) => {
+    if (environment === null || !navigation.isFocused()) return;
+    const { environmentId } = environment;
+    navigation.popTo("AddProjectNew", { environmentId, newProjectParent });
   };
 
   const submit = async () => {
@@ -606,24 +584,24 @@ function LocalFolderScreen(props: {
     dismissKeyboard();
     if (newProjectParent !== undefined) {
       const { environmentId, platform } = environment;
-      await pickParent(() =>
-        pickNewProjectParent(
-          {
-            rawPath: path,
-            platform,
-            browse: (partialPath) =>
-              executeAtomQuery(
-                appAtomRegistry,
-                filesystemEnvironment.browse({ environmentId, input: { partialPath } }),
-                { reportFailure: false },
-              ),
-            describeFailure: formatQueryError,
-            isCurrent: () => navigation.isFocused(),
-            save: (parentDirectory) => saveParent(environment, parentDirectory),
-          },
-          mNow,
-        ),
+      setSubmitting(true);
+      const failure = await pickNewProjectParent(
+        {
+          rawPath: path,
+          platform,
+          browse: (partialPath) =>
+            executeAtomQuery(
+              appAtomRegistry,
+              filesystemEnvironment.browse({ environmentId, input: { partialPath } }),
+              { reportFailure: false },
+            ),
+          describeFailure: formatQueryError,
+          onPicked: pickParent,
+        },
+        mNow,
       );
+      setSubmitting(false);
+      setError(failure);
       return;
     }
     setError(null);
@@ -761,13 +739,7 @@ function LocalFolderScreen(props: {
           environment={environment}
           path={path}
           onNavigate={browseTo}
-          onUseDefault={
-            newProjectParent === undefined
-              ? undefined
-              : (path) => {
-                  if (!submitting) void pickParent(() => saveParent(environment, path));
-                }
-          }
+          onUseDefault={newProjectParent === undefined ? undefined : pickParent}
         />
       )}
     </SettingsPage>
@@ -1009,10 +981,12 @@ export function AddProjectNewScreen() {
       PICKED_NEW_PROJECT_PARENT,
     ),
   );
-  const canPickParent = environment?.canSetNewProjectParent === true && mayPickParent;
-  const newProjectParents = useAtomValue(preferencesAtom, (prefs) => prefs.newProjectParents);
+  const canPickParent =
+    environment != null && environment.newProjectParent !== null && mayPickParent;
+  const pickedParent =
+    environment?.environmentId === params?.environmentId ? params?.newProjectParent : undefined;
   const parentDirectory = canPickParent
-    ? (newProjectParents[environment.environmentId] ?? null)
+    ? (pickedParent ?? environment.newProjectParent) || null
     : null;
   const discovery = useAtomValue(
     environment === null
@@ -1155,7 +1129,10 @@ export function AddProjectNewScreen() {
                   setError(null);
                   navigation.push("AddProjectLocal", {
                     environmentId: environment.environmentId,
-                    newProjectParent: parentDirectory ?? "",
+                    newProjectParent:
+                      parentDirectory === null || parentDirectory === environment.newProjectsRoot
+                        ? ""
+                        : parentDirectory,
                   });
                 }}
               />

@@ -149,7 +149,6 @@ describe("decodePreferences", () => {
         askedAt: null,
       },
       connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
-      newProjectParents: { "env-1": "/srv/code" },
       microphones: [{ kind: "bluetooth", uid: "bt-1", name: "AirPods Pro" }, { kind: "builtIn" }],
       dictationEnabled: false,
       rawAudioEnabled: true,

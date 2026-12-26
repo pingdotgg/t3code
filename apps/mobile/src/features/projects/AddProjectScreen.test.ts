@@ -35,8 +35,6 @@ const state = vi.hoisted(() => ({
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
   newProjectsRoot: null as string | null,
   browsed: [] as string[],
-  savePreferences: vi.fn(),
-  goBack: vi.fn(),
   waitForProject: vi.fn(),
   dispatch: vi.fn(),
   alert: vi.fn(),
@@ -83,7 +81,6 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => ({
     dispatch: state.dispatch,
     isFocused: () => true,
-    goBack: state.goBack,
     getState: () =>
       state.navigationState ?? {
         index: 4,
@@ -99,6 +96,7 @@ vi.mock("@react-navigation/native", () => ({
   CommonActions: { reset: (input: unknown) => input },
   StackActions: {
     push: (name: string, params: unknown) => ({ type: "PUSH", payload: { name, params } }),
+    popTo: (name: string, params: unknown) => ({ type: "POP_TO", payload: { name, params } }),
   },
 }));
 vi.mock("react-native-safe-area-context", () => ({
@@ -145,14 +143,6 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
     ),
   }),
 }));
-vi.mock("../../state/preferences", async () => {
-  const Atom = await import("effect/reactivity/Atom");
-  const AsyncResult = await import("effect/reactivity/AsyncResult");
-  return {
-    mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
-    saveMobilePreferences: state.savePreferences,
-  };
-});
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
 vi.mock("../../state/projectClones", () => ({ waitForHandoffClone: vi.fn() }));
 vi.mock("../../state/threadHandoff", () => ({ threadHandoffEnvironment: { start: vi.fn() } }));
@@ -518,10 +508,10 @@ function findPathInput(node: ReactNode): ((path: string) => void) | null {
   return node.props.onChangeText ?? findPathInput(node.props.children);
 }
 
-it("remembers the exact project location typed for an environment, then goes back", async () => {
+it("hands the exact project location typed back to New project", async () => {
   state.navigationState = undefined;
   state.scopes = new Set([AuthOrchestrationOperateScope]);
-  state.savePreferences.mockResolvedValue(AsyncResult.success(undefined));
+  state.dispatch.mockReset();
   let screen: ReactNode;
   renderScreen(() => {
     screen = AddProjectLocalFolderScreen({ environmentId: "environment", newProjectParent: "" });
@@ -531,9 +521,11 @@ it("remembers the exact project location typed for an environment, then goes bac
   await act(async () => findAction(screen, "Use folder")!());
 
   expect(state.browsed).toEqual(["/srv/demo\\/"]);
-  const [update] = state.savePreferences.mock.calls[0]!;
-  expect(update.transform({ newProjectParents: { other: "/other" } })).toEqual({
-    newProjectParents: { other: "/other", environment: "/srv/demo\\" },
+  expect(state.dispatch.mock.lastCall![0]).toMatchObject({
+    type: "POP_TO",
+    payload: {
+      name: "AddProjectNew",
+      params: { environmentId: "environment", newProjectParent: "/srv/demo\\" },
+    },
   });
-  expect(state.goBack).toHaveBeenCalledTimes(1);
 });

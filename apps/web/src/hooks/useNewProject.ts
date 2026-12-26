@@ -8,13 +8,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import * as Schema from "effect/Schema";
 import { type M, msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { waitForProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
@@ -25,22 +23,6 @@ function errorMessage(error: unknown, m: M): string {
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : m(msg("An error occurred."));
-}
-
-const NEW_PROJECT_PARENTS_KEY = "t3code:new-project-parents";
-const NewProjectParents = Schema.Record(EnvironmentId, Schema.String);
-type NewProjectParents = typeof NewProjectParents.Type;
-
-const setNewProjectParents = (update: (parents: NewProjectParents) => NewProjectParents) =>
-  // A pick storage rejects still applies for this session.
-  writeLocalStorageValue(NEW_PROJECT_PARENTS_KEY, update, {}, NewProjectParents, {
-    keepRejected: true,
-  });
-
-/** The parent folder last picked on each environment; none means its new-projects folder. */
-export function useNewProjectParents() {
-  const [parents] = useLocalStorage(NEW_PROJECT_PARENTS_KEY, {}, NewProjectParents);
-  return [parents, setNewProjectParents] as const;
 }
 
 export function useNewProject() {

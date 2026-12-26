@@ -20,7 +20,6 @@ import {
   type KnownSourceControlHosts,
   normalizePastedCloneUrl,
   pickNewProjectParent,
-  rememberNewProjectParent,
   resolveNewProjectParent,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
@@ -359,28 +358,11 @@ describe("add project shared logic", () => {
 });
 
 describe("New project location", () => {
-  const environmentId = EnvironmentId.make("env");
-
   it("previews the folder the server creates, keeping the picked folder's exact name", () => {
     expect(getNewProjectPathPreview("/srv/code", "My App")).toBe("/srv/code/my-app");
     expect(getNewProjectPathPreview("/srv/code/", "My App")).toBe("/srv/code/my-app");
     expect(getNewProjectPathPreview("/srv/code ", "My App")).toBe("/srv/code /my-app");
     expect(getNewProjectPathPreview("C:\\code", "My App")).toBe("C:\\code\\my-app");
-  });
-
-  it("remembers a folder per environment and forgets it when the default is picked", () => {
-    const other = { other: "/other" };
-    const picked = rememberNewProjectParent(other, environmentId, "/srv/code", "/t3/projects");
-    expect(picked).toEqual({ other: "/other", env: "/srv/code" });
-    expect(
-      rememberNewProjectParent(picked, environmentId, "/t3/projects/", "/t3/projects"),
-    ).toEqual(other);
-    expect(rememberNewProjectParent({}, environmentId, "/t3/projects ", "/t3/projects")).toEqual({
-      env: "/t3/projects ",
-    });
-    expect(rememberNewProjectParent({}, environmentId, "/t3/projects\\", "/t3/projects")).toEqual({
-      env: "/t3/projects\\",
-    });
   });
 
   it("browses the exact folder typed and refuses one the server would guess at", () => {
@@ -404,9 +386,9 @@ describe("New project location", () => {
     expect(parent("\\\\server\\share", "Win32")).toBe("\\\\server\\share\\");
   });
 
-  it("saves the folder its host names, and only while the picker is open", async () => {
-    const saved: string[] = [];
-    const pick = (rawPath: string, overrides: { isOpen?: boolean; diskFull?: boolean } = {}) =>
+  it("picks the folder its host names", async () => {
+    const picked: string[] = [];
+    const pick = (rawPath: string) =>
       pickNewProjectParent({
         rawPath,
         platform: "Linux",
@@ -415,20 +397,12 @@ describe("New project location", () => {
             ? AsyncResult.failure(Cause.fail("Folder not found"))
             : AsyncResult.success({ parentPath: path.replace("~", "/home/me").slice(0, -1) }),
         describeFailure: (cause) => String(Cause.squash(cause)),
-        isCurrent: () => overrides.isOpen ?? true,
-        save: async (parentDirectory) => {
-          if (overrides.diskFull) return "Disk full";
-          saved.push(parentDirectory);
-          return null;
-        },
+        onPicked: (parentDirectory) => picked.push(parentDirectory),
       });
     expect(await pick("~/demo\\/")).toBeNull();
-    expect(saved).toEqual(["/home/me/demo\\"]);
     expect(await pick("code")).toContain("Relative paths");
     expect(await pick("/missing")).toBe("Folder not found");
-    expect(await pick("/srv/code", { isOpen: false })).toBeNull();
-    expect(await pick("/srv/code", { diskFull: true })).toBe("Disk full");
-    expect(saved).toHaveLength(1);
+    expect(picked).toEqual(["/home/me/demo\\"]);
   });
 });
 

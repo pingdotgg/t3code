@@ -19,7 +19,6 @@ import {
   getDefaultCloneUrl,
   getNewProjectPathPreview,
   PICKED_NEW_PROJECT_PARENT,
-  rememberNewProjectParent,
   resolveNewProjectParent,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
@@ -145,7 +144,7 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
-import { useNewProject, useNewProjectParents } from "../hooks/useNewProject";
+import { useNewProject } from "../hooks/useNewProject";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -633,10 +632,11 @@ function OpenCommandPaletteDialog(props: {
   const [newProjectFlow, setNewProjectFlow] = useState<{
     readonly environmentId: EnvironmentId;
     readonly sourcesEnvironmentId: EnvironmentId | null;
+    /** Folder picked for this project; without one it goes in the last one used there. */
+    readonly parentDirectory?: string;
   } | null>(null);
   /** The name step to go back to while the folder browser picks where its project goes. */
   const [newProjectFolderPick, setNewProjectFolderPick] = useState<typeof newProjectFlow>(null);
-  const [newProjectParents, setNewProjectParents] = useNewProjectParents();
   /** Browsing picks a folder for something else instead of adding it as a project. */
   const choosesFolder = workspaceFolder !== null || newProjectFolderPick !== null;
   const [newProjectPublishes, setNewProjectPublishes] = useState(false);
@@ -2498,24 +2498,17 @@ function OpenCommandPaletteDialog(props: {
     closeProjectView();
   };
 
-  const pickNewProjectParent = (environmentId: EnvironmentId, parentDirectory: string) => {
+  const pickNewProjectParent = (flow: NonNullable<typeof newProjectFlow>, folder: string) => {
     const resolved = resolveNewProjectParent(
-      { rawPath: parentDirectory, platform: browseEnvironmentPlatform },
+      { rawPath: folder, platform: browseEnvironmentPlatform },
       messages,
     );
     if (!resolved.ok) {
       toastManager.add(stackedThreadToast({ type: "error", title: resolved.error }));
       return;
     }
-    setNewProjectParents((parents) =>
-      rememberNewProjectParent(
-        parents,
-        environmentId,
-        parentDirectory,
-        newProjectsRootFor(environmentId),
-      ),
-    );
     popView();
+    setNewProjectFlow({ ...flow, parentDirectory: folder });
   };
 
   const submitBrowseFolder = async (
@@ -2525,7 +2518,7 @@ function OpenCommandPaletteDialog(props: {
   ) => {
     if (!browseEnvironmentId) return;
     if (newProjectFolderPick !== null) {
-      pickNewProjectParent(newProjectFolderPick.environmentId, rawCwd);
+      pickNewProjectParent(newProjectFolderPick, rawCwd);
       return;
     }
     if (workspaceFolder !== null) {
@@ -2609,7 +2602,9 @@ function OpenCommandPaletteDialog(props: {
     mayPickNewProjectParent;
   const newProjectParentDirectory =
     newProjectFlow !== null && canSetNewProjectParent
-      ? (newProjectParents[newProjectFlow.environmentId] ?? null)
+      ? (newProjectFlow.parentDirectory ??
+          browseEnvironment?.serverConfig?.settings.newProjectParentDirectory) ||
+        null
       : null;
   const canSubmitNewProject =
     newProjectFlow !== null &&
@@ -2959,7 +2954,7 @@ function OpenCommandPaletteDialog(props: {
               icon: <FolderIcon className={ITEM_ICON_CLASS} />,
               keepOpen: true,
               run: async () => {
-                pickNewProjectParent(newProjectFolderPick.environmentId, defaultProjectsRoot);
+                pickNewProjectParent(newProjectFolderPick, defaultProjectsRoot);
               },
             },
           ],
@@ -2984,7 +2979,9 @@ function OpenCommandPaletteDialog(props: {
     startAddProjectSourceSelection(environmentId);
   };
   const switchNewProjectEnvironment = (environmentId: EnvironmentId) => {
-    setNewProjectFlow((flow) => (flow === null ? flow : { ...flow, environmentId }));
+    setNewProjectFlow(
+      (flow) => flow && { environmentId, sourcesEnvironmentId: flow.sourcesEnvironmentId },
+    );
     setAddProjectEnvironmentId(environmentId);
   };
   const selectedNewProjectEnvironment =
@@ -3028,7 +3025,8 @@ function OpenCommandPaletteDialog(props: {
                   addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
                   groups: [],
                   initialQuery:
-                    newProjectParentDirectory === null
+                    newProjectParentDirectory === null ||
+                    newProjectParentDirectory === newProjectsRootFor(newProjectFlow.environmentId)
                       ? getAddProjectInitialQueryForEnvironment(newProjectFlow.environmentId)
                       : withTrailingPathSeparator(newProjectParentDirectory),
                 });

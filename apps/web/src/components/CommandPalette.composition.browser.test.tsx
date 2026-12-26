@@ -141,7 +141,10 @@ vi.mock("../state/environments", async (original) => ({
             platform: { os: "linux" },
             capabilities: { projectCloneTracking: true, newProjectParentDirectory: true },
           },
-          settings: { addProjectBaseDirectory: "/workspace/" },
+          settings: {
+            addProjectBaseDirectory: "/workspace/",
+            newProjectParentDirectory: "/last/used",
+          },
           newProjectsRoot: "/workspace/",
           providers: [],
         },
@@ -280,6 +283,7 @@ it("creates a new project in a folder picked with the native dialog", async () =
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("New project", { exact: true }).click();
   await page.getByRole("combobox").fill("My App");
+  await expect.element(page.getByText("Creates /last/used/my-app")).toBeVisible();
   await page.getByText("Project location", { exact: true }).click();
   await expect.element(page.getByText("Use default", { exact: true })).toBeVisible();
   await act(() =>
@@ -292,19 +296,16 @@ it("creates a new project in a folder picked with the native dialog", async () =
       expect.objectContaining({ input: { name: "My App", parentDirectory: "/picked/code" } }),
     ),
   );
-  localStorage.removeItem("t3code:new-project-parents");
 });
 
 it("offers no project location, and ignores a saved one, without permission to create there", async () => {
   setup(AuthOrchestrationOperateScope);
-  localStorage.setItem("t3code:new-project-parents", JSON.stringify({ local: "/picked/code" }));
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("New project", { exact: true }).click();
   await page.getByRole("combobox").fill("My App");
   await expect.element(page.getByText("Creates /workspace/my-app")).toBeVisible();
   expect(page.getByText("Project location", { exact: true }).query()).toBeNull();
-  localStorage.removeItem("t3code:new-project-parents");
 });
 
 it.each([

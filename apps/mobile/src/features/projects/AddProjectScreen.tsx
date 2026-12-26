@@ -24,7 +24,6 @@ import {
   getNewProjectPathPreview,
   PICKED_NEW_PROJECT_PARENT,
   pickNewProjectParent,
-  rememberNewProjectParent,
   getNewProjectPublishTarget,
   getNewProjectPublishTargets,
   getNewProjectRepository,
@@ -108,7 +107,6 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { uuidv4 } from "../../lib/uuid";
 import { useAtomValue } from "@effect/atom-react";
-import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { suggestAppAccessForRemote } from "./suggestAppAccess";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -133,7 +131,8 @@ interface EnvironmentOption {
   readonly machine: EnvironmentMachineKind;
   readonly baseDirectory: string | null;
   readonly newProjectsRoot: string | null;
-  readonly canSetNewProjectParent: boolean;
+  /** Last folder New project used there, "" for `newProjectsRoot`; null if it cannot be picked. */
+  readonly newProjectParent: string | null;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly connectionError: string | null;
   readonly i18nConnectionError?: MarkedText;
@@ -500,7 +499,9 @@ function useEnvironmentOptions(
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,
-        canSetNewProjectParent: config?.environment.capabilities.newProjectParentDirectory === true,
+        newProjectParent: config?.environment.capabilities.newProjectParentDirectory
+          ? config.settings.newProjectParentDirectory
+          : null,
         connectionState: runtime?.connectionState ?? "available",
         connectionError: runtime?.connectionError ?? null,
         ...(runtime?.i18nConnectionError === undefined
@@ -1273,7 +1274,11 @@ function FolderBrowser(props: {
   );
 }
 
-export function AddProjectNewScreen(props: { readonly environmentId?: string | string[] }) {
+export function AddProjectNewScreen(props: {
+  readonly environmentId?: string | string[];
+  /** Folder just picked for `environmentId`; without one the project goes in the last one used. */
+  readonly newProjectParent?: string | string[];
+}) {
   const openNewTaskDraft = useOpenNewTaskDraft();
   const navigation = useNavigation();
   const environmentOptions = useEnvironmentOptions().filter(
@@ -1289,12 +1294,15 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       PICKED_NEW_PROJECT_PARENT,
     ),
   );
-  const canPickParent = environment?.canSetNewProjectParent === true && mayPickParent;
-  const preferences = useAtomValue(mobilePreferencesAtom);
-  const parentDirectory =
-    canPickParent && AsyncResult.isSuccess(preferences)
-      ? (preferences.value.newProjectParents?.[environment.environmentId] ?? null)
+  const canPickParent =
+    environment != null && environment.newProjectParent !== null && mayPickParent;
+  const pickedParent =
+    environment?.environmentId === stringParam(props.environmentId)
+      ? stringParam(props.newProjectParent)
       : null;
+  const parentDirectory = canPickParent
+    ? (pickedParent ?? environment.newProjectParent) || null
+    : null;
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
@@ -1486,7 +1494,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
                   navigation.dispatch(
                     StackActions.push("AddProjectLocal", {
                       environmentId: environment.environmentId,
-                      newProjectParent: parentDirectory ?? "",
+                      newProjectParent:
+                        parentDirectory === null || parentDirectory === environment.newProjectsRoot
+                          ? ""
+                          : parentDirectory,
                     }),
                   );
                 }}
@@ -1615,7 +1626,6 @@ export function AddProjectLocalFolderScreen(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
   const { isBrowseNavigating, navigateToBrowsePath, pathInput, setPathInput, resolveHomePath } =
     useBrowsePathInput(
       environment && newProjectParent
@@ -1627,29 +1637,10 @@ export function AddProjectLocalFolderScreen(props: {
   const gt = useGT();
   const m = useMessages();
 
-  const saveParent = async (
-    { environmentId, newProjectsRoot }: EnvironmentOption,
-    parentDirectory: string,
-  ) => {
-    const saved = await savePreferences({
-      transform: (current) => ({
-        newProjectParents: rememberNewProjectParent(
-          current.newProjectParents ?? {},
-          environmentId,
-          parentDirectory,
-          newProjectsRoot,
-        ),
-      }),
-    });
-    return AsyncResult.isFailure(saved) ? errorMessage(Cause.squash(saved.cause), m) : null;
-  };
-  const pickParent = async (pick: () => Promise<string | null>) => {
-    setError(null);
-    setIsSubmitting(true);
-    const failure = await pick();
-    setIsSubmitting(false);
-    if (failure !== null) setError(failure);
-    else if (navigation.isFocused()) navigation.goBack();
+  const pickParent = (newProjectParent: string) => {
+    if (!environment || !navigation.isFocused()) return;
+    const { environmentId } = environment;
+    navigation.dispatch(StackActions.popTo("AddProjectNew", { environmentId, newProjectParent }));
   };
 
   const submitPath = async () => {
@@ -1657,19 +1648,19 @@ export function AddProjectLocalFolderScreen(props: {
     if (workspace && !canCreateProjectInEnvironment(environment.connectionState)) return;
     if (newProjectParent !== null) {
       const { environmentId, platform } = environment;
-      await pickParent(() =>
-        pickNewProjectParent(
-          {
-            rawPath: pathInput,
-            platform,
-            browse: (partialPath) => loadBrowsePath({ environmentId, input: { partialPath } }),
-            describeFailure: (cause) => errorMessage(Cause.squash(cause), m),
-            isCurrent: () => navigation.isFocused(),
-            save: (parentDirectory) => saveParent(environment, parentDirectory),
-          },
-          m,
-        ),
+      setIsSubmitting(true);
+      const failure = await pickNewProjectParent(
+        {
+          rawPath: pathInput,
+          platform,
+          browse: (partialPath) => loadBrowsePath({ environmentId, input: { partialPath } }),
+          describeFailure: (cause) => errorMessage(Cause.squash(cause), m),
+          onPicked: pickParent,
+        },
+        m,
       );
+      setIsSubmitting(false);
+      setError(failure);
       return;
     }
     setError(null);
@@ -1759,13 +1750,7 @@ export function AddProjectLocalFolderScreen(props: {
             navigateToBrowsePath={navigateToBrowsePath}
             pathInput={pathInput}
             setPathInput={setPathInput}
-            onUseDefault={
-              newProjectParent === null
-                ? undefined
-                : (path) => {
-                    if (!isSubmitting) void pickParent(() => saveParent(environment, path));
-                  }
-            }
+            onUseDefault={newProjectParent === null ? undefined : pickParent}
           />
         </>
       ) : (

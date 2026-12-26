@@ -61,7 +61,13 @@ export type AddProjectRoutes = {
     /** Picks where New project creates, starting in this folder ("" for the usual start). */
     readonly newProjectParent?: string;
   };
-  AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
+  AddProjectNew:
+    | {
+        readonly environmentId?: EnvironmentId;
+        /** Folder just picked for `environmentId`; without one the project goes in the last one used. */
+        readonly newProjectParent?: string;
+      }
+    | undefined;
 };
 
 /** Screens a tab pushes onto its own stack, so the tab bar stays (in the iPhone Duo's rail). */

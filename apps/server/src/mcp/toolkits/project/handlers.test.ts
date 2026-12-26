@@ -1038,7 +1038,7 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
   ),
 );
 
-it.effect("an agent starts a project in the default folder, or in the one it names", () =>
+it.effect("an agent starts a project in the default folder, or in the last one named", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { built, call } = yield* clientLaunchHarness({
@@ -1064,6 +1064,9 @@ it.effect("an agent starts a project in the default folder, or in the one it nam
         title: "Pinball Stats",
         workspaceRoot: path.join(yield* fs.realPath(parentDirectory), "pinball-stats"),
       });
+      expect(yield* create({})).toMatchObject({
+        workspaceRoot: path.join(yield* fs.realPath(parentDirectory), "pinball-stats-2"),
+      });
 
       const missing = path.join(baseDir, "missing");
       expect(yield* create({ parentDirectory: missing })).toMatchObject({
@@ -1076,7 +1079,10 @@ it.effect("an agent starts a project in the default folder, or in the one it nam
         code: "invalid_request",
         message: expect.stringContaining("not both"),
       });
-      expect(yield* fs.readDirectory(parentDirectory)).toEqual(["pinball-stats"]);
+      expect((yield* fs.readDirectory(parentDirectory)).toSorted()).toEqual([
+        "pinball-stats",
+        "pinball-stats-2",
+      ]);
     }),
   ),
 );

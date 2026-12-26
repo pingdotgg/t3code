@@ -39,7 +39,6 @@ import {
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
   isWindowsPlatform,
-  preferredPathSeparator,
   resolveProjectPathForDispatch,
   withTrailingPathSeparator,
 } from "../state/projects.ts";
@@ -398,23 +397,6 @@ export function getNewProjectPathPreview(newProjectsRoot: string, name: string):
 /** Asks `createNew`'s permission check whether projects may go in a picked folder. */
 export const PICKED_NEW_PROJECT_PARENT = { parentDirectory: "/" } as const;
 
-/** Parent folders picked for New project, by environment. Picking the default folder forgets one. */
-export function rememberNewProjectParent(
-  parents: Readonly<Record<string, string>>,
-  environmentId: EnvironmentId,
-  parentDirectory: string,
-  newProjectsRoot: string | null,
-): Record<string, string> {
-  const { [environmentId]: _previous, ...others } = parents;
-  // Not trimmed: a folder name can end in a space, or in a backslash outside Windows.
-  const withoutSeparator = (path: string) =>
-    path.replace(preferredPathSeparator(path) === "/" ? /\/+$/ : /[\\/]+$/, "");
-  return newProjectsRoot !== null &&
-    withoutSeparator(parentDirectory) === withoutSeparator(newProjectsRoot)
-    ? others
-    : { ...others, [environmentId]: parentDirectory };
-}
-
 /**
  * A folder chosen for New project, as the path to browse it by. Unlike `resolveAddProjectPath`, the
  * folder's name is kept exactly, and a bare `code` is refused: the server would look for it in its
@@ -448,10 +430,7 @@ export function resolveNewProjectParent(
   };
 }
 
-/**
- * Saves a typed or browsed New project folder as its host names it, unless the picker was left
- * while the host was read. Resolves to why it could not, else null.
- */
+/** Hands `onPicked` a typed or browsed New project folder as its host names it. Resolves to why it could not, else null. */
 export async function pickNewProjectParent<E>(
   input: {
     readonly rawPath: string;
@@ -460,8 +439,7 @@ export async function pickNewProjectParent<E>(
       partialPath: string,
     ) => Promise<AtomCommandResult<{ readonly parentPath: string }, E>>;
     readonly describeFailure: (cause: Cause.Cause<E>) => string;
-    readonly isCurrent: () => boolean;
-    readonly save: (parentDirectory: string) => Promise<string | null>;
+    readonly onPicked: (parentDirectory: string) => void;
   },
   resolve: M = mSource,
 ): Promise<string | null> {
@@ -469,7 +447,8 @@ export async function pickNewProjectParent<E>(
   if (!typed.ok) return typed.error;
   const folder = await input.browse(typed.path);
   if (folder._tag === "Failure") return input.describeFailure(folder.cause);
-  return input.isCurrent() ? input.save(folder.value.parentPath) : null;
+  input.onPicked(folder.value.parentPath);
+  return null;
 }
 
 export interface NewProjectPublishTarget {
