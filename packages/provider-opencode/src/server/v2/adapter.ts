@@ -1290,6 +1290,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         tool?: { name: string; input: Record<string, unknown> };
         command: string;
         running: boolean;
+        /** The session that launched it, which its parent may stand in for after a restore. */
+        sessionId?: string;
         /** Where OpenCode had the session when T3 asked for another folder. */
         alternateDirectory?: string | undefined;
         settledStatus?: "completed" | "failed" | "interrupted";
@@ -2346,10 +2348,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.fnUntraced(function* (error) {
             if (!shell.directoryUnconfirmed) return yield* error;
             yield* refreshDirectory(shell.state);
-            const others = new Set([
-              shell.alternateDirectory ?? shell.state.directory,
-              shell.state.directory,
-            ]);
+            const others = new Set([shell.state.directory]);
+            if (shell.alternateDirectory !== undefined) others.add(shell.alternateDirectory);
+            if (shell.sessionId !== undefined && shell.sessionId !== shell.state.sessionId) {
+              const launcher = yield* client.session.get({
+                sessionID: Session.ID.make(shell.sessionId),
+              });
+              others.add(launcher.location.directory);
+            }
             others.delete(shell.directory);
             let missing = error;
             for (const directory of others) {

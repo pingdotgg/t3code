@@ -1675,6 +1675,93 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("recovers a moved child's finished shell when only its parent reopens", () =>
+    Effect.gen(function* () {
+      const id = "sh_child";
+      const moved = "/work/opencode2-child";
+      const info = shellInfo(id, { cwd: moved, status: "exited", exit: 0 });
+      const jobs = reqData("job.list", { kind: "shell" }, [
+        {
+          kind: "shell",
+          shellID: id,
+          sessionID: CHILD,
+          command: info.command,
+          status: "completed",
+        },
+      ]);
+      const resume = [
+        ...opening,
+        ...reqData(
+          "session.get",
+          { sessionID: SESSION },
+          sessionInfo({ permissions: externalT3Rules }),
+        ),
+        ...openRequests(),
+        ...req("rpc.call", "<any>", { output: null }),
+      ];
+      const gate = makeProviderReplayGate(["missed"]);
+      const unavailable = { status: 503, body: {} };
+      const adapter = yield* openCode2ReplayAdapter(
+        [
+          ...resume,
+          ...reqData("job.list", { kind: "shell" }, []),
+          ...withInstructions([
+            ...launchedAndRunning,
+            execOk(CHILD),
+            execOk(),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            // Both threads read their goal first.
+            ...req("rpc.call", "<any>", { output: null }),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...jobs,
+            ...req("shell.get", { id }, unavailable),
+            ...jobs,
+            ...req("shell.get", { id }, unavailable),
+            ...activeSeq(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "missed"),
+          ]),
+          ...resume,
+          ...reqData("job.list", { kind: "shell" }, []),
+          ...req("shell.get", { id, "location[directory]": WORK }, { status: 404, body: {} }),
+          ...reqData(
+            "session.get",
+            { sessionID: CHILD },
+            sessionInfo({ id: CHILD, location: { directory: moved } }),
+          ),
+          ...req(
+            "shell.get",
+            { id, "location[directory]": moved },
+            { location: { directory: moved }, data: info },
+          ),
+          ...shellOut("child done", 10),
+        ],
+        { version: "2.2.6", external: true, replayGate: gate },
+      );
+      const scope = yield* Scope.fork(yield* Effect.scope);
+      const open = AdapterHarness.open(adapter, harnessOptions);
+      const harness = yield* open.pipe(Scope.provide(scope));
+      const existingProviderThread = baseProviderThread(yield* DateTime.now);
+      const thread = yield* harness.ensureThread({
+        threadId,
+        title: TITLE,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+        existingProviderThread,
+      });
+      yield* thread.startTurn("hi");
+      yield* Effect.promise(() => gate.waitForReached("missed"));
+      gate.release("missed");
+      yield* Scope.close(scope, Exit.void);
+      const next = yield* open;
+      yield* next.session.resumeThread({ providerThread: existingProviderThread });
+      yield* next.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "child done",
+      );
+    }),
+  );
+
   it.effect("recovers and stops shells launched on either side of a missed session move", () =>
     Effect.gen(function* () {
       const id = "sh_moved";
