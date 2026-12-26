@@ -315,8 +315,9 @@ async function tryNativeBoundedZip(
 function splitBackslashPaths(files: ZipFilesMap): ZipFilesMap {
   const split: ZipFilesMap = new Map(
     [...files].map(([path, file]) => {
-      const name = path.replaceAll("\\", "/");
-      return isSafeLocalName(name)
+      // The mobile apps skip empty path parts, so `/a` would hide `a`. A name with content is a file.
+      const name = path.replaceAll("\\", "/").replace(/^\/+/, "");
+      return isSafeLocalName(name) && !(name.endsWith("/") && file.bytes.length > 0)
         ? [name, { ...file, directory: file.directory || name.endsWith("/") }]
         : [path, file];
     }),
