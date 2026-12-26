@@ -230,6 +230,7 @@ type Rows = {
     readonly environmentLabel: string | null;
     readonly machine: EnvironmentMachineKind | undefined;
     readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+    readonly showProjectIcon: boolean;
     readonly sidebarPane: boolean;
     readonly jumpHint: string | undefined;
   };
@@ -286,6 +287,7 @@ const chatRenderers: ListRenderers<Rows> = {
       environmentLabel={item.data.environmentLabel}
       machine={item.data.machine}
       projectIconFallbacks={item.data.projectIconFallbacks}
+      showProjectIcon={item.data.showProjectIcon}
       sidebarPane={item.data.sidebarPane}
       jumpHint={item.data.jumpHint}
     />
@@ -419,6 +421,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.showDivider === right.data.showDivider &&
     left.data.environmentLabel === right.data.environmentLabel &&
     left.data.machine === right.data.machine &&
+    left.data.showProjectIcon === right.data.showProjectIcon &&
     left.data.sidebarPane === right.data.sidebarPane &&
     sameProjects(left.data.projectIconFallbacks, right.data.projectIconFallbacks),
   projectFolder: (left, right) =>
@@ -1271,6 +1274,9 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
+  const showPendingProjectIcon = !threadRowLayout.hidden.some(
+    (token) => token.id === "projectIcon",
+  );
   const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);
   const contextFor = useCallback(
     (item: ThreadListThreadRow): ThreadRowContext => {
@@ -1565,6 +1571,7 @@ function ChatsContent() {
             projectIconFallbacks: projectIconFallbacksByKey.get(
               `${environmentId}:${entry.pendingTask.projectId}`,
             ),
+            showProjectIcon: showPendingProjectIcon,
             jumpHint: jumpHintByKey?.get(entry.key),
           },
         });
@@ -1684,6 +1691,7 @@ function ChatsContent() {
     labelByEnvironmentId,
     machineByEnvironmentId,
     projectIconFallbacksByKey,
+    showPendingProjectIcon,
     operateScopes,
     listEnvironments,
     settlementEnvironmentIds,

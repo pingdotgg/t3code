@@ -2,10 +2,6 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  MOBILE_DEFAULT_STORED_LAYOUT,
-  resolveSidebarRowLayout,
-} from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -15,7 +11,6 @@ import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { clearDraftAttachments } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
 import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
@@ -153,6 +148,7 @@ export function PendingTaskRow(props: {
   readonly machine: EnvironmentMachineKind | undefined;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+  readonly showProjectIcon: boolean;
   /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
   readonly sidebarPane?: boolean;
   /** The thread jump shortcut, while its modifier is held. */
@@ -187,12 +183,7 @@ export function PendingTaskRow(props: {
   const handleAction = (id: string): Promise<boolean> =>
     id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
-  const hidesProjectIcon = useAtomValue(preferencesAtom, (preferences) =>
-    resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT).hidden.some(
-      (token) => token.id === "projectIcon",
-    ),
-  );
-  const iconProject = hidesProjectIcon ? null : project;
+  const iconProject = props.showProjectIcon ? project : null;
   const titleInset = iconProject === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
