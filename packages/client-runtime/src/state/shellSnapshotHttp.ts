@@ -1,4 +1,5 @@
-import { EnvironmentHttpCommonError, OrchestrationV2ShellResumable } from "@t3tools/contracts";
+import { EnvironmentHttpCommonError } from "@t3tools/contracts/environmentHttp";
+import { OrchestrationV2ShellResumable } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -6,7 +7,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientError, type HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
@@ -25,6 +28,8 @@ export interface ShellSnapshotOptions {
   readonly omitOlderSettled?: boolean;
   /** The cursor of held rows loaded with these omissions; the server may answer `resumable`. */
   readonly resumeFrom?: number;
+  /** The `eventLogId` that came with that cursor. */
+  readonly eventLogId?: string;
   readonly compactShell?: boolean;
   readonly compactIds?: boolean;
 }
@@ -58,6 +63,7 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
       ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
       ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
       ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
+      ...(input.eventLogId === undefined ? {} : { eventLogId: input.eventLogId }),
       ...(input.compactShell === false ? {} : { compactShell: "1" }),
       ...(input.compactIds === false ? {} : { compactIds: "1" }),
     },

@@ -1,16 +1,17 @@
 import {
   type MessageId,
   type NodeId,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  ProviderThreadId,
+  ProviderTurnId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -38,7 +39,10 @@ export interface StoryProviderConfig {
   readonly reportsSteerAcceptance?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  readonly rollbackKeepsBackgroundWork?: true;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
+  readonly idleTimeoutMs?: number;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -188,6 +192,12 @@ export const make = (input: {
         ...(input.config.hasPendingBackgroundWork === undefined
           ? {}
           : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
+        ...(input.config.hasRunningDetachedCommand === undefined
+          ? {}
+          : { hasRunningDetachedCommand: input.config.hasRunningDetachedCommand }),
+        ...(input.config.idleTimeoutMs === undefined
+          ? {}
+          : { idleTimeoutMs: input.config.idleTimeoutMs }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
@@ -242,8 +252,12 @@ export const make = (input: {
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
+            pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
+              (task) => task.taskId,
+            ),
             raw: turn,
           });
+          yield* turn.onPromptOffer ?? Effect.void;
           rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
@@ -267,6 +281,7 @@ export const make = (input: {
               messageId: steer.message.messageId,
               text: steer.message.text,
               requeuedIfUnread: steer.requeuedIfUnread === true,
+              delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,
             })
             .pipe(Effect.asVoid),
@@ -320,7 +335,12 @@ export const make = (input: {
               Effect.map(
                 (snapshot) =>
                   snapshot ?? {
-                    providerThread: rollback.providerThread,
+                    providerThread: {
+                      ...rollback.providerThread,
+                      ...(input.config.rollbackKeepsBackgroundWork === true
+                        ? { rollbackKeptBackgroundWork: true as const }
+                        : {}),
+                    },
                     messages: [],
                     runtimeRequests: [],
                   },

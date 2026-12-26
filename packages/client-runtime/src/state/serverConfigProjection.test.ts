@@ -1,11 +1,13 @@
 import {
-  DEFAULT_SERVER_SETTINGS,
   compactProviderModelCapabilities,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
   type ServerConfig,
   type ServerConfigStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "@t3tools/contracts/settings";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
@@ -382,6 +384,14 @@ describe("applyServerConfigProjection discoveryUpdated", () => {
     expect(afterClear.shellRevealInFileManager).toBeUndefined();
     expect(afterClear.shellRevealInFileManagerKind).toBeUndefined();
     expect(afterClear.directEndpoints).toBe(afterEndpoints.directEndpoints);
+
+    const refusedUpdates = [{ targetVersion: "1.1.0", reason: "old launcher" }];
+    const withRefusal = applyServerConfigProjection(withEndpoints, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { refusedUpdates },
+    });
+    expect(Option.getOrThrow(withRefusal).config).toEqual({ ...afterEndpoints, refusedUpdates });
   });
 });
 

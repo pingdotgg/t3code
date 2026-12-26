@@ -1,0 +1,42 @@
+diff --git a/dist/client.js b/dist/client.js
+index cf42853e728489b5ff8bdf48340895b6247173eb..314244bff8d02c43e8f8411f1c0ab07278aad4a7 100644
+--- a/dist/client.js
++++ b/dist/client.js
+@@ -3870,6 +3870,9 @@ stderr: ${stderrOutput}` : "")
+           windowsHide: true
+         });
+       }
++      if (this.cliProcess.pid !== void 0) {
++        this.connectionConfig.onProcessSpawn?.(this.cliProcess);
++      }
+       let stdout = "";
+       let resolved = false;
+       if (this.connectionConfig.kind === "spawned-stdio") {
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index d99215693e9fb513357a604812d1a1f25fc40f1f..3f43b5ff1ef788aca089b158cdad948395cb2ff7 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -191,7 +191,10 @@ export declare const RuntimeConnection: {
+     /**
+      * Spawn a runtime child process and communicate over its stdin/stdout.
+      */
+-    readonly forSpawnedStdio: (opts?: ChildProcessRuntimeConnection) => SpawnedStdioRuntimeConnection;
++    readonly forSpawnedStdio: (opts?: ChildProcessRuntimeConnection & {
++        /** The runtime process, as soon as it is spawned. */
++        readonly onProcessSpawn?: (child: import("node:child_process").ChildProcess) => void;
++    }) => SpawnedStdioRuntimeConnection;
+     /**
+      * Spawn a runtime child process that listens on a TCP socket and connect to it.
+      */
+diff --git a/dist/types.js b/dist/types.js
+index 244421a4693d5b34f2bf870fbf8e3b714059ad80..5f7add7e076652c220c25d8a49537f106653d03b 100644
+--- a/dist/types.js
++++ b/dist/types.js
+@@ -14,6 +14,7 @@ const RuntimeConnection = {
+   forSpawnedStdio(opts = {}) {
+     return {
+       kind: "spawned-stdio",
++      onProcessSpawn: opts.onProcessSpawn,
+       path: opts.path,
+       args: opts.args,
+       env: opts.env,

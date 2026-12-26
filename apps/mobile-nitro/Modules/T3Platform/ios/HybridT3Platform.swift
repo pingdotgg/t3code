@@ -6,6 +6,7 @@ internal import Network
 internal import NitroModules
 internal import os
 internal import Security
+internal import StoreKit
 internal import UIKit
 internal import UserNotifications
 
@@ -132,7 +133,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async {
       let url = try Self.cacheURL(path)
       guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-      return try String(contentsOf: url, encoding: .utf8)
+      let data = try Data(contentsOf: url)
+      // LZFSE data starts with "bvx". A damaged compressed copy counts as missing; damaged plain
+      // text is an error, because it can hold drafts.
+      let packed = data.starts(with: "bvx".utf8)
+      let unpacked = packed ? try? (data as NSData).decompressed(using: .lzfse) as Data : nil
+      let text = String(bytes: unpacked ?? data, encoding: .utf8)
+      if text == nil, !packed { throw RuntimeError("Invalid text in \(path)") }
+      return text
     }
   }
 
@@ -142,6 +150,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
 
   func writeCacheFile(path: String, contents: String) throws -> any Promise<Void> {
     return .async { try Self.writeCacheData(path, Data(contents.utf8)) }
+  }
+
+  func writeCompressedCacheFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async {
+      try Self.writeCacheData(path, (Data(contents.utf8) as NSData).compressed(using: .lzfse) as Data)
+    }
   }
 
   func writeCacheFileBytes(path: String, contents: ArrayBuffer) throws -> any Promise<Void> {
@@ -240,6 +254,22 @@ final class HybridT3Platform: HybridT3PlatformSpec {
       guard let target = URL(string: UIApplication.openSettingsURLString) else { return }
       UIApplication.shared.open(target)
     }
+  }
+
+  func requestReview() throws -> any Promise<Void> {
+    return .async { @MainActor in
+      // TestFlight shows the sheet but cannot submit a rating from it.
+      guard Bundle.main.appStoreReceiptURL?.lastPathComponent != "sandboxReceipt",
+        let scene = UIApplication.shared.connectedScenes
+          .compactMap({ $0 as? UIWindowScene })
+          .first(where: { $0.activationState == .foregroundActive })
+      else { return }
+      AppStore.requestReview(in: scene)
+    }
+  }
+
+  func readPlayStoreUpdate() throws -> any Promise<Double?> {
+    return .async { nil }
   }
 
   func pastedText() throws -> any Promise<String?> {
