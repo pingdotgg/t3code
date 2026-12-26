@@ -71,6 +71,14 @@ class T3NativeControlsModule : Module() {
         setDataAndType(contentUri, mimeType)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
+      // A music player can navigate to its library and never return a result. Keep it
+      // out of the T3 task so reopening T3 always returns to the conversation.
+      if (mimeType.startsWith("audio/", ignoreCase = true)) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity.startActivity(intent)
+        promise.resolve(null)
+        return@AsyncFunction
+      }
       filePreviewPromise = promise
       try {
         activity.startActivityForResult(intent, 7343)
