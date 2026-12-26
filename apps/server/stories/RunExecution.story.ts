@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -238,16 +240,28 @@ describe("Spec: Run Execution", () => {
     );
   });
 
-  it.effect.each([true, false] as const)(
-    "records lost background work on idle session exit and wakes only when awaited (%s)",
-    (awaited) => {
+  it.effect.each([
+    { exit: "process", awaited: true },
+    { exit: "process", awaited: false },
+    { exit: "settings-edit", awaited: true },
+  ] as const)(
+    "records lost background work on idle session exit ($exit) and wakes only when awaited ($awaited)",
+    ({ exit, awaited }) => {
+      const superseded = Deferred.makeUnsafe<"catalog" | "settings">();
       const idleExitStory = Story.make({
-        name: `idle-exit-bg-${String(awaited)}`,
+        name: `idle-exit-bg-${exit}-${String(awaited)}`,
         providers: {
-          claudeAgent: { driver: "claudeAgent", backgroundTasksEndWithProcess: true },
+          claudeAgent: {
+            driver: "claudeAgent",
+            backgroundTasksEndWithProcess: true,
+            // A session opened after the edit belongs to the replacement.
+            superseded: Effect.suspend(() =>
+              Deferred.isDoneUnsafe(superseded) ? Effect.never : Deferred.await(superseded),
+            ),
+          },
         },
       });
-      const t1 = Thread.ref(`idle-exit-bg-${String(awaited)}`);
+      const t1 = Thread.ref(`idle-exit-bg-${exit}-${String(awaited)}`);
       const taskId = "b8sleep180";
       return idleExitStory(
         Story.runningTurn(t1, "Sleep 180 seconds in the background and wait for it."),
@@ -261,8 +275,14 @@ describe("Spec: Run Execution", () => {
             },
           ]),
         ),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.emit(Provider.streamEnded(t1)),
+        ...(exit === "process"
+          ? [Story.emit(Provider.turnCompleted(t1)), Story.emit(Provider.streamEnded(t1))]
+          : [
+              Story.projection(t1, () => {
+                Deferred.doneUnsafe(superseded, Exit.succeed("settings"));
+              }),
+              Story.emit(Provider.turnCompleted(t1)),
+            ]),
         ...(awaited
           ? [
               Story.turnStarts(t1, new RegExp(taskId)),

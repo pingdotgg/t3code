@@ -1452,6 +1452,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
+          readonly noteLostWork?: boolean;
           readonly detachedThreadId?: ThreadId;
         }) {
           if (
@@ -1461,6 +1462,7 @@ export const layerWithOptions = (
             return [];
           }
           const providerSessionId = input.entry.runtime.providerSessionId;
+          const noteLostWork = input.noteLostWork === true || input.reason === "runtime_error";
           const released = [];
           for (const threadId of releasedThreadIds(input)) {
             const projection = yield* projectionStore.getThreadRecords(threadId, [
@@ -1471,15 +1473,14 @@ export const layerWithOptions = (
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
-              input.reason === "runtime_error" && sessionThreads.length > 0
+              noteLostWork && sessionThreads.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
                     turnItemTypes: lostWorkItemTypes,
                     turnItemStatuses: activeTurnItemStatuses,
                   })).turnItems
                 : [];
             for (const providerThread of sessionThreads) {
-              const noteLostWork =
-                input.reason === "runtime_error" && providerThread.ownerNodeId === null;
+              const noteOnRun = noteLostWork && providerThread.ownerNodeId === null;
               released.push({
                 threadId,
                 providerSessionId,
@@ -1488,8 +1489,8 @@ export const layerWithOptions = (
                 taskIds: new Set(
                   (providerThread.pendingBackgroundTasks ?? []).map((task) => task.taskId),
                 ),
-                lostTasks: noteLostWork ? (providerThread.pendingBackgroundTasks ?? []) : [],
-                lostItems: noteLostWork
+                lostTasks: noteOnRun ? (providerThread.pendingBackgroundTasks ?? []) : [],
+                lostItems: noteOnRun
                   ? openItems.filter(
                       (item) =>
                         item.providerThreadId === providerThread.id &&
@@ -2069,6 +2070,8 @@ export const layerWithOptions = (
         readonly reason: ProviderSessionReleaseReason;
         readonly detail?: string;
         readonly detachedThreadId?: ThreadId;
+        /** Tells the run about background work this release ends, so the agent can restart it. */
+        readonly noteLostWork?: boolean;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleFiber?: Fiber.Fiber<unknown, unknown>;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
@@ -2095,6 +2098,7 @@ export const layerWithOptions = (
                   const releasedProviderThreads = yield* readReleasedProviderThreads({
                     entry,
                     reason: input.reason,
+                    noteLostWork: input.noteLostWork === true,
                     ...detachedThread,
                   });
                   if (input.cancelIdleFiber !== false) {
@@ -2306,6 +2310,7 @@ export const layerWithOptions = (
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
+            noteLostWork: settingsReplaced,
             cancelIdleFiber: false,
             onlyIfIdleFiber: input.idleFiber,
           }).pipe(
