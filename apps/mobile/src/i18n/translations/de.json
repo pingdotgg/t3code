@@ -1,5 +1,6 @@
 {
   "50b334d6f70f8d11": "Originalaudio",
+  "3f7ea66514384614": "Diktiersprache",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "86e2b95d33827ca8": "Spracheinstellungen",
@@ -2145,6 +2146,7 @@
   "c067130b3f0daf9d": [["title"], " vergessen"],
   "7fd64dbb5d3ef423": "Cloud-Anbieter",
   "bd9f90b23eb90dc2": "Eigenen API-Schlüssel verwenden",
+  "a104573531035ff1": "Gerätesprache",
   "3d73d849ff490318": "Diktierfunktion aktivieren",
   "f524249a7d244eac": "Transkribieren auf",
   "d794ec1b0592d85a": "Dieses Gerät",

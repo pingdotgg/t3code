@@ -1,5 +1,6 @@
 {
   "50b334d6f70f8d11": "Áudio original",
+  "3f7ea66514384614": "Idioma do ditado",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
   "86e2b95d33827ca8": "Configurações de voz",
@@ -2117,6 +2118,7 @@
   "c067130b3f0daf9d": ["Esquecer ", ["title"]],
   "7fd64dbb5d3ef423": "Provedor na nuvem",
   "bd9f90b23eb90dc2": "Usar sua própria chave de API",
+  "a104573531035ff1": "Idioma do dispositivo",
   "3d73d849ff490318": "Ativar ditado",
   "f524249a7d244eac": "Transcrever em",
   "d794ec1b0592d85a": "Este dispositivo",

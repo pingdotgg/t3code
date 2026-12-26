@@ -126,6 +126,35 @@ describe("getLocalVoiceTranscriber", () => {
     expect(mocks.transcribe).toHaveBeenCalledWith("file:///voice.m4a", locale);
   });
 
+  it("keeps the chosen language for one recording and restores automatic selection on reset", async () => {
+    useLanguages(["en-US"], "en-US");
+    mocks.prepare.mockImplementation(async (locale) => locale);
+    const transcriber = (await getLocalVoiceTranscriber())!;
+    const options = { signal: new AbortController().signal };
+    const korean = await transcriber.prepare({ ...options, appleLocale: "ko-KR" });
+    await korean.transcribe("file:///voice.m4a", options);
+    expect(korean.locale).toBe("ko-KR");
+    expect(mocks.transcribe).toHaveBeenCalledWith("file:///voice.m4a", "ko-KR");
+    const automatic = await transcriber.prepare(options);
+    await automatic.transcribe("file:///voice.m4a", options);
+    expect(mocks.prepare.mock.calls).toEqual([["ko-KR"], ["en-US"]]);
+  });
+
+  it("does not transcribe in English when the selected Korean model is unsupported", async () => {
+    useLanguages(["en-US"], "en-US");
+    mocks.prepare.mockResolvedValue(null);
+    const options = { signal: new AbortController().signal };
+    const prepared = await (await getLocalVoiceTranscriber())!.prepare({
+      ...options,
+      appleLocale: "ko-KR",
+    });
+    await expect(prepared.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+      code: "unsupported-locale",
+    });
+    expect(mocks.prepare.mock.calls).toEqual([["ko-KR"]]);
+    expect(mocks.transcribe).not.toHaveBeenCalled();
+  });
+
   it("records while Apple prepares its speech model and transcribes once it is ready", async () => {
     const nativePrepare = Promise.withResolvers<string | null>();
     mocks.prepare.mockReturnValue(nativePrepare.promise);

@@ -1,3 +1,4 @@
+import { appleDictationChoices } from "@t3tools/client-runtime/voice-input";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
@@ -718,6 +719,9 @@ function useGrantEnvironment() {
 
 export function VoiceScreen() {
   const m = useMessages();
+  const dictationLocale = useAtomValue(preferencesAtom, (prefs) => prefs.dictationLocale);
+  const languageLabel = m(msg("Dictation language"));
+  const languages = appleDictationChoices(m(msg("Device language")), dictationLocale);
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
@@ -729,17 +733,19 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
+  async function saveVoicePreference<
+    K extends "dictationEnabled" | "rawAudioEnabled" | "dictationLocale",
+  >(key: K, value: ReturnType<typeof readPreferences>[K], label: string) {
     try {
       await savePreferences({ [key]: value });
     } catch {
       if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
+        message: label,
         confirmTitle: m(msg("Retry")),
       });
-      if (retry && readPreferences()[key] === value) void saveToggle(key, value);
+      if (retry && readPreferences()[key] === value) void saveVoicePreference(key, value, label);
     }
   }
 
@@ -750,7 +756,9 @@ export function VoiceScreen() {
           title={m(msg("Enable dictation"))}
           value={dictationEnabled}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("dictationEnabled", value)}
+          onChange={(value) =>
+            void saveVoicePreference("dictationEnabled", value, m(msg("Enable dictation")))
+          }
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>
@@ -830,6 +838,21 @@ export function VoiceScreen() {
         </GroupedSection>
       )}
 
+      {Platform.OS === "ios" && destination === null && preferencesLoaded ? (
+        <GroupedSection>
+          <GroupedRow
+            icon="globe"
+            title={languageLabel}
+            subtitle={languages.find((item) => item.selected)?.title}
+            onPress={async () => {
+              const index = await chooseOption(languageLabel, languages);
+              const choice = languages[index];
+              if (choice) await saveVoicePreference("dictationLocale", choice.id, languageLabel);
+            }}
+          />
+        </GroupedSection>
+      ) : null}
+
       {permission === "undetermined" || permission === "denied" ? (
         <GroupedSection
           title={m(msg("Microphone access"))}
@@ -869,7 +892,9 @@ export function VoiceScreen() {
           )}
           value={rawAudioEnabled === true}
           disabled={!preferencesLoaded}
-          onChange={(value) => void saveToggle("rawAudioEnabled", value)}
+          onChange={(value) =>
+            void saveVoicePreference("rawAudioEnabled", value, m(msg("Raw audio")))
+          }
         />
       </GroupedSection>
 

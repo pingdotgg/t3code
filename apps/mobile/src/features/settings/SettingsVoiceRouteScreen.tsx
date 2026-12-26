@@ -1,3 +1,6 @@
+import { appleDictationChoices } from "@t3tools/client-runtime/voice-input";
+import { Menu } from "../../components/ui/Menu";
+import { SettingsRow } from "./components/SettingsRow";
 import { ReadAloudSection } from "./ReadAloudSection";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -257,6 +260,22 @@ export function SettingsVoiceRouteScreen() {
   );
   const insets = useSafeAreaInsets();
   const { permission, request: requestPermission } = useMicrophonePermission();
+  const languageLabel = gt`Dictation language`;
+  const languages = appleDictationChoices(
+    gt`Device language`,
+    AsyncResult.isSuccess(preferences) ? (preferences.value.dictationLocale ?? null) : null,
+  );
+  async function saveLanguage(dictationLocale: (typeof languages)[number]["id"]) {
+    const result = await savePreferences({ dictationLocale });
+    if (AsyncResult.isFailure(result)) {
+      void Dialog.confirm({
+        title: gt`Could not save settings`,
+        message: languageLabel,
+        confirmText: gt`Retry`,
+        onConfirm: () => void saveLanguage(dictationLocale),
+      });
+    }
+  }
   const destination = grant?.destination;
   const status = !destination ? (
     <VoiceStatusRow
@@ -337,6 +356,32 @@ export function SettingsVoiceRouteScreen() {
             footer={!grant && transcriber === null ? m(UNAVAILABLE_EXPLANATION) : undefined}
           >
             {status}
+          </SettingsSection>
+        ) : null}
+        {Platform.OS === "ios" &&
+        !grant &&
+        !sheetEnvironment &&
+        AsyncResult.isSuccess(preferences) ? (
+          <SettingsSection>
+            <Menu
+              title={languageLabel}
+              actions={languages.map(({ id, title, selected }) => ({
+                id: id ?? "device",
+                title,
+                state: selected ? ("on" as const) : ("off" as const),
+              }))}
+              onPressAction={({ nativeEvent }) => {
+                const choice = languages.find(({ id }) => (id ?? "device") === nativeEvent.event);
+                if (choice) void saveLanguage(choice.id);
+              }}
+            >
+              <SettingsRow
+                icon="globe"
+                label={languageLabel}
+                value={languages.find((item) => item.selected)?.title}
+                valuePosition="below"
+              />
+            </Menu>
           </SettingsSection>
         ) : null}
         {sheetEnvironment ? (

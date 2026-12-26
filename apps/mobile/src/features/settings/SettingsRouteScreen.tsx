@@ -274,7 +274,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsFollowUp", "bubble.left.and.bubble.right", gt`Chat`),
         page("SettingsNavigation", "line.3.horizontal", gt`Navigation tabs`),
         page("SettingsKeyboard", "keyboard", gt`Keyboard`),
-        page("SettingsVoice", "mic", gt`Voice`),
+        {
+          ...page("SettingsVoice", "mic", gt`Voice`),
+          terms: Platform.OS === "ios" ? [gt`Dictation language`] : [],
+        },
       ],
     },
     {

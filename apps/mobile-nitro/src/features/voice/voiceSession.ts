@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  prepareAppleDictationLocale,
+  waitForAppleDictationLocale,
   VoiceInputController,
   resolveVoiceInputState,
   VoiceTranscriptionError,
@@ -56,30 +58,6 @@ function normalizeDecibels(decibels: number): number {
   return Math.sqrt((10 ** (decibels / 20) - floor) / (1 - floor));
 }
 
-/** The first of the user's languages Apple's on-device model supports. */
-async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
-  const voice = getNativeVoice();
-  for (const locale of voice.preferredLocales()) {
-    let supported: string | undefined;
-    try {
-      supported = await voice.prepareAppleSpeech(locale);
-    } catch (cause) {
-      throwIfVoiceTranscriptionAborted(signal);
-      throw new VoiceTranscriptionError({
-        code: "preparation-failed",
-        ...translatableMessage(msg("Voice transcription could not prepare this language.")),
-        cause,
-      });
-    }
-    throwIfVoiceTranscriptionAborted(signal);
-    if (supported !== undefined) return supported;
-  }
-  throw new VoiceTranscriptionError({
-    code: "unsupported-locale",
-    ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
-  });
-}
-
 const appleTranscriber: VoiceTranscriber = {
   async prepare({ signal }): Promise<PreparedVoiceTranscription> {
     throwIfVoiceTranscriptionAborted(signal);
@@ -93,19 +71,25 @@ const appleTranscriber: VoiceTranscriber = {
       });
     }
     // The model downloads while recording; transcription waits for it.
-    let locale = "auto";
-    const model = prepareAppleLocale(signal).then((supported) => (locale = supported));
+    const selected = Platform.OS === "ios" ? readPreferences().dictationLocale : null;
+    let locale = selected ?? "auto";
+    const model = prepareAppleDictationLocale(
+      selected,
+      voice.preferredLocales(),
+      (candidate) => voice.prepareAppleSpeech(candidate),
+      signal,
+    ).then((supported) => (locale = supported));
     void model.catch(() => {});
     return {
       get locale() {
         return locale;
       },
-      start: async () => {
-        await model;
+      start: async (_uri, options) => {
+        await waitForAppleDictationLocale(model, options.signal);
         return null;
       },
       transcribe: async (path, { signal: transcribeSignal }) => {
-        const resolved = await model;
+        const resolved = await waitForAppleDictationLocale(model, transcribeSignal);
         try {
           const text = await voice.transcribeWithAppleSpeech(path, resolved);
           throwIfVoiceTranscriptionAborted(transcribeSignal);

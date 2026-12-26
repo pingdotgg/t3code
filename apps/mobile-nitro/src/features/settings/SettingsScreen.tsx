@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { useAtomValue } from "@effect/atom-react";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
@@ -413,6 +414,7 @@ function settingsSections(input: {
             msg("Model memory"),
             msg("Unload now"),
             msg("Raw audio"),
+            ...(Platform.OS === "ios" ? [msg("Dictation language")] : []),
             msg({ context: "settings search keyword" })`microphone`,
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,

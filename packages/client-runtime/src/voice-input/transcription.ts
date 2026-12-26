@@ -1,3 +1,4 @@
+import type { AppleDictationLocale } from "./appleDictation.ts";
 import { msg } from "gt-i18n";
 import { MarkedText, translatableMessage } from "../errors/translatable.ts";
 import * as Schema from "effect/Schema";
@@ -25,7 +26,9 @@ export type PreparedVoiceTranscription = {
 };
 
 export type VoiceTranscriber = {
-  readonly prepare: (options: VoiceTranscriptionOptions) => Promise<PreparedVoiceTranscription>;
+  readonly prepare: (
+    options: VoiceTranscriptionOptions & { readonly appleLocale?: AppleDictationLocale | null },
+  ) => Promise<PreparedVoiceTranscription>;
 };
 
 const VoiceTranscriptionErrorCode = Schema.Literals([
