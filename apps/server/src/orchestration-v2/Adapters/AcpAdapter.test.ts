@@ -1672,7 +1672,12 @@ describe("AcpAdapter", () => {
         }),
       },
     });
-    yield* acp.thread.turn("go");
+    const { terminal } = yield* acp.thread.turn("go");
+    const events = acp.harness.events();
+    assert.isBelow(
+      events.findLastIndex((event) => event.type === "turn_item.updated"),
+      events.indexOf(terminal),
+    );
     return acp.items();
   });
 
@@ -1742,6 +1747,18 @@ describe("AcpAdapter", () => {
       ],
     },
     {
+      label: "a tool interrupts unfinished code and reasoning starts a new reply",
+      steps: [
+        u.msg("Check `config"),
+        u.tc("read", "Read config", "read", "in_progress"),
+        u.done("read"),
+        u.msg("\n"),
+        u.thought("Found it."),
+        u.msg("Done"),
+      ],
+      expectedAssistants: ["Check `config\n", "Done"],
+    },
+    {
       label: "an already-tracked background tool reports progress and completion mid-answer",
       steps: [
         u.tc("bg-1", "sleep 3 && echo done", "execute", "in_progress", {
@@ -1756,6 +1773,16 @@ describe("AcpAdapter", () => {
         u.msg(" Final tail."),
       ],
       expectedAssistants: ["First sentence done. Second sentence continues cleanly. Final tail."],
+    },
+    {
+      label: "a later message ID replaces an unfinished code span after a tool",
+      steps: [
+        u.msg("Check `config"),
+        u.tc("read", "Read config.json", "read", "completed"),
+        u.msg(" ", "reply"),
+        u.msgAuth("reply", "Done"),
+      ],
+      expectedAssistants: ["Done"],
     },
     {
       label: "a clean preamble precedes a sequential tool call and follow-up reply",
@@ -1779,6 +1806,10 @@ describe("AcpAdapter", () => {
         expectedAssistants,
       );
       for (const a of assistants) assert.equal(a.status, "completed");
+      assert.deepEqual(
+        assistants.filter((item) => item.phase === "final_answer").map((item) => item.text),
+        [expectedAssistants.at(-1)],
+      );
       if (expectedAssistants.length === 2) {
         const tool = ordered.find(
           (i) => i.type === "dynamic_tool" || i.type === "command_execution",
@@ -1791,15 +1822,18 @@ describe("AcpAdapter", () => {
   );
 
   it.effect(
-    "keeps a named pre-tool assistant message out of final_answer when a new named reply follows",
+    "marks the named post-tool reply as final before the terminal event and leaves the preamble alone",
     () =>
       Effect.gen(function* () {
+        const preamble = "Neither follow-up has landed on main yet. Checking the branch.";
         const items = yield* runScriptedTextTurn([
-          u.msg("Neither follow-up has landed on main yet. Checking the branch.", "msg-pre-tool"),
+          u.msg(preamble, "msg-pre-tool"),
+          u.thought("Check the branch history."),
           u.tc("tool-1", "jj status", "execute", "in_progress", {
             rawInput: { command: "jj status" },
           }),
           u.done("tool-1"),
+          u.msgAuth("msg-pre-tool", preamble),
           u.msg("Both follow-ups are ready to merge.", "msg-post-tool"),
         ]);
         const latest = [...new Map(items.map((i) => [String(i.id), i])).values()].toSorted(
@@ -1808,6 +1842,7 @@ describe("AcpAdapter", () => {
         const assistants = latest.flatMap((i) => (i.type === "assistant_message" ? [i] : []));
         assert.equal(assistants.length, 2);
         assert.equal(assistants[0]?.phase, undefined);
+        assert.equal(assistants[1]?.phase, "final_answer");
       }).pipe(Effect.provide(layerTest)),
   );
 
