@@ -4810,7 +4810,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return yield* removeTaskFromDelivery(command, events, task, parentRun, now);
   });
 
-  const removeTaskFromDelivery = Effect.fnUntraced(function* (
+  const removeTaskFromDelivery = Effect.fn("Orchestrator.removeTaskFromDelivery")(function* (
     command: OrchestrationV2ServerCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     task: OrchestrationV2Subagent,
@@ -15680,10 +15680,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
-  const reopenFailedDelegate = Effect.fnUntraced(function* (
+  const reopenDelegatedTask = Effect.fn("Orchestrator.reopenDelegatedTask")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.retry" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     child: OrchestrationV2AppThread,
+    endedStatus: OrchestrationV2Run["status"],
     now: DateTime.Utc,
   ) {
     const parentThreadId = child.lineage.parentThreadId;
@@ -15704,7 +15705,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     if (spawn?.sourcePoint.runId === undefined) return;
     const runId = spawn.sourcePoint.runId;
-    const failure = contextTransfers.find(
+    const endedResult = contextTransfers.find(
       (t) =>
         t.type === "subagent_result" &&
         t.status === "consumed" &&
@@ -15713,7 +15714,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         t.sourcePoint.runId === command.runId &&
         t.targetRunId === runId,
     );
-    if (failure === undefined) return;
+    if (endedResult === undefined) return;
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "nodes", "subagents", "turnItems"], {
         runIds: [runId],
@@ -15733,7 +15734,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       task?.origin !== "app_owned" ||
       task.childThreadId !== child.id ||
       task.runId !== runId ||
-      task.status !== "failed" ||
+      task.status !== endedStatus ||
       task.cancelledRunId !== undefined ||
       task.completionDelivery?.state === "disposed" ||
       run === undefined ||
@@ -15744,7 +15745,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
 
-    // Retry reuses the child run. Retire its failure receipt and detach any outstanding
+    // Retry reuses the child run. Retire its earlier result and detach any outstanding
     // wake before the same task can claim a new result.
     yield* removeTaskFromDelivery(command, events, task, run, now);
     const emitEvent = emit(events, command);
@@ -15757,7 +15758,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...scope,
       type: "context-transfer.updated",
-      payload: { ...failure, status: "superseded", updatedAt: now },
+      payload: { ...endedResult, status: "superseded", updatedAt: now },
     });
     const active = { status: "running" as const, completedAt: null };
     yield* emitEvent({
@@ -15902,13 +15903,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
-    if (
-      preparationOwnsQueue &&
-      state.run.status === "failed" &&
-      state.run.workspacePreparation.type === "worktree" &&
-      state.run.startedAt === null
-    ) {
-      yield* reopenFailedDelegate(command, events, projection.thread, now);
+    if (preparationOwnsQueue) {
+      yield* reopenDelegatedTask(command, events, projection.thread, state.run.status, now);
     }
     for (const run of projection.runs) {
       if (!preparationOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;

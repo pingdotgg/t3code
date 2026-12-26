@@ -22,27 +22,33 @@ describe("Spec: Delegated Completion Delivery", () => {
 
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
 
-  it.effect.each(["delivered", "claimed"] as const)(
-    "[#65341] wakes the parent with the retried worktree result after a %s failure wake",
-    (initial) =>
+  it.effect.each([
+    { setup: "failed", wake: "delivered" },
+    { setup: "failed", wake: "claimed" },
+    { setup: "interrupted", wake: "claimed" },
+  ] as const)(
+    "[#65341] wakes the parent with the retried worktree result after a $wake $setup wake",
+    ({ setup, wake }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const worktreePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-delegated-retry-" });
         const parent = Thread.ref("setup-parent");
         const child = Thread.ref("setup-child");
-        const failureWake = [
-          Story.turnStarts(parent, /git worktree add failed/),
+        const setupWake = [
+          Story.turnStarts(parent, new RegExp(`\\[${setup}\\]`)),
           Story.emit(Provider.turnCompleted(parent)),
         ];
         yield* story(
           Story.runningTurn(parent, "delegate work"),
           Story.when(Thread.delegate(parent, "review diff", { as: child, worktree: true })),
           Story.emit(Provider.turnCompleted(parent)),
-          Story.when(Thread.prepare(child, "fail")),
-          ...(initial === "delivered" ? failureWake : []),
+          setup === "failed"
+            ? Story.when(Thread.prepare(child, "fail"))
+            : Story.reconcile("startup"),
+          ...(wake === "delivered" ? setupWake : []),
           Story.projection(parent, (p) => {
-            assert.equal(p.subagents[0]?.completionDelivery?.state, initial);
-            assert.equal(p.subagents[0]?.status, "failed");
+            assert.equal(p.subagents[0]?.completionDelivery?.state, wake);
+            assert.equal(p.subagents[0]?.status, setup);
           }),
           Story.when(Thread.prepare(child, "retry")),
           Story.projection(parent, (p) => {
@@ -54,7 +60,7 @@ describe("Spec: Delegated Completion Delivery", () => {
           Story.emit(Provider.assistantMessage(child, "REVIEW_COMPLETE")),
           Story.emit(Provider.turnCompleted(child)),
           Story.runs(child, ["completed"]),
-          ...(initial === "claimed" ? failureWake : []),
+          ...(wake === "claimed" ? setupWake : []),
           Story.turnStarts(parent, /REVIEW_COMPLETE/),
           Story.emit(Provider.turnCompleted(parent)),
           Story.reconcile("startup"),

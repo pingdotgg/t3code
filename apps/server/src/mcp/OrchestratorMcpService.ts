@@ -899,6 +899,7 @@ function taskResultTransfer(
   return child.contextTransfers.find(
     (transfer) =>
       transfer.type === "subagent_result" &&
+      transfer.status !== "superseded" &&
       transfer.sourceThreadId === task.childThreadId &&
       transfer.targetThreadId === parentThreadId &&
       ((transfer.sourcePoint.runId !== undefined && resultRunIds.has(transfer.sourcePoint.runId)) ||
@@ -2519,6 +2520,7 @@ const make = Effect.gen(function* () {
     const resultTransfers = childControls.contextTransfers.filter(
       (transfer) =>
         transfer.type === "subagent_result" &&
+        transfer.status !== "superseded" &&
         transfer.sourceThreadId === task.childThreadId &&
         transfer.targetThreadId === scope.thread.threadId,
     );
