@@ -948,9 +948,15 @@ export const make = Effect.gen(function* () {
       };
     });
     // Chromium asks this before handing a navigation to an OS protocol handler, and grants it
-    // when nothing answers. External links are opened through ElectronShell only.
-    window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
-      callback(permission !== "openExternal"),
+    // when nothing answers. External links are opened through ElectronShell only. Nothing here
+    // prompts, so camera, microphone and location stay with the app's own frame: an iframe such as
+    // an MCP app that declares them would otherwise get them silently, where a browser would ask.
+    window.webContents.session.setPermissionRequestHandler(
+      (_contents, permission, callback, details) =>
+        callback(
+          permission !== "openExternal" &&
+            (details.isMainFrame || (permission !== "media" && permission !== "geolocation")),
+        ),
     );
     // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
     if (environment.platform !== "darwin") {

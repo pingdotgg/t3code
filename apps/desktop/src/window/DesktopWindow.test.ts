@@ -1140,15 +1140,23 @@ describe("DesktopWindow", () => {
         if (!answerPermission) {
           return yield* Effect.die("permission request handler was not registered");
         }
-        const answers = (["openExternal", "media"] as const).map((permission) => {
+        const requests = [
+          ["openExternal", false],
+          ["media", true],
+          ["media", false],
+          ["geolocation", false],
+          ["fullscreen", false],
+        ] as const;
+        const answers = requests.map(([permission, isMainFrame]) => {
           const callback = vi.fn();
           answerPermission(fakeWindow.window.webContents, permission, callback, {
-            isMainFrame: false,
+            isMainFrame,
             requestingUrl: "http://127.0.0.1:3773/api/assets/token/page.html",
           });
           return callback.mock.lastCall?.[0];
         });
-        assert.deepEqual(answers, [false, true]);
+        // Iframes (MCP apps, HTML renders) keep fullscreen but never get devices without a prompt.
+        assert.deepEqual(answers, [false, true, false, false, true]);
       }).pipe(Effect.provide(layer));
     }),
   );
