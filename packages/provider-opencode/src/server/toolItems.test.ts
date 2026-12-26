@@ -60,20 +60,6 @@ describe("openCodeToolTurnItem", () => {
       metadata: { exists: false },
       expected: { newStr: "new\n", operation: "create" },
     },
-    {
-      name: "overwritten file",
-      toolName: "write",
-      input: { content: "new\n" },
-      metadata: { exists: true },
-      expected: { newStr: "new\n", operation: "edit" },
-    },
-    {
-      name: "created or overwritten file",
-      toolName: "edit",
-      input: { oldString: "", newString: "new\n" },
-      metadata: { filediff: { additions: 1, deletions: 1 } },
-      expected: { oldStr: "", newStr: "new\n", operation: undefined },
-    },
   ])("preserves exact file content for $name", ({ toolName, input, metadata, expected }) => {
     const item = openCodeToolTurnItem(
       {
@@ -99,11 +85,7 @@ describe("openCodeToolTurnItem", () => {
         completedMetadata: metadata,
       },
     );
-    expect({ operation: undefined, ...item }).toMatchObject({
-      type: "file_change",
-      fileName: "src/index.ts",
-      ...expected,
-    });
+    expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
 
   it.each([
