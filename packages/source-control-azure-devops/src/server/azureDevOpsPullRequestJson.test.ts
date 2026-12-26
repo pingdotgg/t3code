@@ -114,18 +114,27 @@ describe("decodePullRequestJson", () => {
   // An open pull request's `updatedAt` is its creation date, so a REST spelling that sorts after
   // az's would keep the older reading and hide a later draft or ready change.
   it("gives one moment the same text whether REST or az reported it", () => {
-    const datesOf = (date: string) => {
-      const detail = expectSuccess(
-        decodePullRequestJson(
-          asJson(pullRequest({ status: "completed", creationDate: date, closedDate: date })),
-        ),
-      );
+    const datesOf = (input: Record<string, unknown>) => {
+      const detail = expectSuccess(decodePullRequestJson(asJson(pullRequest(input))));
       return [detail?.createdAt, detail?.updatedAt, detail?.closedAt];
     };
 
-    const viaRest = datesOf("2026-11-12T00:38:36.1332071Z");
-    expect(datesOf("2026-11-12T00:38:36.133207+00:00")).toEqual(viaRest);
-    expect(viaRest).toEqual(Array(3).fill("2026-11-12T00:38:36.133Z"));
+    const created = "2026-11-12T00:38:36.133Z";
+    for (const creationDate of [
+      "2026-11-12T00:38:36.1332071Z",
+      "2026-11-12T00:38:36.133207+00:00",
+    ]) {
+      expect(datesOf({ creationDate, closedDate: null })).toEqual([created, created, null]);
+    }
+
+    const closed = "2026-11-13T04:05:06.789Z";
+    for (const closedDate of ["2026-11-13T04:05:06.7891234Z", "2026-11-13T04:05:06.789123+00:00"]) {
+      expect(datesOf({ status: "completed", creationDate: created, closedDate })).toEqual([
+        created,
+        closed,
+        closed,
+      ]);
+    }
   });
 });
 
