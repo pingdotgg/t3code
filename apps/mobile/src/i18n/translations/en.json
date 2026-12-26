@@ -4324,6 +4324,8 @@
   "be81ceabbb653b72": ["Editing ", ["label"]],
   "0f8f5455c3cd666f": ["Created ", ["label"]],
   "e33b2780c2056117": ["Edited ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tried to change ", ["count"], " file"], "other": ["Tried to change ", ["count"], " files"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Tried to run ", ["count"], " command"], "other": ["Tried to run ", ["count"], " commands"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "Checked linked pull requests", "other": ["Checked linked pull requests ", ["count"], " times"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "one": ["Read ", ["count"], " file"], "other": ["Read ", ["count"], " files"] }]],
   "edfda0363ba491fd": [["count", "plural", { "one": ["Changed ", ["count"], " file"], "other": ["Changed ", ["count"], " files"] }]],

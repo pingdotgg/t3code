@@ -4279,6 +4279,8 @@
   "be81ceabbb653b72": [["label"], " 편집 중"],
   "0f8f5455c3cd666f": [["label"], " 생성 완료"],
   "e33b2780c2056117": [["label"], " 편집 완료"],
+  "5c77c39ac18de9b7": [["count", "plural", { "other": ["파일 ", ["count"], "개 변경 시도함"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "other": ["명령 ", ["count"], "개 실행 시도함"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "연결된 풀 리퀘스트 확인함", "other": ["연결된 풀 리퀘스트 ", ["count"], "번 확인함"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "other": ["파일 ", ["count"], "개 읽음"] }]],
   "edfda0363ba491fd": [["count", "plural", { "other": ["파일 ", ["count"], "개 변경함"] }]],

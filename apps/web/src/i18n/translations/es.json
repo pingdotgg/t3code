@@ -5614,6 +5614,8 @@
   "be81ceabbb653b72": ["Editando ", ["label"]],
   "0f8f5455c3cd666f": ["Se creó ", ["label"]],
   "e33b2780c2056117": ["Se editó ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Se intentó cambiar ", ["count"], " archivo"], "other": ["Se intentó cambiar ", ["count"], " archivos"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Se intentó ejecutar ", ["count"], " comando"], "other": ["Se intentó ejecutar ", ["count"], " comandos"] }]],
   "42f51f3ddf0d05fa": ["Buscando ", ["label"], " en la web"],
   "d5e49858274cf431": ["Buscando ", ["label"]],
   "d68b45e475008816": [["text"], " Más en el hilo."],

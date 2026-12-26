@@ -4332,6 +4332,8 @@
   "be81ceabbb653b72": [["label"], " を編集中"],
   "0f8f5455c3cd666f": [["label"], " を作成しました"],
   "e33b2780c2056117": [["label"], " を編集しました"],
+  "5c77c39ac18de9b7": [["count", "plural", { "other": [["count"], " 個のファイルを変更しようとしました"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "other": [["count"], " 個のコマンドを実行しようとしました"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "リンクされたプルリクエストを確認しました", "other": ["リンクされたプルリクエストを ", ["count"], " 回確認しました"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "other": [["count"], " 個のファイルを読み取りました"] }]],
   "edfda0363ba491fd": [["count", "plural", { "other": [["count"], " 個のファイルを変更しました"] }]],

@@ -4676,6 +4676,8 @@
   "be81ceabbb653b72": ["Edytowanie ", ["label"]],
   "0f8f5455c3cd666f": ["Utworzono ", ["label"]],
   "e33b2780c2056117": ["Edytowano ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "few": ["Próbowano zmienić ", ["count"], " pliki"], "many": ["Próbowano zmienić ", ["count"], " plików"], "one": ["Próbowano zmienić ", ["count"], " plik"], "other": ["Próbowano zmienić ", ["count"], " plików"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "few": ["Próbowano wykonać ", ["count"], " polecenia"], "many": ["Próbowano wykonać ", ["count"], " poleceń"], "one": ["Próbowano wykonać ", ["count"], " polecenie"], "other": ["Próbowano wykonać ", ["count"], " poleceń"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "Sprawdzono podłączone pull requesty", "other": ["Sprawdzono podłączone pull requesty ", ["count"], " razy"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "few": ["Przeczytano ", ["count"], " pliki"], "many": ["Przeczytano ", ["count"], " plików"], "one": ["Przeczytano ", ["count"], " plik"], "other": ["Przeczytano ", ["count"], " plików"] }]],
   "edfda0363ba491fd": [["count", "plural", { "few": ["Zmieniono ", ["count"], " pliki"], "many": ["Zmieniono ", ["count"], " plików"], "one": ["Zmieniono ", ["count"], " plik"], "other": ["Zmieniono ", ["count"], " plików"] }]],

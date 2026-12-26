@@ -4397,6 +4397,8 @@
   "be81ceabbb653b72": [["label"], " wird bearbeitet"],
   "0f8f5455c3cd666f": [["label"], " erstellt"],
   "e33b2780c2056117": [["label"], " bearbeitet"],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Versucht, ", ["count"], " Datei zu ändern"], "other": ["Versucht, ", ["count"], " Dateien zu ändern"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Versucht, ", ["count"], " Befehl auszuführen"], "other": ["Versucht, ", ["count"], " Befehle auszuführen"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "Verknüpfte Pull Requests geprüft", "other": ["Verknüpfte Pull Requests ", ["count"], "-mal geprüft"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "one": [["count"], " Datei gelesen"], "other": [["count"], " Dateien gelesen"] }]],
   "edfda0363ba491fd": [["count", "plural", { "one": [["count"], " Datei geändert"], "other": [["count"], " Dateien geändert"] }]],

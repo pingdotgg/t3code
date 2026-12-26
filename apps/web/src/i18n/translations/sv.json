@@ -5373,6 +5373,8 @@
   "be81ceabbb653b72": ["Redigerar ", ["label"]],
   "0f8f5455c3cd666f": ["Skapade ", ["label"]],
   "e33b2780c2056117": ["Redigerade ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Försökte ändra ", ["count"], " fil"], "other": ["Försökte ändra ", ["count"], " filer"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Försökte köra ", ["count"], " kommando"], "other": ["Försökte köra ", ["count"], " kommandon"] }]],
   "42f51f3ddf0d05fa": ["Söker på webben efter ", ["label"]],
   "d5e49858274cf431": ["Söker efter ", ["label"]],
   "d68b45e475008816": [["text"], " Mer i tråden."],

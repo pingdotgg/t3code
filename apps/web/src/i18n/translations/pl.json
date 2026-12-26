@@ -6148,6 +6148,8 @@
   "be81ceabbb653b72": ["Edytowanie ", ["label"]],
   "0f8f5455c3cd666f": ["Utworzono ", ["label"]],
   "e33b2780c2056117": ["Edytowano ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "few": ["Próbowano zmienić ", ["count"], " pliki"], "many": ["Próbowano zmienić ", ["count"], " plików"], "one": ["Próbowano zmienić ", ["count"], " plik"], "other": ["Próbowano zmienić ", ["count"], " plików"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "few": ["Próbowano wykonać ", ["count"], " polecenia"], "many": ["Próbowano wykonać ", ["count"], " poleceń"], "one": ["Próbowano wykonać ", ["count"], " polecenie"], "other": ["Próbowano wykonać ", ["count"], " poleceń"] }]],
   "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
   "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
   "d68b45e475008816": [["text"], " Więcej w wątku."],

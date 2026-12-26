@@ -4350,6 +4350,8 @@
   "be81ceabbb653b72": ["Editando ", ["label"]],
   "0f8f5455c3cd666f": ["Se creó ", ["label"]],
   "e33b2780c2056117": ["Se editó ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Se intentó cambiar ", ["count"], " archivo"], "other": ["Se intentó cambiar ", ["count"], " archivos"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Se intentó ejecutar ", ["count"], " comando"], "other": ["Se intentó ejecutar ", ["count"], " comandos"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "Se comprobaron las pull requests vinculadas", "other": ["Se comprobaron las pull requests vinculadas ", ["count"], " veces"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "one": ["Se leyó ", ["count"], " archivo"], "other": ["Se leyeron ", ["count"], " archivos"] }]],
   "edfda0363ba491fd": [["count", "plural", { "one": ["Se cambió ", ["count"], " archivo"], "other": ["Se cambiaron ", ["count"], " archivos"] }]],

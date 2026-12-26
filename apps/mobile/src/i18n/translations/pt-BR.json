@@ -4364,6 +4364,8 @@
   "be81ceabbb653b72": ["Editando ", ["label"]],
   "0f8f5455c3cd666f": ["Criou ", ["label"]],
   "e33b2780c2056117": ["Editou ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tentou alterar ", ["count"], " arquivo"], "other": ["Tentou alterar ", ["count"], " arquivos"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Tentou executar ", ["count"], " comando"], "other": ["Tentou executar ", ["count"], " comandos"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "Verificou os pull requests vinculados", "other": ["Verificou os pull requests vinculados ", ["count"], " vezes"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "one": ["Leu ", ["count"], " arquivo"], "other": ["Leu ", ["count"], " arquivos"] }]],
   "edfda0363ba491fd": [["count", "plural", { "one": ["Alterou ", ["count"], " arquivo"], "other": ["Alterou ", ["count"], " arquivos"] }]],

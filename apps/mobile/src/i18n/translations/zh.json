@@ -4235,6 +4235,8 @@
   "be81ceabbb653b72": ["正在编辑 ", ["label"]],
   "0f8f5455c3cd666f": ["已创建 ", ["label"]],
   "e33b2780c2056117": ["已编辑 ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "other": ["尝试更改 ", ["count"], " 个文件"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "other": ["尝试运行 ", ["count"], " 条命令"] }]],
   "c86bded629290a45": [["count", "plural", { "=1": "已检查关联的 pull request ", "other": ["已检查关联的 pull request ", ["count"], " 次"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "other": ["已读取 ", ["count"], " 个文件"] }]],
   "edfda0363ba491fd": [["count", "plural", { "other": ["已更改 ", ["count"], " 个文件"] }]],

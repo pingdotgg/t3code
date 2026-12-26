@@ -5112,6 +5112,8 @@
   "be81ceabbb653b72": ["Editing ", ["label"]],
   "0f8f5455c3cd666f": ["Created ", ["label"]],
   "e33b2780c2056117": ["Edited ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tried to change ", ["count"], " file"], "other": ["Tried to change ", ["count"], " files"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Tried to run ", ["count"], " command"], "other": ["Tried to run ", ["count"], " commands"] }]],
   "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
   "d5e49858274cf431": ["Searching for ", ["label"]],
   "d68b45e475008816": [["text"], " More in the thread."],

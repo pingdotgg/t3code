@@ -5652,6 +5652,8 @@
   "be81ceabbb653b72": ["Modification de ", ["label"]],
   "0f8f5455c3cd666f": ["Fichier créé · ", ["label"]],
   "e33b2780c2056117": ["Fichier modifié · ", ["label"]],
+  "5c77c39ac18de9b7": [["count", "plural", { "one": ["Tentative de modification de ", ["count"], " fichier"], "other": ["Tentative de modification de ", ["count"], " fichiers"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "one": ["Tentative d’exécution de ", ["count"], " commande"], "other": ["Tentative d’exécution de ", ["count"], " commandes"] }]],
   "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
   "d5e49858274cf431": ["Recherche de ", ["label"]],
   "d68b45e475008816": [["text"], " Plus de détails dans le fil."],
