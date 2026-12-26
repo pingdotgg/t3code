@@ -293,13 +293,15 @@ export function collectExternalUsageLinks(
   return [...links.values()];
 }
 
-function accountKey(
+function emailKey(driver: ServerProvider["driver"], email: string | undefined): string | null {
+  const normalizedEmail = email?.trim().toLowerCase();
+  return normalizedEmail ? `${driver}:${normalizedEmail}` : null;
+}
+
+function fingerprintKey(
   driver: ServerProvider["driver"],
-  email: string | undefined,
   limits?: ServerProviderUsageLimits,
 ): string | null {
-  const normalizedEmail = email?.trim().toLowerCase();
-  if (normalizedEmail) return `${driver}:${normalizedEmail}`;
   return limits?.credentialFingerprint
     ? `${driver}:credential:${limits.credentialFingerprint}`
     : null;
@@ -321,15 +323,36 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
+  const entries = Array.isArray(reports) ? reports : [...reports];
+  const emailsByFingerprint = new Map<string, Set<string>>();
+  for (const report of entries) {
+    const email = emailKey(report.driver, report.email);
+    const fingerprint = fingerprintKey(report.driver, report.usageLimits);
+    if (email && fingerprint) {
+      emailsByFingerprint.set(
+        fingerprint,
+        (emailsByFingerprint.get(fingerprint) ?? new Set()).add(email),
+      );
+    }
+  }
+  const baseKey = (report: AccountReport): string | null => {
+    const email = emailKey(report.driver, report.email);
+    if (email) return email;
+    const fingerprint = fingerprintKey(report.driver, report.usageLimits);
+    if (!fingerprint) return null;
+    const knownEmails = emailsByFingerprint.get(fingerprint);
+    if (!knownEmails) return fingerprint;
+    return knownEmails.size === 1 ? [...knownEmails][0]! : null;
+  };
   const workspaces = new Map<string, Set<string>>();
-  for (const report of reports) {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+  for (const report of entries) {
+    const key = baseKey(report);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
     }
   }
   return (report: AccountReport): string | null => {
-    const key = accountKey(report.driver, report.email, report.usageLimits);
+    const key = baseKey(report);
     if (!key) return null;
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
     const known = workspaces.get(key);
@@ -495,6 +518,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
+      email: previous.email ?? next.email,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
       redeem:
         hubRedeems.get(key)?.redeem ??
@@ -1228,7 +1252,7 @@ export function collectProviderUsageLimits(
   type NativeSnapshot = { provider: ServerProvider; limits: ServerProviderUsageLimits };
   const nativeByAccount = new Map<
     string,
-    { usage: NativeSnapshot; credits: NativeSnapshot | null }
+    { usage: NativeSnapshot; credits: NativeSnapshot | null; email: string | undefined }
   >();
   for (const provider of providersWithLimits(providers)) {
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
@@ -1254,6 +1278,7 @@ export function collectProviderUsageLimits(
     nativeByAccount.set(key, {
       usage: providerWins ? snapshot : previous.usage,
       credits,
+      email: previous?.email ?? provider.auth.email,
     });
   }
   const native = [...nativeByAccount.values()];
@@ -1268,6 +1293,7 @@ export function collectProviderUsageLimits(
   for (const {
     usage: { provider, limits },
     credits,
+    email,
   } of native) {
     const key = resolveKey(nativeReport(provider));
     // Only a hub this instance reaches may redeem a credit for its thread.
@@ -1310,7 +1336,7 @@ export function collectProviderUsageLimits(
           : { instanceId: credits?.provider.instanceId ?? provider.instanceId },
       ...(provider.displayName ? { displayName: provider.displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
-      ...(provider.auth.email ? { email: provider.auth.email } : {}),
+      ...(email ? { email } : {}),
       limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
     });
   }

@@ -391,6 +391,107 @@ describe("pools", () => {
     expect(collectLimitAccounts(input)).toHaveLength(1);
   });
 
+  it("merges mixed email and fingerprint readings for the same credential without double counting", () => {
+    const sharedLimits = {
+      checkedAt,
+      credentialFingerprint: "account:shared-cursor-sub",
+      windows: [{ ...window, id: "totalPercentUsed", kind: "monthly" as const, usedPercent: 85 }],
+    };
+    const cursor = ProviderDriverKind.make("cursor");
+    const withEmail = provider({
+      driver: cursor,
+      instanceId: ProviderInstanceId.make("grok_build_1"),
+      auth: { status: "authenticated", email: "Alice@Example.com" },
+      usageLimits: sharedLimits,
+    });
+    const withoutEmail = provider({
+      driver: cursor,
+      instanceId: ProviderInstanceId.make("grok_build_2"),
+      auth: { status: "authenticated" },
+      usageLimits: { ...sharedLimits, checkedAt: "2026-09-03T11:30:00.000Z" },
+    });
+    const otherSubject = provider({
+      driver: cursor,
+      instanceId: ProviderInstanceId.make("grok_build_3"),
+      auth: { status: "authenticated" },
+      usageLimits: { ...sharedLimits, credentialFingerprint: "account:other-cursor-sub" },
+    });
+
+    const withoutEmailFirst = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [withoutEmail] } }],
+        [
+          EnvironmentId.make("env-b"),
+          { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [withEmail] } },
+        ],
+      ]),
+    );
+    expect(withoutEmailFirst).toHaveLength(1);
+    expect(withoutEmailFirst[0]).toMatchObject({
+      email: "Alice@Example.com",
+      environments: [
+        { environmentId: "env-a", label: "Laptop" },
+        { environmentId: "env-b", label: "Desktop" },
+      ],
+    });
+
+    const withOther = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [withEmail] } }],
+        [
+          EnvironmentId.make("env-b"),
+          {
+            entry: { target: { label: "Desktop" } },
+            serverConfig: { providers: [withoutEmail, otherSubject] },
+          },
+        ],
+      ]),
+    );
+    expect(withOther).toHaveLength(2);
+
+    const secondEmail = provider({
+      driver: cursor,
+      instanceId: ProviderInstanceId.make("grok_build_4"),
+      auth: { status: "authenticated", email: "Bob@Example.com" },
+      usageLimits: sharedLimits,
+    });
+    const secondWithoutEmail = provider({
+      driver: cursor,
+      instanceId: ProviderInstanceId.make("grok_build_5"),
+      auth: { status: "authenticated" },
+      usageLimits: { ...sharedLimits, checkedAt: "2026-09-03T11:40:00.000Z" },
+    });
+    const ambiguous = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [withEmail] } }],
+        [
+          EnvironmentId.make("env-b"),
+          { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [secondEmail] } },
+        ],
+        [
+          EnvironmentId.make("env-c"),
+          { entry: { target: { label: "Mini" } }, serverConfig: { providers: [withoutEmail] } },
+        ],
+        [
+          EnvironmentId.make("env-d"),
+          {
+            entry: { target: { label: "Server" } },
+            serverConfig: { providers: [secondWithoutEmail] },
+          },
+        ],
+      ]),
+    );
+    expect(ambiguous).toHaveLength(4);
+    expect(
+      collectProviderUsageLimits(
+        withEmail.instanceId,
+        [withEmail, secondEmail, withoutEmail, secondWithoutEmail],
+        [],
+        now,
+      )?.accounts,
+    ).toHaveLength(4);
+  });
+
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {
     const native = provider({
       driver: claude,

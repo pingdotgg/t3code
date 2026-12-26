@@ -4,6 +4,9 @@ import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Digest from "effect/crypto/Digest";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -62,10 +65,32 @@ export function cursorUsageResponseToLimits(
     : makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
 }
 
+const decodeAccessTokenClaims = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sub: Schema.NonEmptyString })),
+);
+
+/**
+ * Each machine signs in with its own API key, but the access token's `sub` names the Cursor user,
+ * so its hash lets linked environments merge one account's limits.
+ */
+const cursorAccountFingerprint = Effect.fnUntraced(function* (accessToken: string) {
+  const payload = Base64Url.decodeString(accessToken.split(".")[1] ?? "");
+  if (Result.isFailure(payload)) return undefined;
+  const claims = decodeAccessTokenClaims(payload.success);
+  if (Option.isNone(claims)) return undefined;
+  const digest = yield* Digest.Digest;
+  const hash = yield* digest.digestHex(
+    Digest.sha256,
+    new TextEncoder().encode(`cursor\0${claims.value.sub}`),
+  );
+  return `account:${hash}`;
+});
+
 export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function* (
   settings: Pick<CursorSettings, "apiEndpoint">,
   environment: NodeJS.ProcessEnv = process.env,
 ) {
+  let credentialFingerprint: string | undefined;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   return yield* Effect.gen(function* () {
     const endpoint = (
@@ -86,6 +111,7 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
       token = yield* exchangeCursorApiKey(apiKey);
     }
     if (!token) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+    credentialFingerprint = yield* cursorAccountFingerprint(token);
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
       HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`).pipe(
@@ -110,5 +136,6 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
         message: "Grok Build could not read usage limits.",
       }),
     ),
+    Effect.map((limits) => (credentialFingerprint ? { ...limits, credentialFingerprint } : limits)),
   );
 });
