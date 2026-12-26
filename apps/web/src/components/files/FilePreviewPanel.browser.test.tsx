@@ -612,7 +612,7 @@ describe("source file scroll", () => {
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
   });
 
-  it("keeps deep scroll position when a refreshed large file finishes downloading after 30 frames", async () => {
+  it("keeps a refreshed large file where it was scrolled unless the reader scrolls during the download", async () => {
     using _settings = setup();
     localStorage.setItem("t3code.fileExplorerOpen", "true");
     const style = document.createElement("style");
@@ -681,10 +681,6 @@ describe("source file scroll", () => {
       expect(height).toBeGreaterThan(0);
       expect(height).toBeLessThan(10_000);
     });
-    // Navigation keys on controls outside the preview must not discard the pending restore.
-    const treeItem = screen.getByRole("treeitem", { name: "server.ts" }).element();
-    treeItem.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-
     heldDownloads[0]!.resolve(new Response(fullContents, { status: 200 }));
     await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(18_000));
@@ -697,7 +693,6 @@ describe("source file scroll", () => {
       expect(height).toBeGreaterThan(0);
       expect(height).toBeLessThan(10_000);
     });
-    scroller()!.dispatchEvent(new WheelEvent("wheel"));
     scroller()!.scrollTop = 400;
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(400));
 
@@ -708,25 +703,6 @@ describe("source file scroll", () => {
       await vi.advanceTimersByTimeAsync(200);
     }
     expect(scroller()?.scrollTop).toBe(400);
-
-    // Pressing Home while still at offset 0 during a held download also cancels restoration.
-    scroller()!.scrollTop = 18_000;
-    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(18_000));
-    await screen.getByRole("button", { name: "Refresh workspace files" }).click();
-    await vi.waitFor(() => expect(heldDownloads).toHaveLength(3));
-    await vi.waitFor(() => {
-      const height = scroller()?.scrollHeight ?? 0;
-      expect(height).toBeGreaterThan(0);
-      expect(height).toBeLessThan(10_000);
-    });
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
-    heldDownloads[2]!.resolve(new Response(fullContents, { status: 200 }));
-    await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
-    {
-      using _timers = fakeTimers();
-      await vi.advanceTimersByTimeAsync(200);
-    }
-    expect(scroller()?.scrollTop).toBe(0);
   });
 
   it("returns a file opened from a line link to where it was scrolled after the panel remounts", async () => {

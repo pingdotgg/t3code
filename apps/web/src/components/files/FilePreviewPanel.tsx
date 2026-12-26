@@ -87,7 +87,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
-import { isElementOfAnyWindow, isHTMLElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "~/lib/previewFocus";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
@@ -164,6 +164,7 @@ import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
+import { isEditableOrSearchTarget } from "./sourceSelection";
 import {
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
@@ -781,7 +782,8 @@ interface FileRevealState {
   /** Saved offset still waiting for the view to grow tall enough or finish loading. */
   pendingRestoreTop: number | null;
   restoreComplete: boolean | undefined;
-  cancelRestoreListeners: (() => void) | null;
+  /** Stops listening for the reader taking over the scroll position. */
+  restoreListeners: AbortController | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
@@ -815,7 +817,7 @@ function useFileLineReveal(
       restoreFrameId: null,
       pendingRestoreTop: null,
       restoreComplete: undefined,
-      cancelRestoreListeners: null,
+      restoreListeners: null,
       revealedScrollTop: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
@@ -825,7 +827,8 @@ function useFileLineReveal(
         cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
       }
-      state.cancelRestoreListeners?.();
+      state.restoreListeners?.abort();
+      state.restoreListeners = null;
       state.pendingRestoreTop = null;
       state.restoreComplete = undefined;
     };
@@ -881,95 +884,67 @@ function useFileLineReveal(
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
         state.pendingRestoreTop = state.scrollTop;
-        const view = scrollContainer.ownerDocument.defaultView ?? window;
-        const doc = scrollContainer.ownerDocument;
-        const onUserScroll = () => cancelPendingRestore();
+        const listeners = new AbortController();
+        state.restoreListeners = listeners;
+        const { signal } = listeners;
         const onPointerDown = (event: PointerEvent) => {
-          if (isElementOfAnyWindow(event.target) && event.target.closest("[data-search-panel]")) {
-            return;
+          if (!isEditableOrSearchTarget(event)) cancelPendingRestore();
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+          if (!RESTORE_CANCEL_KEYS.has(event.key) || isEditableOrSearchTarget(event)) return;
+          const { target } = event;
+          // Focus on the page or the panel around the preview also scrolls it; the file tree does not.
+          if (
+            isElementOfAnyWindow(target) &&
+            (target.contains(scrollContainer) || scrollContainer.contains(target))
+          ) {
+            cancelPendingRestore();
           }
-          cancelPendingRestore();
         };
         const onScroll = () => {
           if (scrollContainer.scrollTop !== 0) cancelPendingRestore();
         };
-        const onKeyDown = (event: KeyboardEvent) => {
-          if (!RESTORE_CANCEL_KEYS.has(event.key)) return;
-          const target = event.target;
-          if (isElementOfAnyWindow(target)) {
-            const insideScroller = scrollContainer.contains(target);
-            if (!insideScroller && target !== doc.body && target !== doc.documentElement) {
-              return;
-            }
-            if (
-              insideScroller &&
-              (target.closest("[data-search-panel]") !== null ||
-                target.matches("input, textarea, select") ||
-                (isHTMLElementOfAnyWindow(target) && target.isContentEditable))
-            ) {
-              return;
-            }
-          }
-          cancelPendingRestore();
-        };
-        scrollContainer.addEventListener("wheel", onUserScroll, { passive: true });
-        scrollContainer.addEventListener("touchstart", onUserScroll, { passive: true });
-        scrollContainer.addEventListener("pointerdown", onPointerDown, {
-          passive: true,
-          capture: true,
-        });
-        scrollContainer.addEventListener("scroll", onScroll, { passive: true });
-        view.addEventListener("keydown", onKeyDown, true);
-        const cleanup = () => {
-          scrollContainer.removeEventListener("wheel", onUserScroll);
-          scrollContainer.removeEventListener("touchstart", onUserScroll);
-          scrollContainer.removeEventListener("pointerdown", onPointerDown, true);
-          scrollContainer.removeEventListener("scroll", onScroll);
-          view.removeEventListener("keydown", onKeyDown, true);
-          if (state.cancelRestoreListeners === cleanup) state.cancelRestoreListeners = null;
-        };
-        state.cancelRestoreListeners = cleanup;
+        scrollContainer.addEventListener("wheel", cancelPendingRestore, { passive: true, signal });
+        // Capture, because Pierre stops gutter pointer events.
+        scrollContainer.addEventListener("pointerdown", onPointerDown, { capture: true, signal });
+        const view = scrollContainer.ownerDocument.defaultView ?? window;
+        view.addEventListener("keydown", onKeyDown, { capture: true, signal });
+        scrollContainer.addEventListener("scroll", onScroll, { passive: true, signal });
       }
     }
 
-    if (scrollContainer && state.pendingRestoreTop !== null) {
-      if (revealLine !== null && state.handledRequestId !== revealRequestId) {
-        cancelPendingRestore();
-      } else if (state.restoreFrameId === null || complete !== state.restoreComplete) {
-        if (state.restoreFrameId !== null) {
-          cancelAnimationFrame(state.restoreFrameId);
-          state.restoreFrameId = null;
-        }
-        state.restoreComplete = complete;
-        const targetScrollTop = state.pendingRestoreTop;
-        const restoreScroll = (attempt: number) => {
-          state.restoreFrameId = requestAnimationFrame(() => {
-            state.restoreFrameId = null;
-            if (state.pendingRestoreTop !== targetScrollTop) return;
-            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
-              cancelPendingRestore();
-              return;
-            }
-            // Wait for the virtualizer to size the file so the offset is not clamped.
-            const fits =
-              scrollContainer.scrollHeight - scrollContainer.clientHeight >= targetScrollTop;
-            if (fits) {
-              cancelPendingRestore();
-              scrollContainer.scrollTop = targetScrollTop;
-              return;
-            }
-            if (attempt >= REVEAL_MAX_ATTEMPTS) {
-              // Keep waiting for the full download to arrive before clamping to a partial preview.
-              if (complete === false) return;
-              cancelPendingRestore();
-              scrollContainer.scrollTop = targetScrollTop;
-              return;
-            }
-            restoreScroll(attempt + 1);
-          });
-        };
-        restoreScroll(0);
+    if (
+      scrollContainer &&
+      state.pendingRestoreTop !== null &&
+      (state.restoreFrameId === null || complete !== state.restoreComplete)
+    ) {
+      if (state.restoreFrameId !== null) {
+        cancelAnimationFrame(state.restoreFrameId);
+        state.restoreFrameId = null;
       }
+      state.restoreComplete = complete;
+      const targetScrollTop = state.pendingRestoreTop;
+      const restoreScroll = (attempt: number) => {
+        state.restoreFrameId = requestAnimationFrame(() => {
+          state.restoreFrameId = null;
+          if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
+            cancelPendingRestore();
+            return;
+          }
+          // Wait for the virtualizer to size the file so the offset is not clamped.
+          const fits =
+            scrollContainer.scrollHeight - scrollContainer.clientHeight >= targetScrollTop;
+          if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
+            restoreScroll(attempt + 1);
+            return;
+          }
+          // A partial preview would clamp the offset; the render that brings more text retries.
+          if (!fits && complete === false) return;
+          cancelPendingRestore();
+          scrollContainer.scrollTop = targetScrollTop;
+        });
+      };
+      restoreScroll(0);
     }
 
     if (revealLine === null) {

@@ -44,7 +44,8 @@ const noFullFileTextAtom = Atom.make(AsyncResult.success(null));
 
 /**
  * Downloads a thread file's full text past the 1 MB RPC preview; null while loading, after a
- * failure, or when disabled. A new `revision` downloads it again.
+ * failure, or when disabled. A new `revision` downloads it again, and the last text stays until that
+ * settles: swapping in the shorter preview would lose the reader's scroll position.
  */
 export function useFullFileText(input: {
   readonly environmentId: EnvironmentId | null;
@@ -66,9 +67,16 @@ export function useFullFileText(input: {
   const result = useAtomValue(
     uri === null ? noFullFileTextAtom : fullFileTextAtom(JSON.stringify([uri, input.revision])),
   );
-  // The caller keeps showing the 1 MB preview and its partial-file notice.
-  return useShownValue(
+  const text = AsyncResult.isSuccess(result) ? result.value : null;
+  const shown = useShownValue(
     JSON.stringify([input.environmentId, resource, input.revision]),
-    AsyncResult.isSuccess(result) ? result.value : null,
+    text,
   );
+  const previous = useShownValue(JSON.stringify([input.environmentId, resource]), text);
+  const isLoading =
+    uri === null
+      ? assetUrl._tag !== "Failure" || assetUrl.reason === "disconnected"
+      : AsyncResult.isInitial(result);
+  // Without a text the caller shows the 1 MB preview and its partial-file notice.
+  return shown ?? (isLoading ? previous : null);
 }
