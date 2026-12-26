@@ -8,7 +8,8 @@ import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isHTMLElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { isPasteShortcut, readClipboardForPaste, requestNativePaste } from "../../lib/asyncPaste";
 import { isPreviewFocused } from "../../lib/previewFocus";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
@@ -1553,6 +1554,45 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       view.removeEventListener("blur", onBlur);
     };
   }, [backgroundThread, view]);
+
+  const pasteWithoutBlocking = useEffectEvent((event: KeyboardEvent) => {
+    const hasFiles = window.desktopBridge?.clipboardHasFiles;
+    if (!hasFiles || event.defaultPrevented || !isPasteShortcut(event)) return;
+    if (!isHTMLElementOfAnyWindow(event.target) || !event.target.isContentEditable) return;
+    const editorElement = event.target.closest<HTMLElement>("[data-composer-rich-text]");
+    const insertion = editorElement && composerEditorRef.current?.captureAttachmentInsertion();
+    if (!insertion) return;
+    event.preventDefault();
+    const draftKey = attachmentTargetKeyRef.current;
+    // Pending draft work, so a send made before the clipboard answers cannot leave without it.
+    void pendingDraftWork.stageAttachment(draftKey, async () => {
+      const paste = async () => {
+        const data = await readClipboardForPaste(view.navigator.clipboard, hasFiles);
+        if (data === "empty") return true;
+        if (data === "files") return requestNativePaste(view, editorElement);
+        await composerEditorRef.current?.waitForComposition(AbortSignal.timeout(10_000), draftKey);
+        return (
+          composerMountedRef.current &&
+          attachmentTargetKeyRef.current === draftKey &&
+          composerEditorRef.current?.pasteAt(insertion, data) === true
+        );
+      };
+      const pasted = await paste().catch(() => false);
+      insertion.dispose();
+      if (!pasted)
+        setThreadError(
+          activeThreadId,
+          m(msg("The paste did not finish. Paste again in a moment.")),
+        );
+      return pasted;
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens natively for the paste shortcut, since preventing its keydown is what stops the blocking native paste
+  useEffect(() => {
+    const form = composerFormRef.current;
+    form?.addEventListener("keydown", pasteWithoutBlocking);
+    return () => form?.removeEventListener("keydown", pasteWithoutBlocking);
+  }, []);
 
   const composerSendState = deriveComposerSendState({
     prompt,

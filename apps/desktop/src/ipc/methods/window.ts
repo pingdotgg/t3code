@@ -542,6 +542,15 @@ export const takeWslImagePaste = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const clipboardHasFiles = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.CLIPBOARD_HAS_FILES_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.clipboardHasFiles")(() =>
+    Effect.promise(() => Electron.clipboard.has("text/uri-list")),
+  ),
+});
+
 export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL,
   payload: Schema.Uint8Array,
@@ -595,7 +604,7 @@ export const probeRemoteEditors = DesktopIpc.makeIpcMethod({
 export const pasteAsText = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PASTE_AS_TEXT_CHANNEL,
   payload: Schema.UndefinedOr(Schema.String),
-  result: Schema.Boolean,
+  result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.pasteAsText")(function* (threadPopoutName, event) {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const window = yield* electronWindow.main;
@@ -605,7 +614,7 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
       window.value.isDestroyed() ||
       window.value.webContents.id !== event.sender.id
     ) {
-      return false;
+      return;
     }
     // The app prepared one window for this paste: the main window, or the pop-out it names. The
     // keyboard can move while the request is on its way, and another window is not prepared.
@@ -621,9 +630,7 @@ export const pasteAsText = DesktopIpc.makeIpcMethod({
       Electron.BrowserWindow.fromWebContents(focused) === target.value
     ) {
       focused.paste();
-      return true;
     }
-    return false;
   }),
 });
 

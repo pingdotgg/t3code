@@ -16,6 +16,7 @@ import {
   wrappingInputRule,
   type JSONContent,
   type TiptapEditorHTMLElement,
+  type EditorEvents,
 } from "@tiptap/core";
 import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { Paragraph } from "@tiptap/extension-paragraph";
@@ -205,6 +206,8 @@ export interface ComposerPromptEditorHandle {
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+  /** Pastes at a captured insertion point and leaves the caret after anything typed since. */
+  pasteAt: (insertion: ComposerAttachmentInsertion, clipboardData: DataTransfer) => boolean;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
@@ -2657,6 +2660,32 @@ function ComposerPromptEditorTiptapInner(
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
+      pasteAt: (insertion, clipboardData) => {
+        const range = insertion.takeRange();
+        if (!editor?.isEditable || range === null) return false;
+        const { view } = editor;
+        const { doc, selection, tr } = view.state;
+        const moved = selection.from !== range.from || selection.to !== range.to;
+        let caret = selection.getBookmark();
+        const followCaret = ({
+          transaction,
+          appendedTransactions,
+        }: EditorEvents["transaction"]) => {
+          for (const { mapping } of [transaction, ...appendedTransactions])
+            caret = caret.map(mapping);
+        };
+        if (moved) {
+          const target = TextSelection.between(doc.resolve(range.from), doc.resolve(range.to));
+          view.dispatch(tr.setSelection(target));
+        }
+        editor.on("transaction", followCaret);
+        view.dom.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+        editor.off("transaction", followCaret);
+        if (moved) view.dispatch(view.state.tr.setSelection(caret.resolve(view.state.doc)));
+        return true;
+      },
       waitForComposition: (signal, forDraftKey) => {
         if (forDraftKey !== undefined && forDraftKey !== props.draftKey) return;
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
