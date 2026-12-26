@@ -65,6 +65,7 @@ import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.timepicker.MaterialTimePicker
 import com.google.android.material.timepicker.TimeFormat
+import com.margelo.nitro.app.t3terminal.T3TerminalView
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
@@ -1632,8 +1633,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (enabledHardwareCommands.isEmpty()) return false
       val command = hardwareCommandFor(event) ?: return false
       if (!enabledHardwareCommands.contains(command)) return false
+      if (isTerminalControlKey(event)) return false
       callback.callAndForget(command)
       return true
+    }
+
+    /** Ctrl+[ and Ctrl+\ are control characters in a focused terminal, not app shortcuts. */
+    private fun isTerminalControlKey(event: KeyEvent): Boolean {
+      if (event.keyCode != KeyEvent.KEYCODE_LEFT_BRACKET && event.keyCode != KeyEvent.KEYCODE_BACKSLASH) return false
+      if (!event.hasModifiers(KeyEvent.META_CTRL_ON)) return false
+      val focused = runCatching { AndroidHost.activity }.getOrNull()?.currentFocus ?: return false
+      return focused.hasWindowFocus() &&
+        generateSequence(focused.parent) { it.parent }.any { it is T3TerminalView && !it.readOnly }
     }
 
     /** Reports Ctrl or Meta held on its own, for the thread jump hints. */

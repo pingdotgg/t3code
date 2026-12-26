@@ -30,8 +30,13 @@ internal class TerminalNavigationKeyListener(
   // Resolved without Ctrl, which Android maps to no character, so the keyboard layout decides.
   private fun controlSymbol(event: KeyEvent): String? =
     when (event.getUnicodeChar(event.metaState and KeyEvent.META_CTRL_MASK.inv()).toChar()) {
+      ' ', '@' -> "\u0000"
       '[' -> "\u001b"
-      '@' -> "\u0000"
+      '\\' -> "\u001c"
+      ']' -> "\u001d"
+      '^' -> "\u001e"
+      '_' -> "\u001f"
+      '?' -> "\u007f"
       else -> null
     }
 }

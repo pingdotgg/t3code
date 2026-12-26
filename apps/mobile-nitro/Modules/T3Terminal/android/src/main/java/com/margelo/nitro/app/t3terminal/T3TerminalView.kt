@@ -54,6 +54,13 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
   private val accessoryDivider = View(context)
 
   private val inputView = object : EditText(context) {
+    // Keyboard apps can take Ctrl+Space to switch languages before a key listener sees it.
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+      val ctrlSpace = keyCode == KeyEvent.KEYCODE_SPACE && event.isCtrlPressed
+      if (ctrlSpace && !readOnly && navigationKeys.onKey(this, keyCode, event)) return true
+      return super.onKeyPreIme(keyCode, event)
+    }
+
     override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
@@ -79,6 +86,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     }
   }
 
+  private val navigationKeys = TerminalNavigationKeyListener { onInput?.invoke(it) }
   var onInput: ((String) -> Unit)? = null
   var onPaste: ((String) -> Unit)? = null
   var onResize: ((cols: Int, rows: Int) -> Unit)? = null
@@ -421,7 +429,6 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
         onInput?.invoke("\r")
       },
     )
-    val navigationKeys = TerminalNavigationKeyListener { onInput?.invoke(it) }
     inputView.setOnKeyListener { _, keyCode, event ->
       if (readOnly) return@setOnKeyListener true
       if (navigationKeys.onKey(inputView, keyCode, event)) return@setOnKeyListener true

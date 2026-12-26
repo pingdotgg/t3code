@@ -12,6 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -63,5 +64,30 @@ class TerminalNavigationKeyListenerTest {
     val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
     input.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, 0, ctrl))
     assertEquals("modified arrows are left to the app, as on iOS", "", sent.toString())
+  }
+
+  @Test
+  fun hardwareCtrlSymbolsSendTheirControlCharacters() {
+    val sent = StringBuilder()
+    val input = EditText(RuntimeEnvironment.getApplication()).apply {
+      setOnKeyListener(TerminalNavigationKeyListener { sent.append(it) })
+    }
+    val ctrl = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+    val ctrlShift = ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+    val keys = listOf(
+      Triple(KeyEvent.KEYCODE_LEFT_BRACKET, ctrl, "\u001b"),
+      Triple(KeyEvent.KEYCODE_SPACE, ctrl, "\u0000"),
+      Triple(KeyEvent.KEYCODE_BACKSLASH, ctrl, "\u001c"),
+      Triple(KeyEvent.KEYCODE_RIGHT_BRACKET, ctrl, "\u001d"),
+      Triple(KeyEvent.KEYCODE_6, ctrlShift, "\u001e"),
+      Triple(KeyEvent.KEYCODE_MINUS, ctrlShift, "\u001f"),
+      Triple(KeyEvent.KEYCODE_SLASH, ctrlShift, "\u007f"),
+    )
+    val received = keys.map { (keyCode, meta) ->
+      sent.clear()
+      input.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+      sent.map { it.code }
+    }
+    assertEquals(keys.map { (_, _, expected) -> expected.map { it.code } }, received)
   }
 }
