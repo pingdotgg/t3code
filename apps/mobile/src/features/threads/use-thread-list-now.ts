@@ -11,8 +11,9 @@ import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
  */
 export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  live = true,
 ): string {
-  const minuteMs = useNowMinuteMs();
+  const minuteMs = useNowMinuteMs(live);
   // The latest time returned. The next wake is searched after it, not after
   // the floored minute, so a second snooze expiring later in the same minute
   // arms its own wake instead of waiting for the next minute tick.
