@@ -434,6 +434,7 @@
   "59e5d2811cc6d5c8": "Tvångsstoppa",
   "88f29e56d5447e8d": "Stoppar...",
   "f3e6154f28e23e1e": "Det gick inte att be agenten att flytta",
+  "34ab956650cb6dd5": "Tråden stoppades, men det gick inte att be dess agent att flytta",
   "587870ca349d23fa": ["Be ", ["name"], " om paus och flytt"],
   "82abf4bed675bf4b": "Be om paus och flytt",
   "40bad16ca15b4cb8": "Ta bort väntande uppgift?",

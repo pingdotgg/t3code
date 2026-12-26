@@ -6155,6 +6155,7 @@
   "463fcb12d9b63828": "Nie udało się zastosować wyboru modelu",
   "7e29ccd5cb6fa639": ["Ten wybór modelu nie został zapisany. ", ["detail"]],
   "f3e6154f28e23e1e": "Nie udało się poprosić agenta o przeniesienie",
+  "34ab956650cb6dd5": "Wątek został zatrzymany, ale nie udało się poprosić jego agenta o przeniesienie",
   "47290c89be393cdb": [["count", "plural", { "few": ["Aktualizowanie ", ["count"], " komputerów"], "many": ["Aktualizowanie ", ["count"], " komputerów"], "one": ["Aktualizowanie ", ["count"], " komputera"], "other": ["Aktualizowanie ", ["count"], " komputerów"] }]],
   "347da191c68aa9ea": [["count", "plural", { "few": ["Nie udało się zaktualizować ", ["count"], " komputerów"], "many": ["Nie udało się zaktualizować ", ["count"], " komputerów"], "one": ["Nie udało się zaktualizować ", ["count"], " komputera"], "other": ["Nie udało się zaktualizować ", ["count"], " komputerów"] }]],
   "445a26f24b421c06": [["count", "plural", { "few": ["Aktualizacja dostępna dla ", ["count"], " komputerów"], "many": ["Aktualizacja dostępna dla ", ["count"], " komputerów"], "one": ["Aktualizacja dostępna dla ", ["count"], " komputera"], "other": ["Aktualizacja dostępna dla ", ["count"], " komputerów"] }]],

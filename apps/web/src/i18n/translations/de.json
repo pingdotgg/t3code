@@ -5799,6 +5799,7 @@
   "463fcb12d9b63828": "Modellauswahl konnte nicht angewendet werden",
   "7e29ccd5cb6fa639": ["Diese Modellauswahl wurde nicht gespeichert. ", ["detail"]],
   "f3e6154f28e23e1e": "Der Agent konnte nicht um den Umzug gebeten werden",
+  "34ab956650cb6dd5": "Der Thread wurde angehalten, aber der Agent konnte nicht um den Umzug gebeten werden",
   "47290c89be393cdb": [["count", "plural", { "one": [["count"], " Rechner wird aktualisiert"], "other": [["count"], " Rechner werden aktualisiert"] }]],
   "347da191c68aa9ea": [["count", "plural", { "one": [["count"], " Rechner konnte nicht aktualisiert werden"], "other": [["count"], " Rechner konnten nicht aktualisiert werden"] }]],
   "445a26f24b421c06": [["count", "plural", { "one": ["Update für ", ["count"], " Rechner verfügbar"], "other": ["Update für ", ["count"], " Rechner verfügbar"] }]],

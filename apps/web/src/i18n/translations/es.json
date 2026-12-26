@@ -5621,6 +5621,7 @@
   "463fcb12d9b63828": "No se pudo aplicar la selección de modelo",
   "7e29ccd5cb6fa639": ["No se guardó esta selección de modelo. ", ["detail"]],
   "f3e6154f28e23e1e": "No se pudo pedir al agente que se mueva",
+  "34ab956650cb6dd5": "El hilo se detuvo, pero no se pudo pedir a su agente que se mueva",
   "47290c89be393cdb": [["count", "plural", { "one": ["Actualizando ", ["count"], " máquina"], "other": ["Actualizando ", ["count"], " máquinas"] }]],
   "347da191c68aa9ea": [["count", "plural", { "one": ["No se pudo actualizar ", ["count"], " máquina"], "other": ["No se pudieron actualizar ", ["count"], " máquinas"] }]],
   "445a26f24b421c06": [["count", "plural", { "one": ["Actualización disponible para ", ["count"], " máquina"], "other": ["Actualización disponible para ", ["count"], " máquinas"] }]],

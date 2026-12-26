@@ -5659,6 +5659,7 @@
   "463fcb12d9b63828": "Impossible d’appliquer le choix du modèle",
   "7e29ccd5cb6fa639": ["Ce choix de modèle n’a pas été enregistré. ", ["detail"]],
   "f3e6154f28e23e1e": "Impossible de demander à l’agent de se déplacer",
+  "34ab956650cb6dd5": "Le fil a été arrêté, mais la demande de déplacement à son agent a échoué",
   "47290c89be393cdb": [["count", "plural", { "one": ["Mise à jour de ", ["count"], " machine"], "other": ["Mise à jour de ", ["count"], " machines"] }]],
   "347da191c68aa9ea": [["count", "plural", { "one": ["Impossible de mettre à jour ", ["count"], " machine"], "other": ["Impossible de mettre à jour ", ["count"], " machines"] }]],
   "445a26f24b421c06": [["count", "plural", { "one": ["Mise à jour disponible pour ", ["count"], " machine"], "other": ["Mise à jour disponible pour ", ["count"], " machines"] }]],

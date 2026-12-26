@@ -18,11 +18,7 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
-import {
-  isAtomCommandInterrupted,
-  runAtomCommand,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import {
   HOST_PRESSURE_KINDS,
@@ -525,7 +521,7 @@ function AskToMove(props: {
   const [asking, setAsking] = useState(false);
   const ask = async () => {
     setAsking(true);
-    const result = await askThreadToMove({
+    const outcome = await askThreadToMove({
       thread: props.thread,
       request: props.request,
       messageId: MessageId.make(randomUUID()),
@@ -540,12 +536,15 @@ function AskToMove(props: {
         }),
     });
     setAsking(false);
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
-      alert(
-        mNow(msg("Could not ask the agent to move")),
-        errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? "",
-      );
+    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "failed") {
+      // A stopped thread soon leaves the warning, and its button with it.
+      const again = await confirm({
+        title: mNow(outcome.title),
+        message: errorDisplayMessage(outcome.error, mNow) ?? "",
+        confirmText: mNow(msg("Try again")),
+      });
+      if (again) void ask();
       return;
     }
     props.onAsked();

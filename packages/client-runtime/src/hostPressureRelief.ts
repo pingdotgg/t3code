@@ -7,13 +7,18 @@ import {
 } from "@t3tools/contracts/resourceTelemetry";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { formatBytes } from "@t3tools/shared/formatBytes";
+import { msg } from "gt-i18n";
 
 import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
 import { offersLinkedEnvironments } from "./linkRequest.ts";
 import type { InterruptThreadTurnInput, StartThreadTurnInput } from "./operations/index.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { threadCanBeAskedToMove } from "./state/peerLinks.ts";
-import type { AtomCommandResult } from "./state/runtime.ts";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "./state/runtime.ts";
 
 /**
  * The message that asks a working thread's agent to pause and move off its strained machine, or
@@ -71,11 +76,16 @@ type Command<Input, E> = (request: {
   readonly input: Input;
 }) => Promise<AtomCommandResult<unknown, E>>;
 
+export type AskToMoveOutcome =
+  | { readonly kind: "asked" }
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "failed"; readonly title: string; readonly error: unknown };
+
 /**
  * Stops the thread, then sends it `request`. A message alone waits for the command the agent runs,
  * which may be what strains the machine. The send also releases follow-ups that an earlier Stop
- * held, which run first; clients cannot see those. Resolves to the first failed command's result,
- * or the send's.
+ * held, which run first; clients cannot see those. Asking again after a failure is safe: stopping an
+ * idle thread changes nothing.
  */
 export async function askThreadToMove<E>(input: {
   readonly thread: Pick<
@@ -87,11 +97,19 @@ export async function askThreadToMove<E>(input: {
   readonly creationSource: NonNullable<StartThreadTurnInput["creationSource"]>;
   readonly interruptTurn: Command<InterruptThreadTurnInput, E>;
   readonly startTurn: Command<StartThreadTurnInput, E>;
-}): Promise<AtomCommandResult<unknown, E>> {
+}): Promise<AskToMoveOutcome> {
   const { environmentId, id: threadId, runtimeMode, interactionMode } = input.thread;
   const stopped = await input.interruptTurn({ environmentId, input: { threadId } });
-  if (stopped._tag === "Failure") return stopped;
-  return input.startTurn({
+  if (stopped._tag === "Failure") {
+    return isAtomCommandInterrupted(stopped)
+      ? { kind: "cancelled" }
+      : {
+          kind: "failed",
+          title: msg("Could not ask the agent to move"),
+          error: squashAtomCommandFailure(stopped),
+        };
+  }
+  const sent = await input.startTurn({
     environmentId,
     input: {
       creationSource: input.creationSource,
@@ -101,4 +119,11 @@ export async function askThreadToMove<E>(input: {
       interactionMode,
     },
   });
+  return sent._tag === "Failure"
+    ? {
+        kind: "failed",
+        title: msg("The thread was stopped, but asking its agent to move failed"),
+        error: squashAtomCommandFailure(sent),
+      }
+    : { kind: "asked" };
 }

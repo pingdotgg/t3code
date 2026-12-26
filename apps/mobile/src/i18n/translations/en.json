@@ -434,6 +434,7 @@
   "59e5d2811cc6d5c8": "Force stop",
   "88f29e56d5447e8d": "Stopping...",
   "f3e6154f28e23e1e": "Could not ask the agent to move",
+  "34ab956650cb6dd5": "The thread was stopped, but asking its agent to move failed",
   "587870ca349d23fa": ["Ask ", ["name"], " to pause and move"],
   "82abf4bed675bf4b": "Ask to pause and move",
   "40bad16ca15b4cb8": "Delete pending task?",

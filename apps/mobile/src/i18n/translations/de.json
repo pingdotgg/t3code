@@ -434,6 +434,7 @@
   "59e5d2811cc6d5c8": "Stopp erzwingen",
   "88f29e56d5447e8d": "Wird gestoppt...",
   "f3e6154f28e23e1e": "Der Agent konnte nicht um den Umzug gebeten werden",
+  "34ab956650cb6dd5": "Der Thread wurde angehalten, aber der Agent konnte nicht um den Umzug gebeten werden",
   "587870ca349d23fa": [["name"], " um Pause und Umzug bitten"],
   "82abf4bed675bf4b": "Um Pause und Umzug bitten",
   "40bad16ca15b4cb8": "Ausstehende Aufgabe löschen?",

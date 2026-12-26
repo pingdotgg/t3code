@@ -5380,6 +5380,7 @@
   "463fcb12d9b63828": "Kunde inte tillämpa modellvalet",
   "7e29ccd5cb6fa639": ["Det här modellvalet sparades inte. ", ["detail"]],
   "f3e6154f28e23e1e": "Det gick inte att be agenten att flytta",
+  "34ab956650cb6dd5": "Tråden stoppades, men det gick inte att be dess agent att flytta",
   "47290c89be393cdb": [["count", "plural", { "one": ["Uppdaterar ", ["count"], " dator"], "other": ["Uppdaterar ", ["count"], " datorer"] }]],
   "347da191c68aa9ea": [["count", "plural", { "one": ["Kunde inte uppdatera ", ["count"], " dator"], "other": ["Kunde inte uppdatera ", ["count"], " datorer"] }]],
   "445a26f24b421c06": [["count", "plural", { "one": ["Uppdatering tillgänglig för ", ["count"], " dator"], "other": ["Uppdatering tillgänglig för ", ["count"], " datorer"] }]],

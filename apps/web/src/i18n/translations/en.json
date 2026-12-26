@@ -5119,6 +5119,7 @@
   "463fcb12d9b63828": "Could not apply model selection",
   "7e29ccd5cb6fa639": ["This model pick was not saved. ", ["detail"]],
   "f3e6154f28e23e1e": "Could not ask the agent to move",
+  "34ab956650cb6dd5": "The thread was stopped, but asking its agent to move failed",
   "47290c89be393cdb": [["count", "plural", { "one": ["Updating ", ["count"], " machine"], "other": ["Updating ", ["count"], " machines"] }]],
   "347da191c68aa9ea": [["count", "plural", { "one": ["Could not update ", ["count"], " machine"], "other": ["Could not update ", ["count"], " machines"] }]],
   "445a26f24b421c06": [["count", "plural", { "one": ["Update available for ", ["count"], " machine"], "other": ["Update available for ", ["count"], " machines"] }]],

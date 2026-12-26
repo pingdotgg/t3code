@@ -2,10 +2,6 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { askThreadToMove } from "@t3tools/client-runtime/host-pressure-relief";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useMessages } from "gt-react";
 import { useState } from "react";
@@ -27,7 +23,7 @@ export function useAskThreadToMove(thread: EnvironmentThreadShell) {
   const [asking, setAsking] = useState(false);
   const askToMove = async (request: string, onAsked: () => void) => {
     setAsking(true);
-    const result = await askThreadToMove({
+    const outcome = await askThreadToMove({
       thread,
       request,
       messageId: newMessageId(),
@@ -36,12 +32,20 @@ export function useAskThreadToMove(thread: EnvironmentThreadShell) {
       startTurn,
     });
     setAsking(false);
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
-      toastManager.add({
+    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "failed") {
+      // A stopped thread soon leaves the warning, and its button with it.
+      const id = toastManager.add({
         type: "error",
-        title: m(msg("Could not ask the agent to move")),
-        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
+        title: m(outcome.title),
+        description: thrownErrorMessage(outcome.error, m) ?? undefined,
+        actionProps: {
+          children: m(msg("Try again")),
+          onClick: () => {
+            toastManager.close(id);
+            void askToMove(request, onAsked);
+          },
+        },
       });
       return;
     }
