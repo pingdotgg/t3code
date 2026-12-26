@@ -12401,6 +12401,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
+  // Git can name one directory in several spellings on a case-insensitive disk. Native realpath
+  // returns the one on disk; FileSystem.realPath keeps the one it is given, except on Windows.
+  const onDisk = (target: string) =>
+    Effect.tryPromise({ try: () => NodeFS.promises.realpath(target), catch: () => null });
+
   const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
     "GitVcsDriver.listWorktreePaths",
   )(function* (cwd, include) {
@@ -12429,10 +12434,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : [];
     });
     if (candidates.length === 0) return [];
-    // Git can name one directory in several spellings on a case-insensitive disk. Native realpath
-    // returns the one on disk; FileSystem.realPath keeps the one it is given, except on Windows.
-    const onDisk = (target: string) =>
-      Effect.tryPromise({ try: () => NodeFS.promises.realpath(target), catch: () => null });
     const reportedCommonDir = yield* readGitCommonDir(cwd);
     if (reportedCommonDir === null) return [];
     const commonDir = yield* onDisk(reportedCommonDir).pipe(Effect.orElseSucceed(() => null));
@@ -12504,9 +12505,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const findWorktreePath: GitVcsDriver.GitVcsDriver["Service"]["findWorktreePath"] = Effect.fn(
     "GitVcsDriver.findWorktreePath",
   )(function* (cwd, worktree) {
-    // Native realpath, so a path in another letter case still matches the registered worktree.
-    const real = (target: string) =>
-      Effect.promise(() => NodeFS.promises.realpath(target).catch(() => null));
+    const real = (target: string) => onDisk(target).pipe(Effect.orElseSucceed(() => null));
     const requested = yield* real(worktree);
     if (requested === null) return null;
     const find = Effect.fnUntraced(function* (include?: (registered: string) => boolean) {
