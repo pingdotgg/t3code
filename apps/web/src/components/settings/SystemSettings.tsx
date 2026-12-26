@@ -27,6 +27,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsLoadingNotice, SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { AkCodeMigrationSection } from "./AkCodeMigrationSection";
 import { SystemStorage } from "./SystemStorage";
 
 export function SystemSettingsPanel() {
@@ -140,6 +141,7 @@ function SystemMonitor({
           )}
         </SettingsSection>
       )}
+      <AkCodeMigrationSection environmentId={environmentId} disks={summary?.disks ?? []} />
     </>
   );
 }

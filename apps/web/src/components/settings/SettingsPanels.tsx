@@ -650,6 +650,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory
       ? [gt`Add project base directory`]
       : []),
+    ...(settings.defaultCloneDirectory !== DEFAULT_UNIFIED_SETTINGS.defaultCloneDirectory
+      ? [gt`Default Git clone folder`]
+      : []),
     ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
       ? [gt`Clone into host folders`]
       : []),
@@ -783,6 +786,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
       newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
       addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
+      defaultCloneDirectory: DEFAULT_UNIFIED_SETTINGS.defaultCloneDirectory,
       ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
@@ -2200,6 +2204,7 @@ export function ThreadsSettingsPanel() {
     textGenerationModelInstanceEntries,
   );
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
+  const mixedDefaultCloneDirectory = useScopedSettingsMixed(["defaultCloneDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
@@ -2234,6 +2239,39 @@ export function ThreadsSettingsPanel() {
               placeholder={mixedAddProjectBaseDirectory ? gt`Mixed` : "~/"}
               spellCheck={false}
               aria-label={gt`Add project base directory`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["defaultCloneDirectory"]}
+          {...setting("default-clone-directory")}
+          description={gt`Default folder where Git repos and GitHub URLs clone unless you choose another folder.`}
+          resetAction={
+            settings.defaultCloneDirectory !== DEFAULT_UNIFIED_SETTINGS.defaultCloneDirectory ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset default Git clone folder to default`}
+                onClick={() =>
+                  updateSettings({
+                    defaultCloneDirectory: DEFAULT_UNIFIED_SETTINGS.defaultCloneDirectory,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <DraftInput
+              size="sm"
+              className="w-full sm:w-72"
+              dir="ltr"
+              value={mixedDefaultCloneDirectory ? "" : settings.defaultCloneDirectory}
+              onCommit={(next) => updateSettings({ defaultCloneDirectory: next })}
+              normalizeDraft={resolvePastedPath}
+              placeholder={
+                mixedDefaultCloneDirectory ? gt`Mixed` : settings.addProjectBaseDirectory || "~/"
+              }
+              spellCheck={false}
+              aria-label={gt`Default Git clone folder`}
             />
           }
         />

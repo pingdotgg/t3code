@@ -17,6 +17,7 @@ import {
   findExistingAddProject,
   getAddProjectInitialQuery,
   getCloneDestinationBrowsePath,
+  getCloneBaseDirectory,
   getCloneDestinationPath,
   getCloneDirectoryPath,
   getCloneDirectoryName,
@@ -126,6 +127,7 @@ interface EnvironmentOption {
   readonly platform: string;
   readonly machine: EnvironmentMachineKind;
   readonly baseDirectory: string | null;
+  readonly defaultCloneDirectory: string | null;
   readonly newProjectsRoot: string | null;
   readonly connectionState: EnvironmentConnectionPhase;
   readonly connectionError: string | null;
@@ -367,7 +369,10 @@ function useBrowsePathInput(
   const environmentId = environment?.environmentId ?? null;
   const environmentBaseDirectory = environment?.baseDirectory ?? null;
   const clonePathCaseSensitive = !isWindowsPlatform(environment?.platform ?? "");
-  const initialDirectory = getAddProjectInitialQuery(environmentBaseDirectory);
+  const initialDirectory =
+    cloneDirectoryPath.length > 0
+      ? getCloneBaseDirectory(environment?.defaultCloneDirectory, environmentBaseDirectory)
+      : getAddProjectInitialQuery(environmentBaseDirectory);
   const seedPath = getCloneDestinationPath(
     isExplicitRelativeProjectPath(initialDirectory) ? "~/" : initialDirectory,
     cloneDirectoryPath,
@@ -492,6 +497,7 @@ function useEnvironmentOptions(
         platform: platformFromOs(config?.environment.platform.os ?? null),
         machine: resolveEnvironmentMachineKind(config ?? null),
         baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
+        defaultCloneDirectory: config?.settings.defaultCloneDirectory ?? null,
         newProjectsRoot: config?.newProjectsRoot ?? null,
         connectionState: runtime?.connectionState ?? "available",
         connectionError: runtime?.connectionError ?? null,

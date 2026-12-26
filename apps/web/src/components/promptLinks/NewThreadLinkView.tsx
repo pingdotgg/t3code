@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   canCreateProjectInEnvironment,
-  getAddProjectInitialQuery,
+  getCloneBaseDirectory,
   getCloneDestinationPath,
   getCloneDirectoryName,
   getCloneDirectoryPath,
@@ -243,8 +243,11 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
         createdAt: new Date().toISOString(),
         remoteUrl,
         destinationPath: getCloneDestinationPath(
-          settings.ghqCloneLayout
-            ? getAddProjectInitialQuery(settings.addProjectBaseDirectory)
+          settings.defaultCloneDirectory.trim().length > 0 || settings.ghqCloneLayout
+            ? getCloneBaseDirectory(
+                settings.defaultCloneDirectory,
+                settings.addProjectBaseDirectory,
+              )
             : newProjectsRoot,
           getCloneDirectoryPath(remoteUrl, settings.ghqCloneLayout === true),
         ),

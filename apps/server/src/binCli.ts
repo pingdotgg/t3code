@@ -24,6 +24,7 @@ import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { fallbackCommand } from "./cli/fallback.ts";
+import type { migrateCommand } from "./cli/migrate.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
@@ -136,6 +137,7 @@ type LoadedCliSubcommand =
   | typeof worktreeCommand
   | typeof threadCommand
   | typeof fallbackCommand
+  | typeof migrateCommand
   | typeof feedbackCommand
   | typeof usageCommand
   | typeof workflowCommand
@@ -255,6 +257,12 @@ function makeSubcommandEntries(
       description:
         "Configure provider fallback order, quota thresholds, reset credits, and per-device overrides.",
       load: () => import("./cli/fallback.ts").then((m) => m.fallbackCommand),
+    },
+    {
+      name: "migrate",
+      description:
+        "Migrate between T3 Code and AK Code or move the shared data directory to another drive.",
+      load: () => import("./cli/migrate.ts").then((m) => m.migrateCommand),
     },
     {
       name: "feedback",

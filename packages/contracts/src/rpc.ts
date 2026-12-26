@@ -61,6 +61,13 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import {
+  ServerMigrateTrackInput,
+  ServerMigrationError,
+  ServerMigrationStatus,
+  ServerMoveDataDirectoryInput,
+  ServerMoveDataDirectoryResult,
+} from "./migration.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -711,6 +718,9 @@ export const WS_METHODS = {
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
   serverAnalyzeStorage: "server.analyzeStorage",
   serverManageStorage: "server.manageStorage",
+  serverGetMigrationStatus: "server.getMigrationStatus",
+  serverMigrateTrack: "server.migrateTrack",
+  serverMoveDataDirectory: "server.moveDataDirectory",
   serverGetHostResources: "server.getHostResources",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
@@ -1367,6 +1377,24 @@ const WsServerAnalyzeStorageRpc = Rpc.make(WS_METHODS.serverAnalyzeStorage, {
 const WsServerManageStorageRpc = Rpc.make(WS_METHODS.serverManageStorage, {
   payload: HostStorageManageInput,
   error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetMigrationStatusRpc = Rpc.make(WS_METHODS.serverGetMigrationStatus, {
+  payload: Schema.Struct({}),
+  success: ServerMigrationStatus,
+  error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerMigrateTrackRpc = Rpc.make(WS_METHODS.serverMigrateTrack, {
+  payload: ServerMigrateTrackInput,
+  success: ServerMigrationStatus,
+  error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerMoveDataDirectoryRpc = Rpc.make(WS_METHODS.serverMoveDataDirectory, {
+  payload: ServerMoveDataDirectoryInput,
+  success: ServerMoveDataDirectoryResult,
+  error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetHostResourcesRpc = Rpc.make(WS_METHODS.serverGetHostResources, {
@@ -2961,6 +2989,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetProcessDiagnosticsRpc,
   WsServerAnalyzeStorageRpc,
   WsServerManageStorageRpc,
+  WsServerGetMigrationStatusRpc,
+  WsServerMigrateTrackRpc,
+  WsServerMoveDataDirectoryRpc,
   WsServerGetHostResourcesRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,

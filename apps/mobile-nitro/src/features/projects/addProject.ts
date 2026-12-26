@@ -42,6 +42,7 @@ export interface AddProjectEnvironment {
   /** `navigator.platform`-style, as the shared path helpers take it. */
   readonly platform: string;
   readonly baseDirectory: string | null;
+  readonly defaultCloneDirectory: string | null;
   readonly newProjectsRoot: string | null;
   readonly connectionState: EnvironmentConnectionPhase;
   /** Why it cannot take a project now; null while connected. */
@@ -75,6 +76,7 @@ export const addProjectEnvironmentsAtom = Atom.make((get) => {
           label: environment.environmentLabel,
           platform: platformFromOs(config?.environment.platform.os),
           baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
+          defaultCloneDirectory: config?.settings.defaultCloneDirectory ?? null,
           newProjectsRoot: config?.newProjectsRoot ?? null,
           connectionState: environment.connectionState,
           status: canCreateProjectInEnvironment(environment.connectionState)

@@ -1736,6 +1736,19 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:manage-storage",
       tag: WS_METHODS.serverManageStorage,
     }),
+    migrationStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:migration-status",
+      tag: WS_METHODS.serverGetMigrationStatus,
+      staleTimeMs: 5_000,
+    }),
+    migrateTrack: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:migrate-track",
+      tag: WS_METHODS.serverMigrateTrack,
+    }),
+    moveDataDirectory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:move-data-directory",
+      tag: WS_METHODS.serverMoveDataDirectory,
+    }),
     hostResources: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:host-resources",
       idleTtlMs: 0,

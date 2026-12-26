@@ -10,6 +10,7 @@ import {
   defaultHostCloneUrl,
   getAddProjectInitialQuery,
   getCloneDestinationBrowsePath,
+  getCloneBaseDirectory,
   getCloneDestinationPath,
   getCloneDirectoryName,
   getCloneDirectoryPath,
@@ -393,7 +394,13 @@ export function AddProjectRepositoryScreen() {
  * environment keeps the path last typed or browsed for it, seeded from its Add project folder.
  */
 function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryPath = "") {
-  const initialDirectory = getAddProjectInitialQuery(environment?.baseDirectory ?? null);
+  const initialDirectory =
+    cloneDirectoryPath.length > 0
+      ? getCloneBaseDirectory(
+          environment?.defaultCloneDirectory ?? null,
+          environment?.baseDirectory ?? null,
+        )
+      : getAddProjectInitialQuery(environment?.baseDirectory ?? null);
   const seed = getCloneDestinationPath(
     isExplicitRelativeProjectPath(initialDirectory) ? "~/" : initialDirectory,
     cloneDirectoryPath,

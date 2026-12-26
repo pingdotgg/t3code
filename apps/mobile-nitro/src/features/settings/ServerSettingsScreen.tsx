@@ -903,11 +903,36 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             <GroupedSection title={m(msg("Clones"))}>
+              <GroupedRow
+                icon="folder"
+                title={m(msg("Default Git clone folder"))}
+                subtitle={
+                  uniform("defaultCloneDirectory") === undefined
+                    ? m(msg("Mixed"))
+                    : uniform("defaultCloneDirectory") || m(msg("Same as Add project folder"))
+                }
+                disabled={disabledFor("defaultCloneDirectory")}
+                onPress={() => {
+                  const current = uniform("defaultCloneDirectory") ?? "";
+                  void prompt({
+                    title: m(msg("Default Git clone folder")),
+                    message: m(
+                      msg(
+                        "Git repos and GitHub URLs clone here unless you choose another folder. Leave empty to use the Add project folder.",
+                      ),
+                    ),
+                    initialValue: current,
+                    confirmText: m(msg("Save")),
+                  }).then((next) => {
+                    if (next !== undefined) write({ defaultCloneDirectory: next.trim() });
+                  });
+                }}
+              />
               {toggle(
                 "ghqCloneLayout",
                 m(msg("Clone into host folders")),
                 m(
-                  msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
+                  msg`Clones go to ${{ path: "github.com/owner/repo" }} under the clone folder, like ${{ tool: "ghq" }}.`,
                 ),
               )}
             </GroupedSection>
@@ -1047,6 +1072,72 @@ function MaintenanceSections(props: {
           ),
         )}
       </GroupedSection>
+      {props.targets.length > 0 ? (
+        <GroupedSection
+          title={m(msg("AK Code migration & data folder"))}
+          footer={m(
+            msg(
+              "Switch connected hosts between T3 Code and AK Code or move the shared .t3 data folder to another drive.",
+            ),
+          )}
+        >
+          <GroupedRow
+            icon="arrow.triangle.2.circlepath"
+            title={m(msg("Migrate to AK Code"))}
+            subtitle={m(msg("Use shared data and disable official auto-updates"))}
+            onPress={() => {
+              for (const target of props.targets) {
+                void runAtomCommand(appAtomRegistry, serverEnvironment.migrateTrack, {
+                  environmentId: target.environmentId,
+                  input: { track: "akcode" },
+                });
+              }
+            }}
+          />
+          <GroupedRow
+            icon="arrow.uturn.backward"
+            title={m(msg("Migrate back to T3 Code"))}
+            subtitle={m(msg("Restore official T3 Code settings while keeping data"))}
+            onPress={() => {
+              for (const target of props.targets) {
+                void runAtomCommand(appAtomRegistry, serverEnvironment.migrateTrack, {
+                  environmentId: target.environmentId,
+                  input: { track: "t3code" },
+                });
+              }
+            }}
+          />
+          <GroupedRow
+            icon="externaldrive"
+            title={m(msg("Move data directory"))}
+            subtitle={m(msg("Save a new data folder on another drive (created if missing)"))}
+            onPress={() => {
+              const primary = props.targets[0];
+              if (!primary) return;
+              void prompt({
+                title: m(msg("Move data directory")),
+                message: m(
+                  msg(
+                    "Enter an absolute destination path (e.g. /mnt/seagate/akcode-data), or leave empty to reset to ~/.t3.",
+                  ),
+                ),
+                initialValue: "",
+                confirmText: m(msg("Save")),
+              }).then((raw) => {
+                if (raw === undefined) return;
+                const trimmed = raw.trim();
+                void runAtomCommand(appAtomRegistry, serverEnvironment.moveDataDirectory, {
+                  environmentId: primary.environmentId,
+                  input:
+                    trimmed.length === 0
+                      ? { resetToDefault: true }
+                      : { targetBaseDir: trimmed, copyExisting: true },
+                });
+              });
+            }}
+          />
+        </GroupedSection>
+      ) : null}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}

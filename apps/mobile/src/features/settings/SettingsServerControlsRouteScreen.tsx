@@ -17,6 +17,7 @@ import {
   type ProjectScopedServerSettingKey,
 } from "@t3tools/contracts/settings";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -574,14 +575,39 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <SettingsSection title={gt`Clones`}>
-                  <SettingsSwitchRow
+                  <SettingsRow
                     icon="folder"
-                    label={gt`Clone into host folders`}
-                    subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`}
-                    value={uniform("ghqCloneLayout")}
-                    disabled={disabledFor("ghqCloneLayout")}
-                    onValueChange={(value) => write({ ghqCloneLayout: value })}
+                    label={gt`Default Git clone folder`}
+                    value={
+                      uniform("defaultCloneDirectory") === undefined
+                        ? gt`Mixed`
+                        : uniform("defaultCloneDirectory") || gt`Same as Add project folder`
+                    }
+                    valuePosition="below"
+                    disabled={disabledFor("defaultCloneDirectory")}
+                    onPress={() => {
+                      const current = uniform("defaultCloneDirectory") ?? "";
+                      void Dialog.prompt({
+                        title: gt`Default Git clone folder`,
+                        message: gt`Git repos and GitHub URLs clone here unless you choose another folder. Leave empty to use the Add project folder.`,
+                        initialValue: current,
+                        confirmText: gt`Save`,
+                        onConfirm: (next) => {
+                          write({ defaultCloneDirectory: next.trim() });
+                        },
+                      });
+                    }}
                   />
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
+                      icon="folder"
+                      label={gt`Clone into host folders`}
+                      subtitle={gt`Clones go to ${{ path: "github.com/owner/repo" }} under the clone folder, like ${{ tool: "ghq" }}.`}
+                      value={uniform("ghqCloneLayout")}
+                      disabled={disabledFor("ghqCloneLayout")}
+                      onValueChange={(value) => write({ ghqCloneLayout: value })}
+                    />
+                  </View>
                 </SettingsSection>
               </>
             ) : null}
@@ -660,6 +686,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
 
             {props.page === "maintenance" ? (
               <>
+                {!projectSelected && selectedTargets.length > 0 ? (
+                  <MobileAkCodeMigrationSection targets={selectedTargets} />
+                ) : null}
                 {!projectSelected ? (
                   <DatabaseStorageNotice
                     targets={selectedTargets.filter(
@@ -667,6 +696,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         target.serverConfig.environment.capabilities.databaseStorage === true,
                     )}
                   />
+                ) : null}
+                {!projectSelected && selectedTargets.length > 0 ? (
+                  <MobileAkCodeMigrationSection targets={selectedTargets} />
                 ) : null}
                 {!projectSelected ? (
                   <SettingsSection title={gt`Manage environments`}>
@@ -732,6 +764,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected && selectedTargets.length > 0 ? (
+                  <MobileAkCodeMigrationSection targets={selectedTargets} />
+                ) : null}
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
                 ) : null}
@@ -825,6 +860,77 @@ function AgentFeedbackSection({
         </T>
       </Text>
     </View>
+  );
+}
+
+function MobileAkCodeMigrationSection(props: { readonly targets: readonly SettingsTarget[] }) {
+  const gt = useGT();
+  const migrateTrack = useAtomCommand(serverEnvironment.migrateTrack, { reportFailure: true });
+  const moveDataDir = useAtomCommand(serverEnvironment.moveDataDirectory, { reportFailure: true });
+  const primary = props.targets[0];
+  if (!primary) return null;
+  return (
+    <SettingsSection
+      title={gt`AK Code migration & data folder`}
+      footer={gt`Switch connected hosts between T3 Code and AK Code or move the shared .t3 data folder to another drive.`}
+    >
+      <SettingsRow
+        icon="arrow.triangle.2.circlepath"
+        label={gt`Migrate to AK Code`}
+        value={gt`Use shared data and disable official auto-updates`}
+        valuePosition="below"
+        onPress={() => {
+          for (const target of props.targets) {
+            void migrateTrack({
+              environmentId: target.environmentId,
+              input: { track: "akcode" },
+            });
+          }
+        }}
+      />
+      <View className="border-t border-border-subtle">
+        <SettingsRow
+          icon="arrow.uturn.backward"
+          label={gt`Migrate back to T3 Code`}
+          value={gt`Restore official T3 Code settings while keeping data`}
+          valuePosition="below"
+          onPress={() => {
+            for (const target of props.targets) {
+              void migrateTrack({
+                environmentId: target.environmentId,
+                input: { track: "t3code" },
+              });
+            }
+          }}
+        />
+      </View>
+      <View className="border-t border-border-subtle">
+        <SettingsRow
+          icon="internaldrive"
+          label={gt`Move data directory`}
+          value={gt`Save a new data folder on another drive (created if missing)`}
+          valuePosition="below"
+          onPress={() => {
+            void Dialog.prompt({
+              title: gt`Move data directory`,
+              message: gt`Enter an absolute destination path (e.g. /mnt/seagate/akcode-data), or leave empty to reset to ~/.t3.`,
+              initialValue: "",
+              confirmText: gt`Save`,
+              onConfirm: (raw) => {
+                const trimmed = raw.trim();
+                void moveDataDir({
+                  environmentId: primary.environmentId,
+                  input:
+                    trimmed.length === 0
+                      ? { resetToDefault: true }
+                      : { targetBaseDir: trimmed, copyExisting: true },
+                });
+              },
+            });
+          }}
+        />
+      </View>
+    </SettingsSection>
   );
 }
 

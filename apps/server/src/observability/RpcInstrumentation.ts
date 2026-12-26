@@ -110,6 +110,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetProcessDiagnostics]: "server",
   [WS_METHODS.serverAnalyzeStorage]: "server",
   [WS_METHODS.serverManageStorage]: "server",
+  [WS_METHODS.serverGetMigrationStatus]: "server",
+  [WS_METHODS.serverMigrateTrack]: "server",
+  [WS_METHODS.serverMoveDataDirectory]: "server",
   [WS_METHODS.serverGetHostResources]: "server",
   [WS_METHODS.serverGetProcessResourceHistory]: "server",
   [WS_METHODS.serverGetResourceTelemetryHistory]: "server",
@@ -302,6 +305,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [WS_METHODS.threadTakeover]: "orchestrationV2",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 /** Every RPC method name. A method tag outside this set is not a name from the code. */

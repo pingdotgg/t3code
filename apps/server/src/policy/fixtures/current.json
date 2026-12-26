@@ -26,6 +26,7 @@
     "defaultAppearance": { "value": "", "locked": true },
     "defaultAppearanceSetAt": { "value": "", "locked": true },
     "defaultAutoPull": { "value": false, "locked": true },
+    "defaultCloneDirectory": { "value": "", "locked": true },
     "defaultModelSelection": { "value": null, "locked": true },
     "defaultProjectScripts": { "value": [], "locked": true },
     "defaultRuntimeMode": { "value": "approval-required", "locked": true },

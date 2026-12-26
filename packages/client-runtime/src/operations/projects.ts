@@ -353,6 +353,17 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   return name === "." || name === ".." ? "" : name;
 }
 
+/** Resolves the default parent folder for Git clones: explicit clone folder, else Add Project folder, else `~/`. */
+export function getCloneBaseDirectory(
+  defaultCloneDirectory: string | null | undefined,
+  addProjectBaseDirectory: string | null | undefined,
+): string {
+  const cloneDir = defaultCloneDirectory?.trim();
+  return getAddProjectInitialQuery(
+    cloneDir && cloneDir.length > 0 ? cloneDir : addProjectBaseDirectory,
+  );
+}
+
 /** The folder a clone gets below its base: `<repo>`, or `<host>/<owner>/<repo>` like ghq. */
 export function getCloneDirectoryPath(
   remoteUrl: string,

@@ -1,0 +1,745 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  resolveDirectPairingUrl,
+  resolveHostedPairingUrl,
+} from "@t3tools/client-runtime/environment-access";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { AuthAccessWriteScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MigrationTrack } from "@t3tools/contracts/migration";
+import { useGT, useMessages } from "gt-react";
+import {
+  ArrowLeftRightIcon,
+  CheckIcon,
+  CopyIcon,
+  FolderInputIcon,
+  HardDriveIcon,
+  QrCodeIcon,
+  RotateCcwIcon,
+} from "lucide-react";
+import { useState } from "react";
+
+import { configuredHostedAppUrl } from "../../hostedPairing";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { authEnvironment } from "../../state/auth";
+import { useEnvironments } from "../../state/environments";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Input } from "../ui/input";
+import { QRCodeSvg } from "../ui/qr-code";
+import { Spinner } from "../ui/spinner";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { SettingsSection } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
+
+interface GeneratedPairing {
+  readonly url: string;
+  readonly code: string;
+  readonly label: string;
+  readonly qrShareable: boolean;
+}
+
+export function AkCodeMigrationSection({
+  environmentId,
+  disks,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly disks: HostStorageSummary["disks"];
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const setting = useSearchableSetting();
+  const statusQuery = useEnvironmentQuery(
+    serverEnvironment.migrationStatus({ environmentId, input: {} }),
+  );
+  const canMaintain = useAtomValue(serverEnvironment.migrateTrack.permissionAtom(environmentId));
+  const migrateTrack = useAtomCommand(serverEnvironment.migrateTrack, { reportFailure: false });
+  const moveDataDir = useAtomCommand(serverEnvironment.moveDataDirectory, {
+    reportFailure: false,
+  });
+
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [migrating, setMigrating] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [targetDir, setTargetDir] = useState("");
+  const [moveMessage, setMoveMessage] = useState<string | null>(null);
+  const [moveError, setMoveError] = useState<string | null>(null);
+
+  const status = statusQuery.data;
+  const isAkCode = status?.activeTrack === "akcode";
+
+  const handleTrackSwitch = async (track: MigrationTrack) => {
+    setMigrating(true);
+    const result = await migrateTrack({ environmentId, input: { track } });
+    setMigrating(false);
+    if (result._tag === "Success") {
+      statusQuery.refresh();
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: track === "akcode" ? gt`Migrated to AK Code` : gt`Migrated back to T3 Code`,
+          description:
+            track === "akcode"
+              ? gt`Shared data at ${result.value.baseDir} is ready for AK Code.`
+              : gt`Restored official T3 Code settings while keeping your shared data.`,
+        }),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Migration failed`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, m) ?? error.message)
+              : gt`Could not update migration settings.`,
+        }),
+      );
+    }
+  };
+
+  const handleMoveDataDir = async (resetToDefault = false) => {
+    setMoving(true);
+    setMoveError(null);
+    setMoveMessage(null);
+    const result = await moveDataDir({
+      environmentId,
+      input: resetToDefault
+        ? { resetToDefault: true }
+        : { targetBaseDir: targetDir.trim(), copyExisting: true },
+    });
+    setMoving(false);
+    if (result._tag === "Success") {
+      statusQuery.refresh();
+      const val = result.value;
+      const summary = resetToDefault
+        ? gt`Reset data directory to ${val.destinationBaseDir}. Restart the app or service to apply.`
+        : val.usedExistingData
+          ? gt`Saved existing data directory ${val.destinationBaseDir}. Restart the app or service to switch.`
+          : gt`Saved ${val.destinationBaseDir} (${String(val.copiedEntries)} items copied). Restart the app or service to switch.`;
+      setMoveMessage(summary);
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: resetToDefault ? gt`Data directory reset` : gt`Data directory saved`,
+          description: summary,
+        }),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      const message =
+        error instanceof Error
+          ? (thrownErrorMessage(error, m) ?? error.message)
+          : gt`Could not move the data directory.`;
+      setMoveError(message);
+    }
+  };
+
+  const suggestedDrives = disks.filter((d) => !d.isT3Storage && d.mount !== "/");
+
+  return (
+    <>
+      <SettingsSection
+        {...setting("akcode-migration")}
+        headerAction={
+          status ? (
+            <Badge variant={isAkCode ? "default" : "secondary"}>
+              {isAkCode ? gt`AK Code` : gt`T3 Code`}
+            </Badge>
+          ) : null
+        }
+      >
+        <div className="space-y-4 px-3 py-3 sm:px-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                {isAkCode
+                  ? gt`This device is migrated to AK Code`
+                  : gt`Switch seamlessly between T3 Code and AK Code`}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {gt`AK Code and T3 Code share the same data folder and Electron profile, so your desktop sessions, paired Tailscale devices, and threads carry over with zero duplication.`}
+              </p>
+              {status ? (
+                <p className="font-mono text-xs text-muted-foreground" dir="ltr">
+                  {gt`Active data folder: ${{ path: status.baseDir }}`}
+                  {status.pointerBaseDir && status.pointerBaseDir !== status.baseDir
+                    ? ` · ${gt`Pending after restart: ${{ path: status.pointerBaseDir }}`}`
+                    : ""}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="default" size="sm" onClick={() => setWizardOpen(true)}>
+                <ArrowLeftRightIcon />
+                {gt`Migration wizard`}
+              </Button>
+              {status ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!canMaintain || migrating}
+                  onClick={() => void handleTrackSwitch(isAkCode ? "t3code" : "akcode")}
+                >
+                  {migrating ? <Spinner /> : <ArrowLeftRightIcon />}
+                  {isAkCode ? gt`Migrate back to T3 Code` : gt`Migrate to AK Code`}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-border/60 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-foreground">{gt`Move data directory`}</p>
+                <p className="text-xs text-muted-foreground">
+                  {gt`Move your shared .t3 data folder to another drive or folder. Missing folders are created automatically and saved for future launches.`}
+                </p>
+              </div>
+              {status?.pointerBaseDir ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={!canMaintain || moving}
+                  onClick={() => void handleMoveDataDir(true)}
+                >
+                  <RotateCcwIcon />
+                  {gt`Reset to default (~/.t3)`}
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Input
+                size="sm"
+                dir="ltr"
+                className="flex-1"
+                value={targetDir}
+                onChange={(e) => setTargetDir(e.target.value)}
+                placeholder={
+                  suggestedDrives[0]
+                    ? `${suggestedDrives[0].mount.replace(/\/$/, "")}/akcode-data`
+                    : "/mnt/data/akcode"
+                }
+                disabled={!canMaintain || moving}
+                aria-label={gt`Destination data directory`}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!canMaintain || moving || targetDir.trim().length === 0}
+                onClick={() => void handleMoveDataDir(false)}
+              >
+                {moving ? <Spinner /> : <FolderInputIcon />}
+                {gt`Move & save`}
+              </Button>
+            </div>
+
+            {suggestedDrives.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">{gt`Detected drives:`}</span>
+                {suggestedDrives.map((disk) => {
+                  const candidate = `${disk.mount.replace(/\/$/, "")}/akcode-data`;
+                  return (
+                    <Button
+                      key={disk.mount}
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => setTargetDir(candidate)}
+                    >
+                      <HardDriveIcon className="size-3" />
+                      <span dir="ltr">{candidate}</span>
+                    </Button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {moveMessage ? (
+              <p role="status" className="text-xs text-foreground">
+                {moveMessage}
+              </p>
+            ) : null}
+            {moveError ? (
+              <p role="alert" className="text-xs text-destructive-foreground">
+                {moveError}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </SettingsSection>
+
+      {wizardOpen ? (
+        <AkCodeMigrationWizardDialog
+          open={wizardOpen}
+          onOpenChange={setWizardOpen}
+          primaryEnvironmentId={environmentId}
+          disks={disks}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function AkCodeMigrationWizardDialog({
+  open,
+  onOpenChange,
+  primaryEnvironmentId,
+  disks,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly primaryEnvironmentId: EnvironmentId;
+  readonly disks: HostStorageSummary["disks"];
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { environments } = useEnvironments();
+  const connectedEnvs = environments.filter((env) => env.connection.phase === "connected");
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  const migrateTrack = useAtomCommand(serverEnvironment.migrateTrack, { reportFailure: false });
+  const moveDataDir = useAtomCommand(serverEnvironment.moveDataDirectory, {
+    reportFailure: false,
+  });
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
+  const createPairingCredential = useAtomCommand(authEnvironment.createPairingCredential, {
+    reportFailure: false,
+  });
+
+  const primaryEnv = connectedEnvs.find((e) => e.environmentId === primaryEnvironmentId);
+  const [cloneFolder, setCloneFolder] = useState(
+    primaryEnv?.serverConfig?.settings.defaultCloneDirectory ?? "",
+  );
+  const [targetDataDir, setTargetDataDir] = useState("");
+  const [savingStep1, setSavingStep1] = useState(false);
+  const [step1Status, setStep1Status] = useState<string | null>(null);
+
+  const [deviceTrackState, setDeviceTrackState] = useState<
+    Record<string, "idle" | "busy" | "akcode" | "t3code" | "error">
+  >({});
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  const [pairingsByEnv, setPairingsByEnv] = useState<Record<string, GeneratedPairing | "loading">>(
+    {},
+  );
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    onCopy: () => toastManager.add({ type: "success", title: gt`Pairing link copied` }),
+    onError: () => toastManager.add({ type: "error", title: gt`Could not copy pairing link` }),
+  });
+
+  const handleSaveStep1 = async () => {
+    setSavingStep1(true);
+    setStep1Status(null);
+    const notes: Array<string> = [];
+    if (cloneFolder.trim() !== (primaryEnv?.serverConfig?.settings.defaultCloneDirectory ?? "")) {
+      const res = await updateSettings({
+        environmentId: primaryEnvironmentId,
+        input: { defaultCloneDirectory: cloneFolder.trim() },
+      });
+      if (res._tag === "Success") {
+        notes.push(gt`Saved default Git clone folder.`);
+      }
+    }
+    if (targetDataDir.trim().length > 0) {
+      const res = await moveDataDir({
+        environmentId: primaryEnvironmentId,
+        input: { targetBaseDir: targetDataDir.trim(), copyExisting: true },
+      });
+      if (res._tag === "Success") {
+        notes.push(
+          gt`Saved data directory ${res.value.destinationBaseDir} (${String(res.value.copiedEntries)} items copied).`,
+        );
+      } else if (!isAtomCommandInterrupted(res)) {
+        const err = squashAtomCommandFailure(res);
+        notes.push(err instanceof Error ? err.message : gt`Could not move data directory.`);
+      }
+    }
+    setSavingStep1(false);
+    setStep1Status(notes.join(" ") || gt`No changes needed. Ready for the next step.`);
+  };
+
+  const migrateOneDevice = async (envId: EnvironmentId, track: MigrationTrack) => {
+    setDeviceTrackState((prev) => ({ ...prev, [envId]: "busy" }));
+    const res = await migrateTrack({ environmentId: envId, input: { track } });
+    if (res._tag === "Success") {
+      setDeviceTrackState((prev) => ({ ...prev, [envId]: res.value.activeTrack }));
+      return true;
+    }
+    setDeviceTrackState((prev) => ({ ...prev, [envId]: "error" }));
+    return false;
+  };
+
+  const migrateAllDevices = async (track: MigrationTrack) => {
+    setBatchBusy(true);
+    let okCount = 0;
+    for (const env of connectedEnvs) {
+      const ok = await migrateOneDevice(env.environmentId, track);
+      if (ok) okCount += 1;
+    }
+    setBatchBusy(false);
+    toastManager.add(
+      stackedThreadToast({
+        type: okCount === connectedEnvs.length ? "success" : "warning",
+        title:
+          track === "akcode"
+            ? gt`Migrated ${String(okCount)} of ${String(connectedEnvs.length)} devices to AK Code`
+            : gt`Migrated ${String(okCount)} of ${String(connectedEnvs.length)} devices back to T3 Code`,
+      }),
+    );
+  };
+
+  const generatePairingQr = async (envId: EnvironmentId, label: string) => {
+    if (!readEnvironmentScope(envId, AuthAccessWriteScope)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Missing access permission`,
+          description: gt`This session cannot mint pairing QR codes for ${label}.`,
+        }),
+      );
+      return;
+    }
+    setPairingsByEnv((prev) => ({ ...prev, [envId]: "loading" }));
+    const res = await createPairingCredential({
+      environmentId: envId,
+      input: {
+        label: gt`AK Code Mobile (${label})`,
+        scopes: [...AuthStandardClientScopes],
+      },
+    });
+    if (res._tag !== "Success") {
+      setPairingsByEnv((prev) => {
+        const next = { ...prev };
+        delete next[envId];
+        return next;
+      });
+      if (!isAtomCommandInterrupted(res)) {
+        const err = squashAtomCommandFailure(res);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not generate QR code`,
+            description:
+              err instanceof Error
+                ? (thrownErrorMessage(err, m) ?? err.message)
+                : gt`Pairing request failed.`,
+          }),
+        );
+      }
+      return;
+    }
+
+    const env = connectedEnvs.find((e) => e.environmentId === envId);
+    const credential = res.value.credential;
+    const hostedAppUrl = configuredHostedAppUrl();
+    const fallbackEndpoint = env?.displayUrl ?? "";
+    const url = fallbackEndpoint
+      ? (resolveHostedPairingUrl(fallbackEndpoint, credential, hostedAppUrl) ??
+        resolveDirectPairingUrl(fallbackEndpoint, credential))
+      : credential;
+
+    setPairingsByEnv((prev) => ({
+      ...prev,
+      [envId]: {
+        url,
+        code: credential,
+        label,
+        qrShareable: url.startsWith("http"),
+      },
+    }));
+  };
+
+  const suggestedDrive = disks.find((d) => !d.isT3Storage && d.mount !== "/");
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{gt`AK Code All-in-One Migration Wizard`}</DialogTitle>
+          <DialogDescription>
+            {gt`Move your desktop, Tailscale/LAN hosts, data directory, and mobile app to AK Code in one place, or switch back to T3 Code anytime.`}
+          </DialogDescription>
+        </DialogHeader>
+
+        <DialogPanel>
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 text-xs">
+              <Button
+                size="xs"
+                variant={step === 1 ? "default" : "outline"}
+                onClick={() => setStep(1)}
+              >
+                {gt`1. Profile & folders`}
+              </Button>
+              <Button
+                size="xs"
+                variant={step === 2 ? "default" : "outline"}
+                onClick={() => setStep(2)}
+              >
+                {gt`2. Migrate devices (${String(connectedEnvs.length)})`}
+              </Button>
+              <Button
+                size="xs"
+                variant={step === 3 ? "default" : "outline"}
+                onClick={() => setStep(3)}
+              >
+                {gt`3. Mobile QR pairing`}
+              </Button>
+            </div>
+
+            {step === 1 ? (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-border/60 bg-muted/25 p-3 text-xs text-muted-foreground space-y-1">
+                  <p className="font-medium text-foreground">
+                    {gt`Desktop pairing & history carry over automatically`}
+                  </p>
+                  <p>
+                    {gt`AK Code Desktop reuses your existing T3 Code data directory and Electron profile (t3code-v2). Your ${String(connectedEnvs.length)} connected environment(s), Tailscale/LAN credentials, and chats stay paired on desktop without re-pairing.`}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    {gt`Optional: Move shared data directory to another drive`}
+                  </label>
+                  <Input
+                    size="sm"
+                    dir="ltr"
+                    value={targetDataDir}
+                    onChange={(e) => setTargetDataDir(e.target.value)}
+                    placeholder={
+                      suggestedDrive
+                        ? `${suggestedDrive.mount.replace(/\/$/, "")}/akcode-data`
+                        : "/mnt/seagate/akcode-data"
+                    }
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {gt`Leave blank to keep using your current folder. If the folder doesn't exist yet, AK Code creates it and copies your data safely.`}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    {gt`Optional: Default GitHub / Git clone folder`}
+                  </label>
+                  <Input
+                    size="sm"
+                    dir="ltr"
+                    value={cloneFolder}
+                    onChange={(e) => setCloneFolder(e.target.value)}
+                    placeholder="/mnt/seagate/GitHub"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {gt`Git repo clones default here unless you choose another folder while cloning.`}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={savingStep1}
+                    onClick={() => void handleSaveStep1()}
+                  >
+                    {savingStep1 ? <Spinner /> : <CheckIcon />}
+                    {gt`Save folder choices`}
+                  </Button>
+                  {step1Status ? (
+                    <span className="text-xs text-muted-foreground">{step1Status}</span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {step === 2 ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground">
+                    {gt`Switch every connected PC/server to AK Code in one go, or roll any device back to official T3 Code.`}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="xs"
+                      disabled={batchBusy || connectedEnvs.length === 0}
+                      onClick={() => void migrateAllDevices("akcode")}
+                    >
+                      {batchBusy ? <Spinner /> : <ArrowLeftRightIcon />}
+                      {gt`Migrate all to AK Code`}
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={batchBusy || connectedEnvs.length === 0}
+                      onClick={() => void migrateAllDevices("t3code")}
+                    >
+                      {gt`Migrate all back to T3 Code`}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                  {connectedEnvs.map((env) => {
+                    const state = deviceTrackState[env.environmentId] ?? "idle";
+                    return (
+                      <div
+                        key={env.environmentId}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-foreground">
+                            {env.label}
+                          </p>
+                          <p className="truncate font-mono text-xs text-muted-foreground" dir="ltr">
+                            {env.displayUrl ?? env.environmentId}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {state === "akcode" ? (
+                            <Badge variant="default">{gt`AK Code`}</Badge>
+                          ) : state === "t3code" ? (
+                            <Badge variant="secondary">{gt`T3 Code`}</Badge>
+                          ) : state === "error" ? (
+                            <Badge variant="destructive">{gt`Failed`}</Badge>
+                          ) : null}
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={state === "busy" || batchBusy}
+                            onClick={() => void migrateOneDevice(env.environmentId, "akcode")}
+                          >
+                            {state === "busy" ? <Spinner /> : gt`To AK Code`}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={state === "busy" || batchBusy}
+                            onClick={() => void migrateOneDevice(env.environmentId, "t3code")}
+                          >
+                            {gt`Back to T3`}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {step === 3 ? (
+              <div className="space-y-3">
+                <p className="text-xs text-muted-foreground">
+                  {gt`AK Code Mobile installs side-by-side with T3 Code Mobile. Generate a live pairing QR code for each connected PC or Tailscale device below and scan it from your phone without terminal commands.`}
+                </p>
+
+                <div className="space-y-2.5 max-h-[50vh] overflow-y-auto pr-1">
+                  {connectedEnvs.map((env) => {
+                    const pairing = pairingsByEnv[env.environmentId];
+                    return (
+                      <div
+                        key={env.environmentId}
+                        className="rounded-lg border border-border/60 p-3 space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-foreground">
+                              {env.label}
+                            </p>
+                            <p
+                              className="truncate font-mono text-xs text-muted-foreground"
+                              dir="ltr"
+                            >
+                              {env.displayUrl ?? env.environmentId}
+                            </p>
+                          </div>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={pairing === "loading"}
+                            onClick={() => void generatePairingQr(env.environmentId, env.label)}
+                          >
+                            {pairing === "loading" ? <Spinner /> : <QrCodeIcon />}
+                            {pairing && pairing !== "loading"
+                              ? gt`Regenerate QR`
+                              : gt`Generate pairing QR`}
+                          </Button>
+                        </div>
+
+                        {pairing && pairing !== "loading" ? (
+                          <div className="flex flex-col items-center gap-3 border-t border-border/50 pt-3 sm:flex-row sm:items-start">
+                            {pairing.qrShareable ? (
+                              <div className="rounded-lg border border-border/60 bg-white p-2.5">
+                                <QRCodeSvg
+                                  value={pairing.url}
+                                  size={132}
+                                  level="M"
+                                  marginSize={2}
+                                  title={gt`Pairing QR code for ${env.label}`}
+                                />
+                              </div>
+                            ) : null}
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <p className="text-xs font-medium text-foreground">{pairing.label}</p>
+                              <p
+                                className="break-all rounded bg-muted/40 px-2 py-1.5 font-mono text-2xs text-muted-foreground"
+                                dir="ltr"
+                              >
+                                {pairing.url}
+                              </p>
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => copyToClipboard(pairing.url)}
+                              >
+                                {isCopied ? <CheckIcon /> : <CopyIcon />}
+                                {gt`Copy pairing link`}
+                              </Button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </DialogPanel>
+
+        <DialogFooter>
+          {step > 1 ? (
+            <Button variant="outline" onClick={() => setStep((step - 1) as 1 | 2)}>
+              {gt`Back`}
+            </Button>
+          ) : null}
+          {step < 3 ? (
+            <Button onClick={() => setStep((step + 1) as 2 | 3)}>{gt`Next`}</Button>
+          ) : (
+            <Button onClick={() => onOpenChange(false)}>{gt`Done`}</Button>
+          )}
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}

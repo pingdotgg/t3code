@@ -1136,6 +1136,16 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("New projects"), msg("base directory folder browser path home")],
   },
   {
+    id: "default-clone-directory",
+    title: msg("Default Git clone folder"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("New projects"),
+      msg("github git clone directory destination folder default"),
+    ],
+  },
+  {
     id: "ghq-clone-layout",
     title: msg("Clone into host folders"),
     to: "/settings/threads",
@@ -1257,6 +1267,14 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Storage analyzer"),
     to: "/settings/system",
     searchTerms: [msg("disk usage drives volume scan space folders files")],
+  },
+  {
+    id: "akcode-migration",
+    title: msg("AK Code migration & data folder"),
+    to: "/settings/system",
+    searchTerms: [
+      msg("migrate akcode t3code switch back move data directory .t3 drive qr pairing wizard"),
+    ],
   },
   {
     id: "telemetry-export",

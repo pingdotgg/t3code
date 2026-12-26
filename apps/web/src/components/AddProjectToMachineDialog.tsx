@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
-  getAddProjectInitialQuery,
+  getCloneBaseDirectory,
   getCloneDestinationPath,
   getCloneDirectoryPath,
   projectSubdirectory,
@@ -132,12 +132,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     (protocol === "ssh" ? sshUrl : protocol === "https" ? httpsUrl : null) ?? sourceUrl;
 
   const targetEnvironment = environments.find((env) => env.environmentId === target?.environmentId);
+  const targetSettings = targetEnvironment?.serverConfig?.settings;
   const defaultPath = getCloneDestinationPath(
-    getAddProjectInitialQuery(targetEnvironment?.serverConfig?.settings.addProjectBaseDirectory),
-    getCloneDirectoryPath(
-      sourceUrl,
-      targetEnvironment?.serverConfig?.settings.ghqCloneLayout === true,
+    getCloneBaseDirectory(
+      targetSettings?.defaultCloneDirectory,
+      targetSettings?.addProjectBaseDirectory,
     ),
+    getCloneDirectoryPath(sourceUrl, targetSettings?.ghqCloneLayout === true),
   );
   const [pathOverride, setPathOverride] = useState<string | null>(null);
   const destinationPath = pathOverride ?? defaultPath;

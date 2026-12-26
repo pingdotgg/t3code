@@ -13,6 +13,7 @@ import {
   canCreateProjectInEnvironment,
   getCloneDestinationBrowsePath,
   getCloneDestinationForPickedFolder,
+  getCloneBaseDirectory,
   getCloneDestinationPath,
   getCloneDirectoryLeafName,
   getCloneDirectoryPath,
@@ -2603,13 +2604,10 @@ function OpenCommandPaletteDialog(props: {
     repository?: string,
   ): string {
     const environment = environments.find((candidate) => candidate.environmentId === environmentId);
+    const settings = environment?.serverConfig?.settings;
     return getCloneDestinationPath(
-      getAddProjectInitialQueryForEnvironment(environmentId),
-      getCloneDirectoryPath(
-        remoteUrl,
-        environment?.serverConfig?.settings.ghqCloneLayout === true,
-        repository,
-      ),
+      getCloneBaseDirectory(settings?.defaultCloneDirectory, settings?.addProjectBaseDirectory),
+      getCloneDirectoryPath(remoteUrl, settings?.ghqCloneLayout === true, repository),
     );
   }
 
