@@ -196,7 +196,7 @@ export const SpaceDriveLink = Schema.Struct({
   guard: Schema.optionalKey(SpaceDriveDeletionGuard),
   conflictCount: NonNegativeInt,
   lastSyncedAt: Schema.NullOr(IsoDateTime),
-  /** Blocks that stay on the page and are not in the Google Doc. */
+  /** Blocks that stay on the page and are not synced with the Google Doc. */
   localOnlyBlockIds: Schema.Array(SpaceBlockId).check(
     Schema.isMaxLength(SPACE_DRIVE_LIMITS.maxLocalOnlyBlockIds),
   ),

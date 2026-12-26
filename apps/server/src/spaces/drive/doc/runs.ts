@@ -114,16 +114,34 @@ export function unchangedSpans(before: string, after: string): ReadonlyArray<Unc
 
 type Rows = ReadonlyArray<ReadonlyArray<ReadonlyArray<DriveRun>>>;
 
-/** Pairs old table rows with new ones: equal rows first, the rest between them in order. */
+/** A table's columns, shaped as rows so that they align the same way. */
+export const columnsOf = (rows: Rows): Rows =>
+  (rows[0] ?? []).map((_, column) => rows.map((row) => row[column]!));
+
+/** How much two rows are the same one: above any partial match when equal, 0 when nothing is. */
+function likeness(a: ReadonlyArray<string>, b: ReadonlyArray<string>) {
+  if (a.length === b.length && a.every((text, index) => text === b[index])) return 2;
+  const shared = a.filter((text) => text !== "" && b.includes(text)).length;
+  return shared / Math.max(a.length, b.length);
+}
+
+/**
+ * Pairs old table rows with new ones: those sharing cells first, the rest between them in order.
+ * Cells are counted wherever they sit, so a row is still found after a column came or went.
+ */
 export function alignRows(before: Rows, after: Rows) {
-  const key = (row: Rows[number]) => JSON.stringify(row.map(runsText));
-  const a = before.map(key);
-  const b = after.map(key);
+  const a = before.map((row) => row.map(runsText));
+  const b = after.map((row) => row.map(runsText));
+  const scores = a.map((row) => b.map((other) => likeness(row, other)));
   const table = Array.from({ length: a.length + 1 }, () => Array<number>(b.length + 1).fill(0));
+  const paired = (i: number, j: number) => scores[i]![j]! + table[i + 1]![j + 1]!;
   for (let i = a.length - 1; i >= 0; i--)
     for (let j = b.length - 1; j >= 0; j--)
-      table[i]![j] =
-        a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+      table[i]![j] = Math.max(
+        table[i + 1]![j]!,
+        table[i]![j + 1]!,
+        scores[i]![j]! > 0 ? paired(i, j) : 0,
+      );
   const pairs: Array<[number | null, number | null]> = [];
   let i = 0;
   let j = 0;
@@ -136,7 +154,7 @@ export function alignRows(before: Rows, after: Rows) {
     gapB = [];
   };
   while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) {
+    if (i < a.length && j < b.length && scores[i]![j]! > 0 && table[i]![j] === paired(i, j)) {
       flush();
       pairs.push([i++, j++]);
     } else if (j >= b.length || (i < a.length && table[i + 1]![j]! >= table[i]![j + 1]!))

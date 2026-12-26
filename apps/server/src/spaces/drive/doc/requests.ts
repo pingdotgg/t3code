@@ -10,7 +10,7 @@ import type {
   GoogleStructuralElement,
 } from "../types.ts";
 import { listKind } from "./fromGoogle.ts";
-import { alignRows, commonEnds, runsText, sameStyle } from "./runs.ts";
+import { alignRows, columnsOf, commonEnds, runsText, sameStyle } from "./runs.ts";
 
 type Request = Schema.Json;
 type Table = Extract<DriveElement, { kind: "table" }>;
@@ -281,19 +281,30 @@ function updateTable(target: DriveDocElement, from: Table, to: Table): Array<Req
         },
       });
   }
-  for (let column = oldWidth; column > width; column--)
-    requests.push({ deleteTableColumn: { tableCellLocation: location(0, column - 1) } });
-  for (let column = oldWidth; column < width; column++)
-    requests.push({
-      insertTableColumn: { tableCellLocation: location(0, column - 1), insertRight: true },
-    });
+  // Columns likewise from the right, each where it belongs, so cells keep their own styling.
+  const columnPairs = alignRows(columnsOf(from.rows), columnsOf(to.rows));
+  let right = oldWidth;
+  for (const [old, next] of columnPairs.toReversed()) {
+    if (old !== null) right = old;
+    if (next === null)
+      requests.push({ deleteTableColumn: { tableCellLocation: location(0, old!) } });
+    else if (old === null)
+      requests.push({
+        insertTableColumn: {
+          tableCellLocation: location(0, Math.max(right - 1, 0)),
+          insertRight: right > 0,
+        },
+      });
+  }
 
+  const oldColumns = columnPairs.flatMap(([old, next]) => (next === null ? [] : [old]));
   const rows = pairs.filter((pair): pair is [number | null, number] => pair[1] !== null);
   const sources = rows.map(([old, next]) =>
     to.rows[next]!.map((_, column) => {
-      const source = old === null || column >= oldWidth ? undefined : cells[old]![column]!;
+      const was = oldColumns[column]!;
+      const source = old === null || was === null ? undefined : cells[old]![was]!;
       return {
-        runs: source ? from.rows[old!]![column]! : [],
+        runs: source ? from.rows[old!]![was!]! : [],
         length: source ? source.endIndex - source.startIndex : 1,
       };
     }),
@@ -327,6 +338,7 @@ const untouched = (paragraph: NonNullable<GoogleStructuralElement["paragraph"]>)
 function insertParagraph(
   index: number,
   element: Text,
+  named: string,
   split: boolean,
   filled: boolean,
   source: Listing | null,
@@ -344,10 +356,8 @@ function insertParagraph(
   if (split) requests.push(insertText(index - 1, `\n${text}`));
   else if (!filled) requests.push(insertText(index, `${text}\n`));
   else if (text) requests.push(insertText(index, text));
-  if (!inherits)
-    requests.push(unbullet(index, end), paragraphStyle(index, end, namedStyle(element), true));
-  else if (source?.style !== namedStyle(element))
-    requests.push(paragraphStyle(index, end, namedStyle(element), false));
+  if (!inherits) requests.push(unbullet(index, end), paragraphStyle(index, end, named, true));
+  else if (source?.style !== named) requests.push(paragraphStyle(index, end, named, false));
   requests.push(...styleAll(index + tabs.length, runs));
   return list && !inherits
     ? {
@@ -395,6 +405,12 @@ function insertTable(
     }
   return requests;
 }
+
+/** Docs keeps the newline before these, and nothing can be typed at their start. */
+const sealed = (element: GoogleStructuralElement | undefined) =>
+  element?.table !== undefined ||
+  element?.sectionBreak !== undefined ||
+  element?.tableOfContents !== undefined;
 
 const mergesCleanly = (a: GoogleStructuralElement, b: GoogleStructuralElement) =>
   a.paragraph !== undefined &&
@@ -451,9 +467,17 @@ export function docRequests(
         }
       : null;
   };
-  const listed = (element: DriveElement): Listing | null => {
+  const listed = (element: DriveElement, style = "NORMAL_TEXT"): Listing | null => {
     const list = isText(element) ? listOf(element) : null;
-    return list && { kind: list.kind, depth: list.depth, style: "NORMAL_TEXT" };
+    return list && { kind: list.kind, depth: list.depth, style };
+  };
+  /** A moved line keeps a style the page does not say, such as a title. */
+  const namedFor = (element: Text, moved: DriveDocElement | undefined) => {
+    const style =
+      moved && startingAt.get(moved.startIndex)?.paragraph?.paragraphStyle?.namedStyleType;
+    // A list item reads as one under any style; other lines read H1 to H3 as a heading.
+    const unsaid = style && (listOf(element) !== null || !/^HEADING_[123]$/.test(style));
+    return headingLevel(element) === null && unsaid ? style : namedStyle(element);
   };
   /** The preset for a paragraph at `index`, so that it can join a list beside it. */
   const presetAt = (index: number) => (kind: ListKind) => {
@@ -482,12 +506,11 @@ export function docRequests(
   const typedAt = new Set<number>();
   const removed = new Set(deleted.map((range) => range.startIndex));
   for (const { startIndex, endIndex } of deleted) {
-    // Docs keeps the last newline of the body and the one before a table.
+    // Docs keeps the last newline of the body and the one before a table and the like.
     const keepsNewline =
       endingAt.get(endIndex)?.paragraph !== undefined &&
       (insertsAt(endIndex, true) ||
-        (!insertsAt(endIndex, false) &&
-          (endIndex >= bodyEnd || startingAt.get(endIndex)?.table !== undefined)));
+        (!insertsAt(endIndex, false) && (endIndex >= bodyEnd || sealed(startingAt.get(endIndex)))));
     let range: DriveRange = { startIndex, endIndex };
     let reset = false;
     if (keepsNewline) {
@@ -544,13 +567,12 @@ export function docRequests(
     });
   }
 
-  for (const { index, element } of inserts) {
+  for (const { index, element, moved } of inserts) {
     steps.push({
       at: index,
       order: 1,
       run: () => {
-        const atEnd =
-          index >= bodyEnd || (startingAt.get(index)?.table !== undefined && !removed.has(index));
+        const atEnd = index >= bodyEnd || (sealed(startingAt.get(index)) && !removed.has(index));
         const after = endingAt.get(index)?.paragraph !== undefined;
         if (element.kind === "table") {
           const split = after && atEnd && !emptied.has(index);
@@ -574,7 +596,7 @@ export function docRequests(
         // The first of several into an emptied paragraph is the last in the final order.
         const kept = emptied.get(index);
         const filled = emptied.delete(index);
-        // Nothing can be typed at the body's end or at a table's start.
+        // Nothing can be typed at the body's end or at the start of a table or the like.
         let split = !filled && after && (atEnd || tabled.has(index));
         // A paragraph still to be bulleted has no list to share yet.
         let source = filled
@@ -598,8 +620,9 @@ export function docRequests(
           split = true;
           source = listing(before);
         }
-        heads.set(index, listed(element));
-        return insertParagraph(index, element, split, filled, source, presetAt(index));
+        const named = namedFor(element, moved);
+        heads.set(index, listed(element, named));
+        return insertParagraph(index, element, named, split, filled, source, presetAt(index));
       },
     });
   }

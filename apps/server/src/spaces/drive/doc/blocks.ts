@@ -8,7 +8,14 @@ import type {
   DrivePendingImage,
   DriveRun,
 } from "../types.ts";
-import { alignRows, driveLink, normalizeRuns, sanitizeDriveText, unchangedSpans } from "./runs.ts";
+import {
+  alignRows,
+  columnsOf,
+  driveLink,
+  normalizeRuns,
+  sanitizeDriveText,
+  unchangedSpans,
+} from "./runs.ts";
 
 const isKnown = Schema.is(C.SpaceKnownBlock);
 const isTable = Schema.is(C.SpaceTableBlock);
@@ -78,13 +85,8 @@ function blockElement(
 
 export interface DrivePageProjection {
   readonly elements: ReadonlyArray<DrivePageElement>;
-  /** Blocks that stay on the page and are not in the Google Doc, in page order. */
+  /** Blocks that stay on the page and are not synced with the Google Doc, in page order. */
   readonly localOnlyBlockIds: ReadonlyArray<C.SpaceBlockId>;
-  /**
-   * The local-only blocks that are in the base: nested or retyped since the last sync, and still
-   * on the page, so their line must stay in the Doc.
-   */
-  readonly heldBlockIds: ReadonlySet<C.SpaceBlockId>;
 }
 
 /**
@@ -112,7 +114,6 @@ export function pageElements(
   let spareDividers = docDividers - base.filter((e) => e.element.kind === "divider").length;
   const elements: Array<DrivePageElement> = [];
   const localOnlyBlockIds: Array<C.SpaceBlockId> = [];
-  const heldBlockIds = new Set<C.SpaceBlockId>();
   const visit = (parent: C.SpaceBlockId | null, depth: number, local: boolean) => {
     for (const block of children.get(parent) ?? []) {
       const list = LIST_TYPES.includes(block.type);
@@ -131,13 +132,22 @@ export function pageElements(
       if (element) elements.push({ blockId: block.id, element });
       else {
         localOnlyBlockIds.push(block.id);
-        if (based.has(block.id)) heldBlockIds.add(block.id);
+        // Only its nesting keeps this one out. Retyped or moved into a page-only block, it goes.
+        const entry = based.get(block.id);
+        if (
+          entry &&
+          !local &&
+          !list &&
+          depth > 0 &&
+          (block.type === "divider" || blockElement(block, 0, entry, pending.get(block.id)))
+        )
+          elements.push({ blockId: block.id, element: entry.element, held: true });
       }
       visit(block.id, depth + 1, local || !list || !element);
     }
   };
   visit(null, 0, false);
-  return { elements, localOnlyBlockIds, heldBlockIds };
+  return { elements, localOnlyBlockIds };
 }
 
 /** Rebuilds rich text, keeping the marks the Doc cannot express on text that did not change. */
@@ -195,9 +205,6 @@ function richText(runs: ReadonlyArray<DriveRun>, previous: C.SpaceRichText = [])
 
 type Rows = ReadonlyArray<ReadonlyArray<ReadonlyArray<DriveRun>>>;
 
-const columns = (rows: Rows): Rows =>
-  (rows[0] ?? []).map((_, column) => rows.map((row) => row[column]!));
-
 /** Which old row each new one was. */
 const aligned = (before: Rows, after: Rows) =>
   new Map(
@@ -241,7 +248,7 @@ export function elementBlockContent(
       // Cells are compared with the ones that moved to their place, so inserting shifts nothing.
       const old = table?.rows.map((row) => row.map(driveRuns)) ?? [];
       const rowOf = aligned(old, element.rows);
-      const columnOf = aligned(columns(old), columns(element.rows));
+      const columnOf = aligned(columnsOf(old), columnsOf(element.rows));
       return {
         type: "table",
         content: {

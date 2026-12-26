@@ -69,15 +69,10 @@ export function matchDoc(
   base: ReadonlyArray<DriveBaseEntry>,
   page: ReadonlyArray<Hashed<DrivePageElement>>,
   doc: ReadonlyArray<Hashed<DriveDocElement>>,
-  held: ReadonlySet<SpaceBlockId> = new Set(),
 ): DriveMatch {
   const byHash = indexByHash(doc);
   const inBase = new Set(base.map((entry) => entry.blockId));
-  const pageById = new Map<SpaceBlockId, { readonly hash: string }>(
-    page.map((item) => [item.value.blockId, item]),
-  );
-  // A held block is still on the page, so it matches as an unchanged one.
-  for (const entry of base) if (held.has(entry.blockId)) pageById.set(entry.blockId, entry);
+  const pageById = new Map(page.map((item) => [item.value.blockId, item]));
   /** A new blank line equals every other, so its content says nothing about which one it is. */
   const newBlank = page.map(
     ({ value }) =>

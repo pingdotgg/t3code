@@ -55,6 +55,11 @@ export type DriveElement =
 export interface DrivePageElement {
   readonly blockId: SpaceBlockId;
   readonly element: DriveElement;
+  /**
+   * Nested under a list item since the last sync, so the page cannot send it. `element` is the
+   * base's: the line keeps its place, and is left alone while the Doc keeps it as it was.
+   */
+  readonly held?: true;
 }
 
 export interface DriveRange {
@@ -99,8 +104,6 @@ export interface DriveMergeInput {
   readonly doc: ReadonlyArray<DriveDocElement>;
   /** Image objects anywhere in the Doc, also on a line that is not read as an image. */
   readonly heldImages?: ReadonlySet<string>;
-  /** Base blocks the page still shows but cannot send, so neither side is changed. */
-  readonly heldBlocks: ReadonlySet<SpaceBlockId>;
   /** Ids for blocks new from the Doc; injected so the merge stays pure. */
   readonly newBlockId: () => SpaceBlockId;
   /** Set once after the user confirmed what the guard stopped. */
@@ -123,7 +126,13 @@ export type DrivePageOp =
 // `target.element`, so heading 4-6 and title styles survive. A locked element is never written:
 // a page change to it is a conflict.
 export type DriveDocOp =
-  | { readonly kind: "insert"; readonly index: number; readonly element: DriveElement }
+  | {
+      readonly kind: "insert";
+      readonly index: number;
+      readonly element: DriveElement;
+      /** The Doc element this moves, whose named style the page may not be able to say. */
+      readonly moved?: DriveDocElement;
+    }
   | { readonly kind: "update"; readonly target: DriveDocElement; readonly element: DriveElement }
   | { readonly kind: "delete"; readonly target: DriveDocElement };
 
@@ -177,6 +186,13 @@ export interface GoogleParagraphElement {
     readonly suggestedInsertionIds?: ReadonlyArray<string>;
   };
   readonly horizontalRule?: { readonly suggestedInsertionIds?: ReadonlyArray<string> };
+  readonly person?: {
+    readonly personProperties?: { readonly name?: string; readonly email?: string };
+  };
+  readonly dateElement?: { readonly dateElementProperties?: { readonly displayText?: string } };
+  readonly richLink?: {
+    readonly richLinkProperties?: { readonly title?: string; readonly uri?: string };
+  };
   /** Other element kinds are kept by name, so their paragraph can be locked. */
   readonly [key: string]: unknown;
 }

@@ -138,15 +138,21 @@ function targetOrder(
 export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   const page = input.page.map((value) => ({ value, hash: hashDriveElement(value.element) }));
   const doc = input.doc.map((value) => ({ value, hash: hashDriveElement(value.element) }));
-  const match = matchDoc(input.base, page, doc, input.heldBlocks);
+  const match = matchDoc(input.base, page, doc);
   const pageIndex = new Map(page.map((item, index) => [item.value.blockId, index]));
 
-  const items: Array<Item> = input.base.map((entry, index) => ({
-    blockId: entry.blockId,
-    entry,
-    pageAt: pageIndex.get(entry.blockId),
-    docAt: match.baseToDoc.get(index),
-  }));
+  const items: Array<Item> = input.base.flatMap((entry, index) => {
+    const pageAt = pageIndex.get(entry.blockId);
+    const docAt = match.baseToDoc.get(index);
+    // Once the Doc changes or drops a held line it is the Doc's own: what is there now comes to
+    // the page as a new block, and the held one stays page-only.
+    if (pageAt !== undefined && page[pageAt]!.value.held) {
+      const line = docAt === undefined ? undefined : doc[docAt]!.value;
+      if (!line || (!line.opaque && contentHash(line.element) !== contentHash(entry.element)))
+        return [];
+    }
+    return [{ blockId: entry.blockId, entry, pageAt, docAt }];
+  });
   const inBase = new Set(input.base.map((entry) => entry.blockId));
   page.forEach((item, pageAt) => {
     const { blockId } = item.value;
@@ -192,7 +198,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
         canKeepSpaces: !d || (p ? !pinned(d.value) : !d.value.locked),
       });
     };
-    if (entry && (d?.value.opaque || input.heldBlocks.has(item.blockId))) frozen.add(item);
+    if (entry && (d?.value.opaque || p?.value.held)) frozen.add(item);
     else if (p && d) {
       if (p.hash === d.hash) merged.set(item, p.value.element);
       else {
@@ -375,9 +381,10 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       });
     };
     // Ahead of a filler line, not between it and the table that needs it.
-    const insertInDoc = (value: DriveElement, before: number) => {
+    const insertInDoc = (value: DriveElement, before: number, moved?: DriveDocElement) => {
       const at = spare.get(before)?.startIndex ?? before;
-      docOps.push({ at, order, op: { kind: "insert", index: at, element: value } });
+      const op = { kind: "insert", index: at, element: value } as const;
+      docOps.push({ at, order, op: moved ? { ...op, moved } : op });
     };
     const deleteFromDoc = (target: DriveDocElement) =>
       docOps.push({ at: target.startIndex, order: -1, op: { kind: "delete", target } });
@@ -403,7 +410,7 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
       // Merged content always has its Doc element.
       if (docMoves.has(item)) {
         deleteFromDoc(d!.value);
-        insertInDoc(element, docEnd);
+        insertInDoc(element, docEnd, d!.value);
       } else {
         const target = d!.value;
         if (d!.hash !== hash) {
@@ -476,8 +483,8 @@ export function mergeDrive(input: DriveMergeInput): DriveMergeResult {
   const docBase = docBaseOrder.flatMap((item) => {
     const next = byBlock.get(item.blockId);
     // A block the page has yet to move already holds what the Doc now does.
-    const held = item.pageAt !== undefined && page[item.pageAt]!.hash === next?.hash;
-    const entry = pulled.has(item) && !held ? item.entry : next;
+    const caughtUp = item.pageAt !== undefined && page[item.pageAt]!.hash === next?.hash;
+    const entry = pulled.has(item) && !caughtUp ? item.entry : next;
     return entry ? [entry] : [];
   });
 

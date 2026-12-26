@@ -5947,7 +5947,7 @@
   "a7e2596ac4dc8e45": "Zaimportowano i synchronizowano",
   "a287ba546b71e2b0": "Type / for blocks, @ to mention a page or session.",
   "8753c9fc786798a1": "Page editor",
-  "1754d697df5ad266": "Nie ma w dokumencie Google",
+  "e7fe0770c551beee": "Nie jest synchronizowane z dokumentem Google",
   "90e59cd597b0fbb9": "Synced block contents",
   "3135db013558d2e1": "Page contents",
   "b39ab7c7ea4f5a3d": ["Type ", { "t": "kbd", "i": 1, "c": "/" }, " to add a heading, list, image or other block."],
@@ -6717,8 +6717,17 @@
   "54308ff714bab128": ["Wznowić i usunąć z tej strony?\nZsynchronizowane bloki, które zostaną usunięte ze Spaces: ", ["count"], "."],
   "7ed1231b30f175d5": ["Wznowić i usunąć z dokumentu Google?\nZsynchronizowane bloki, które zostaną usunięte z dokumentu: ", ["count"], "."],
   "9a9b2c3af8ca9ac4": "Zatrzymać synchronizację tej strony?\nStrona i dokument Google pozostaną. Późniejsze zmiany nie będą już kopiowane między nimi.",
-  "ef0f28ba9d318198": [
-    ["localOnly", "plural", { "few": [["localOnly"], " bloki nie znajdują się w dokumencie Google"], "many": [["localOnly"], " bloków nie znajduje się w dokumencie Google"], "one": [["localOnly"], " blok nie znajduje się w dokumencie Google"], "other": [["localOnly"], " bloków nie znajduje się w dokumencie Google"] }]
+  "5332ef4a3efce446": [
+    [
+      "localOnly",
+      "plural",
+      {
+        "few": [["localOnly"], " bloki nie są synchronizowane z dokumentem Google"],
+        "many": [["localOnly"], " bloków nie jest synchronizowanych z dokumentem Google"],
+        "one": [["localOnly"], " blok nie jest synchronizowany z dokumentem Google"],
+        "other": [["localOnly"], " bloków nie jest synchronizowanych z dokumentem Google"]
+      }
+    ]
   ],
   "0efd7076dbe373ba": "Synchronizacja Google Drive",
   "c5be0e02a2553ae9": "Google Drive",

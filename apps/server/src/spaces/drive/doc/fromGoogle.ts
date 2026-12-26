@@ -26,6 +26,19 @@ interface Inline {
   readonly objects: ReadonlyArray<string>;
 }
 
+/** The text of a person, date or link chip. */
+function chipRun({ person, dateElement, richLink }: GoogleParagraphElement): DriveRun | null {
+  const text = sanitizeDriveText(
+    person?.personProperties?.name ||
+      person?.personProperties?.email ||
+      dateElement?.dateElementProperties?.displayText ||
+      richLink?.richLinkProperties?.title ||
+      "",
+  );
+  const link = driveLink(richLink?.richLinkProperties?.uri);
+  return text === "" ? null : { text, ...(link === undefined ? {} : { link }) };
+}
+
 function inline(paragraph: Paragraph): Inline {
   const elements: ReadonlyArray<GoogleParagraphElement> = paragraph.elements ?? [];
   const runs: Array<DriveRun> = [];
@@ -58,7 +71,12 @@ function inline(paragraph: Paragraph): Inline {
     } else if (element.horizontalRule) rules++;
     else if (element.inlineObjectElement?.inlineObjectId)
       objects.push(element.inlineObjectElement.inlineObjectId);
-    else foreign = true;
+    else {
+      // What a chip says is shown, so the line does not read as if it were missing.
+      foreign = true;
+      const chip = chipRun(element);
+      if (chip) runs.push(chip);
+    }
   });
   return { runs: normalizeRuns(runs), foreign, suggested, rules, objects };
 }

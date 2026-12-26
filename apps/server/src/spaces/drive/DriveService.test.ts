@@ -893,3 +893,152 @@ it.effect("syncs on its own after typing stops and by polling, and not at all wh
     }),
   );
 });
+
+/** Rewrites blocks the way the editor does, in one save. */
+const changePage = Effect.fnUntraced(function* (
+  pageId: C.SpacePageId,
+  change: (blocks: ReadonlyArray<C.SpaceBlock>) => ReadonlyArray<C.SpaceBlockMutation>,
+) {
+  const spaces = yield* SpacesService.SpacesService;
+  const { page, blocks } = yield* readBlocks(pageId);
+  const { mutationAdmission } = yield* spaces.getPage({ ...env, pageId });
+  yield* spaces.applyBlockBatch({
+    ...env,
+    receiptEpoch: mutationAdmission.epoch,
+    mutationId: `change-${page.revision}`,
+    pageId,
+    baseRevision: page.revision,
+    generation: 0,
+    mutations: change(blocks),
+  });
+});
+
+const docLines = (fake: FakeGoogle.FakeGoogle) => fake.text("doc").split("\n").slice(0, -1);
+
+it.effect("drops a retyped line from the Doc and keeps one the page only nested", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      const item = (text: string, level: number) => ({
+        runs: [text],
+        bullet: { kind: "bulleted" as const, level },
+      });
+      fake.addDocument("doc", "Notes", [
+        "intro",
+        "secret",
+        item("parent", 0),
+        item("child", 1),
+        "tail",
+      ]);
+      const pageId = (yield* runImport(fake, ["doc"])).results[0]!.pageId!;
+      const target = { ...env, pageId };
+      yield* drive.syncNow(target);
+      const retype = (from: string, type: string) =>
+        changePage(pageId, (blocks) => {
+          const block = blocks.find((item) => textOf(item) === from)!;
+          const content = { runs: [{ text: from, marks: [] }] };
+          return [{ kind: "replace", block: { ...block, type, content } as C.SpaceBlock }];
+        });
+
+      yield* retype("secret", "quote");
+      yield* drive.syncNow(target);
+      assert.deepStrictEqual(docLines(fake), ["intro", "parent", "child", "tail"]);
+
+      // A plain line under a list item stops syncing, and keeps its place in the Doc.
+      yield* retype("child", "paragraph");
+      yield* drive.syncNow(target);
+      yield* changePage(pageId, (blocks) => {
+        const [parent, tail] = ["parent", "tail"].map((text) =>
+          blocks.find((block) => textOf(block) === text)!,
+        );
+        const middle = (BigInt(`0x${parent!.order}`) + BigInt(`0x${tail!.order}`)) / 2n;
+        return [
+          {
+            kind: "insert",
+            block: {
+              id: C.SpaceBlockId.make("after"),
+              parentId: null,
+              order: middle.toString(16).padStart(32, "0"),
+              version: 1,
+              type: "paragraph",
+              content: { runs: [{ text: "after", marks: [] }] },
+            } as C.SpaceBlock,
+          },
+        ];
+      });
+      yield* drive.syncNow(target);
+      assert.deepStrictEqual(docLines(fake), ["intro", "parent", "child", "after", "tail"]);
+
+      // Once the Doc changes that line it comes back to the page, beside the nested block.
+      editDoc(fake, "child", "their ");
+      assert.strictEqual((yield* drive.syncNow(target)).link?.state, "synced");
+      yield* drive.syncNow(target);
+      assert.sameMembers(yield* pageText(pageId), [
+        "intro",
+        "secret",
+        "parent",
+        "child",
+        "their child",
+        "after",
+        "tail",
+      ]);
+      assert.deepStrictEqual(docLines(fake), ["intro", "parent", "their child", "after", "tail"]);
+    }),
+  );
+});
+
+it.effect("keeps a title style when the line is moved on the page", () => {
+  const fake = FakeGoogle.makeFakeGoogle();
+  return harness(
+    fake,
+    Effect.gen(function* () {
+      const drive = yield* DriveService.SpacesDrive;
+      yield* drive.configureApp({
+        ...env,
+        clientId: fake.app.clientId,
+        clientSecret: fake.app.clientSecret,
+      });
+      fake.addDocument("doc", "Notes", [
+        { runs: ["Quarterly report"], namedStyleType: "TITLE" },
+        "one",
+        "two",
+        "three",
+      ]);
+      const pageId = (yield* runImport(fake, ["doc"])).results[0]!.pageId!;
+      const target = { ...env, pageId };
+      yield* drive.syncNow(target);
+      yield* changePage(pageId, (blocks) => {
+        const title = blocks.find((block) => textOf(block) === "Quarterly report")!;
+        return [{ kind: "replace", block: { ...title, order: "f".repeat(32) } }];
+      });
+      yield* drive.syncNow(target);
+      assert.deepStrictEqual(
+        fake
+          .document("doc")
+          .body.content.flatMap(({ paragraph }) =>
+            paragraph
+              ? [
+                  [
+                    paragraph.elements?.map((element) => element.textRun?.content).join(""),
+                    paragraph.paragraphStyle?.namedStyleType,
+                  ],
+                ]
+              : [],
+          ),
+        [
+          ["one\n", "NORMAL_TEXT"],
+          ["two\n", "NORMAL_TEXT"],
+          ["three\n", "NORMAL_TEXT"],
+          ["Quarterly report\n", "TITLE"],
+        ],
+      );
+    }),
+  );
+});

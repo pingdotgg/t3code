@@ -207,8 +207,8 @@ function Chip({
                     {gt`${plural(
                       { localOnly },
                       {
-                        one: part`${{ localOnly }} block is not in the Google Doc`,
-                        other: part`${{ localOnly }} blocks are not in the Google Doc`,
+                        one: part`${{ localOnly }} block is not synced with the Google Doc`,
+                        other: part`${{ localOnly }} blocks are not synced with the Google Doc`,
                       },
                     )}`}
                   </p>

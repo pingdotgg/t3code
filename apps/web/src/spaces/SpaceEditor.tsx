@@ -299,7 +299,7 @@ export function SpaceEditor({
   useEffect(() => {
     if (editor) setAgentHighlights(editor, agentChanges ?? NO_BLOCKS);
   }, [editor, agentChanges]);
-  const notInDocLabel = gt`Not in the Google Doc`;
+  const notInDocLabel = gt`Not synced with the Google Doc`;
   // oxlint-disable-next-line t2code/no-unreasoned-state-sync -- Hands the ids of blocks outside the Google Doc to the mounted ProseMirror view, as above.
   useEffect(() => {
     if (editor) setNotSyncedMarks(editor, notInGoogleDoc ?? NO_BLOCKS, notInDocLabel);

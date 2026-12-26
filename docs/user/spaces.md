@@ -258,10 +258,11 @@ These sync both ways: paragraphs, headings 1 to 3, bulleted, numbered and to-do 
 - Images and dividers go from the Doc to the page only. One you add in Spaces stays on the page, and removing a Doc image from the page leaves it in the Doc. Removing a divider on either side removes it from both.
 - To-do ticks and a table's header row setting are not synced.
 - Page titles and icons are not synced.
-- Quotes, callouts, code, toggles, tabs, columns, synced blocks, databases, sub-pages, bookmarks and media stay on the page. On web and desktop, blocks that are only on the page are marked **Not in the Google Doc**, and the sync menu says how many there are.
+- Quotes, callouts, code, toggles, tabs, columns, synced blocks, databases, sub-pages, bookmarks and media stay on the page. On web and desktop, blocks that are only on the page are marked **Not synced with the Google Doc**, and the sync menu says how many there are. Turning a synced line into one of these, or moving it into one, removes it from the Doc.
+- Text, headings, tables and dividers indented under a list item are marked the same way. One that was already synced keeps its old line in the Doc until someone changes that line there, which then arrives on the page as a new block.
 - Comments, suggestions, fonts, colors, headers, footers and anything else Spaces cannot show stay in the Doc. Tables with merged cells or images, and very large tables, are not brought in.
-- A line holding something Spaces cannot read, such as a smart chip, is never written to the Doc. If you change it in Spaces, the conflict offers only **Keep Google**. The same goes for a Doc image or divider you replaced on the page.
-- Rewriting a paragraph can lose special styling, or where a Google comment is attached, inside that paragraph.
+- A line holding something Spaces cannot edit, such as a smart chip, is never written to the Doc. People, dates and links to Google files show as text. If you change it in Spaces, the conflict offers only **Keep Google**. The same goes for a Doc image or divider you replaced on the page.
+- Rewriting or moving a paragraph can lose special styling, or where a Google comment is attached, inside that paragraph.
 
 A page edit is sent about 10 seconds after you stop typing. Doc edits arrive within about half a minute while the page is open on web or desktop, and about five minutes otherwise. Opening the page there or choosing **Sync now** checks at once. Opening it on mobile does not. Sync runs only while T2 Code is running on that environment. Synced changes show as **Google Drive** in **Edited by** and version history.
 

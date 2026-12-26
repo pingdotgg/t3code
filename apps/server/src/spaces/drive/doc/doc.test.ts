@@ -219,6 +219,40 @@ describe("lists made with another preset", () => {
 });
 
 describe("what the page cannot hold", () => {
+  it("shows what a chip says, and never writes its line", () => {
+    const document = googleDoc(
+      para([
+        "Due ",
+        { dateElement: { dateElementProperties: { displayText: "Jan 5" } } },
+        " owner ",
+        { person: { personProperties: { email: "ann@example.com" } } },
+      ]),
+      para([
+        {
+          richLink: {
+            richLinkProperties: { title: "Plan", uri: "https://docs.google.com/document/d/x" },
+          },
+        },
+      ]),
+      para("after"),
+    );
+    assert.deepStrictEqual(
+      docElements(document)
+        .slice(0, 2)
+        .map((item) => [item.element, item.locked]),
+      [
+        [text("Due Jan 5 owner ann@example.com"), true],
+        [
+          {
+            kind: "paragraph",
+            runs: [{ text: "Plan", link: "https://docs.google.com/document/d/x" }],
+          },
+          true,
+        ],
+      ],
+    );
+  });
+
   it("marks a merged or oversized table and an oversized paragraph, instead of dropping them", () => {
     const merged = (start: number) => {
       const element = table([["a", "b"]])(start);
@@ -463,6 +497,60 @@ describe("docRequests", () => {
     );
   });
 
+  it("adds and drops table columns where they are, rewriting no other cell", () => {
+    const document = googleDoc(
+      table([
+        ["Name", "Owner", "Status"],
+        ["a", "ann", "late"],
+      ]),
+      para(""),
+    );
+    const start = docElements(document)[0]!.startIndex;
+    const rows = (...values: ReadonlyArray<ReadonlyArray<string>>): DriveElement => ({
+      kind: "table",
+      headerRow: false,
+      rows: values.map((row) => row.map((value) => (value ? [{ text: value }] : []))),
+    });
+    const column = (columnIndex: number) => ({
+      tableCellLocation: { tableStartLocation: { index: start }, rowIndex: 0, columnIndex },
+    });
+    assert.deepStrictEqual(
+      docRequests(document, [update(document, 0, rows(["Owner", "Status"], ["ann", "late"]))]),
+      [{ deleteTableColumn: column(0) }],
+    );
+    assert.deepStrictEqual(
+      docRequests(document, [
+        update(document, 0, rows(["", "Name", "Owner", "Status"], ["", "a", "ann", "late"])),
+      ]),
+      [{ insertTableColumn: { ...column(0), insertRight: false } }],
+    );
+    // A column dropped while a row is added still takes the right one.
+    const both = docRequests(document, [
+      update(document, 0, rows(["Owner", "Status"], ["ann", "late"], ["bo", "new"])),
+    ]);
+    assert.deepStrictEqual(both[1], { deleteTableColumn: column(0) });
+    assert.deepStrictEqual(
+      both.flatMap((r) => (r as Applied).insertText?.text ?? []),
+      ["new", "bo"],
+    );
+    assert.isFalse(JSON.stringify(both).includes("deleteContentRange"));
+  });
+
+  it("keeps the newline Docs needs before a section break or table of contents", () => {
+    for (const sealed of [{ sectionBreak: {} }, { tableOfContents: {} }]) {
+      const following: Part = (start) => ({ startIndex: start, endIndex: start + 1, ...sealed });
+      const document = googleDoc(para("Alpha"), para("Bravo"), following, para("Charlie"));
+      const { startIndex, endIndex } = docElements(document)[1]!;
+      assert.deepStrictEqual(docRequests(document, [remove(document, 1)]), [
+        { deleteContentRange: { range: { startIndex: startIndex - 1, endIndex: endIndex - 1 } } },
+      ]);
+      assert.deepStrictEqual(
+        docRequests(document, [{ kind: "insert", index: endIndex, element: text("New") }])[0],
+        { insertText: { location: { index: endIndex - 1 }, text: "\nNew" } },
+      );
+    }
+  });
+
   it("places new cell text by the empty table's layout", () => {
     const document = googleDoc(para("a"));
     const requests = docRequests(document, [
@@ -522,13 +610,16 @@ describe("page projection", () => {
     );
     assert.strictEqual(page.elements[1]!.element.kind, "todo_item");
     assert.deepStrictEqual(page.localOnlyBlockIds, ["note", "t", "in-toggle", "hr"].map(blockId));
-    // What was synced before is held, so nesting or retyping it cannot delete it from the Doc.
+    // Only nesting holds a synced line in the Doc; one retyped to a page-only kind leaves it.
     const was = ["li", "note", "t"].map((id) => ({
       blockId: blockId(id),
       element: text(id),
       hash: "",
     }));
-    assert.deepStrictEqual([...pageElements(blocks, was).heldBlockIds], ["note", "t"].map(blockId));
+    assert.deepStrictEqual(
+      pageElements(blocks, was).elements.flatMap((e) => (e.held ? [e.blockId] : [])),
+      [blockId("note")],
+    );
   });
 
   it("keeps a cell's page-only marks when the Doc inserts a row above it", () => {

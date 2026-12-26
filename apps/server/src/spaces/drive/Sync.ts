@@ -307,7 +307,6 @@ export const makeSync = (deps: SyncDependencies) => {
           page: projected.elements,
           doc,
           heldImages,
-          heldBlocks: projected.heldBlockIds,
           newBlockId,
           allowMassDeletion,
         });
@@ -411,7 +410,7 @@ export const makeSync = (deps: SyncDependencies) => {
 
       const mutations = pageMutations({
         blocks,
-        synced: projected.elements,
+        synced: projected.elements.filter((item) => !item.held),
         ops: pageOps,
         body: (blockId, element: DriveElement, previous) =>
           elementBlockContent(element, previous, assets.get(blockId)),

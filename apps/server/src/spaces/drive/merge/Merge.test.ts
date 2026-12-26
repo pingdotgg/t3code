@@ -64,7 +64,6 @@ function merge(state: State, allowMassDeletion = true) {
     base: state.base,
     page: state.page,
     doc,
-    heldBlocks: new Set(),
     newBlockId: () => id(`new${ids++}`),
     allowMassDeletion,
   });
@@ -354,7 +353,6 @@ describe("mergeDrive", () => {
         base: state.base,
         page,
         doc,
-        heldBlocks: new Set(),
         newBlockId: () => id("new"),
         allowMassDeletion: true,
       });
@@ -390,7 +388,6 @@ describe("mergeDrive", () => {
       base: state.base,
       page: state.page,
       doc,
-      heldBlocks: new Set(),
       newBlockId: () => id(`new${ids++}`),
       allowMassDeletion: true,
     });
@@ -678,7 +675,6 @@ describe("an element the page cannot hold", () => {
         base: state.base,
         page,
         doc,
-        heldBlocks: new Set(),
         newBlockId: () => id("new"),
         allowMassDeletion: true,
       });
@@ -687,24 +683,33 @@ describe("an element the page cannot hold", () => {
     }
   });
 
-  it("keeps the Doc line of a block the page shows but cannot send", () => {
+  it("holds the Doc line of a nested block until the Doc changes it", () => {
     const state = synced("a", "nested since", "c");
-    const [first, second, third] = state.doc;
-    for (const doc of [state.doc, [first!, node(p("edited")), third!], [first!, third!]]) {
-      const result = mergeDrive({
+    const [first, , third] = state.doc;
+    const page = [state.page[0]!, { ...state.page[1]!, held: true as const }, state.page[2]!];
+    const run = (doc: ReadonlyArray<DocNode>) =>
+      mergeDrive({
         base: state.base,
-        page: [state.page[0]!, state.page[2]!],
+        page,
         doc: ranged(doc),
-        heldBlocks: new Set([id("b1")]),
         newBlockId: () => id("new"),
         allowMassDeletion: true,
       });
-      expect([result.pageOps, result.docOps, result.conflicts]).toEqual([[], [], []]);
-      expect(result.nextBase.map((entry) => entry.element)).toEqual([
-        first!.element,
-        second!.element,
-        third!.element,
-      ]);
-    }
+    const unchanged = run(state.doc);
+    expect([unchanged.pageOps, unchanged.docOps, unchanged.conflicts]).toEqual([[], [], []]);
+    expect(unchanged.nextBase).toEqual(state.base);
+
+    // What the Doc makes of it arrives as its own block; the held one is left to the page.
+    const edited = run([first!, node(p("edited")), third!]);
+    expect([edited.pageOps, edited.docOps, edited.conflicts]).toEqual([
+      [{ kind: "insert", blockId: "new", afterBlockId: "b0", element: p("edited") }],
+      [],
+      [],
+    ]);
+    expect(edited.nextBase.map((entry) => entry.blockId)).toEqual(["b0", "new", "b2"]);
+
+    const deleted = run([first!, third!]);
+    expect([deleted.pageOps, deleted.docOps, deleted.conflicts]).toEqual([[], [], []]);
+    expect(deleted.nextBase.map((entry) => entry.blockId)).toEqual(["b0", "b2"]);
   });
 });
