@@ -32,7 +32,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
+import * as MacProcess from "../process/macProcess.ts";
+import * as MacTcpListeners from "../process/macTcpListeners.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
@@ -40,6 +41,7 @@ import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { rawAsset } from "../rawAsset.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
 
 export const ProcessGroupSignaler = Context.Reference<
   (pgid: number, signal: "SIGTERM" | "SIGKILL") => void
@@ -119,9 +121,16 @@ export interface AgentCommandStopWatcher {
 const PORT_DISCOVERY_ENV = "T3CODE_PORT_DISCOVERY";
 
 const POLL_INTERVAL = Duration.seconds(3);
-const LSOF_TIMEOUT_MS = 5_000;
-// Node raises RLIMIT_NOFILE to the hard limit and children inherit it; macOS lsof closes every fd
-// up to that limit, so each run would make up to ~2M failed close() calls that auditd logs.
+const LISTENER_PROBE_TIMEOUT_MS = 5_000;
+// lsof reads every descriptor. On macOS, reading a socket while a process replaces that descriptor
+// can shut the socket down for all its holders, which cuts off agents that share theirs with
+// children. netstat reads the kernel's TCP listen queues instead.
+const MAC_LISTENER_PROBE = {
+  command: "/usr/sbin/netstat",
+  args: ["-Lanv", "-p", "tcp"],
+} as const;
+// Node raises RLIMIT_NOFILE to the hard limit and children inherit it; without the lower limit
+// lsof can try to close every fd up to it.
 const LSOF_PROBE = {
   command: "/bin/sh",
   args: [
@@ -139,6 +148,7 @@ const LSOF_PROBE = {
 const SHELL_COMMAND_NOT_FOUND = 127;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
+const MAC_OWNER_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
 // Larger process tables are walked in a worker; small ones keep the Effect walk.
 const PROC_FD_WORKER_MIN_PIDS = 128;
 const PROC_FD_WORKER_IDLE = Duration.minutes(1);
@@ -298,11 +308,22 @@ const projectWebProbeSnapshot = (
   return [...visibleByServer.values()].toSorted((left, right) => left.port - right.port);
 };
 
-const parseLsofOutput = (
-  raw: string,
-  owners: ReadonlyMap<number, ServerOwner> = new Map(),
-): ReadonlyArray<DiscoveredLocalServer> => {
-  const seen = new Map<string, DiscoveredLocalServer>();
+interface InheritedOwners extends Effect.Success<
+  ReturnType<typeof MacTcpListeners.inheritedListenerOwners>
+> {
+  readonly key: string;
+  readonly misses: number;
+  readonly expiresAtMillis: number;
+}
+
+interface TcpListener {
+  readonly port: number;
+  readonly pid: number | null;
+  readonly processName?: string | null;
+}
+
+const parseLsofOutput = (raw: string): ReadonlyArray<TcpListener> => {
+  const listeners: Array<TcpListener> = [];
   let pid: number | null = null;
   let processName: string | null = null;
 
@@ -321,28 +342,33 @@ const parseLsofOutput = (
       continue;
     }
     if (tag === "n") {
-      const portMatch = parsePortFromLsofName(value);
-      if (portMatch == null) continue;
-      const url = `http://localhost:${portMatch}`;
-      const key = `localhost:${portMatch}`;
-      const owner = pid === null ? undefined : owners.get(pid);
-      const existing = seen.get(key);
-      if (existing) {
-        if (owner === undefined) seen.set(key, { ...existing, ...UNOWNED });
-        continue;
-      }
-      seen.set(key, {
-        host: "localhost",
-        port: portMatch,
-        url,
-        processName,
-        pid,
-        ...(owner ?? UNOWNED),
-      });
+      const port = parsePortFromLsofName(value);
+      if (port !== null) listeners.push({ port, pid, processName });
     }
   }
+  return listeners;
+};
 
-  return Array.from(seen.values()).toSorted((a, b) => a.port - b.port);
+const parseMacNetstat = (raw: string) => {
+  const listeners: Array<TcpListener> = [];
+  const inherited = new Map<string, { readonly port: number; readonly creatorPid: number }>();
+  for (const line of raw.split("\n")) {
+    const [, host, portText, details] =
+      /^\s*\d+\/\d+\/\d+\s+(\S+)\.(\d+)(?:\s+(.*))?$/.exec(line) ?? [];
+    if (!host || !LSOF_LOCAL_HOST_TOKENS.has(host)) continue;
+    const port = Number(portText);
+    if (port <= 0 || port >= 65536) continue;
+    // After byte counts and buffer sizes comes name:pid (just pid on older macOS).
+    const [, name, pidText] = /^(?:\d+\s+){4}(?:(.*):)?(-?\d+)(?:\s|$)/.exec(details ?? "") ?? [];
+    const pid = Number(pidText);
+    // Older macOS also omits names for live creators. A reused PID looks alive, so verify the socket.
+    if (pid > 0 && !name?.trim()) {
+      inherited.set(MacTcpListeners.listenerEndpoint(host, port), { port, creatorPid: pid });
+      continue;
+    }
+    listeners.push({ port, pid: pid > 0 ? pid : null, processName: name?.trim() || null });
+  }
+  return { listeners, inherited };
 };
 
 const parsePortFromLsofName = (name: string): number | null => {
@@ -369,12 +395,12 @@ const parseTasklistProcessName = (raw: string, pid: number): string | null => {
   return null;
 };
 
-const discoveredWindowsListeners = (
-  listeners: ReadonlyArray<WindowsTcpListeners.WindowsTcpListener>,
+const discoveredListeners = (
+  listeners: ReadonlyArray<TcpListener>,
   owners: ReadonlyMap<number, ServerOwner>,
 ): ReadonlyArray<DiscoveredLocalServer> => {
   const seen = new Map<number, DiscoveredLocalServer>();
-  for (const { port, pid } of listeners) {
+  for (const { port, pid, processName } of listeners) {
     const owner = pid === null ? undefined : owners.get(pid);
     const existing = seen.get(port);
     if (existing) {
@@ -385,7 +411,7 @@ const discoveredWindowsListeners = (
       host: "localhost",
       port,
       url: `http://localhost:${port}`,
-      processName: null,
+      processName: processName ?? null,
       pid,
       ...(owner ?? UNOWNED),
     });
@@ -420,25 +446,6 @@ const parseProcNetTcp = (
     listeners.push({ port, inode });
   }
   return listeners;
-};
-
-/** Processes holding a loopback or wildcard listener in `lsof -F pcn` output. */
-const lsofProcessIds = (raw: string): ReadonlyArray<number> => {
-  const pids = new Set<number>();
-  let pid: number | null = null;
-  for (const line of raw.split("\n")) {
-    if (line.startsWith("p")) {
-      const parsed = Number.parseInt(line.slice(1), 10);
-      pid = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-    } else if (
-      line.startsWith("n") &&
-      pid !== null &&
-      parsePortFromLsofName(line.slice(1)) !== null
-    ) {
-      pids.add(pid);
-    }
-  }
-  return [...pids];
 };
 
 const AGENT_THREAD_ASSIGNMENT = new RegExp(`(?:^|\\s)${AGENT_THREAD_ENV}=(\\S+)`);
@@ -523,6 +530,25 @@ const parsePsEnvironmentRows = (raw: string): ReadonlyMap<number, PsEnvironmentR
   }
   return rows;
 };
+
+/**
+ * The processes in `ps -E` rows that may hold an agent's listener: those with a thread in their
+ * environment, and those whose `process.title` hides it. A direct child of this server is an agent
+ * CLI, whose sockets must not be read.
+ */
+const parseAgentListenerCandidates = (
+  raw: string,
+  serverPid: number,
+  launcherPid?: number,
+): ReadonlyArray<number> =>
+  raw.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+\d+\s(.*)$/.exec(line);
+    if (!match || isServerSpawnedChild(Number(match[2]), serverPid, launcherPid)) return [];
+    const command = match[3]!;
+    return AGENT_THREAD_ASSIGNMENT.test(command) || !/\s[A-Za-z_]\w*=/.test(command)
+      ? [Number(match[1])]
+      : [];
+  });
 
 const parsePsParents = (raw: string): ReadonlyMap<number, number> => {
   const parents = new Map<number, number>();
@@ -718,7 +744,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   });
   const webProbeCacheRef = yield* Ref.make<ReadonlyMap<string, WebProbeCacheEntry>>(new Map());
   const scanSemaphore = yield* Semaphore.make(1);
-  const lsofSemaphore = yield* Semaphore.make(1);
+  const listenerProbeSemaphore = yield* Semaphore.make(1);
   const lsofMissingRef = yield* Ref.make(false);
   const windowsProcessNamesRef = yield* Ref.make<
     ReadonlyMap<number, { readonly name: string | null; readonly expiresAtMillis: number }>
@@ -731,6 +757,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // environment, so a pid is read once while it listens. Cleared while no client retains the
   // scanner, since unscanned pids can be reused.
   const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, AgentListener | null>>(new Map());
+  const inheritedOwnersRef = yield* Ref.make<InheritedOwners | null>(null);
   const agentCommandStopWatchers = new Set<AgentCommandStopWatcher>();
   let runningAgents = 0;
   // Servers can outlive their agent or a restart. Scans are serialized, and each covers
@@ -792,7 +819,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         );
       const rows = new Map(yield* readRows(unread));
       const unmarked = [...rows].filter(([, row]) => row.threadId === null && !row.isDevTools);
-      const processArguments = yield* MacProcessEnvironment.readMacProcessArguments(
+      const processArguments = yield* MacProcess.readMacProcessArguments(
         unmarked.map(([pid]) => pid),
       );
       for (const [pid, row] of unmarked) {
@@ -982,7 +1009,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     request: number,
   ) {
     const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
-    completedAgentScan = request;
+    // An incomplete walk may have missed the last agent server. Keep its scan pending.
+    const incomplete =
+      hostPlatform === "darwin" && (yield* Ref.get(inheritedOwnersRef))?.complete === false;
+    completedAgentScan = incomplete ? 0 : request;
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
@@ -1311,7 +1341,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   });
 
   const recoverProcessProbeFailure =
-    (probe: "lsof" | "windows-listeners") => (error: ProcessRunner.ProcessRunError) =>
+    (probe: "lsof" | "netstat" | "windows-listeners") => (error: ProcessRunner.ProcessRunError) =>
       Effect.logDebug("preview port process probe failed; probing configured URLs only", {
         cause: error,
         probe,
@@ -1333,44 +1363,129 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     readonly owners: ReadonlyMap<number, ServerOwner>;
   } => ({ listeners: [], owners: new Map() });
 
+  const readAgentListenerCandidates = Effect.gen(function* () {
+    const launcherPid = yield* processLauncher.currentPid;
+    const result = yield* processRunner.run({
+      command: "ps",
+      args: ["-x", "-E", "-ww", "-o", "pid=,ppid=,pgid=,command="],
+      timeout: Duration.millis(PS_TIMEOUT_MS),
+      maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+    });
+    return exitedWithError(result)
+      ? null
+      : parseAgentListenerCandidates(result.stdout, process.pid, launcherPid);
+  }).pipe(Effect.orElseSucceed(() => null));
+
+  const readInheritedOwners = Effect.fnUntraced(function* (
+    inherited: ReturnType<typeof parseMacNetstat>["inherited"],
+    terminalPids: ReadonlyArray<number>,
+    agentsPossible: boolean,
+  ) {
+    const endpoints = new Set(inherited.keys());
+    // `requestedAgentScan` rises when an agent exits, which can leave a new holder.
+    const key = [
+      [...inherited].map(([endpoint, { creatorPid }]) => `${endpoint}:${creatorPid}`),
+      terminalPids,
+      agentsPossible && requestedAgentScan,
+    ].join(" ");
+    const last = yield* Ref.get(inheritedOwnersRef);
+    const reusable =
+      last?.key === key &&
+      [...last.owners.values()].every((pids) => [...pids].every(isProcessAlive))
+        ? last
+        : null;
+    // A live holder can pass on the socket. Recheck successes and back off repeated misses.
+    if (
+      reusable !== null &&
+      (reusable.misses === 0 || reusable.misses >= SOCKET_OWNER_ATTEMPTS) &&
+      reusable.expiresAtMillis > (yield* Clock.currentTimeMillis)
+    ) {
+      return reusable;
+    }
+    const agentPids = agentsPossible ? yield* readAgentListenerCandidates : [];
+    const walk = yield* MacTcpListeners.inheritedListenerOwners(endpoints, [
+      ...terminalPids,
+      ...(agentPids ?? []),
+    ]);
+    const complete = walk.complete && agentPids !== null;
+    const next = {
+      owners: walk.owners,
+      complete,
+      key,
+      misses: complete && walk.owners.size === endpoints.size ? 0 : (reusable?.misses ?? 0) + 1,
+      expiresAtMillis: (yield* Clock.currentTimeMillis) + MAC_OWNER_CACHE_TTL_MS,
+    };
+    yield* Ref.set(inheritedOwnersRef, next);
+    return next;
+  });
+
+  const macListeners = Effect.fnUntraced(function* (
+    raw: string,
+    terminalPids: ReadonlyArray<number>,
+    agentsPossible: boolean,
+  ) {
+    const { listeners, inherited } = parseMacNetstat(raw);
+    if (inherited.size === 0) {
+      yield* Ref.set(inheritedOwnersRef, null);
+      return listeners;
+    }
+    const { owners, complete } = yield* readInheritedOwners(
+      inherited,
+      terminalPids,
+      agentsPossible,
+    );
+    for (const [endpoint, { port }] of inherited) {
+      const holders = owners.get(endpoint);
+      for (const pid of holders ?? []) listeners.push({ port, pid });
+      // An unknown holder keeps the port unowned without hiding the holders that were found.
+      if (!holders || !complete) listeners.push({ port, pid: null });
+    }
+    return listeners;
+  });
+
   const scanUnixListeners = Effect.fnUntraced(function* (
     resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
+    terminalPids: ReadonlyArray<number>,
+    agentsPossible: boolean,
   ) {
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return fromProc;
-    const recoverLsofProbeFailure = recoverProcessProbeFailure("lsof");
+    const mac = hostPlatform === "darwin";
+    const recover = recoverProcessProbeFailure(mac ? "netstat" : "lsof");
     if (yield* Ref.get(lsofMissingRef)) return emptyUnixScanResult();
-    const lsofResult = yield* processRunner
+    const result = yield* processRunner
       .run({
-        ...LSOF_PROBE,
-        pollSemaphore: lsofSemaphore,
-        timeout: Duration.millis(LSOF_TIMEOUT_MS),
+        ...(mac ? MAC_LISTENER_PROBE : LSOF_PROBE),
+        pollSemaphore: listenerProbeSemaphore,
+        timeout: Duration.millis(LISTENER_PROBE_TIMEOUT_MS),
         // Partial output could hide another app's listener on an owned port.
         maxOutputBytes: 1024 * 1024,
       })
       .pipe(
-        Effect.flatMap((result) =>
-          result.code === SHELL_COMMAND_NOT_FOUND
-            ? Ref.set(lsofMissingRef, true).pipe(Effect.as(null))
-            : resolveOwners(lsofProcessIds(result.stdout)).pipe(
-                Effect.map((owners) => ({
-                  listeners: parseLsofOutput(result.stdout, owners),
-                  owners,
-                })),
-              ),
-        ),
         Effect.catchTags({
           ProcessSpawnError: (error) =>
-            (isCommandNotFound(error) ? Ref.set(lsofMissingRef, true) : Effect.void).pipe(
-              Effect.andThen(recoverLsofProbeFailure(error)),
+            (!mac && isCommandNotFound(error) ? Ref.set(lsofMissingRef, true) : Effect.void).pipe(
+              Effect.andThen(recover(error)),
             ),
-          ProcessStdinError: recoverLsofProbeFailure,
-          ProcessOutputLimitError: recoverLsofProbeFailure,
-          ProcessReadError: recoverLsofProbeFailure,
-          ProcessTimeoutError: recoverLsofProbeFailure,
+          ProcessStdinError: recover,
+          ProcessOutputLimitError: recover,
+          ProcessReadError: recover,
+          ProcessTimeoutError: recover,
         }),
       );
-    if (lsofResult !== null) return lsofResult;
+    if (result !== null) {
+      if (mac && result.code !== 0) return emptyUnixScanResult();
+      if (result.code !== SHELL_COMMAND_NOT_FOUND) {
+        const rows = mac
+          ? yield* macListeners(result.stdout, terminalPids, agentsPossible)
+          : parseLsofOutput(result.stdout);
+        const owners = yield* resolveOwners([
+          ...new Set(rows.flatMap(({ pid }) => (pid === null ? [] : [pid]))),
+        ]);
+        return { listeners: discoveredListeners(rows, owners), owners };
+      }
+      yield* Ref.set(lsofMissingRef, true);
+    }
     // A missing lsof makes a bounded, partial /proc owner walk the only available discovery.
     const withoutLsof = (yield* Ref.get(lsofMissingRef))
       ? yield* scanProcListeners(resolveOwners)
@@ -1405,7 +1520,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         "netstat.exe",
       ).pipe(
         Effect.map((snapshot) =>
-          snapshot === null ? null : discoveredWindowsListeners(snapshot, terminalOwners),
+          snapshot === null ? null : discoveredListeners(snapshot, terminalOwners),
         ),
         Effect.catchTags({
           ProcessSpawnError: recoverWindowsProbeFailure,
@@ -1419,13 +1534,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         yield* probeWebServers(listeners ?? [], configuredUrls),
       );
     }
-    const { listeners } = yield* scanUnixListeners(resolveOwners);
+    const { listeners } = yield* scanUnixListeners(
+      resolveOwners,
+      [...terminalOwners.keys()],
+      agentsPossible,
+    );
     return yield* probeWebServers(listeners, configuredUrls);
   });
 
   const clearOwnerCaches = Effect.gen(function* () {
     yield* Ref.set(socketOwnersRef, new Map());
     yield* Ref.set(socketOwnerMissesRef, new Map());
+    yield* Ref.set(inheritedOwnersRef, null);
     const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
     if ([...threads.values()].some((listener) => listener !== null)) requestedAgentScan += 1;
   });
@@ -1460,7 +1580,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                       ]),
                 ),
               )
-            : (yield* scanUnixListeners(resolveOwners)).owners;
+            : (yield* scanUnixListeners(resolveOwners, [...terminalOwners.keys()], true)).owners;
         return [...owners.values()].some(
           (owner) =>
             owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
@@ -1717,7 +1837,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       Ref.update(
         socketOwnersRef,
         (owners) => new Map([...owners].filter(([, owner]) => owner.pid !== input.pid)),
-      ),
+      ).pipe(Effect.andThen(Ref.set(inheritedOwnersRef, null))),
     );
     // The pid comes from a client, so only a server this scan attributes to a thread is signaled,
     // from its environment as read now.
