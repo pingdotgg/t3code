@@ -148,6 +148,7 @@ const LSOF_PROBE = {
 const SHELL_COMMAND_NOT_FOUND = 127;
 const PROC_FD_WALK_LIMIT = 50_000;
 const SOCKET_OWNER_ATTEMPTS = 3;
+const MAC_OWNER_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(15));
 // Larger process tables are walked in a worker; small ones keep the Effect walk.
 const PROC_FD_WORKER_MIN_PIDS = 128;
 const PROC_FD_WORKER_IDLE = Duration.minutes(1);
@@ -311,7 +312,8 @@ interface InheritedOwners extends Effect.Success<
   ReturnType<typeof MacTcpListeners.inheritedListenerOwners>
 > {
   readonly key: string;
-  readonly attempts: number;
+  readonly misses: number;
+  readonly expiresAtMillis: number;
 }
 
 interface TcpListener {
@@ -349,7 +351,7 @@ const parseLsofOutput = (raw: string): ReadonlyArray<TcpListener> => {
 
 const parseMacNetstat = (raw: string) => {
   const listeners: Array<TcpListener> = [];
-  const inherited = new Map<string, { readonly port: number; readonly exitedPid: number }>();
+  const inherited = new Map<string, { readonly port: number; readonly creatorPid: number }>();
   for (const line of raw.split("\n")) {
     const [, host, portText, details] =
       /^\s*\d+\/\d+\/\d+\s+(\S+)\.(\d+)(?:\s+(.*))?$/.exec(line) ?? [];
@@ -359,10 +361,9 @@ const parseMacNetstat = (raw: string) => {
     // After byte counts and buffer sizes comes name:pid (just pid on older macOS).
     const [, name, pidText] = /^(?:\d+\s+){4}(?:(.*):)?(-?\d+)(?:\s|$)/.exec(details ?? "") ?? [];
     const pid = Number(pidText);
-    // An exited pid has an empty name, or no name at all on older macOS. Another process holds the
-    // socket it left.
-    if (pid > 0 && !name?.trim() && (name !== undefined || !isProcessAlive(pid))) {
-      inherited.set(MacTcpListeners.listenerEndpoint(host, port), { port, exitedPid: pid });
+    // Older macOS also omits names for live creators. A reused PID looks alive, so verify the socket.
+    if (pid > 0 && !name?.trim()) {
+      inherited.set(MacTcpListeners.listenerEndpoint(host, port), { port, creatorPid: pid });
       continue;
     }
     listeners.push({ port, pid: pid > 0 ? pid : null, processName: name?.trim() || null });
@@ -756,7 +757,6 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   // environment, so a pid is read once while it listens. Cleared while no client retains the
   // scanner, since unscanned pids can be reused.
   const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, AgentListener | null>>(new Map());
-  // The last walk for the owners of inherited macOS listeners, reused while `key` stays the same.
   const inheritedOwnersRef = yield* Ref.make<InheritedOwners | null>(null);
   const agentCommandStopWatchers = new Set<AgentCommandStopWatcher>();
   let runningAgents = 0;
@@ -1009,7 +1009,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     request: number,
   ) {
     const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
-    completedAgentScan = request;
+    // An incomplete walk may have missed the last agent server. Keep its scan pending.
+    const incomplete =
+      hostPlatform === "darwin" && (yield* Ref.get(inheritedOwnersRef))?.complete === false;
+    completedAgentScan = incomplete ? 0 : request;
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
@@ -1381,7 +1384,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const endpoints = new Set(inherited.keys());
     // `requestedAgentScan` rises when an agent exits, which can leave a new holder.
     const key = [
-      [...inherited].map(([endpoint, { exitedPid }]) => `${endpoint}:${exitedPid}`),
+      [...inherited].map(([endpoint, { creatorPid }]) => `${endpoint}:${creatorPid}`),
       terminalPids,
       agentsPossible && requestedAgentScan,
     ].join(" ");
@@ -1391,11 +1394,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       [...last.owners.values()].every((pids) => [...pids].every(isProcessAlive))
         ? last
         : null;
-    // Another app's listener is never found, so stop after repeated misses, as with Linux sockets.
+    // A live holder can pass on the socket. Recheck successes and back off repeated misses.
     if (
       reusable !== null &&
-      ((reusable.complete && reusable.owners.size === endpoints.size) ||
-        reusable.attempts >= SOCKET_OWNER_ATTEMPTS)
+      (reusable.misses === 0 || reusable.misses >= SOCKET_OWNER_ATTEMPTS) &&
+      reusable.expiresAtMillis > (yield* Clock.currentTimeMillis)
     ) {
       return reusable;
     }
@@ -1405,7 +1408,13 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       ...(agentPids ?? []),
     ]);
     const complete = walk.complete && agentPids !== null;
-    const next = { owners: walk.owners, complete, key, attempts: (reusable?.attempts ?? 0) + 1 };
+    const next = {
+      owners: walk.owners,
+      complete,
+      key,
+      misses: complete && walk.owners.size === endpoints.size ? 0 : (reusable?.misses ?? 0) + 1,
+      expiresAtMillis: (yield* Clock.currentTimeMillis) + MAC_OWNER_CACHE_TTL_MS,
+    };
     yield* Ref.set(inheritedOwnersRef, next);
     return next;
   });
@@ -1416,7 +1425,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     agentsPossible: boolean,
   ) {
     const { listeners, inherited } = parseMacNetstat(raw);
-    if (inherited.size === 0) return listeners;
+    if (inherited.size === 0) {
+      yield* Ref.set(inheritedOwnersRef, null);
+      return listeners;
+    }
     const { owners, complete } = yield* readInheritedOwners(
       inherited,
       terminalPids,

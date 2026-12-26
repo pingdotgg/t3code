@@ -54,6 +54,8 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
       paramsType: [int, int, DataType.BigInt, DataType.U8Array, int],
       paramsValue: [pid, PROC_PIDLISTFDS, 0n, fds, fds.length],
     });
+    if (bytes <= 0 || bytes > fds.length) return false;
+    let complete = bytes < fds.length && bytes % FD_INFO_BYTES === 0;
     for (let offset = 0; offset + FD_INFO_BYTES <= bytes; offset += FD_INFO_BYTES) {
       const fd = fds.readInt32LE(offset);
       // Never read stdio: it can be an agent's inherited socket.
@@ -66,11 +68,11 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
         paramsType: [int, int, int, DataType.U8Array, int],
         paramsValue: [pid, fd, PROC_PIDFDSOCKETINFO, socket, socket.length],
       });
-      if (
-        size !== SOCKET_INFO_BYTES ||
-        socket.readInt32LE(256) !== SOCKINFO_TCP ||
-        socket.readInt32LE(344) !== TSI_S_LISTEN
-      ) {
+      if (size !== SOCKET_INFO_BYTES) {
+        complete = false;
+        continue;
+      }
+      if (socket.readInt32LE(256) !== SOCKINFO_TCP || socket.readInt32LE(344) !== TSI_S_LISTEN) {
         continue;
       }
       const host = localHost(socket);
@@ -81,7 +83,7 @@ export const inheritedListenerOwners = Effect.fn("process.inheritedListenerOwner
       if (holders) holders.add(pid);
       else owners.set(endpoint, new Set([pid]));
     }
-    return bytes < fds.length;
+    return complete;
   };
 
   const complete = yield* Effect.gen(function* () {

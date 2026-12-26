@@ -608,15 +608,17 @@ effectIt.effect.each([
 
 effectIt.effect("finds macOS listeners and their inherited owners without reading stdio", () => {
   const thread = ThreadId.make("thread-agent");
+  const signal = makeMissingSignal();
   const readFds = new Set<number>();
   const readPids = new Set<number>();
   let otherListener = "";
   // Every process holds sockets on fds 0-2 and 4; this is the listener on fd 4.
   const held = new Map([
-    [1235, 43127],
+    [1234, 43127],
+    [1235, 43124],
     [4242, 43128],
   ]);
-  let truncatedPid: number | null = null;
+  let failure: "truncated" | "unreadable" | "short" | "ps" | null = null;
   let walks = 0;
   // 4242 is a supervisor below a live wrapper, 4243 hides its environment, 4300 is the agent CLI.
   const agentEnvironment = `PATH=/bin ${PortScanner.AGENT_THREAD_ENV}=${thread}`;
@@ -640,7 +642,10 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
           run: (input) => {
             if (input.command === "ps") {
               const pidsAt = input.args.indexOf("-p");
-              if (pidsAt === -1) walks += 1;
+              if (pidsAt === -1) {
+                walks += 1;
+                if (failure === "ps") return processProbeFailure(input);
+              }
               const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",");
               const rows = processes.filter((row) => pids?.includes(row.split(" ")[0]!) ?? true);
               return Effect.succeed(processOutput(`${rows.join("\n")}\n`));
@@ -655,7 +660,7 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
                   "0/0/128   127.0.0.1.43126  0 0 131072 131072 node:1234 00000 00000002\n" +
                   "0/0/128   ::1.43126        0 0 131072 131072 -\n" +
                   "0/0/128   127.0.0.1.43127  0 0 131072 131072 :9182 00000 00000002\n" +
-                  "0/0/128   127.0.0.1.43128  0 0 131072 131072 9183  0 00000 00000002\n" +
+                  "0/0/128   127.0.0.1.43128  0 0 131072 131072 1235  0 00000 00000002\n" +
                   otherListener,
               ),
             );
@@ -668,17 +673,35 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
     ),
   );
   return Effect.gen(function* () {
-    const scanner = yield* ownedScanner([1234, 1235]);
+    const scanner = yield* PortScanner.PortDiscovery;
     const ports = scanner.scan().pipe(Effect.map((servers) => servers.map(({ port }) => port)));
     const agentServer = { port: 43128, pid: 4242, agent: { threadId: thread } };
+
+    // A failed process listing can hide the last agent server. Back off and retry without an exit.
+    failure = "ps";
+    for (let poll = 0; poll < 3; poll++) {
+      expect(yield* ports).toEqual([]);
+    }
+    failure = null;
+    expect(yield* ports).toEqual([]);
+    expect(walks).toBe(3);
+    yield* TestClock.adjust(Duration.seconds(15));
+    expect(yield* scanner.scan()).toMatchObject([agentServer]);
+
+    yield* ownedScanner([1234, 1235]);
     expect(yield* scanner.scan()).toMatchObject([
       { port: 43123, pid: 1234, processName: "Code Helper" },
       { port: 43124, pid: 1235, processName: null },
-      { port: 43127, pid: 1235, processName: null },
+      { port: 43127, pid: 1234, processName: null },
       agentServer,
     ]);
     expect([...readFds]).toEqual([4]);
     expect([...readPids].toSorted()).toEqual([1234, 1235, 4241, 4242, 4243]);
+
+    // Legacy netstat reports the same live PID on both ports, but it only holds 43124.
+    const rejected = yield* scanner.stopServer({ pid: 1235, port: 43128 }).pipe(Effect.flip);
+    expect(rejected.reason).toBe("not-found");
+    expect(signal).not.toHaveBeenCalled();
 
     // Another app on the agent's port hides the port, not the agent's server.
     otherListener = listenerRow("darwin", 5000, "postgres", 43128, "::1");
@@ -691,18 +714,30 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
     expect(yield* ports).toEqual([43123, 43124, 43128]);
     held.delete(4243);
 
-    // A walk that may have missed a holder attributes no inherited port.
-    truncatedPid = 4243;
-    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
-    expect(yield* ports).toEqual([43123, 43124]);
-    truncatedPid = null;
+    // Incomplete walks keep confirmed agents alive without granting preview ownership.
+    for (const fault of ["truncated", "unreadable", "short"] as const) {
+      failure = fault;
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+      expect(yield* ports).toEqual([43123]);
+    }
+    failure = null;
     expect((yield* scanner.scan()).at(-1)).toMatchObject(agentServer);
 
-    // Polls reuse the walk until a holder exits, and stop repeating one that finds no holder.
+    // The worker hands off its listener without exiting.
     const release = scanner.trackAgent();
     walks = 0;
     expect(yield* ports).toEqual([43123, 43124, 43127, 43128]);
     expect(walks).toBe(0);
+    held.delete(4242);
+    held.set(4243, 43128);
+    yield* TestClock.adjust(Duration.seconds(15));
+    expect(yield* ports).toEqual([43123, 43124, 43127]);
+    expect(walks).toBe(1);
+    held.delete(4243);
+    live.delete(4243);
+    held.set(4242, 43128);
+    expect((yield* scanner.scan()).at(-1)).toMatchObject(agentServer);
+    walks = 0;
     live.delete(4242);
     held.delete(4242);
     for (let poll = 0; poll < 5; poll++) {
@@ -713,6 +748,7 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
   }).pipe(
     Effect.ensuring(Effect.sync(() => kill.mockRestore())),
     Effect.provide(layer),
+    Effect.provideService(PortScanner.ProcessGroupSignaler, signal),
     Effect.provideService(MacProcess.NativeBinding, {
       DataType: FfiRs.DataType,
       load: ((call: { funcName: string; paramsValue: ReadonlyArray<unknown> }) => {
@@ -721,19 +757,21 @@ effectIt.effect("finds macOS listeners and their inherited owners without readin
         const [pid, fd, , output] = call.paramsValue as [number, number, unknown, Buffer];
         if (call.funcName === "proc_pidinfo") {
           readPids.add(pid);
+          if (pid === 4243 && failure === "unreadable") return 0;
           for (let i = 0; i < 5; i++) {
             output.writeInt32LE(i, i * 8);
             output.writeUInt32LE(i === 3 ? 1 : 2, i * 8 + 4);
           }
           output.fill(0, 40);
-          return pid === truncatedPid ? output.length : 40;
+          return pid === 4243 && failure === "truncated" ? output.length : 40;
         }
         readFds.add(fd);
+        if (pid === 4243 && failure === "short") return output.length - 1;
         output.fill(0);
         output.writeInt32LE(2, 184);
         output.writeInt32LE(2, 256);
         output.writeUInt16BE(held.get(pid) ?? 0, 268);
-        output.writeUInt32BE(0x7f000001, 324);
+        output.writeUInt32BE(pid === 1235 ? 0 : 0x7f000001, 324);
         output.writeInt32LE(1, 344);
         return output.length;
       }) as unknown as typeof FfiRs.load,
