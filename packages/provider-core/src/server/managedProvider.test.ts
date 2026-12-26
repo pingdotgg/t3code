@@ -717,7 +717,20 @@ describe("makeManagedServerProvider", () => {
             },
           ],
         });
+        const weekly = { id: "seven_day", kind: "weekly", label: "Weekly" } as const;
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:07:00.000Z",
+          windows: [{ ...weekly, usedPercent: 90, resetsAt: "2026-04-16T00:00:00.000Z" }],
+        });
         assert.deepStrictEqual(yield* provider.getSnapshot, update);
+
+        // A small backwards shift in the reset time still belongs to the current week.
+        const corrected = { ...weekly, usedPercent: 24, resetsAt: "2026-04-16T23:59:58.000Z" };
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:08:00.000Z",
+          windows: [corrected],
+        });
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows[1], corrected);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
