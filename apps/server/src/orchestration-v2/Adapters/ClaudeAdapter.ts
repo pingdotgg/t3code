@@ -3595,6 +3595,15 @@ function claudeWritesUpdatesAsThinking(model: string): boolean {
 const CLAUDE_GOAL_SET_PREFIX = "Goal set: ";
 const CLAUDE_GOAL_ACTIVE = /^Goal active: ([\s\S]+?) \((?:not yet evaluated|(\d+) turns?)\)/u;
 
+// The CLI keeps a prompt a user's own hook blocked, and the notes sent with it, out of its history.
+// The SDK types do not list this field.
+const isClaudePromptBlockedByHook = (message: SDKMessage): boolean =>
+  message.type === "system" &&
+  message.subtype === "informational" &&
+  Predicate.hasProperty(message, "prompt_submit_outcome") &&
+  Predicate.hasProperty(message.prompt_submit_outcome, "kind") &&
+  message.prompt_submit_outcome.kind === "blocked_by_hook";
+
 function nextClaudeGoal(
   current: OrchestrationV2ProviderGoal | null,
   message: SDKMessage,
@@ -4200,14 +4209,15 @@ const reserveClaudePdfBudget = (
 
 type ClaudeAppContext = NonNullable<ProviderAdapter.ProviderAdapterTurnInput["appContext"]>;
 
+// Shares the delivered-notes record with MCP app notes, whose keys all start with `mcp_app_`.
+const CLAUDE_TURN_INSTRUCTIONS_KEY = "t3_turn_instructions";
+
 // Digests keep the persisted record of delivered notes small; notes can be 16 KiB each.
+const claudeNoteDigest = (text: string) =>
+  NodeCrypto.createHash("sha256").update(text).digest("base64url");
+
 const claudeAppContextDigests = (appContext: ClaudeAppContext): ReadonlyMap<string, string> =>
-  new Map(
-    appContext.map((entry) => [
-      entry.key,
-      NodeCrypto.createHash("sha256").update(entry.text).digest("base64url"),
-    ]),
-  );
+  new Map(appContext.map((entry) => [entry.key, claudeNoteDigest(entry.text)]));
 
 const unseenClaudeAppContext = (
   appContext: ClaudeAppContext,
@@ -6654,8 +6664,9 @@ interface ActiveClaudeTurnContext {
   promptEcho: "pending" | "confirmed";
   // MCP app notes this turn's prompt carries, recorded as delivered only if the turn completes.
   appContextOffered?: ReadonlyMap<string, string> | undefined;
-  // One-shot flag so a mid-turn steer does not re-deliver per-turn instructions.
-  turnInstructionsDelivered?: boolean;
+  // Digest of the turn instructions this turn's hook sent. Apart from `appContextOffered`, which
+  // steers replace and roll back while the hook can still be running.
+  turnInstructionsOffered?: string | undefined;
   promptStarted: boolean;
   nativeWakeStarted: boolean;
   gatedFramesBeforeEcho: number;
@@ -7842,8 +7853,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
           );
         const pdfBudgets = new Map<string, ReturnType<typeof makeClaudeAttachmentBudget>>();
-        // Digests of MCP app notes already in each native session's history, by key. Cleared when it
-        // compacts; persisted in native metadata so a restarted server does not resend them.
+        // Digests of MCP app notes and turn instructions already in each native session's history, by
+        // key. Cleared when it compacts; persisted in native metadata so a restarted server does not
+        // resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         // Claude 5 task tools edit one list per native session, across turns.
@@ -8292,6 +8304,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const active = yield* Ref.get(activeTurn);
           if (active !== null && active.nativeThreadId === fromId) {
             active.nativeThreadId = toId;
+            active.turnInstructionsOffered = undefined;
             active.input = {
               ...active.input,
               providerThread: adoptProviderThread(active.input.providerThread, toId),
@@ -8311,7 +8324,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           clearedNativeSessions.set(fromId, toId);
           moveMapKey(pdfBudgets, fromId, toId);
-          moveMapKey(deliveredAppContext, fromId, toId);
+          // The session `/clear` starts has none of the old one's notes.
+          deliveredAppContext.delete(fromId);
+          deliveredAppContext.set(toId, new Map());
           moveMapKey(heldTurnNotificationsByNativeThread, fromId, toId);
           moveMapKey(goalsByNativeThread, fromId, toId);
           moveMapKey(appliedSessionTitles, fromId, toId);
@@ -12252,8 +12267,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           } else {
             yield* cutOffStreamedText(input.context);
           }
-          if (input.status === "completed" && input.context.appContextOffered !== undefined) {
-            deliveredAppContext.set(input.context.nativeThreadId, input.context.appContextOffered);
+          const completed = input.status === "completed";
+          const appContextOffered = completed ? input.context.appContextOffered : undefined;
+          const { nativeThreadId, turnInstructionsOffered } = input.context;
+          if (appContextOffered !== undefined || turnInstructionsOffered !== undefined) {
+            const delivered = deliveredAppContext.get(nativeThreadId);
+            const next = new Map(appContextOffered ?? delivered);
+            // An unfinished turn may have left its instructions in history, so the earlier ones may
+            // no longer be the latest there: forget both.
+            const instructions =
+              turnInstructionsOffered === undefined
+                ? delivered?.get(CLAUDE_TURN_INSTRUCTIONS_KEY)
+                : completed
+                  ? turnInstructionsOffered
+                  : undefined;
+            if (instructions === undefined) next.delete(CLAUDE_TURN_INSTRUCTIONS_KEY);
+            else next.set(CLAUDE_TURN_INSTRUCTIONS_KEY, instructions);
+            deliveredAppContext.set(nativeThreadId, next);
           }
           // A live Claude still runs a steer queued at a completed result, and Stop drops them unread
           // with a notice below. A steer whose process exited stays pending: nothing can read it now,
@@ -14515,6 +14545,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "conversation_reset") {
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
+            context.turnInstructionsOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             context.compactionTokens = 0;
             yield* emitContextUsage(context, 0);
@@ -14586,10 +14617,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 budget.committed.bytes -= compacted.bytes;
               }
               budget.compacting = null;
+            }
+            const hadDeliveredNotes =
+              (deliveredAppContext.get(context.nativeThreadId)?.size ?? 0) > 0;
+            deliveredAppContext.set(context.nativeThreadId, new Map());
+            // Saved now, so a server that dies in this turn does not restore the removed notes.
+            if (budget !== undefined || hadDeliveredNotes) {
               yield* persistAttachmentBudget(context.nativeThreadId);
             }
-            deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
+            context.turnInstructionsOffered = undefined;
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             const postTokens = message.compact_metadata.post_tokens;
             const afterTokenCount =
@@ -14616,6 +14653,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             context.compaction = null;
             return;
           }
+
+          if (isClaudePromptBlockedByHook(message)) context.turnInstructionsOffered = undefined;
 
           if (
             message.type === "system" &&
@@ -16897,21 +16936,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
-          // Per-turn app notes travel via hook additionalContext so Claude never stores them as user text.
+          // Turn instructions travel via hook additionalContext so Claude never stores them as user text.
+          // Claude keeps them in history, so only new ones are sent.
           const onUserPromptSubmit: HookCallback = () =>
             runPromise(
               Effect.gen(function* () {
                 const current = yield* Ref.get(activeTurn);
                 if (
                   current === null ||
-                  current.nativeThreadId !== nativeThreadId ||
-                  current.turnInstructionsDelivered === true
+                  current.nativeThreadId !== resolveAdoptedNativeThreadId(nativeThreadId)
                 ) {
                   return {};
                 }
                 const note = current.input.turnInstructions;
                 if (note === undefined || note.length === 0) return {};
-                current.turnInstructionsDelivered = true;
+                const digest = claudeNoteDigest(note);
+                const delivered = deliveredAppContext.get(current.nativeThreadId);
+                const seen =
+                  current.turnInstructionsOffered ?? delivered?.get(CLAUDE_TURN_INSTRUCTIONS_KEY);
+                if (seen === digest) return {};
+                current.turnInstructionsOffered = digest;
+                if (delivered?.has(CLAUDE_TURN_INSTRUCTIONS_KEY)) {
+                  // The earlier note stops being the latest now, even if the server dies mid-turn.
+                  const superseded = new Map(delivered);
+                  superseded.delete(CLAUDE_TURN_INSTRUCTIONS_KEY);
+                  deliveredAppContext.set(current.nativeThreadId, superseded);
+                  yield* persistAttachmentBudget(current.nativeThreadId);
+                }
                 return {
                   hookSpecificOutput: {
                     hookEventName: "UserPromptSubmit" as const,

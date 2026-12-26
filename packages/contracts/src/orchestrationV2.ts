@@ -1487,7 +1487,7 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   claudeAttachmentBudget: Schema.optional(
     Schema.Struct({ bytesUsed: NonNegativeInt, pagesUsed: NonNegativeInt }),
   ),
-  /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
+  /** Notes already in the Claude session's history (MCP app, turn instructions): key to a digest of the text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** Digests of the T3 instructions already in this native conversation's history. */
   deliveredInstructions: Schema.optional(

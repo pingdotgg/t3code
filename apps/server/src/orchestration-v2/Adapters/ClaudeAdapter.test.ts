@@ -220,6 +220,7 @@ interface ClaudeTurnOptions {
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly providerThread?: OrchestrationV2ProviderThread;
   readonly appThread?: Partial<OrchestrationV2AppThread>;
+  readonly turnInstructions?: ProviderAdapter.ProviderAdapterTurnInput["turnInstructions"];
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly inlineContextLength?: number;
   readonly createdBy?: ProviderAdapter.ProviderAdapterTurnMessage["createdBy"];
@@ -368,6 +369,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
           ? {}
           : { nativeThreadHasTurns: opts.nativeThreadHasTurns }),
         ...(opts.appContext === undefined ? {} : { appContext: opts.appContext }),
+        ...(opts.turnInstructions === undefined ? {} : { turnInstructions: opts.turnInstructions }),
         ...(opts.inlineContextLength === undefined
           ? {}
           : { inlineContextLength: opts.inlineContextLength }),
@@ -5999,7 +6001,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
 
   // regression: #38284 #38541 MCP app model context rides on turns/steers once and resends after compaction
   it.effect(
-    "sends MCP app model context with turns, deduplicates, rides on steers, and resends after compaction",
+    "sends MCP app model context and turn instructions with turns, deduplicates, rides on steers, and resends after compaction",
     () =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
@@ -6010,28 +6012,65 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             ? content
             : (content ?? []).map((b) => (b.type === "text" ? b.text : "")).join("\n");
         };
-        const sendWithNote = (note: string) =>
+        const submitPrompt = Effect.gen(function* () {
+          const outputs = yield* Effect.forEach(
+            (h.claude.latestOptions()?.hooks?.UserPromptSubmit ?? []).flatMap((m) => m.hooks),
+            (hook) =>
+              Effect.promise((signal) =>
+                hook(
+                  {
+                    hook_event_name: "UserPromptSubmit",
+                    session_id: NATIVE_SESSION,
+                    transcript_path: "/tmp/transcript.jsonl",
+                    cwd: "/tmp",
+                    prompt: "What did the app report?",
+                  },
+                  undefined,
+                  { signal },
+                ),
+              ),
+          );
+          return outputs.flatMap((output) =>
+            "hookSpecificOutput" in output &&
+            output.hookSpecificOutput?.hookEventName === "UserPromptSubmit"
+              ? [output.hookSpecificOutput.additionalContext]
+              : [],
+          );
+        });
+        const sendWithNote = (note: string, turnInstructions = "Studio: two files") =>
           Effect.gen(function* () {
             const turn = yield* h.startTurn("What did the app report?", {
               appContext: [{ key: "mcp_app_item-1", text: note, updatedAt: noteSetAt }],
+              turnInstructions,
             });
-            return { turn, text: lastOffered() };
+            return { turn, text: lastOffered(), instructions: yield* submitPrompt };
+          });
+        const interrupt = (turn: ProviderAdapter.ProviderAdapterTurnInput, terminal: number) =>
+          Effect.gen(function* () {
+            const started = yield* h.harness.awaitEventOf(
+              "provider_turn.updated",
+              (e) => e.providerTurn.runAttemptId === turn.attemptId,
+            );
+            yield* h.runtime.interruptTurn({
+              providerThread: turn.providerThread,
+              providerTurnId: started.providerTurn.id,
+            });
+            assert.equal((yield* h.awaitTerminal(terminal)).status, "interrupted");
           });
 
         const t0 = yield* sendWithNote("Created Jira issue PROJ-42");
         assert.include(t0.text, "PROJ-42");
-        const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
-        yield* h.runtime.interruptTurn({
-          providerThread: h.providerThread,
-          providerTurnId: activeTurn.providerTurn.id,
-        });
-        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+        assert.deepEqual(t0.instructions, ["Studio: two files"]);
+        yield* interrupt(t0.turn, 1);
 
         // Interrupted turn did not commit context; next turn retries it.
-        assert.include((yield* sendWithNote("Created Jira issue PROJ-42")).text, "PROJ-42");
+        const t1 = yield* sendWithNote("Created Jira issue PROJ-42");
+        assert.include(t1.text, "PROJ-42");
+        assert.deepEqual(t1.instructions, ["Studio: two files"]);
         yield* h.finishTurn();
         const t2 = yield* sendWithNote("Created Jira issue PROJ-42");
         assert.notInclude(t2.text, "PROJ-42");
+        assert.deepEqual(t2.instructions, []);
 
         yield* h.steerTurn(t2.turn, "Now?", {
           appContext: [{ key: "mcp_app_item-1", text: "Created Jira issue PROJ-42" }],
@@ -6047,17 +6086,67 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         assert.notInclude(lastOffered(), "PROJ-44");
         yield* h.finishTurn();
 
-        assert.notInclude((yield* sendWithNote("Created Jira issue PROJ-44")).text, "PROJ-44");
+        const t3 = yield* sendWithNote("Created Jira issue PROJ-44");
+        assert.notInclude(t3.text, "PROJ-44");
+        assert.deepEqual(t3.instructions, []);
         yield* h.finishTurn();
-        assert.include((yield* sendWithNote("Created Jira issue PROJ-43")).text, "PROJ-43");
+        const t4 = yield* sendWithNote("Created Jira issue PROJ-43", "Studio: three files");
+        assert.include(t4.text, "PROJ-43");
+        assert.deepEqual(t4.instructions, ["Studio: three files"]);
+        // The saved record must not claim a note a restarted server would then withhold.
+        const savedNotes = (thread: OrchestrationV2ProviderThread) =>
+          Object.keys(thread.nativeMetadata?.claudeDeliveredAppContext ?? {}).join();
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => savedNotes(e.providerThread) === "mcp_app_item-1",
+        );
+        const savedBefore = new Set(h.harness.eventsOf("provider_thread.updated"));
         yield* h.claude.emitAndWait(
           F.compactBoundary({ trigger: "auto", pre_tokens: 1500, post_tokens: 400 }),
         );
+        yield* h.harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => !savedBefore.has(e) && savedNotes(e.providerThread) === "",
+        );
         yield* h.finishTurn();
+        const t5 = yield* sendWithNote("Created Jira issue PROJ-43", "Studio: three files");
         assert.include(
-          (yield* sendWithNote("Created Jira issue PROJ-43")).text,
+          t5.text,
           `<external_mcp_app_item-1 updated_at="${noteSetAt}">Created Jira issue PROJ-43`,
         );
+        assert.deepEqual(t5.instructions, ["Studio: three files"]);
+        yield* h.finishTurn();
+
+        yield* h.startTurn("/clear");
+        yield* h.claude.emitAndWait(F.init({ session_id: "cleared-native-session" }));
+        yield* h.finishTurn("Cleared.");
+        const t7 = yield* sendWithNote("Created Jira issue PROJ-43", "Studio: three files");
+        assert.deepEqual(t7.instructions, ["Studio: three files"]);
+        yield* h.finishTurn();
+
+        // The stopped turn left newer instructions in history, so the earlier ones go again.
+        const t8 = yield* sendWithNote("Created Jira issue PROJ-43", "Studio: four files");
+        assert.deepEqual(t8.instructions, ["Studio: four files"]);
+        yield* interrupt(t8.turn, 9);
+        const t9 = yield* sendWithNote("Created Jira issue PROJ-43", "Studio: three files");
+        assert.deepEqual(t9.instructions, ["Studio: three files"]);
+        yield* h.finishTurn();
+
+        // A prompt the user's own hook blocks never reaches history, nor does its note.
+        const t10 = yield* sendWithNote("Created Jira issue PROJ-43", "Studio: five files");
+        assert.deepEqual(t10.instructions, ["Studio: five files"]);
+        yield* h.claude.emitAndWait(
+          F.raw({
+            type: "system",
+            subtype: "informational",
+            level: "warning",
+            content: "Blocked by hook",
+            prompt_submit_outcome: { kind: "blocked_by_hook" },
+          }),
+        );
+        yield* h.finishTurn();
+        const t11 = yield* sendWithNote("Created Jira issue PROJ-43", "Studio: five files");
+        assert.deepEqual(t11.instructions, ["Studio: five files"]);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
