@@ -69,21 +69,63 @@ export function subscribeDocumentActivity(listener: () => void, view?: Window): 
   };
 }
 
+// Desktop keeps the main page unthrottled while a thread pop-out is open or an agent captures a
+// browser tab, and an unthrottled page reads as visible even when its window is out of view.
+let desktopWindowHidden = false;
+const desktopWindowHiddenListeners = new Set<() => void>();
+if (typeof window !== "undefined") {
+  const onHiddenChange = window.desktopBridge?.onWindowHiddenStateChange;
+  if (typeof onHiddenChange === "function") {
+    onHiddenChange((hidden) => {
+      desktopWindowHidden = hidden;
+      for (const listener of desktopWindowHiddenListeners) listener();
+    });
+    // A page that reads hidden is throttled again and sees its own return, which desktop does
+    // not report for a covered window on Windows.
+    window.document.addEventListener("visibilitychange", () => {
+      if (window.document.visibilityState === "hidden") desktopWindowHidden = false;
+    });
+  }
+}
+
+export function isWindowInView(view: Window): boolean {
+  return (
+    view.document.visibilityState === "visible" &&
+    !(desktopWindowHidden && typeof window !== "undefined" && view === window)
+  );
+}
+
+export function subscribeWindowInView(listener: () => void, view: Window): () => void {
+  view.document.addEventListener("visibilitychange", listener);
+  desktopWindowHiddenListeners.add(listener);
+  return () => {
+    view.document.removeEventListener("visibilitychange", listener);
+    desktopWindowHiddenListeners.delete(listener);
+  };
+}
+
+/** Fires each time the main window comes back into view. */
+export function subscribeWindowReturn(listener: () => void): () => void {
+  let inView = isWindowInView(window);
+  return subscribeWindowInView(() => {
+    const wasInView = inView;
+    inView = isWindowInView(window);
+    if (inView && !wasInView) listener();
+  }, window);
+}
+
 /**
- * Fires on every window focus and every switch to a visible tab. Unlike
+ * Fires on every window focus and every return to view. Unlike
  * `subscribeDocumentActivity` it does not wait for the cached activity to flip:
  * focus coming back from an iframe, or an alt-tab whose blur was missed, still
  * counts as a return.
  */
 export function subscribeDocumentReturn(listener: () => void): () => void {
   if (typeof document === "undefined") return () => {};
-  const handleVisibilityChange = () => {
-    if (document.visibilityState === "visible") listener();
-  };
+  const unsubscribe = subscribeWindowReturn(listener);
   window.addEventListener("focus", listener);
-  document.addEventListener("visibilitychange", handleVisibilityChange);
   return () => {
     window.removeEventListener("focus", listener);
-    document.removeEventListener("visibilitychange", handleVisibilityChange);
+    unsubscribe();
   };
 }

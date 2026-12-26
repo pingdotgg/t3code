@@ -1,5 +1,5 @@
 import type { ClockStore } from "@t3tools/client-runtime/clock";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { visibleClock } from "./visibleClock";
 
@@ -10,6 +10,27 @@ function fakeWindow(visibilityState: DocumentVisibilityState) {
     document.dispatchEvent(new Event("visibilitychange"));
   };
   return { view: { document } as unknown as Window, setVisibility };
+}
+
+/** The desktop app's main window, with fresh modules that listen to its bridge. */
+async function desktopWindow(visibilityState: DocumentVisibilityState) {
+  const { view, setVisibility } = fakeWindow(visibilityState);
+  let setHidden: (hidden: boolean) => void = () => {};
+  Object.assign(view, {
+    desktopBridge: {
+      onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => {
+        setHidden = listener;
+        return () => {};
+      },
+    },
+  });
+  vi.stubGlobal("window", view);
+  vi.resetModules();
+  const [clock, activity] = await Promise.all([
+    import("./visibleClock"),
+    import("./documentActivity"),
+  ]);
+  return { view, setVisibility, setHidden, ...clock, ...activity };
 }
 
 function fakeClock() {
@@ -23,6 +44,10 @@ function fakeClock() {
   };
   return { clock, listeners };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("visibleClock", () => {
   it("drops the clock while the window is hidden and notifies on return", () => {
@@ -53,31 +78,29 @@ describe("visibleClock", () => {
   });
 
   it("drops the main window's clock when desktop reports it hidden", async () => {
-    const { view } = fakeWindow("visible");
-    let setHidden: (hidden: boolean) => void = () => {};
-    Object.assign(view, {
-      desktopBridge: {
-        onWindowHiddenStateChange: (listener: (hidden: boolean) => void) => {
-          setHidden = listener;
-          return () => {};
-        },
-      },
-    });
-    vi.stubGlobal("window", view);
-    vi.resetModules();
-    try {
-      const { visibleClock: freshVisibleClock } = await import("./visibleClock");
-      const { clock, listeners } = fakeClock();
-      freshVisibleClock(clock, view).subscribe(() => {});
-      expect(listeners.size).toBe(1);
+    const { view, setHidden, visibleClock: freshVisibleClock } = await desktopWindow("visible");
+    const { clock, listeners } = fakeClock();
+    freshVisibleClock(clock, view).subscribe(() => {});
+    expect(listeners.size).toBe(1);
 
-      setHidden(true);
-      expect(listeners.size).toBe(0);
+    setHidden(true);
+    expect(listeners.size).toBe(0);
 
-      setHidden(false);
-      expect(listeners.size).toBe(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    setHidden(false);
+    expect(listeners.size).toBe(1);
+  });
+
+  it("counts no return while desktop keeps a hidden window's page running", async () => {
+    const { setHidden, setVisibility, subscribeWindowReturn } = await desktopWindow("hidden");
+    const onReturn = vi.fn();
+    subscribeWindowReturn(onReturn);
+
+    setHidden(true);
+    setVisibility("visible");
+    setVisibility("hidden");
+    expect(onReturn).not.toHaveBeenCalled();
+
+    setVisibility("visible");
+    expect(onReturn).toHaveBeenCalledTimes(1);
   });
 });

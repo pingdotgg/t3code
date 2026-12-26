@@ -1178,6 +1178,8 @@ export const make = Effect.gen(function* () {
     }
     window.on("hide", sendHiddenState);
     window.on("show", sendHiddenState);
+    // Windows fires no `show` for a window that was only covered.
+    window.on("focus", sendHiddenState);
 
     if (environment.platform === "darwin") {
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.

@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
+import { subscribeDocumentReturn } from "../lib/documentActivity";
+
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
 const LIVE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -129,10 +131,6 @@ export function useLiveRefresh(
       clearInterval(timer);
       timer = visible() && intervalMs !== null ? setInterval(onInterval, intervalMs) : undefined;
     };
-    const onVisibilityChange = () => {
-      onArrival();
-      syncTimer();
-    };
 
     const stopWatchingInteraction = watchInteraction(() => {
       onArrival();
@@ -146,12 +144,12 @@ export function useLiveRefresh(
       }
     } else onArrival();
     syncTimer();
-    window.addEventListener("focus", onArrival);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    const stopWatchingReturn = subscribeDocumentReturn(onArrival);
+    document.addEventListener("visibilitychange", syncTimer);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("focus", onArrival);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopWatchingReturn();
+      document.removeEventListener("visibilitychange", syncTimer);
       stopWatchingInteraction();
     };
   }, [enabled, viewId, intervalMs, refreshOnShow]);
