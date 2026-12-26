@@ -798,6 +798,24 @@ describe("Sidebar", () => {
     assert.isNull(s.model.menu);
   });
 
+  it("copies a folded thread's own project folder, not its group's, as apps/web (#65888)", () => {
+    const own = projects[1]!;
+    const folded = {
+      ...first!,
+      projectId: own.id,
+      worktreePath: null,
+      memberProject: { ref: own.ref, title: own.title, workspaceRoot: own.workspaceRoot },
+    };
+    const s = story({ ...props, threads: [folded, second!] })
+      .send(SidebarMessage.RightClickedThread({ thread: folded.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "copy-path" }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [SidebarOperation.CopyText({ text: own.workspaceRoot })],
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
   it("pops a thread out into its own window, and returns it, while pop-outs are on", () => {
     const s = story();
     s.props((props) => ({ ...props, threadPopouts: { poppedOut: [] } }))

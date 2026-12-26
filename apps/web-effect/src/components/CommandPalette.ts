@@ -1871,7 +1871,8 @@ function resolveThreadAction(
       );
     case "copy-path": {
       const project = projectIn(props, thread?.groupProject);
-      const path = thread?.worktreePath ?? project?.workspaceRoot;
+      const path =
+        thread?.worktreePath ?? thread?.memberProject?.workspaceRoot ?? project?.workspaceRoot;
       return path ? ops(SidebarOperation.CopyText({ text: path })) : { kind: "none" };
     }
     case "copy-branch":

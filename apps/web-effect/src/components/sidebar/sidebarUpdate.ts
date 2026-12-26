@@ -1738,7 +1738,12 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
       case "fork":
         return $.combine(closeAndEmit(SidebarEvents.RequestedForkThread({ thread: ref })));
       case "copy-path": {
-        const path = thread.worktreePath ?? project?.workspaceRoot ?? null;
+        // apps/web's: the thread's own project folder, not that of the group it shows under.
+        const path =
+          thread.worktreePath ??
+          thread.memberProject?.workspaceRoot ??
+          project?.workspaceRoot ??
+          null;
         return path === null
           ? $.evolve({
               menu: null,
