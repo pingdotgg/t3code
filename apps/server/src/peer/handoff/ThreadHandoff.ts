@@ -11,12 +11,15 @@ import {
   linkOriginIsFenced,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadHandoff,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpImportedMessage,
   type OrchestratorMcpThreadImportInput,
+  OrchestratorMcpThreadSendInput,
+  OrchestratorMcpThreadSendResult,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -26,16 +29,26 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as Tool from "effect/ai/Tool";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+
+import {
+  assistantCitationsToPlainText,
+  splitsSurrogatePair,
+} from "@t3tools/shared/assistantCitations";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
@@ -59,6 +72,19 @@ import * as HandoffGit from "./HandoffGit.ts";
 import { UPLOAD_OWNER_REFUSAL } from "./HandoffImport.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
 
+/** The thread there moved on, or already took this result with an earlier wording. */
+const SEND_IS_OVER = /: This thread moved to |was already used for a different message/;
+
+/** A machine that is off is asked less and less often. */
+const resendBackoff = Schedule.min([
+  Schedule.exponential("30 seconds"),
+  Schedule.spaced("5 minutes"),
+]);
+
+/** Ended after the move began, so it is sent on its own: the import must not bring it too. */
+const isLate = ({ completedAt }: OrchestrationV2Subagent, began: DateTime.Utc | undefined) =>
+  completedAt !== null && (began === undefined || DateTime.isGreaterThan(completedAt, began));
+
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
   "This thread was just moved here from another machine, with its conversation and its uncommitted work. Continue where it left off.";
@@ -67,6 +93,22 @@ const LFS_DOWNLOAD_GUIDANCE =
   "Tell the user the files are still pointers. Download only from an LFS endpoint already trusted on this machine. If the endpoint is unverified, ask the user to approve it first. A moved .lfsconfig is not a trusted source.";
 
 type HandoffState = OrchestrationV2ThreadHandoff["state"];
+
+/** `t3_thread_send` there. Its toolkit imports this module, so it is described here. */
+const ThreadSendTool = Tool.make("t3_thread_send", {
+  parameters: OrchestratorMcpThreadSendInput,
+  success: OrchestratorMcpThreadSendResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
+const resultMessage = (task: OrchestrationV2Subagent) => {
+  // The other side expands quotes, which could push a long result over its 120,000 limit.
+  const result = assistantCitationsToPlainText(task.result ?? "").trim() || "It reported nothing.";
+  const text = `Delegated task "${task.title ?? "Untitled"}" [${task.status}] ended on the machine this thread moved from. Files it changed after the move are still there.\n\n${result}`;
+  const end = splitsSurrogatePair(text, 119_900) ? 119_899 : 119_900;
+  return text.length > end ? `${text.slice(0, end)}\n\n[Cut here.]` : text;
+};
 
 /**
  * Moves a thread to a linked environment with its conversation and files. One copy stays
@@ -434,11 +476,33 @@ const make = Effect.gen(function* () {
     return yield* new ThreadHandoffError({ reason: "project_required", message: match.reason });
   });
 
+  const moveBegan = (threadId: ThreadId, handoffId: string) =>
+    receipts
+      .getByCommandId(CommandId.make(`command:handoff:${threadId}:${handoffId}:departing`))
+      .pipe(
+        Effect.map((receipt) => Option.getOrUndefined(receipt)?.acceptedAt),
+        Effect.mapError(
+          (cause) =>
+            new ThreadHandoffError({
+              reason: "failed",
+              message: "The start of the move could not be read.",
+              cause,
+            }),
+        ),
+      );
+
   /** The thread's subagents, newest last, each with the thread it ran in. */
   const subagentsOf = Effect.fn("ThreadHandoff.subagentsOf")(function* (threadId: ThreadId) {
-    const { subagents } = yield* threads
-      .getThreadRecords(threadId, ["subagents"])
-      .pipe(Effect.orElseSucceed(() => ({ subagents: [] })));
+    const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "The thread's subagents could not be read.",
+            cause,
+          }),
+      ),
+    );
     const listed = yield* Effect.forEach(
       subagents.slice(-MAX_SUBAGENTS_CARRIED),
       (subagent) =>
@@ -474,6 +538,7 @@ const make = Effect.gen(function* () {
   const subagentReports = (
     { listed, unlisted }: Effect.Success<ReturnType<typeof subagentsOf>>,
     extras: ReadonlyArray<HandoffGit.HandoffExtra>,
+    began: DateTime.Utc | undefined,
   ) => {
     if (listed.length === 0 && extras.length === 0) return [];
     const work = new Map(extras.map((extra) => [extra.cwd, extra]));
@@ -484,11 +549,15 @@ const make = Effect.gen(function* () {
     // Newest first: when there are too many to carry in full, the older ones keep one line.
     for (const { subagent, child, last } of listed.toReversed()) {
       const moved = child?.worktreePath == null ? undefined : work.get(child.worktreePath);
-      const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${subagent.status})`;
+      const late = isLate(subagent, began);
+      const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${late ? "running" : subagent.status})`;
       const where = checkoutReport(moved);
       const task = subagent.prompt.trim();
       const said =
-        subagent.result?.trim() || last || subagent.progress?.trim() || "It reported nothing.";
+        (!late && subagent.result?.trim()) ||
+        last ||
+        subagent.progress?.trim() ||
+        "It reported nothing.";
       const section =
         budget > 0
           ? [
@@ -860,6 +929,7 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const began = yield* moveBegan(threadId, handoff.handoffId);
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -871,7 +941,7 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
+        messages: yield* conversation(threadId, subagentReports(subagents, extras, began)),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
@@ -1063,6 +1133,7 @@ const make = Effect.gen(function* () {
     };
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
+    yield* sendResults(threadId);
     // Either upload may have landed before a reply was lost. Only now can we discard the other.
     const original = handoff.sentBundle?.attachmentId;
     const rebuilt = recovery.upload?.bundle.attachmentId;
@@ -1077,6 +1148,80 @@ const make = Effect.gen(function* () {
     }
     return departed;
   });
+
+  const sending = yield* FiberMap.make<ThreadId>();
+  const sendSlots = yield* Semaphore.make(4);
+  /** Sends the thread there refused and recorded: the next one needs its own request id. */
+  const refusals = new Map<string, number>();
+  /**
+   * Sends each result the copy left behind still owes to the thread that continues it. Fails while
+   * one is left open. One that can never get there is disposed, which leaves a notice on this copy.
+   */
+  const sendOpenResults = Effect.fn("ThreadHandoff.sendOpenResults")(function* (id: ThreadId) {
+    const thread = yield* threads.getThreadShell(id);
+    const handoff = thread?.handoff;
+    // Unarchiving comes back here, and a policy that turns links off lasts until a restart.
+    if (!thread || thread.archivedAt || thread.deletedAt || links.disabled) return;
+    if (handoff?.state !== "departed") return;
+    const { runs } = yield* threads.getThreadRecords(id, ["runs"], {
+      delegatedDeliveriesOnly: true,
+    });
+    const subagentIds = runs.flatMap(({ delegatedCompletion: owed }) =>
+      owed?.disposition === "open" ? (owed.delivery?.taskIds ?? []) : [],
+    );
+    if (subagentIds.length === 0) return;
+    const began = yield* moveBegan(id, handoff.handoffId);
+    const { subagents } = yield* threads.getThreadRecords(id, ["subagents"], { subagentIds });
+    const sendResult = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
+      if (task.completedAt === null) return yield* Effect.fail("The task runs again.");
+      const key = `${task.id}:${task.completedAt.epochMilliseconds}`;
+      const close = Effect.fnUntraced(function* (outcome: "acknowledge" | "dispose") {
+        yield* threads.dispatch({
+          type: `delegated_task.completion-delivery.${outcome}`,
+          commandId: CommandId.make(`command:handoff:${outcome}:${yield* random.uuidV4()}`),
+          parentThreadId: id,
+          taskId: task.id,
+          observedByRunId: task.runId,
+        });
+      });
+      if (!isLate(task, began)) return yield* close("acknowledge");
+      const scope = { ...scopeFor(thread), requestNamespace: `handoff-result:${key}` };
+      const sent = yield* Effect.suspend(() =>
+        forwarding.call(scope, ThreadSendTool, handoff.environmentId, {
+          threadId: handoff.threadId,
+          mode: "queue",
+          message: resultMessage(task),
+          clientRequestId: String(refusals.get(key) ?? 0),
+        }),
+      ).pipe(
+        Effect.retry({
+          while: ({ message }) =>
+            message.includes("was previously rejected: ") &&
+            refusals.set(key, (refusals.get(key) ?? 0) + 1).has(key),
+        }),
+        Effect.result,
+        Effect.timeout("1 minute"),
+      );
+      if (sent._tag === "Success") return yield* close("acknowledge");
+      const over =
+        ["thread_not_found", "capability_denied"].includes(sent.failure.code) ||
+        SEND_IS_OVER.test(sent.failure.message) ||
+        Option.isNone(yield* links.get(handoff.environmentId));
+      return yield* over ? close("dispose") : sent.failure;
+    });
+    const settled = yield* Effect.forEach(subagents, (task) => Effect.exit(sendResult(task)));
+    yield* Exit.asVoidAll(settled);
+  });
+  /** One run per thread. A newer one takes over under the same request ids, so none lands twice. */
+  const sendResults = (threadId: ThreadId) =>
+    sendOpenResults(threadId).pipe(
+      sendSlots.withPermits(1),
+      Effect.tapError((cause) => Effect.logWarning("A result waits to follow its thread", cause)),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- a machine can be off for weeks; it ends once the link or the thread there is gone
+      Effect.retry(resendBackoff),
+      FiberMap.run(sending, threadId),
+      Effect.asVoid,
+    );
 
   // A turn ending mid-move, or the startup sweep, would otherwise pack and send a second time.
   const departing = new Set<string>();
@@ -1509,6 +1654,7 @@ const make = Effect.gen(function* () {
       // Every ended turn settles its thread; read history only when a move is pending.
       const shell = yield* threads.getThreadRecords(threadId, []);
       if (shell.thread.handoff === undefined) return;
+      if (shell.thread.handoff.state === "departed") return yield* sendResults(threadId);
       if (shell.thread.handoff.state === "pending") {
         const records = yield* threads.getThreadRecords(threadId, ["runs", "messages"], {
           messageRoles: ["user"],
@@ -1568,6 +1714,14 @@ const make = Effect.gen(function* () {
           (threadId) => settle(threadId).pipe(Effect.forkIn(handoffs)),
           { discard: true },
         );
+        yield* projections
+          .getRecoveryThreadIds("delegated-completions")
+          .pipe(
+            Effect.flatMap(Effect.forEach(sendResults, { discard: true })),
+            Effect.retry({ schedule: resendBackoff, times: 10 }),
+            Effect.ignoreCause({ log: true }),
+            Effect.forkIn(handoffs),
+          );
         // Turns that ended from the snapshot on, during that sweep included, still settle.
         const ended = Option.match(snapshot, {
           onNone: () => threads.streamReactorEvents("lifecycle"),

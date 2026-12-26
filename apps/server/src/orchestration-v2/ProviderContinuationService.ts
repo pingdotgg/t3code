@@ -173,6 +173,8 @@ export const layer = Layer.effectDiscard(
           yield* outbox.awaitRestartContinuations(request.threadId);
         }
         const projection = yield* readContinuation(request);
+        // Nothing runs here again after a move; ThreadHandoff sends its delegated results on.
+        if (projection.thread.handoff?.state === "departed") return yield* clearWake(request);
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
             threadId: request.threadId,

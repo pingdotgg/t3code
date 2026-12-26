@@ -24,6 +24,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -812,6 +813,56 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",
       );
+
+      // A result still owed to the copy left behind follows the thread after a restart.
+      const left = yield* a.orchestrator.getThreadProjection(threadId);
+      const owed = left.subagents.find((subagent) => subagent.id === task!.id)!;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "subagent.updated",
+            threadId,
+            id: EventId.make("event:late:task"),
+            occurredAt: owed.updatedAt,
+            payload: {
+              ...owed,
+              status: "completed",
+              result: "LATE_RESULT",
+              completedAt: yield* DateTime.now,
+              completionDelivery: { state: "claimed", observedByRunId: null },
+            },
+          },
+          {
+            type: "run.updated",
+            threadId,
+            runId: asked.id,
+            id: EventId.make("event:late:delivery"),
+            occurredAt: owed.updatedAt,
+            payload: {
+              ...left.runs.find((run) => run.id === asked.id)!,
+              delegatedCompletion: {
+                disposition: "open",
+                nextGeneration: 2,
+                delivery: {
+                  generation: 1,
+                  messageId: MessageId.make("message:late:delivery"),
+                  taskIds: [owed.id],
+                },
+              },
+            },
+          },
+        ],
+      });
+      yield* a.handoff.start_();
+      yield* until(b.orchestrator, moved.threadId, (projection) =>
+        projection.messages.some((message) => message.text.includes("LATE_RESULT")),
+      );
+      const closed = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.every((run) => run.delegatedCompletion?.delivery == null),
+      );
+      expect(
+        closed.subagents.find((subagent) => subagent.id === owed.id)?.completionDelivery?.state,
+      ).toBe("acknowledged");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
