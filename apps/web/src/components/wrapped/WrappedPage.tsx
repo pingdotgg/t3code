@@ -132,19 +132,53 @@ function Machine({ env }: { readonly env: EnvironmentWrappedStatus }) {
 }
 
 export function WrappedPage() {
-  const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const { resolvedTheme } = useTheme();
+  // The story keeps the report it started with, and nothing follows the machines while it plays.
+  const [playing, setPlaying] = useState<WrappedReport | null>(null);
+  const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
+  const close = () => void navigateToMainApp();
+
+  return (
+    <div className="fixed inset-0 z-50">
+      {playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS ? (
+        <WrappedStory
+          report={playing}
+          threadTitles={threadTitles}
+          appearance={resolvedTheme === "light" ? "light" : "dark"}
+          onClose={close}
+        />
+      ) : (
+        <StartPage
+          hasTried={playing !== null}
+          onStart={setPlaying}
+          onTitles={(titles) => setThreadTitles((known) => ({ ...known, ...titles }))}
+          onClose={close}
+        />
+      )}
+    </div>
+  );
+}
+
+function StartPage({
+  hasTried,
+  onStart,
+  onTitles,
+  onClose: close,
+}: {
+  /** Start was pressed, and the report had too few prompts for a story. */
+  readonly hasTried: boolean;
+  readonly onStart: (report: WrappedReport) => void;
+  readonly onTitles: (titles: Readonly<Record<string, string>>) => void;
+  readonly onClose: () => void;
+}) {
+  const navigate = useNavigate();
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const register = useAtomCommand(environmentCatalog.register, { reportFailure: false });
   const refresh = useAtomCommand(relayEnvironmentDiscovery.refresh, { reportFailure: false });
   const readTitles = useAtomCommand(threadTitlesRead, { reportFailure: false });
   const relay = useRelayEnvironmentDiscovery();
   const live = useWrapped();
-  // The story keeps the report it started with, whatever connects while it plays.
-  const [playing, setPlaying] = useState<WrappedReport | null>(null);
-  const [cast, setCast] = useState("");
-  const [threadTitles, setThreadTitles] = useState<Readonly<Record<string, string>>>({});
   const [dismissedPrompts, setDismissedPrompts] = useState<ReadonlySet<string>>(() => new Set());
   const [connecting, setConnecting] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
 
@@ -154,7 +188,6 @@ export function WrappedPage() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- look for the account's machines once, on opening
   useEffect(() => look(), []);
 
-  const close = () => void navigateToMainApp();
   const connect = async ({ environmentId, label }: RelayClientEnvironmentRecord) => {
     setConnecting((ids) => new Set([...ids, environmentId]));
     await register(
@@ -175,23 +208,15 @@ export function WrappedPage() {
   };
 
   const machines = deduplicateWrappedEnvironments(live.environments);
-  // Only the machines the story started with may still add what their other tools cost.
-  const readyIds = live.environments
-    .filter(({ status }) => status === "ready")
-    .map(({ environmentId }) => environmentId)
-    .join(" ");
-  const isSameCast = live.report !== null && readyIds === cast;
   const addable = connectableWrappedEnvironments(live.environments, relay.environments.values());
   const isBusy =
     live.isPending || connecting.size > 0 || (machines.length === 0 && relay.refreshing);
-  const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;
   // Another computer can still bring enough, and there is no report while one is being read.
-  const isTooFew =
-    playing !== null && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
+  const isTooFew = hasTried && live.report !== null && live.report.prompts < WRAPPED_MIN_PROMPTS;
   // A slower machine can bring its question after the first ones were answered or closed.
-  const openPrompts = hasStory
-    ? []
-    : live.accessPrompts.filter((prompt) => !dismissedPrompts.has(usageAccessPromptKey(prompt)));
+  const openPrompts = live.accessPrompts.filter(
+    (prompt) => !dismissedPrompts.has(usageAccessPromptKey(prompt)),
+  );
   const asksForUsage = openPrompts.length > 0;
   const canStart = !isBusy && !isTooFew && live.report !== null;
   const canRetry = machines.some(({ status }) => status === "offline" || status === "failed");
@@ -205,25 +230,29 @@ export function WrappedPage() {
     const threadIds = Array.from(new Set(shown.map(({ threadId }) => ThreadId.make(threadId))));
     if (threadIds.length === 0) return;
     for (const { environmentId, status } of live.environments) {
-      if (status !== "ready") continue;
+      if (status !== "ready" && status !== "loading") continue;
       void readTitles({ environmentId, input: { threadIds } }).then((titles) => {
-        if (titles._tag === "Success") setThreadTitles((known) => ({ ...known, ...titles.value }));
+        if (titles._tag === "Success") onTitles(titles.value);
       });
     }
   };
   const start = () => {
     if (!live.report) return;
-    setPlaying(live.report);
-    setCast(readyIds);
+    onStart(live.report);
     nameThreads(live.report);
   };
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (hasStory || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     // An open dialog has its own Escape and Enter.
     if (asksForUsage || (event.target as Element).closest?.('[role="dialog"]')) return;
     if (event.key === "Escape") close();
-    else if (event.key === "Enter" && canStart && !(event.target as Element).closest("button")) {
+    else if (
+      event.key === "Enter" &&
+      canStart &&
+      !live.isLoading &&
+      !(event.target as Element).closest("button")
+    ) {
       start();
     }
   });
@@ -234,77 +263,75 @@ export function WrappedPage() {
   }, []);
 
   return (
-    <div className="fixed inset-0 z-50">
-      {!hasStory ? (
-        <StartSlide
-          title={isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
-          machines={
-            <>
-              {machines.map((env) => (
-                <Machine key={env.environmentId} env={env} />
-              ))}
-              {addable.map((env) => (
-                <p key={env.environmentId} className="flex items-center gap-2 sm:justify-end">
-                  {env.label}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={connecting.has(env.environmentId)}
-                    onClick={() => void connect(env)}
-                  >
-                    {connecting.has(env.environmentId) ? <T>Connecting…</T> : <T>Connect</T>}
-                  </Button>
-                </p>
-              ))}
-            </>
-          }
-          actions={
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
-              <div className="flex justify-between gap-2 max-sm:-mx-3.5">
-                <Button size="lg" variant="ghost" onClick={close}>
-                  <T>Back</T>
-                </Button>
-                {canRetry && (canStart || isTooFew) ? (
-                  <Button size="lg" variant="ghost" onClick={reconnect}>
-                    <T>Reconnect</T>
-                  </Button>
-                ) : null}
+    <>
+      <StartSlide
+        title={isTooFew ? <T>Not enough prompts.</T> : <T>Your year in T3 Code.</T>}
+        machines={
+          <>
+            {machines.map((env) => (
+              <Machine key={env.environmentId} env={env} />
+            ))}
+            {addable.map((env) => (
+              <p key={env.environmentId} className="flex items-center gap-2 sm:justify-end">
+                {env.label}
                 <Button
-                  size="lg"
-                  variant="ghost"
-                  onClick={() => void navigate({ to: "/settings/connections" })}
+                  size="sm"
+                  variant="secondary"
+                  disabled={connecting.has(env.environmentId)}
+                  onClick={() => void connect(env)}
                 >
-                  <T>Connect devices</T>
+                  {connecting.has(env.environmentId) ? <T>Connecting…</T> : <T>Connect</T>}
                 </Button>
-              </div>
-              {isTooFew ? null : canRetry && !canStart && !isBusy ? (
-                <Button size="lg" onClick={reconnect}>
+              </p>
+            ))}
+          </>
+        }
+        actions={
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+            <div className="flex justify-between gap-2 max-sm:-mx-3.5">
+              <Button size="lg" variant="ghost" onClick={close}>
+                <T>Back</T>
+              </Button>
+              {canRetry && (canStart || isTooFew) ? (
+                <Button size="lg" variant="ghost" onClick={reconnect}>
                   <T>Reconnect</T>
                 </Button>
-              ) : machines.length === 0 && addable.length > 0 ? (
-                <Button
-                  size="lg"
-                  disabled={connecting.size > 0}
-                  onClick={() => addable.forEach((env) => void connect(env))}
-                >
-                  <T>Connect all</T>
-                </Button>
-              ) : (
-                <Button size="lg" disabled={!canStart} onClick={start}>
-                  {isBusy ? <T>Reading your year…</T> : <T>Start</T>}
-                </Button>
-              )}
+              ) : null}
+              <Button
+                size="lg"
+                variant="ghost"
+                onClick={() => void navigate({ to: "/settings/connections" })}
+              >
+                <T>Connect devices</T>
+              </Button>
             </div>
-          }
-        />
-      ) : (
-        <WrappedStory
-          report={{ ...playing, ...(isSameCast ? { machines: live.report?.machines } : {}) }}
-          threadTitles={threadTitles}
-          appearance={resolvedTheme === "light" ? "light" : "dark"}
-          onClose={close}
-        />
-      )}
+            {isTooFew ? null : canRetry && !canStart && !isBusy ? (
+              <Button size="lg" onClick={reconnect}>
+                <T>Reconnect</T>
+              </Button>
+            ) : machines.length === 0 && addable.length > 0 ? (
+              <Button
+                size="lg"
+                disabled={connecting.size > 0}
+                onClick={() => addable.forEach((env) => void connect(env))}
+              >
+                <T>Connect all</T>
+              </Button>
+            ) : (
+              <>
+                {canStart && live.isLoading ? (
+                  <Button size="lg" variant="ghost" onClick={start}>
+                    <T>Start anyway</T>
+                  </Button>
+                ) : null}
+                <Button size="lg" disabled={!canStart || live.isLoading} onClick={start}>
+                  {isBusy || live.isLoading ? <T>Reading your year…</T> : <T>Start</T>}
+                </Button>
+              </>
+            )}
+          </div>
+        }
+      />
       {asksForUsage ? (
         <UsageAccessDialog
           prompts={openPrompts}
@@ -315,6 +342,6 @@ export function WrappedPage() {
           }
         />
       ) : null}
-    </div>
+    </>
   );
 }

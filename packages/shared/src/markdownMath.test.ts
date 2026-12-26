@@ -46,6 +46,14 @@ describe("chat math parsing", () => {
     expect(formulas("\\[\nx\n  \\]")).toEqual([["display", "x"]]);
   });
 
+  it("reads bracket math past a line Markdown would take for block syntax", () => {
+    const source = "\\[ x_a\n=\ny_b \\]\n\n\\[ x\n-\nb \\]";
+    expect(markdownMathRanges(source).map((range) => range.source)).toEqual([
+      "\\[ x_a\n=\ny_b \\]",
+      "\\[ x\n-\nb \\]",
+    ]);
+  });
+
   it.each(["\\[\n  ", "\\[\n1]"])("keeps unclosed bracket math as text in %j", (markdown) => {
     expect(formulas(markdown)).toEqual([]);
   });

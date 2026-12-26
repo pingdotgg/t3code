@@ -31,6 +31,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations, environmentShell } from "../../state/environments.ts";
+import { moveUnsentNewChats } from "../../state/newChat.ts";
 import { projectEnvironment, projectGroupsAtom } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, sessionHasScope } from "../../state/server.ts";
@@ -93,6 +94,7 @@ function planRemoval(
       })),
       groupMemberCount: members.length,
       hasOtherMembers: false,
+      checkouts: members,
       displayName: deriveProjectGroupLabel({
         groupKey: group.key,
         representative: members[0]!,
@@ -107,14 +109,31 @@ function planRemoval(
   );
 }
 
-const deleteMember = (
-  member: EnvironmentProject,
+/** Runs `deleteAll`, then moves the unsent chats of the checkouts it removed, even if it stopped early. */
+async function removeMembers(
   removal: ReturnType<typeof planRemoval>,
-): Promise<AtomCommandResult<unknown, unknown>> =>
-  runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
-    environmentId: member.environmentId,
-    input: { projectId: member.id, force: true, ...removal.confirmedThreads(member) },
+  deleteAll: (
+    deleteMember: (member: EnvironmentProject) => Promise<AtomCommandResult<unknown, unknown>>,
+  ) => Promise<boolean>,
+): Promise<boolean> {
+  const removed: EnvironmentProject[] = [];
+  const allRemoved = await deleteAll(async (member) => {
+    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.delete, {
+      environmentId: member.environmentId,
+      input: { projectId: member.id, force: true, ...removal.confirmedThreads(member) },
+    });
+    if (result._tag === "Success") removed.push(member);
+    return result;
   });
+  for (const { from, to } of removal.draftMoves(removed)) {
+    if (to === undefined) continue;
+    await moveUnsentNewChats(
+      { environmentId: from.environmentId, projectId: from.id },
+      { environmentId: to.environmentId, projectId: to.id },
+    );
+  }
+  return allRemoved;
+}
 
 let confirming = false;
 
@@ -152,14 +171,16 @@ async function confirmRemoveProject(group: ProjectGroup<EnvironmentProject>): Pr
       );
       return false;
     }
-    for (const member of members) {
-      const failure = failureText(await deleteMember(member, removal));
-      if (failure !== null) {
-        void showAlert(mNow(msg`Failed to remove "${{ project: member.title }}"`), failure);
-        return false;
+    return await removeMembers(removal, async (deleteMember) => {
+      for (const member of members) {
+        const failure = failureText(await deleteMember(member));
+        if (failure !== null) {
+          void showAlert(mNow(msg`Failed to remove "${{ project: member.title }}"`), failure);
+          return false;
+        }
       }
-    }
-    return true;
+      return true;
+    });
   });
   return removed ?? false;
 }
@@ -339,7 +360,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
       onConfirm: () => {
         const armed = armedRemovals.current.get(key) ?? removal;
         void runProjectRemoval(appAtomRegistry, targets, () =>
-          runAll(targets, (member) => deleteMember(member, armed)),
+          removeMembers(armed, (deleteMember) => runAll(targets, deleteMember)),
         ).then((removed) => {
           if (!removed || targets.length !== members.length) return;
           // goBack() closes whichever page is on top, and the user may have left this one.
