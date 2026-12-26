@@ -145,6 +145,9 @@ import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";
+// inlineRequires runs a module on first use. These register listeners and file types at launch.
+import "@t3tools/client-runtime/highlighting-extensions";
+import "./state/use-selected-thread-requests";
 
 if (process.env.EXPO_PUBLIC_SHOWCASE === "1") {
   prepareNativeShowcaseCapture();

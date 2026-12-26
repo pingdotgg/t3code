@@ -5,7 +5,9 @@ import "./src/features/development/behavior-probe-entry";
 import "./src/i18n/intl-polyfills";
 import "./src/features/files/text-decoder-polyfill";
 import "./src/i18n/initializeI18n";
-// Record errors thrown while the rest of the app loads.
+// Record errors thrown while the rest of the app loads. inlineRequires delays observe.ts's own
+// import of expo-observe, which installs the JS error handler, so it is loaded here.
+import "expo-observe";
 import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
