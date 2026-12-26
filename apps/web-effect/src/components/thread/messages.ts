@@ -9,6 +9,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as UiSchema from "effect/ui/UiSchema";
 import { AssistantCitation } from "@t3tools/contracts/assistantCitations";
@@ -178,6 +179,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     restore: Schema.Array(RestoredFile),
     /** The message's terminal excerpts and diff comments, which its chips cite. */
     context: Schema.Array(CitedContextRecord),
+    /** The response the message replied to, while its text still points at it. */
+    replyTo: Schema.NullOr(ResponseContextRecord),
   },
   PressedLoadEarlier: {},
   /** The composer's Home key: the conversation's start, loading the history above it first. */

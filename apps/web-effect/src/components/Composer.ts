@@ -2049,7 +2049,7 @@ export class DisconnectServer extends Command.Service<DisconnectServer>()(
 /** The message that acts on a parent's pending ask. */
 const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
   ComposerAsk.match(ask, {
-    Insert: ({ text, thread, attachments, restore, context }) =>
+    Insert: ({ text, thread, attachments, restore, context, replyTo }) =>
       ComposerMessage.ReceivedInsert({
         seq,
         text,
@@ -2057,6 +2057,7 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
         ...(attachments ? { attachments } : {}),
         ...(restore ? { restore: [...restore] } : {}),
         ...(context ? { context } : {}),
+        ...(replyTo ? { replyTo } : {}),
       }),
     Replace: ({ id, text, attachments, previews }) =>
       ComposerMessage.ReceivedReplaceRequest({
@@ -9510,7 +9511,7 @@ export const ComposerNoDeps = ComposerDef.make({
     );
   },
   update: {
-    ReceivedInsert: ($, { seq, text, thread, attachments, restore, context }) => {
+    ReceivedInsert: ($, { seq, text, thread, attachments, restore, context, replyTo }) => {
       const inserted = thread === undefined ? text : threadReference($.props.environmentId, thread);
       const current = $.model.draft;
       const next =
@@ -9524,6 +9525,7 @@ export const ComposerNoDeps = ComposerDef.make({
       const step = writeDraft($, next, next.length)
         .evolve({
           panel: "none",
+          ...(replyTo === undefined || $.model.replyTo !== null ? {} : { replyTo }),
           ...(attachments === undefined
             ? {}
             : {
