@@ -488,12 +488,17 @@ export const Shell = {
     };
   },
 
-  threadRemoved(sequence: number, threadId: string | ThreadId): OrchestrationV2ShellStreamItemType {
+  threadRemoved(
+    sequence: number,
+    threadId: string | ThreadId,
+    options?: { readonly deleted?: true },
+  ): OrchestrationV2ShellStreamItemType {
     return {
       kind: "thread.removed",
       sequence,
       location: "active",
       threadId: typeof threadId === "string" ? ThreadId.make(threadId) : threadId,
+      ...options,
     };
   },
 

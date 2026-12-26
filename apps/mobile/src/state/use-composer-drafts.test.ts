@@ -183,7 +183,11 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
-import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
+import { startComposerDraftOperation } from "./composerDraftOperations";
+import {
+  appendUnsentQuestionAttachments,
+  moveQuestionAttachmentsToThread,
+} from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
   appendComposerDraftAttachments,
@@ -566,6 +570,32 @@ describe("mobile composer drafts", () => {
     ]);
   });
 
+  it("keeps attachments in the order they were added when an earlier one is ready last", () => {
+    const key = "environment:added-order";
+    const file = (id: string) => ({
+      type: "file" as const,
+      id,
+      name: `${id}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 1,
+      fileUri: `file:///${id}.txt`,
+    });
+    // A long pasted text is still being written when a picked file is ready.
+    const paste = startComposerDraftOperation(key);
+    const pick = startComposerDraftOperation(key);
+    appendComposerDraftAttachments(key, [file("picked")], { addition: pick.addition });
+    pick.finish();
+    appendComposerDraftAttachments(key, [file("pasted")], { addition: paste.addition });
+    paste.finish();
+    appendComposerDraftAttachments(key, [file("restored")], { restore: true });
+
+    expect(getComposerDraftSnapshot(key).attachments.map(({ id }) => id)).toEqual([
+      "pasted",
+      "picked",
+      "restored",
+    ]);
+  });
+
   it.each([
     { name: "notes.txt", mimeType: "text/plain" },
     { name: "document-photo.png", mimeType: "image/png" },
@@ -739,6 +769,14 @@ describe("mobile composer drafts", () => {
     await releaseUnusedComposerAttachmentFiles(images);
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
 
+    // A stopped question has nowhere else to keep them, so they go past the caps.
+    expect(appendUnsentQuestionAttachments(threadKey, images, { uncapped: true })).toBe(0);
+    expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);
+
+    appAtomRegistry.set(composerDraftsAtom, {
+      [threadKey]: thread,
+      [questionKey]: { text: "", attachments: images },
+    });
     setComposerDraftText(threadKey, "");
     expect(moveQuestionAttachmentsToThread(questionKey, threadKey)).toBe(true);
     expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(images);

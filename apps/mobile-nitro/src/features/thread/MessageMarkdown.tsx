@@ -94,6 +94,7 @@ import {
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
+import { MessageAudio } from "./MessageAudio.tsx";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
@@ -1060,9 +1061,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [navigation, onLinkPress, videoLinks],
   );
 
-  // Inline code spans that name files are links too.
+  // Inline code spans and bare paths that name files are links too.
   const hasLinkMenus =
-    !props.streaming && (text.includes("](") || text.includes("://") || text.includes("`"));
+    !props.streaming &&
+    (text.includes("](") || text.includes("/") || text.includes("`") || text.includes(":\\"));
   // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
   const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
   const diffRef = useMemo(
@@ -1276,6 +1278,17 @@ function MessageImage(props: {
   );
 
   if (resolved.kind === "file-link") {
+    if (resolved.audio) {
+      return (
+        <MessageAudio
+          key={resolved.href}
+          environmentId={threadRef.environmentId}
+          source={resolved.audio.source}
+          name={resolved.audio.name}
+          onOpen={() => onLinkPress(resolved.href)}
+        />
+      );
+    }
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
         <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>
