@@ -310,6 +310,11 @@ export interface CancelQueuedRunInput extends ThreadCommandInput {
   readonly runId: RunId;
 }
 
+export interface HoldQueuedRunForEditInput extends ThreadCommandInput {
+  readonly runId: RunId;
+  readonly held: boolean;
+}
+
 export interface ReorderQueuedRunInput extends ThreadCommandInput {
   readonly runId: RunId;
   readonly beforeRunId: RunId | null;
@@ -1330,6 +1335,27 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
     runId: input.runId,
   });
 });
+
+/**
+ * Succeeds with false only when the server refused the hold, as it does once the run has left
+ * the queue. Any other failure, such as an older server without edit holds, leaves editing as it
+ * was before holds existed.
+ */
+export const holdQueuedRunForEdit = Effect.fn("EnvironmentCommands.holdQueuedRunForEdit")(
+  function* (input: HoldQueuedRunForEditInput) {
+    return yield* dispatch({
+      type: "queued-run.edit-hold",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      runId: input.runId,
+      held: input.held,
+    }).pipe(
+      Effect.as(true),
+      Effect.catchTags({ OrchestrationV2DispatchCommandError: () => Effect.succeed(false) }),
+      Effect.orElseSucceed(() => true),
+    );
+  },
+);
 
 export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun")(function* (
   input: ReorderQueuedRunInput,

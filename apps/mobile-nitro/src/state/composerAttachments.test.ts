@@ -434,6 +434,8 @@ vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { canc
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
+    // The server holds the message, so the edit opens.
+    holdQueuedRunForEdit: { run: () => Effect.succeed(true) },
     editQueuedRun: {
       run: (_: unknown, { input }: { input: EditQueuedRunInput }) =>
         Effect.sync(() => {
@@ -475,7 +477,7 @@ it("saves without the queued file after deleting its last inline chip", async ()
     sizeBytes: file.sizeBytes,
   } as const;
   const originalText = "Summarize " + formatComposerContextReference(record);
-  beginQueuedRunEdit(ref, {
+  await beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
     originalText,

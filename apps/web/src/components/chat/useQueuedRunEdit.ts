@@ -253,6 +253,12 @@ export function useQueuedRunEdit(input: {
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const holdQueuedRun = useAtomCommand(threadEnvironment.holdQueuedRunForEdit, {
+    reportFailure: false,
+  });
+  const setEditHold = (threadId: ThreadId, runId: RunId, held: boolean) => {
+    void holdQueuedRun({ environmentId, input: { threadId, runId, held } });
+  };
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -323,19 +329,44 @@ export function useQueuedRunEdit(input: {
   };
 
   const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
+  const isStillQueued = (threadId: ThreadId, runId: RunId) =>
+    appAtomRegistry
+      .get(environmentThreadDetails.quietThreadAtom({ environmentId, threadId }))
+      ?.projection.runs.find((run) => run.id === runId)?.status === "queued";
 
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
-  const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
+  const openEdit = async (request: EditQueuedRunRequest, resume: boolean) => {
     if (activeThreadId === null || isSaveInFlight()) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
-    const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
-    if (
+    const settled = () =>
       resume &&
-      (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
-    )
+      (queuedRunEdits.get(editKey) !== null ||
+        !composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(target)));
+    if (settled()) return;
+    // The editor opens only once the server holds the message, so the queue cannot send the
+    // original text while it is being edited.
+    const hold = await holdQueuedRun({
+      environmentId,
+      input: { threadId: activeThreadId, runId: request.runId, held: true },
+    });
+    const held = hold._tag === "Success" && hold.value;
+    // A resumed edit whose message left the queue still opens, so it settles as usual. One still
+    // queued waits: another device holds it, or the reload's old connection has not released it
+    // yet. The run's next update retries.
+    if (!held && (!resume || isStillQueued(activeThreadId, request.runId))) return;
+    if (isSaveInFlight() || settled()) {
+      if (held) setEditHold(activeThreadId, request.runId, false);
       return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
+    }
+    const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
+    // Read after the wait: another Edit may have opened meanwhile, and its hold must not outlive it.
+    const displaced = queuedRunEdits.get(editKey);
+    // Released after the new hold: releasing first could let the queue start the new message.
+    if (displaced !== null && displaced.runId !== request.runId) {
+      clearEditDraft(displaced.runId);
+      setEditHold(displaced.threadId, displaced.runId, false);
+    }
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
     const context = message?.context;
@@ -484,7 +515,7 @@ export function useQueuedRunEdit(input: {
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
     if (activeThreadId === null || resumeBlocked) return;
-    resumeEdit({
+    void resumeEdit({
       runId: savedEditRun.id,
       messageId: savedEditMessage.id,
       text: savedEditMessage.text,
@@ -496,6 +527,7 @@ export function useQueuedRunEdit(input: {
     if (editing === null || isSaveInFlight()) return;
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
+    setEditHold(editing.threadId, editing.runId, false);
     focusComposerSoon();
   });
   /** Cancels the queued run of an edit already written to the stash. */

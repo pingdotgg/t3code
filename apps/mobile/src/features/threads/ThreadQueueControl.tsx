@@ -53,6 +53,7 @@ import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
+  getQueuedRunEdit,
   isQueuedRunEditSaving,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
@@ -165,6 +166,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
+  const holdForEdit = useAtomCommand(threadEnvironment.holdQueuedRunForEdit, {
+    label: "hold queued message for edit",
+    reportFailure: false,
+  });
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
@@ -201,6 +206,29 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
+      // The editor opens only once the server holds the message, so the queue cannot send the
+      // original text while it is being edited.
+      const hold = await holdForEdit({
+        ...target,
+        input: { threadId: target.threadId, runId, held: true },
+      });
+      if (hold._tag !== "Success" || !hold.value) return;
+      // A save that started meanwhile keeps its edit; this hold must not outlive the refusal.
+      if (isQueuedRunEditSaving(threadKey)) {
+        void holdForEdit({
+          ...target,
+          input: { threadId: target.threadId, runId, held: false },
+        });
+        return;
+      }
+      const previous = getQueuedRunEdit(threadKey);
+      // Released after the new hold: releasing first could let the queue start the new message.
+      if (previous !== null && previous.runId !== runId) {
+        void holdForEdit({
+          ...target,
+          input: { threadId: target.threadId, runId: previous.runId, held: false },
+        });
+      }
       beginQueuedRunEdit(
         threadKey,
         {
@@ -432,6 +460,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         {gt({
                           context: "status badge on the queued message being edited",
                         })`Editing`.toUpperCase()}
+                      </Text>
+                    ) : run.editHeld === true ? (
+                      // Held by an edit open on another client.
+                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-foreground-muted">
+                        {gt({
+                          context: "status badge on a queued message another edit holds back",
+                        })`Held for editing`}
                       </Text>
                     ) : null}
                   </Pressable>

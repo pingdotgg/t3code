@@ -652,7 +652,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       recover: runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
       recoverDelegatedTasks: runStartupPhase(
         "orchestration-v2.delegated-tasks.recover",
-        orchestrator.recoverDelegatedTasks,
+        orchestrator.recoverDelegatedTasks.pipe(Effect.andThen(orchestrator.releaseEditHolds)),
       ),
       // Recovery can rebind a thread to the folder it was launched with, and the worker starts turns.
       startEffectWorker: runStartupPhase(

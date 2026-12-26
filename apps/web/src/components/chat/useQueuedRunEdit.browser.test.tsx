@@ -45,6 +45,9 @@ const mocks = await vi.hoisted(async () => {
     promoteCommand: {},
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" | "Failure" }>>(),
     cancelCommand: {},
+    holdQueuedRun:
+      vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success"; readonly value: boolean }>>(),
+    holdCommand: {},
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
       Atom.make<ReadonlyArray<RunStatus> | null>(null).pipe(Atom.keepAlive),
@@ -58,7 +61,9 @@ vi.mock("../../state/use-atom-command", () => ({
       ? mocks.promoteQueuedRun
       : command === mocks.cancelCommand
         ? mocks.cancelQueuedRun
-        : mocks.editQueuedRun,
+        : command === mocks.holdCommand
+          ? mocks.holdQueuedRun
+          : mocks.editQueuedRun,
 }));
 
 vi.mock("../../hooks/useSettings", () => ({
@@ -76,6 +81,7 @@ vi.mock("../../state/threads", async () => {
       editQueuedRun: {},
       promoteQueuedRun: mocks.promoteCommand,
       cancelQueuedRun: mocks.cancelCommand,
+      holdQueuedRunForEdit: mocks.holdCommand,
     },
     environmentThreadDetails: {
       statusAtom: () => Atom.make("ready"),
@@ -118,6 +124,7 @@ const THREAD_A: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make(
 const THREAD_B: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-b") };
 const THREAD_C: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-c") };
 const THREAD_D: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-d") };
+const THREAD_E: ScopedThreadRef = { environmentId: ENV, threadId: ThreadId.make("thread-e") };
 const RUN = RunId.make("run-1");
 
 type HookResult = ReturnType<typeof useQueuedRunEdit>;
@@ -231,6 +238,7 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
+  mocks.holdQueuedRun.mockReset().mockResolvedValue({ _tag: "Success", value: true });
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -290,6 +298,55 @@ describe("useQueuedRunEdit", () => {
     expect(setThreadError).toHaveBeenCalledExactlyOnceWith(THREAD_A.threadId, null);
     expect(resetCursorState).toHaveBeenCalledOnce();
     expect(composer.promptRef.current).toBe("");
+  });
+
+  it("opens the editor only once the server holds the queued message", async () => {
+    const { hook } = setup();
+    const hold = Promise.withResolvers<{ readonly _tag: "Success"; readonly value: boolean }>();
+    mocks.holdQueuedRun.mockReturnValueOnce(hold.promise);
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    const begun = requireHook(hook).beginEdit({
+      runId: RUN,
+      messageId: MessageId.make("message-1"),
+      text: "original",
+      attachments: [],
+    });
+    await act(() => Promise.resolve());
+    expect(requireHook(hook).isEditing).toBe(false);
+    // The run left the queue before the hold reached the server, which refused it.
+    hold.resolve({ _tag: "Success", value: false });
+    await act(() => begun);
+    expect(requireHook(hook).isEditing).toBe(false);
+
+    // A second Edit opened before the first one's hold is answered displaces it, hold included.
+    const other = RunId.make("run-2");
+    appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+      { id: RUN, status: "queued" },
+      { id: other, status: "queued" },
+    ]);
+    const holds = [RUN, other].map(() =>
+      Promise.withResolvers<{ readonly _tag: "Success"; readonly value: boolean }>(),
+    );
+    for (const pending of holds) mocks.holdQueuedRun.mockReturnValueOnce(pending.promise);
+    const edits = [RUN, other].map((runId, index) =>
+      requireHook(hook).beginEdit({
+        runId,
+        messageId: MessageId.make(`message-${index + 1}`),
+        text: "original",
+        attachments: [],
+      }),
+    );
+    for (const pending of holds) pending.resolve({ _tag: "Success", value: true });
+    await act(() => Promise.all(edits));
+    await act(() => requireHook(hook).cancelEdit());
+    const released = mocks.holdQueuedRun.mock.calls
+      .map(
+        ([call]) =>
+          (call as { readonly input: { readonly runId: RunId; readonly held: boolean } }).input,
+      )
+      .filter((input) => !input.held)
+      .map((input) => input.runId);
+    expect(released.toSorted()).toEqual([RUN, other].toSorted());
   });
 
   it("saves an edited code fragment with its first line's indentation", async () => {
@@ -624,6 +681,33 @@ describe("useQueuedRunEdit", () => {
       expect(promptOf(thread)).toBe(expected.threadPrompt);
     },
   );
+
+  it("after a reload, a queued edit reopens only once the server holds its message again", async () => {
+    const { hook } = setup();
+    setRuns(THREAD_E, "queued");
+    const editTarget = queuedRunEditDraftId(THREAD_E, RUN);
+    useComposerDraftStore.getState().setPrompt(editTarget, "changed");
+    const message = { id: MessageId.make("message-1"), text: "original", attachments: [] };
+    // The reloaded page's old connection still holds the message, so the server refuses the hold.
+    mocks.holdQueuedRun.mockResolvedValueOnce({ _tag: "Success", value: false });
+    await using screen = await render(view(THREAD_E, "queued", hook, [message]));
+    await act(() => Promise.resolve());
+    expect(requireHook(hook).editingRunId).toBeNull();
+    expect(promptOf(editTarget)).toBe("changed");
+
+    // The old connection's release updates the run, and the edit reopens with its draft.
+    await screen.rerender(view(THREAD_E, "queued", hook, [message]));
+    await act(() => Promise.resolve());
+    expect(requireHook(hook).editingRunId).toBe(RUN);
+    expect(promptOf(editTarget)).toBe("changed");
+    const holds = mocks.holdQueuedRun.mock.calls.map(
+      ([call]) =>
+        (call as { readonly input: { readonly runId: RunId; readonly held: boolean } }).input,
+    );
+    expect(
+      holds.filter((input) => input.held && input.runId === RUN).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
 
   const RUN_2 = RunId.make("run-2");
   type MidSave = {
