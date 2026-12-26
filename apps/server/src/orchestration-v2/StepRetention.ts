@@ -282,9 +282,8 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   });
 
   /**
-   * A finished step's node repeats its item, so `withStepNodes` in ProjectionStore rebuilds it for
-   * clients. A run's node goes only under its last attempt, where the rebuild puts it, and only
-   * once the run is over: a steer can still start another attempt of a running one.
+   * `withStepNodes` in ProjectionStore rebuilds a run's finished steps as direct children of the
+   * last attempt's root. Wait until the run is over because a steer can still start another attempt.
    */
   const deleteStepNodes = Effect.fnUntraced(function* (betweenPages: Effect.Effect<void>) {
     const rebuilt = sql`
@@ -303,6 +302,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
           WHERE run.run_id = node.run_id
             AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
         )
+        AND node.parent_node_id = node.root_node_id
         AND node.root_node_id = (
           SELECT root_node_id FROM orchestration_v2_projection_run_attempts AS attempt
           WHERE attempt.run_id = node.run_id
