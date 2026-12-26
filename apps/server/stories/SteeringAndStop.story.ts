@@ -1145,4 +1145,34 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66535] a completion reported while a stopped turn's history is checked is kept",
+    () => {
+      const thread = Thread.ref("stopped-history-check");
+      const completed = Story.projection(thread, ({ providerTurns }) => {
+        assert.equal(providerTurns[0]?.status, "completed");
+        assert.isUndefined(providerTurns[0]?.promptDropped);
+      });
+      return Story.make({
+        name: "stopped-history-check",
+        providers: { codex: { scriptNativeTurnKept: true } },
+      })(
+        Story.runningTurn(thread, "first"),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("3 seconds"),
+        Story.runs(thread, ["interrupted"]),
+        Story.when(Thread.send(thread, "second")),
+        Story.call(Provider.nativeTurnKept, { threadId: thread }),
+        Story.emit(Provider.turnCompleted(thread)),
+        completed,
+        Story.succeed(Provider.nativeTurnKept, false),
+        completed,
+        Story.turnStarts(thread, /second/),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
 });
