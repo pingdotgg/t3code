@@ -147,6 +147,51 @@ describe("createInboxReturnTracker", () => {
     expect(tracker.returnedAt(returned)).toBeUndefined();
   });
 
+  it("keeps the open thread's place for two seconds after each send", () => {
+    const tracker = createInboxReturnTracker();
+    const top = { ...thread("top", false), createdAt: "2026-06-02T00:00:00.000Z" };
+    const open = thread("open", false);
+    const key = `${environmentId}:open`;
+    const send = (second: number) => ({
+      ...thread("open", true),
+      latestRun: {
+        runId: RunId.make(`run-${second}`),
+        status: "running" as const,
+        assistantMessageId: null,
+        requestedAt: `2026-06-03T00:00:0${second}.000Z`,
+        startedAt: null,
+        completedAt: null,
+      },
+    });
+    const order = (row: typeof open | ReturnType<typeof send>) =>
+      sortInboxThreadsByReturn([row, top], tracker.returnedAt).map(({ id }) => id);
+
+    tracker.observe([top, open], key);
+    const first = send(1);
+    tracker.observe([top, first], key);
+    expect(tracker.isWorking(first)).toBe(false);
+    expect(order(first)).toEqual(["top", "open"]);
+
+    vi.advanceTimersByTime(1_500);
+    const ended = { ...first, runtime: null };
+    tracker.observe([top, ended], key);
+    expect(order(ended)).toEqual(["top", "open"]);
+    const second = send(2);
+    tracker.observe([top, second], key);
+    vi.advanceTimersByTime(1_999);
+    expect(tracker.isWorking(second)).toBe(false);
+    expect(order(second)).toEqual(["top", "open"]);
+    vi.advanceTimersByTime(1);
+    expect(tracker.isWorking(second)).toBe(true);
+
+    const other = createInboxReturnTracker();
+    other.observe([top, open], key);
+    other.observe([top, first], key);
+    other.observe([top, first], `${environmentId}:top`);
+    expect(other.isWorking(first)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stamps only stable returns and sorts them in their actual return order", () => {
     const tracker = createInboxReturnTracker();
     const a = { ...thread("a", false), createdAt: "1970-01-01T00:00:00Z" };
