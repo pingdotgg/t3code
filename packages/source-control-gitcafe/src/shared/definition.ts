@@ -14,7 +14,6 @@ import {
   parseIssuePath,
   projectChangeRequestHost,
   repositoryUrlFromPagePath,
-  type SourceControlMediaUrl,
 } from "@t3tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
@@ -32,15 +31,6 @@ function parseChangeRequestUrl(url: URL) {
   return GITCAFE_HOSTS.has(url.hostname.toLowerCase())
     ? parseChangeRequestPath(url, CHANGE_REQUEST_PATH)
     : null;
-}
-
-const ATTACHMENT_PATH = /^\/api\/attachments\/([\w-]+)$/u;
-
-/** A private repository's attachments answer 404 to a request without the viewer's token. */
-function gitCafeMediaUrl(url: URL): SourceControlMediaUrl | null {
-  if (url.protocol !== "https:" || !GITCAFE_HOSTS.has(url.host)) return null;
-  const id = ATTACHMENT_PATH.exec(url.pathname)?.[1];
-  return id === undefined ? null : { fetchUrl: `${url.origin}${url.pathname}`, fileName: id };
 }
 
 const KIND = SourceControlProviderKind.make("gitcafe");
@@ -136,7 +126,13 @@ export const definition = defineSourceControl({
     isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
-  mediaUrl: gitCafeMediaUrl,
+  // A private repository's attachments answer 404 to a request without the viewer's token.
+  mediaUrl: ({ protocol, host, pathname }) => {
+    const id = /^\/api\/attachments\/([\w-]+)$/u.exec(pathname)?.[1];
+    return id && protocol === "https:" && GITCAFE_HOSTS.has(host)
+      ? { fetchUrl: `https://${host}${pathname}`, fileName: id }
+      : null;
+  },
   settings,
 });
 
