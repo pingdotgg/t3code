@@ -15,6 +15,7 @@ const harness = vi.hoisted(() => ({
   rows: new Map<string, PressProps>(),
   buttons: new Map<string, PressProps>(),
   checkouts: [] as string[],
+  sourceControlDiscoveries: 0,
   pages: new Map<string, unknown>(),
   footer: undefined as string | undefined,
   // Requests this returns true for stay unanswered until the test sets their atom.
@@ -81,7 +82,12 @@ vi.mock("../../../state/use-vcs-action-state", () => ({
   useVcsActionState: () => ({ currentLabel: null, hookName: null }),
 }));
 vi.mock("../../../state/sourceControl", () => ({
-  sourceControlEnvironment: { discovery: () => null },
+  sourceControlEnvironment: {
+    discovery: () => {
+      harness.sourceControlDiscoveries += 1;
+      return null;
+    },
+  },
 }));
 vi.mock("../../../state/atom-registry", () => ({ appAtomRegistry: { refresh: () => {} } }));
 vi.mock("../../../state/session", () => ({ environmentSession: {} }));
@@ -154,6 +160,7 @@ function setup() {
   harness.rows.clear();
   harness.buttons.clear();
   harness.checkouts = [];
+  harness.sourceControlDiscoveries = 0;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   const root = createRoot(document.createElement("div"));
@@ -206,4 +213,10 @@ it("reaches local branches past the first page and checks them out", async () =>
   expect(harness.buttons.has("Load more")).toBe(false);
   await act(async () => harness.rows.get("feature/branch-104")!.onPress());
   expect(harness.checkouts).toEqual(["feature/branch-104"]);
+});
+
+it("reads the thread's git state without running source-control discovery", () => {
+  using _screen = setup();
+  expect(harness.rows.has("main")).toBe(true);
+  expect(harness.sourceControlDiscoveries).toBe(0);
 });
