@@ -24,18 +24,19 @@ vi.mock(import("./ReadOnlySourcePreview"), () => ({
 // 10-17 s per test on loaded CI runners. These tests cover fetching, preparation and remounts, so
 // the stand-in shows the prepared body's text instead of laying it out.
 vi.mock(import("./office/WordDocument"), async () => {
-  const { use } = await import("react");
+  const { useEffect, useState } = await import("react");
   const { default: Zip } = await import("jszip");
-  const texts = new WeakMap<ArrayBuffer, Promise<string>>();
   const read = (bytes: ArrayBuffer) =>
     Zip.loadAsync(bytes)
       .then((zip) => zip.file("word/document.xml")!.async("string"))
       .then((xml) => xml.replace(/<[^>]+>/g, " "));
   return {
-    default: ({ bytes }: { bytes: ArrayBuffer }) => {
-      let text = texts.get(bytes);
-      if (!text) texts.set(bytes, (text = read(bytes)));
-      return <pre>{use(text)}</pre>;
+    default: function WordDocument({ bytes, onError }) {
+      const [text, setText] = useState("");
+      useEffect(() => {
+        read(bytes).then(setText, onError);
+      }, [bytes, onError]);
+      return <pre>{text}</pre>;
     },
   };
 });
