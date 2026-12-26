@@ -20,10 +20,12 @@ import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
+import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import {
   availableRelayEnvironmentsAtom,
   cloudAccountAtom,
@@ -141,7 +143,9 @@ export function ConnectionDiagnosisDetails(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { diagnosis } = props;
+  const { pairAgain } = diagnosis;
   const mark = {
     ok: "checkmark.circle",
     failed: "xmark.circle",
@@ -179,6 +183,14 @@ export function ConnectionDiagnosisDetails(props: {
       <Text fontSize={12} color={theme.muted} numberOfLines={0}>
         {diagnosis.facts.map(([label, value]) => `${label}: ${value}`).join("\n")}
       </Text>
+      {pairAgain ? (
+        <PillButton
+          icon="link"
+          title={m(msg("Pair again"))}
+          tone="primary"
+          onPress={() => navigation.push("AddEnvironment", { linked: pairAgain })}
+        />
+      ) : null}
       <PillButton
         icon="doc.on.doc"
         title={m(msg("Copy diagnostics"))}
@@ -278,6 +290,7 @@ function FormField(props: {
         <TextInput
           defaultValue={props.defaultValue}
           placeholder={props.placeholder}
+          verbatim
           onTextChanged={(change) => props.onChange(change.text)}
           layout={{ height: 42 }}
         />
@@ -322,7 +335,8 @@ export function ConnectionEnvironmentRow(props: {
   const label = entry.target.label;
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
-  const [urlInput, setUrlInput] = useState(displayUrl);
+  const [draftUrl, setDraftUrl] = useState<string | null>(null);
+  const urlInput = draftUrl ?? displayUrl;
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const statusLabel =
@@ -342,6 +356,7 @@ export function ConnectionEnvironmentRow(props: {
       httpBaseUrl: urlInput.trim(),
     });
     if (result._tag === "Success") {
+      setDraftUrl(null);
       props.onToggle();
       return;
     }
@@ -474,10 +489,11 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           ) : (
             <FormField
+              key={displayUrl}
               label="URL"
               placeholder="192.168.1.100:8080"
-              defaultValue={displayUrl}
-              onChange={setUrlInput}
+              defaultValue={urlInput}
+              onChange={setDraftUrl}
             />
           )}
           <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>

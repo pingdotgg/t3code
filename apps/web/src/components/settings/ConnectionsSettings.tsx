@@ -1657,7 +1657,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               key={addPrefill?.environmentId ?? "any"}
               open={addBackendDialogOpen || addPrefill !== null}
               prefill={addPrefill}
-              routeTarget={routeTarget}
+              routeTarget={addPrefill === null ? routeTarget : null}
               error={savedBackendError}
               savedEnvironments={savedEnvironments}
               onOpenChange={handleAddBackendDialogOpenChange}

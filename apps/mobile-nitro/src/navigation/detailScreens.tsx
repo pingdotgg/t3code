@@ -35,6 +35,7 @@ import { PullRequestReviewScreen } from "../features/pull-requests/PullRequestRe
 import { PullRequestScreen } from "../features/pull-requests/PullRequestScreen.tsx";
 import { ReviewCommentScreen } from "../features/review/ReviewCommentScreen.tsx";
 import { ThreadReviewScreen } from "../features/review/ThreadReviewScreen.tsx";
+import { AddEnvironmentScreen } from "../features/settings/AddEnvironmentScreen.tsx";
 import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.tsx";
 import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
@@ -96,6 +97,16 @@ export function detailScreens(m: MessageResolver) {
         name="NewChatEnvironment"
         component={NewChatEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
+      />
+      <DetailStack.Screen
+        name="AddEnvironment"
+        component={AddEnvironmentScreen}
+        getId={({ params }) => params?.linked?.environmentId ?? "AddEnvironment"}
+        options={({ route: { params } }) => ({
+          title: params?.linked
+            ? m(msg`Connect to ${{ environment: params.linked.label }}`)
+            : m(msg("Add Environment")),
+        })}
       />
       <DetailStack.Screen
         name="Wrapped"

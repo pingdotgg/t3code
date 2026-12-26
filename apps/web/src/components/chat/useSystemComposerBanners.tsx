@@ -16,7 +16,10 @@ import { WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
 import { retryClerkLoad } from "../clerk/clerkLoadFailure";
-import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
+import {
+  ConnectionDiagnosisHeadline,
+  PairAgainButton,
+} from "../settings/ConnectionDiagnosisDetails";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
   useEnvironmentDisconnectDelay,
@@ -234,6 +237,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: (
           <>
+            {activeEnvironment ? <PairAgainButton environment={activeEnvironment} /> : null}
             {disconnectAction}
             <Button
               size="xs"

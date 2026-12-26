@@ -378,6 +378,7 @@ export interface ThreadDetailScreenProps {
   /** Queues a standalone text command, such as `/goal clear`, without touching the draft. */
   readonly onSendCommand: (text: string) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
+  readonly onPairAgain: (() => void) | null;
   readonly canSwitchThreadProvider: boolean;
   readonly onRespondToApproval: ApprovalResponder;
   readonly onSelectUserInputOption: (
@@ -1025,6 +1026,7 @@ function ThreadDetailBody(
         connectionState: props.connectionStateLabel,
         environmentLabel: props.environmentLabel,
         onReconnect: props.onReconnectEnvironment,
+        onPairAgain: props.onPairAgain,
       },
       messages,
     );

@@ -105,6 +105,16 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
           expectZeroTokenExchanges: true,
         }),
 
+        // Pairing hostA again at an address where another machine answers keeps the code unspent.
+        Auth.setIdentity(attacker, null),
+        Onboarding.expectPairBlocked(attacker, {
+          pairingCode: "pair-again-code",
+          expectedEnvironmentId: hostA.environmentId,
+          reason: "configuration",
+          expectZeroTokenExchanges: true,
+        }),
+        Onboarding.expectStorage(hostA, { routeCount: 1 }),
+
         // Failed 401 preserves traceId and leaves disabled entry untouched.
         Story.Client.setEnabled(hostA, false),
         Story.Host.configure(hostA, "401 /oauth/token once", (h) =>

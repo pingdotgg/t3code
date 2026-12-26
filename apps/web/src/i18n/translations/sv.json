@@ -8086,6 +8086,7 @@
   "60c0e3f0470094ed": "försöker igen",
   "74b46fd56ceaa769": ["försöker igen om ", ["seconds"], " s"],
   "4187799b9263e070": "Kunde inte kopiera diagnostiken",
+  "ecf6034d7dbbc739": "Parkoppla igen",
   "9c298fe9d4700ca6": ["försök ", { "i": 1, "v": "v" }],
   "30da3cd3e5597bc9": "Vad du kan prova",
   "988aa861f1b7241d": "Mer information",

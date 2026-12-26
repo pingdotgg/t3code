@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   AVAILABLE_CONNECTION_STATE,
   type ConnectionDiagnosis,
@@ -8,6 +8,7 @@ import {
   hasRelayRoute,
   presentConnectionDiagnosis,
 } from "@t3tools/client-runtime/connection";
+import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -15,7 +16,9 @@ import { ChevronRightIcon } from "lucide-react";
 
 import { APP_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
+import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+import { addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -44,6 +47,7 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
     environment.entry.enabled && phase !== "connected" && phase !== "unsupported"
       ? presentConnectionDiagnosis(
           {
+            entry: environment.entry,
             hostLabel: environment.label,
             state,
             via: relayOnly ? "relay" : "direct",
@@ -65,6 +69,32 @@ export function ConnectionDiagnosisHeadline({
   readonly environment: EnvironmentPresentation;
 }) {
   return useConnectionDiagnosis(environment).diagnosis?.headline ?? null;
+}
+
+/** Opens the pairing dialog bound to this environment, where a new code fixes the failure. */
+export function PairAgainButton({
+  environment,
+}: {
+  readonly environment: EnvironmentPresentation;
+}) {
+  const pairAgain = useConnectionDiagnosis(environment).diagnosis?.pairAgain;
+  const setPrefill = useAtomSet(addEnvironmentPrefillAtom);
+  const navigate = useNavigate();
+  // The desktop app signs in to its own local backends, and pairing does not replace those.
+  if (!pairAgain || isDesktopLocalConnectionTarget(environment.entry.target)) return null;
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="outline"
+      onClick={() => {
+        setPrefill(pairAgain);
+        void navigate({ to: "/settings/connections" });
+      }}
+    >
+      <T>Pair again</T>
+    </Button>
+  );
 }
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
@@ -136,13 +166,13 @@ export function ConnectionDiagnosisSummary({
 
 /** Hops in order, what to try, the facts, and the actions. */
 export function ConnectionDiagnosisPanel({
-  hostLabel,
+  environment,
   diagnosis,
   onRetry,
   reloadsToRetry,
   onAddRoute,
 }: {
-  readonly hostLabel: string;
+  readonly environment: EnvironmentPresentation;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
   readonly reloadsToRetry: boolean;
@@ -213,6 +243,7 @@ export function ConnectionDiagnosisPanel({
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
+        <PairAgainButton environment={environment} />
         <Button
           type="button"
           size="xs"
@@ -226,7 +257,7 @@ export function ConnectionDiagnosisPanel({
           size="xs"
           variant="outline"
           onClick={() => {
-            const text = connectionDiagnosisText(hostLabel, diagnosis);
+            const text = connectionDiagnosisText(environment.label, diagnosis);
             copyToClipboard(text, undefined);
           }}
         >

@@ -47,7 +47,7 @@ Free T3 Connect accounts can link up to **3 host machines** (phones and browsers
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `t3 up --lan` (background service) or `t3 serve --lan` (foreground), then run `t3 pair` to generate a QR code / pairing URL (`t3code://pair` opens directly in the desktop app).
 - **Hosted web app (`app.t3.codes`)**: Requires an HTTPS endpoint (T3 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
-- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
+- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair. When one has ended, open the environment's details in **Settings → Environments** and choose **Pair again** with a new code from the host.
 
 ### Reach one machine several ways
 

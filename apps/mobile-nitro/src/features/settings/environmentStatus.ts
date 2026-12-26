@@ -66,6 +66,7 @@ export function connectionDiagnosis(
     connectionRoutes(presentation.entry).length === 1 && hasRelayRoute(presentation.entry);
   return presentConnectionDiagnosis(
     {
+      entry: presentation.entry,
       hostLabel: presentation.entry.target.label,
       state,
       via: relayOnly ? "relay" : "direct",

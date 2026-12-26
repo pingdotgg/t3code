@@ -66,8 +66,8 @@ export function ConnectionEnvironmentRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
-  const url = props.draftUrl ?? localUrl;
+  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  const url = props.draftUrl ?? localUrl ?? props.environment.displayUrl;
   const setUrl = (nextUrl: string) => {
     setLocalUrl(nextUrl);
     props.onDraftUrlChange?.(props.environment.environmentId, nextUrl);
@@ -98,7 +98,7 @@ export function ConnectionEnvironmentRow(props: {
       displayUrl: trimmedUrl,
     });
     if (AsyncResult.isSuccess(result)) {
-      setLocalUrl(trimmedUrl);
+      setLocalUrl(null);
       props.onDraftUrlChange?.(props.environment.environmentId, undefined);
       props.onToggle();
       return;
