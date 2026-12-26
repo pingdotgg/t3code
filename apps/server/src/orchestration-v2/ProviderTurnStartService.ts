@@ -158,34 +158,26 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
+/**
+ * Running turns of attempts that can no longer own one. A run can move to another provider and back,
+ * so its current provider thread does not say where its earlier attempts ran.
+ */
 function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
-  run: Pick<OrchestrationV2Run, "ordinal">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
 ) {
-  const attemptsByRun = Map.groupBy(projection.attempts, (attempt) => attempt.runId);
-  const abandonedRuns = new Map<string | null, OrchestrationV2Run>();
-  for (const previous of projection.runs) {
-    if (
-      previous.ordinal >= run.ordinal ||
-      previous.providerThreadId !== providerThreadId ||
-      !NON_COMPLETING_TERMINAL_RUN_STATUSES.has(previous.status)
-    ) {
-      continue;
-    }
-    if (previous.activeAttemptId !== null) {
-      abandonedRuns.set(previous.activeAttemptId, previous);
-    }
-    for (const attempt of attemptsByRun.get(previous.id) ?? []) {
-      abandonedRuns.set(attempt.id, previous);
-    }
-  }
+  const runs = new Map(projection.runs.map((run) => [run.id, run]));
+  const attempts = new Map<string | null, OrchestrationV2RunAttempt>(
+    projection.attempts.map((attempt) => [attempt.id, attempt]),
+  );
   return projection.providerTurns.flatMap((turn) => {
-    const previous = abandonedRuns.get(turn.runAttemptId);
-    return turn.providerThreadId === providerThreadId &&
-      turn.status === "running" &&
-      previous !== undefined
-      ? [{ turn, run: previous }]
+    if (turn.providerThreadId !== providerThreadId || turn.status !== "running") return [];
+    const attempt = attempts.get(turn.runAttemptId);
+    if (attempt === undefined) return [];
+    const run = runs.get(attempt.runId);
+    return run !== undefined &&
+      (run.activeAttemptId !== attempt.id || NON_COMPLETING_TERMINAL_RUN_STATUSES.has(run.status))
+      ? [{ turn, attempt }]
       : [];
   });
 }
@@ -1665,10 +1657,10 @@ export const layer: Layer.Layer<
         (candidate) => candidate.id === providerSessionId,
       );
       // A run that ended without completing can leave its provider turn projected as
-      // running when the agent ignored Stop or an interrupt timed out. Every attempt
-      // of such a run owns a possible abandoned turn, including attempts a steering
-      // restart superseded, and the session cannot be reused until those turns stop.
-      const abandonedTurns = abandonedProviderTurns(projection, run, providerThread.id);
+      // running when the agent ignored Stop or an interrupt timed out. So can an attempt
+      // a steering restart superseded, however its run ended. The session cannot be
+      // reused until those turns stop.
+      const abandonedTurns = abandonedProviderTurns(projection, providerThread.id);
       const abandonedTurn = abandonedTurns.at(-1)?.turn;
       let providerTurns = projection.providerTurns;
       if (abandonedTurn !== undefined) {
@@ -1695,15 +1687,15 @@ export const layer: Layer.Layer<
           }
         }
         const completedAt = yield* DateTime.now;
-        const repairEvents = yield* Effect.forEach(abandonedTurns, ({ turn, run: abandonedRun }) =>
+        const repairEvents = yield* Effect.forEach(abandonedTurns, ({ turn, attempt: abandoned }) =>
           Effect.gen(function* () {
             return {
               id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
               type: "provider-turn.updated" as const,
               threadId: projection.thread.id,
-              runId: abandonedRun.id,
+              runId: abandoned.runId,
               nodeId: turn.nodeId,
-              providerInstanceId: abandonedRun.providerInstanceId,
+              providerInstanceId: abandoned.providerInstanceId,
               occurredAt: completedAt,
               payload: { ...turn, status: "interrupted" as const, completedAt },
             };
