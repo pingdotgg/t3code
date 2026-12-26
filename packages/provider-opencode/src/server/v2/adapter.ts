@@ -7008,7 +7008,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
           Effect.ensuring(Effect.sync(() => owner.leftovers.delete(subagentId))),
         );
-        if (data == null) return undefined;
+        if (data == null || threads.get(owner.sessionId) !== owner) return undefined;
         const index = data.findLastIndex(
           (message) =>
             message.type === "idle" &&
