@@ -114,6 +114,61 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     yield* sessions.clear(a);
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, []);
+
+    // A shared provider keeps a thread's MCP config cached across idle unload, so
+    // endStartupLoad releases only that load's hold without clearing the row on its own.
+    yield* open(a);
+    const loadA1 = {};
+    const loadB1 = {};
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, loadA1);
+    yield* sessions.reportStartup(b, instance, name, null, undefined, loadB1);
+    assert.deepEqual(yield* signInThreads, [a]);
+    yield* sessions.endStartupLoad(loadA1);
+    assert.deepEqual(yield* signInThreads, [a]);
+    // Late failures attributed to an already-ended load are rejected (even if rows are empty).
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, loadA1);
+    yield* sessions.reportStartup(b, instance, name, null, undefined, loadB1);
+    assert.deepEqual(yield* signInThreads, []);
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, loadA1);
+    assert.deepEqual(yield* signInThreads, []);
+
+    // Two live loads on the same app thread stay isolated in both directions: ending an older
+    // load neither blocks clearing its own failure nor drops a newer live load's failure.
+    const oldLoad = {};
+    const newLoad = {};
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, oldLoad);
+    yield* sessions.endStartupLoad(oldLoad);
+    yield* sessions.reportStartup(a, instance, name, null, undefined, newLoad);
+    assert.deepEqual(yield* signInThreads, []);
+
+    const oldLoad2 = {};
+    const newLoad2 = {};
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, newLoad2);
+    yield* sessions.endStartupLoad(oldLoad2);
+    yield* sessions.reportStartup(b, instance, name, null, undefined, loadB1);
+    assert.deepEqual(yield* signInThreads, [a]);
+    yield* sessions.endStartupLoad(newLoad2);
+    yield* sessions.reportStartup(b, instance, name, null, undefined, loadB1);
+    assert.deepEqual(yield* signInThreads, []);
+
+    // Re-reporting the same sign-in on a fresh load refreshes its sign-in recency order, and
+    // settling another thread drops an ended sibling load instead of handing the row back.
+    const c = ThreadId.make("c");
+    yield* open(c);
+    const loadA2 = {};
+    const loadA3 = {};
+    const loadC = {};
+    const loadB2 = {};
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, loadA2);
+    yield* sessions.reportStartup(c, instance, name, signIn(c), undefined, loadC);
+    yield* sessions.reportStartup(b, instance, name, signIn(b), undefined, loadB2);
+    yield* sessions.endStartupLoad(loadA2);
+    yield* sessions.reportStartup(a, instance, name, signIn(a), undefined, loadA3);
+    yield* sessions.reportStartup(b, instance, name, null, undefined, loadB2);
+    assert.deepEqual(yield* signInThreads, [a]);
+    yield* sessions.endStartupLoad(loadC);
+    yield* signedIn(a);
+    assert.deepEqual(yield* signInThreads, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

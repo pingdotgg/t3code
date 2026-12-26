@@ -6300,6 +6300,96 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest()))),
   );
 
+  it.effect(
+    "ends MCP startup loads when a Claude session closes even if the thread's MCP session config stays cached",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const siblingThreadId = ThreadId.make("thread-claude-mcp-sibling");
+        const sessionScope = yield* Scope.make();
+        const h = yield* makeClaudeHarness({
+          query: {
+            mcp: {
+              mcpServerStatus: Effect.succeed([{ name: "docs", status: "failed" }]),
+            },
+          },
+        }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+        yield* sessions.set(makeMcpSession(h.threadId));
+        yield* sessions.set(makeMcpSession(siblingThreadId));
+
+        yield* h.startTurn("Check docs");
+        yield* h.claude.emitAndWait(F.init({ mcp_servers: [{ name: "docs", status: "failed" }] }));
+        yield* h.finishTurn();
+        assert.deepEqual(
+          (yield* sessions.startupFailures).map(({ name }) => name),
+          ["docs"],
+        );
+
+        // While the Claude CLI process is live, a healthy sibling must keep the warning.
+        yield* sessions.reportStartup(
+          siblingThreadId,
+          CLAUDE_TEST_MODEL_SELECTION.instanceId,
+          "docs",
+          null,
+        );
+        assert.deepEqual(
+          (yield* sessions.startupFailures).map(({ name }) => name),
+          ["docs"],
+        );
+
+        // Closing the old Claude session ends its startup load without clearing the cached config
+        // (which a replacement session can still reuse), so a healthy sibling clears the row.
+        yield* Scope.close(sessionScope, Exit.void);
+        assert.isDefined(yield* sessions.read(h.threadId));
+        assert.deepEqual(
+          (yield* sessions.startupFailures).map(({ name }) => name),
+          ["docs"],
+        );
+        yield* sessions.reportStartup(
+          siblingThreadId,
+          CLAUDE_TEST_MODEL_SELECTION.instanceId,
+          "docs",
+          null,
+        );
+        assert.deepEqual(yield* sessions.startupFailures, []);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "closes a late-opening Claude query without leaking an MCP startup failure after session close",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const openEntered = yield* Deferred.make<void>();
+        const releaseOpen = yield* Deferred.make<void>();
+        let closeCount = 0;
+        const sessionScope = yield* Scope.make();
+        const h = yield* makeClaudeHarness({
+          query: {
+            mcp: { unavailableMcpServers: ["docs"] },
+            onOpen: () =>
+              Deferred.succeed(openEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseOpen)),
+              ),
+            onClose: () =>
+              Effect.sync(() => {
+                closeCount += 1;
+              }),
+          },
+        }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+        yield* sessions.set(makeMcpSession(h.threadId));
+
+        const turnFiber = yield* Effect.forkChild(Effect.exit(h.startTurn("Check docs")));
+        yield* Deferred.await(openEntered);
+        yield* Scope.close(sessionScope, Exit.void);
+        yield* Deferred.succeed(releaseOpen, undefined);
+        const turnExit = yield* Fiber.join(turnFiber);
+        assert.isTrue(Exit.isFailure(turnExit));
+        assert.strictEqual(closeCount, 1);
+        assert.deepEqual(yield* sessions.startupFailures, []);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #38284 #38541 MCP app model context rides on turns/steers once and resends after compaction
   it.effect(
     "sends MCP app model context with turns, deduplicates, rides on steers, and resends after compaction",
