@@ -80,6 +80,52 @@ describe("Spec: Provider turn startup", () => {
     );
   });
 
+  it.effect.each([
+    { supportsResumeTurn: true, agentFeedback: "auto", nativeResume: true },
+    { supportsResumeTurn: true, agentFeedback: "on-request", nativeResume: true },
+    { supportsResumeTurn: false, agentFeedback: "off", nativeResume: false },
+    { supportsResumeTurn: true, agentFeedback: "off", nativeResume: false, optOut: true },
+  ] as const)(
+    "recovers a usage-limited run (native=$nativeResume, feedback=$agentFeedback, resume=$supportsResumeTurn)",
+    ({ supportsResumeTurn, agentFeedback, nativeResume, ...options }) => {
+      const recovery = Story.make({
+        name: "usage-limit-native-resume",
+        providers: {
+          codex: {
+            supportsResumeTurn,
+            ...("optOut" in options ? { canResumeTurnAfterUsageLimit: () => false } : {}),
+          },
+        },
+        settings: { agentFeedback: { mode: agentFeedback } },
+      });
+      const thread = Thread.ref("usage-limited");
+      return recovery(
+        Story.runningTurn(thread, "Original request"),
+        Story.emit(
+          Provider.turnFailed(thread, {
+            message: "Plan limit reached.",
+            class: "usage_limit",
+            resetInMs: 60_000,
+          }),
+        ),
+        Story.when(Thread.recoverUsageLimit(thread)),
+        Story.advance("1 minute"),
+        Story.when(Thread.recoverUsageLimit(thread)),
+        nativeResume
+          ? [
+              Story.call(Provider.resumeTurn, { threadId: thread, agentFeedback }),
+              Story.succeed(Provider.resumeTurn),
+              Story.emit(Provider.turnRunning(thread)),
+            ]
+          : Story.turnStarts(thread, "Continue where you left off."),
+        Story.runs(thread, ["failed", "running"]),
+        Story.projection(thread, ({ runs }) => {
+          assert.equal(runs[1]?.usageLimitContinuationOfRunId, runs[0]?.id);
+        }),
+      );
+    },
+  );
+
   it.effect("uses the new steering instruction when a manual continuation is restarted", () => {
     const thread = Thread.ref("steered-continuation");
     return story(

@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
+import { limitRecoveryCommand } from "../../src/orchestration-v2/usageLimitRecovery.ts";
 import { clip } from "./Match.ts";
 import { StepFailed } from "./Report.ts";
 
@@ -884,6 +885,26 @@ export const Thread = {
           ? {}
           : { continuation: { messageId: ctx.nextMessageId("continuation"), ...input } }),
       };
+    }),
+  }),
+
+  recoverUsageLimit: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "recover usage-limited run",
+    threadId,
+    build: Effect.fn("Story.Thread.recoverUsageLimit")(function* (ctx, tid) {
+      const shell = yield* ctx.orchestrator
+        .getShellSnapshot()
+        .pipe(Effect.mapError((cause) => new StepFailed({ message: cause.message })));
+      const thread = yield* orFail(
+        shell.threads.find((thread) => thread.id === tid),
+        `Thread.recoverUsageLimit: no thread ${tid}`,
+      );
+      return yield* orFail(
+        limitRecoveryCommand(thread, true, DateTime.toEpochMillis(yield* DateTime.now)) ??
+          undefined,
+        `Thread.recoverUsageLimit: no recovery due for ${tid}`,
+      );
     }),
   }),
 };

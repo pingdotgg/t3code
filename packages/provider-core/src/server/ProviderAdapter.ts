@@ -1024,6 +1024,7 @@ export interface ProviderAdapterSessionRuntime {
   readonly startTurn: (
     input: ProviderAdapterTurnInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
+  readonly canResumeTurnAfterUsageLimit?: (modelSelection: ModelSelection) => boolean;
   readonly resumeTurn?: (
     input: ProviderAdapterResumeTurnInput,
   ) => Effect.Effect<void, ProviderAdapterError>;

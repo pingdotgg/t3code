@@ -50,11 +50,11 @@ export interface StoryOptions extends Pick<
   | "threadGroupsEnabled"
   | "continueThreadsAfterServerUpdate"
   | "responseStreamingMode"
+  | "settings"
   | "wrapProjectionStore"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
 }
 
 export interface StoryRunner<Key extends string> {

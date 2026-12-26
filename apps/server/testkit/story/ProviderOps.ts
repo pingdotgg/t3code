@@ -37,6 +37,7 @@ interface ResumeThreadCallView extends CallViewBase {
 
 interface ResumeTurnCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
+  readonly agentFeedback: ProviderAdapter.ProviderAdapterResumeTurnInput["agentFeedback"];
 }
 
 export interface StartTurnCallView extends CallViewBase {
