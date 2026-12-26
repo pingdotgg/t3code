@@ -5,6 +5,7 @@ import type { OpenCodeClient } from "@opencode/client/effect";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as P from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
@@ -175,10 +176,18 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   const password = yield* generatePassword;
   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
   const serverScope = yield* Effect.scope;
+  interface OwnedServerEntry {
+    readonly owner: OpenCodeServerOwner.OpenCodeServerOwner["Service"];
+    readonly getLatest: () => OpenCode2Connection | undefined;
+    readonly scope: Scope.Closeable | undefined;
+    borrowers: number;
+  }
   const makeOwnedEntry = Effect.fn("OpenCode2Server.makeOwnedEntry")(function* (
     environment: NodeJS.ProcessEnv,
-  ) {
+    scoped: boolean,
+  ): Effect.fn.Return<OwnedServerEntry> {
     let entryLatest: OpenCode2Connection | undefined;
+    const entryScope = scoped ? yield* Scope.fork(serverScope) : undefined;
     const entryOwner = yield* OpenCodeServerOwner.make({
       binaryPath: input.binaryPath,
       directory: input.directory,
@@ -194,51 +203,93 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
         ),
     }).pipe(
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
-      Effect.provideService(Scope.Scope, serverScope),
+      Effect.provideService(Scope.Scope, entryScope ?? serverScope),
+      Effect.onError(() =>
+        entryScope === undefined ? Effect.void : Scope.close(entryScope, Exit.void),
+      ),
     );
     return {
       owner: entryOwner,
       getLatest: () => entryLatest,
+      scope: entryScope,
+      borrowers: 0,
     };
   });
-  const defaultEntry = yield* makeOwnedEntry(input.environment);
-  const ownersByEnvKey = new Map<string, typeof defaultEntry>();
+  const defaultEntry = yield* makeOwnedEntry(input.environment, false);
+  const ownersByEnvKey = new Map<string, OwnedServerEntry>();
   const ownersLock = yield* Semaphore.make(1);
-  const resolveEntry = (extraEnvironment?: Readonly<Record<string, string>>) => {
+  const acquireEntry = (extraEnvironment?: Readonly<Record<string, string>>) => {
     const entries = Object.entries(extraEnvironment ?? {});
-    if (entries.length === 0) return Effect.succeed(defaultEntry);
+    if (entries.length === 0) return Effect.succeed({ entry: defaultEntry, scoped: false });
     const envKey = ProviderAdapter.runtimePolicyEnvironmentKey({
       environment: Object.fromEntries(entries.map(([name, value]) => [name, Redacted.make(value)])),
     });
     return ownersLock.withPermits(1)(
       Effect.suspend(() => {
         const existing = ownersByEnvKey.get(envKey);
-        if (existing !== undefined) return Effect.succeed(existing);
-        return makeOwnedEntry({ ...input.environment, ...extraEnvironment }).pipe(
-          Effect.tap((entry) =>
-            Effect.sync(() => {
-              ownersByEnvKey.set(envKey, entry);
-            }),
-          ),
+        if (existing !== undefined) {
+          existing.borrowers += 1;
+          return Effect.succeed({ entry: existing, scoped: true });
+        }
+        return makeOwnedEntry({ ...input.environment, ...extraEnvironment }, true).pipe(
+          Effect.map((entry) => {
+            entry.borrowers = 1;
+            ownersByEnvKey.set(envKey, entry);
+            return { entry, scoped: true };
+          }),
         );
       }),
     );
   };
+  const releaseEntry = (entry: OwnedServerEntry) =>
+    ownersLock.withPermits(1)(
+      Effect.sync(() => {
+        entry.borrowers = Math.max(0, entry.borrowers - 1);
+      }),
+    );
   return OpenCode2Server.of({
-    withConnection: Effect.fn("OpenCode2Server.withConnection")(function* (use, options) {
-      const entry = yield* resolveEntry(options?.extraEnvironment);
-      return yield* entry.owner.withServer((server) => {
-        const verifiedConnection = entry.getLatest();
-        return verifiedConnection?.url === server.url
-          ? use({ ...verifiedConnection, processExit: server.exitCode.pipe(Effect.asVoid) })
-          : Effect.die(new Error("OpenCode 2 server was lent before verification."));
-      });
+    withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use, options) {
+      return Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const { entry, scoped } = yield* acquireEntry(options?.extraEnvironment);
+          return yield* restore(
+            entry.owner.withServer((server) => {
+              const verifiedConnection = entry.getLatest();
+              return verifiedConnection?.url === server.url
+                ? use({ ...verifiedConnection, processExit: server.exitCode.pipe(Effect.asVoid) })
+                : Effect.die(new Error("OpenCode 2 server was lent before verification."));
+            }),
+          ).pipe(Effect.ensuring(scoped ? releaseEntry(entry) : Effect.void));
+        }),
+      );
     }),
     forget: Effect.void,
-    closeIdle: Effect.forEach(
-      [defaultEntry, ...ownersByEnvKey.values()],
-      (entry) => entry.owner.closeIdle,
-      { concurrency: "unbounded", discard: true },
+    closeIdle: Effect.suspend(() =>
+      Effect.gen(function* () {
+        yield* defaultEntry.owner.closeIdle;
+        const idleEntries = yield* ownersLock.withPermits(1)(
+          Effect.sync(() => {
+            const pruned: Array<OwnedServerEntry> = [];
+            for (const [envKey, entry] of ownersByEnvKey) {
+              if (entry.borrowers === 0) {
+                ownersByEnvKey.delete(envKey);
+                pruned.push(entry);
+              }
+            }
+            return pruned;
+          }),
+        );
+        yield* Effect.forEach(
+          idleEntries,
+          (entry) =>
+            entry.owner.closeIdle.pipe(
+              Effect.ensuring(
+                entry.scope === undefined ? Effect.void : Scope.close(entry.scope, Exit.void),
+              ),
+            ),
+          { concurrency: "unbounded", discard: true },
+        );
+      }),
     ),
     connections,
   });

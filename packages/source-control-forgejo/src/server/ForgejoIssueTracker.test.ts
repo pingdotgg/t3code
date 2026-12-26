@@ -9,6 +9,7 @@ import * as ForgejoIssueTracker from "./ForgejoIssueTracker.ts";
 
 const encode = (value: unknown) => JSON.stringify(value);
 const isForgejoCliError = Schema.is(ForgejoCli.ForgejoCliError);
+const TARGET = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
 
 const ISSUE = {
   number: 42,

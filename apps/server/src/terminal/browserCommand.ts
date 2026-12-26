@@ -38,7 +38,10 @@ export const writeTerminalBrowserCommand = Effect.fn("terminal.writeBrowserComma
     .map(quoteShell)
     .join(" ");
   yield* fs.makeDirectory(path.dirname(scriptPath), { recursive: true });
-  yield* fs.writeFileString(scriptPath, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${command} "$@"\n`);
+  yield* fs.writeFileString(
+    scriptPath,
+    `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${command} -- "$@"\n`,
+  );
   yield* fs.chmod(scriptPath, 0o755);
   return scriptPath;
 });

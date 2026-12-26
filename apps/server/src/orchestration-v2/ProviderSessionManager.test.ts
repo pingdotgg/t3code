@@ -34,6 +34,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -537,6 +538,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     >;
     readonly beforeOpen?: (input: {
       readonly providerSessionId: ProviderSessionId;
+      readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
@@ -764,6 +766,7 @@ function layerTest(input: {
   >;
   readonly beforeOpen?: (input: {
     readonly providerSessionId: ProviderSessionId;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly initialProviderItemIdentityVersion?: 2;
   }) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
@@ -7740,5 +7743,85 @@ it.effect(
         assert.equal(yield* archivesOfChild, 1);
         assert.equal(yield* archivesOfChild, 0);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000, unloads })), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 reopens a non-shared live session when runtimePolicy environment changes",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const openedEnvs: Array<Readonly<Record<string, string>>> = [];
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-env-switch");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+
+        const policyWithToken = (
+          token: string | undefined,
+        ): ProviderAdapter.ProviderAdapterV2RuntimePolicy =>
+          token === undefined
+            ? runtimePolicy
+            : { ...runtimePolicy, environment: { GH_TOKEN: Redacted.make(token) } };
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: policyWithToken("ghp_account_a"),
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: policyWithToken("ghp_account_a"),
+        });
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: policyWithToken("ghp_account_b"),
+        });
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy: policyWithToken(undefined),
+        });
+        assert.equal((yield* Ref.get(state)).openCount, 3);
+        assert.equal((yield* Ref.get(state)).closeCount, 2);
+        assert.deepEqual(openedEnvs, [
+          { GH_TOKEN: "ghp_account_a" },
+          { GH_TOKEN: "ghp_account_b" },
+          {},
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            beforeOpen: (input) =>
+              Effect.sync(() => {
+                openedEnvs.push(ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy));
+              }),
+          }),
+        ),
+        Effect.scoped,
+      );
     }),
 );

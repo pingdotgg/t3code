@@ -99,10 +99,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         });
         return {
           ...snapshot,
-          versionAdvisory:
-            state.source === "managed" && advisory.status === "behind_latest"
-              ? { ...advisory, canUpdate: true }
-              : advisory,
+          versionAdvisory: advisory,
         };
       });
   const setup = { canAuthenticate: true, canInstall: true };

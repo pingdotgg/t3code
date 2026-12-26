@@ -1,20 +1,41 @@
-const INTEGER = new Intl.NumberFormat("en-US");
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
+const MAX_CACHED_FORMATTERS = 32;
+const formatterCache = new Map<string, Intl.NumberFormat>();
 
-export function formatTokens(value: number): string {
-  if (Math.abs(Math.round(value)) < 1e3) return INTEGER.format(Math.round(value));
+function numberFormatter(locale: string, maximumFractionDigits: number): Intl.NumberFormat {
+  const key = `${locale}\0${maximumFractionDigits}`;
+  let formatter = formatterCache.get(key);
+  if (formatter === undefined) {
+    if (formatterCache.size >= MAX_CACHED_FORMATTERS) {
+      formatterCache.clear();
+    }
+    formatter = new Intl.NumberFormat(locale, { maximumFractionDigits });
+    formatterCache.set(key, formatter);
+  }
+  return formatter;
+}
+
+function fractionDigits(value: number): number {
+  const abs = Math.abs(value);
+  return abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+}
+
+export function formatTokens(value: number, locale = "en-US"): string {
+  const roundedInt = Math.round(value);
+  if (Math.abs(roundedInt) < 1e3) {
+    return numberFormatter(locale, 0).format(roundedInt === 0 ? 0 : roundedInt);
+  }
   let scaled = value / 1e3;
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
-  while (Math.abs(Number(trim(scaled))) >= 1e3 && unit < TOKEN_SUFFIXES.length - 1) {
+  while (
+    Math.abs(Number(scaled.toFixed(fractionDigits(scaled)))) >= 1e3 &&
+    unit < TOKEN_SUFFIXES.length - 1
+  ) {
     scaled /= 1e3;
     unit += 1;
   }
-  return `${trim(scaled)}${TOKEN_SUFFIXES[unit]}`;
-}
-
-function trim(value: number): string {
-  const abs = Math.abs(value);
-  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
-  return value.toFixed(digits).replace(/\.0+$/, "");
+  const digits = fractionDigits(scaled);
+  const rounded = Number(scaled.toFixed(digits));
+  return `${numberFormatter(locale, digits).format(rounded)}${TOKEN_SUFFIXES[unit]}`;
 }

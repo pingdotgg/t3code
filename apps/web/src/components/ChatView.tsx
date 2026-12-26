@@ -125,6 +125,7 @@ import {
   deriveWorkspaceMutationId,
   isCompleteTurnItemRow,
   shouldShowLoadEarlierControl,
+  subagentRequest,
   type CodexFeedbackSubmission,
   resolveLatestForkTarget,
 } from "@t3tools/client-runtime/state/threads";
@@ -313,8 +314,6 @@ import {
   useQuietThreadShellSelector,
   useThreadCheckpointSummaries,
 } from "../state/entities";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts";
-import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ConversationComposer, type ChatComposerHandle } from "./chat/ConversationComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -2183,33 +2182,7 @@ export default function ChatView(props: ChatViewProps) {
   if (childThreadInputs.length > 0) {
     const next = new Map<ThreadId, "approval" | "user_input">();
     for (const shell of childThreadInputs) {
-      const source = shell.source;
-      const isDelegatedChild =
-        (source.lineage.relationshipToParent === "subagent" ||
-          source.delegatedFrom !== undefined) &&
-        !isProviderNativeSubagentThread(source);
-      const pendingKind = source.pendingRuntimeRequest?.kind;
-      const directRequest =
-        pendingKind === undefined || pendingKind === "auth_refresh"
-          ? null
-          : pendingKind === "user_input"
-            ? "user_input"
-            : "approval";
-      const isChildRunLive =
-        source.activityRunStatus !== undefined
-          ? source.activityRunStatus !== null
-          : source.status === "preparing" ||
-            source.status === "starting" ||
-            source.status === "running" ||
-            source.status === "waiting";
-      const request = isDelegatedChild
-        ? ((isChildRunLive || source.pendingRuntimeRequest?.userOnly === true
-            ? directRequest
-            : null) ??
-          (backgroundWorkNeedsUserAction(source.pendingBackgroundTasks ?? [])
-            ? "user_input"
-            : null))
-        : null;
+      const request = subagentRequest(shell.source);
       if (request) next.set(shell.id, request);
     }
     if (next.size > 0) subagentRequests = next;

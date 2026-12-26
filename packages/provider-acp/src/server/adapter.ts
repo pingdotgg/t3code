@@ -2821,15 +2821,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 })),
               );
         const readSessionTerminalEnvironment = (threadId: ThreadId | null) =>
-          Object.keys(workspaceEnvironment).length === 0
-            ? readTerminalEnvironment(threadId)
-            : readTerminalEnvironment(threadId).pipe(
-                Effect.map((environment) =>
-                  environment === undefined
-                    ? undefined
-                    : { ...environment, ...workspaceEnvironment },
-                ),
-              );
+          threadId === null || options.clientTerminals === undefined
+            ? Effect.undefined
+            : Object.keys(workspaceEnvironment).length === 0
+              ? readTerminalEnvironment(threadId)
+              : readTerminalEnvironment(threadId).pipe(
+                  Effect.map((environment) =>
+                    environment === undefined
+                      ? { ...workspaceEnvironment }
+                      : { ...environment, ...workspaceEnvironment },
+                  ),
+                );
         const sessionScope = yield* Effect.scope;
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??

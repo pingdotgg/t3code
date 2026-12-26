@@ -235,10 +235,9 @@ export const layer = Layer.effect(
             reason: current ? "key-changed" : "missing-key",
           });
         const response = yield* execute(request).pipe(Effect.mapError(unavailable));
-        // The error body is read after the deadline below, so it cannot cost the reason.
         if (response.status < 200 || response.status >= 300)
-          return {
-            rejected: response,
+          return yield* new CloudSpeechError({
+            provider,
             reason:
               response.status === 429
                 ? "rate-limit"
@@ -247,7 +246,7 @@ export const layer = Layer.effect(
                   : response.status === 404 && provider === "openrouter"
                     ? "model-unavailable"
                     : "unavailable",
-          } as const;
+          });
         const { text } = yield* HttpClientResponse.schemaBodyJson(
           EnvironmentSpeechTranscriptionResult,
         )(response).pipe(Effect.mapError(unavailable));
@@ -264,22 +263,6 @@ export const layer = Layer.effect(
             duration: "2 minutes",
             orElse: () => Effect.fail(new CloudSpeechError({ provider, reason: "unavailable" })),
           }),
-          Effect.filterOrElse(
-            (result) => typeof result === "string",
-            ({ rejected, reason }) =>
-              rejected.text.pipe(
-                Effect.timeout("2 seconds"),
-                Effect.orElseSucceed(() => ""),
-                Effect.flatMap(() =>
-                  Effect.fail(
-                    new CloudSpeechError({
-                      provider,
-                      reason,
-                    }),
-                  ),
-                ),
-              ),
-          ),
         ),
     );
     return CloudSpeech.of({ configured, models, setKey, transcribe });

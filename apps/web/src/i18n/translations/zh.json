@@ -2727,7 +2727,7 @@
   "f31a95961de19433": "议题 {key}：{title}，{state}",
   "02d9667ff2c8e0b8": "issue {key}：{title}",
   "2dd9d295c882ef65": "{count, plural, other {{count} 个关联议题}}",
-  "3ca303a258ae81e5": "{count, plural, other {{count} 个 {term, select, cr {change request} mr {merge request} other {pull request}}}}",
+  "3ca303a258ae81e5": "{count, plural, other {{count} 个{term, select, cr {变更请求} mr {合并请求} other {拉取请求}}}}",
   "fc2c9a91f498ad6b": "{count, plural, other {{count} 个终端进程正在运行。打开终端}}",
   "06d3fe3e6b255d15": [
     "还有 ",
@@ -3500,7 +3500,7 @@
   "f77ce9bc81a68882": "快照尚未准备好复制。",
   "68a4461e56df0896": "正在准备语音输入",
   "391827e2ecaa3170": "无法插入技能说明。请选择完整且可读的本地技能文件。",
-  "4cb206c62154e2ce": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
+  "4cb206c62154e2ce": "听写内容未发送。请先保护或移除原草稿中的密钥，然后重新发送。",
   "d0e9c30191edf07e": "回复 {titles}",
   "22182c7abff35fe3": "正在回复",
   "794050bb4d783744": "取消回复",
@@ -7532,7 +7532,7 @@
   "ff700a2d719110d8": "此会话的环境不可用。",
   "b935e8d2dad4d8ba": "已关联的 issue",
   "95a1e3c7a0fe0870": "{count, plural, other {已关联 {count} 个}}",
-  "80ab154e532ca2a5": "{count, plural, other {{count} 个开放}}",
+  "80ab154e532ca2a5": "{count, plural, other {{count} 个未关闭}}",
   "d48283f6adc6df23": [
     "关联于",
     " ",

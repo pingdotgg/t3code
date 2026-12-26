@@ -83,7 +83,7 @@ function resolveParentRelativePath(targetPath: string, workspaceRoot: string): s
     segments.push(segment);
   }
   const joined = `${prefix}${segments.join("/")}`;
-  return isWindows ? joined.replaceAll("/", "\\") : joined;
+  return joined.length > 0 ? (isWindows ? joined.replaceAll("/", "\\") : joined) : null;
 }
 
 export function resolveFileLinkPath(

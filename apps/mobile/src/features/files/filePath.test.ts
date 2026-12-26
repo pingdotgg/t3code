@@ -31,6 +31,11 @@ describe("resolveFileLinkPath", () => {
     );
     expect(resolveFileLinkPath("/repo/apps/web", "../../../../x.ts")).toBeNull();
   });
+
+  it("returns null when a non-absolute workspaceRoot climbs to an empty path", () => {
+    expect(resolveFileLinkPath("foo/bar", "../..")).toBeNull();
+    expect(resolveFileLinkPath("foo/bar", "../../../x.ts")).toBeNull();
+  });
 });
 
 describe("resolveMarkdownFileLinkPath", () => {

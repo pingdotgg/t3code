@@ -288,7 +288,7 @@ const isPreviewOpenUrl = Schema.is(EnvironmentPreviewOpenUrl);
 const OPEN_IN_THREAD_TIMEOUT = "30 seconds";
 
 /**
- * Opens `url` in the browser of the thread whose terminal runs this command. A page T3's browser
+ * Opens `url` in the browser of the thread whose terminal runs this command. A page AgentVela's browser
  * can't take, a server that answers `"system"`, or a failure to reach it goes to this host's
  * browser. No path can confirm a page is shown, so it always prints the URL and succeeds.
  */

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -260,15 +261,74 @@ describe("OpenCode2Server spawned server", () => {
           extraEnvironment: { GH_TOKEN: "ghp_oc2_work" },
         },
       );
+      const personal = yield* server.withConnection((connection) => Effect.succeed(connection), {
+        extraEnvironment: { GH_TOKEN: "ghp_oc2_personal" },
+      });
+      const defaultAfter = yield* server.withConnection((connection) => Effect.succeed(connection));
       assert.strictEqual(first.version, "2.0.18");
       assert.strictEqual(first.external, false);
       assert.strictEqual(second.client, first.client);
       assert.strictEqual(scopedFirst.version, "2.0.18+ghp_oc2_work");
       assert.notStrictEqual(scopedFirst.url, first.url);
       assert.strictEqual(scopedSecond.client, scopedFirst.client);
-      if (first.processExit === undefined)
+      assert.strictEqual(personal.version, "2.0.18+ghp_oc2_personal");
+      assert.notStrictEqual(personal.url, first.url);
+      assert.notStrictEqual(personal.url, scopedFirst.url);
+      assert.strictEqual(defaultAfter.version, "2.0.18");
+      assert.strictEqual(defaultAfter.url, first.url);
+      if (
+        first.processExit === undefined ||
+        scopedFirst.processExit === undefined ||
+        personal.processExit === undefined
+      ) {
         return yield* Effect.die("Missing owned process lifetime");
-      return first.processExit;
+      }
+
+      // Keep the personal server actively borrowed while closeIdle prunes idle servers.
+      const personalBorrowed = yield* Deferred.make<OpenCode2Server.OpenCode2Connection>();
+      const releasePersonal = yield* Deferred.make<void>();
+      const borrowFiber = yield* server
+        .withConnection(
+          (connection) =>
+            Deferred.succeed(personalBorrowed, connection).pipe(
+              Effect.andThen(Deferred.await(releasePersonal)),
+            ),
+          { extraEnvironment: { GH_TOKEN: "ghp_oc2_personal" } },
+        )
+        .pipe(Effect.forkChild);
+      const activePersonal = yield* Deferred.await(personalBorrowed);
+      assert.strictEqual(activePersonal.url, personal.url);
+
+      yield* server.closeIdle;
+      yield* first.processExit;
+      yield* scopedFirst.processExit;
+
+      // Idle work entry was closed and pruned, so a new borrow spawns a fresh process.
+      const respawnedWork = yield* server.withConnection(
+        (connection) => Effect.succeed(connection),
+        {
+          extraEnvironment: { GH_TOKEN: "ghp_oc2_work" },
+        },
+      );
+      assert.strictEqual(respawnedWork.version, "2.0.18+ghp_oc2_work");
+      assert.notStrictEqual(respawnedWork.url, scopedFirst.url);
+
+      // The actively borrowed personal server stayed alive during closeIdle, then closes once idle.
+      const stillPersonal = yield* server.withConnection(
+        (connection) => Effect.succeed(connection),
+        {
+          extraEnvironment: { GH_TOKEN: "ghp_oc2_personal" },
+        },
+      );
+      assert.strictEqual(stillPersonal.url, personal.url);
+      yield* Deferred.succeed(releasePersonal, undefined);
+      yield* Fiber.join(borrowFiber);
+      yield* server.closeIdle;
+      yield* personal.processExit;
+      if (respawnedWork.processExit === undefined) {
+        return yield* Effect.die("Missing respawned process lifetime");
+      }
+      return respawnedWork.processExit;
     }).pipe(
       Effect.scoped,
       Effect.flatten,

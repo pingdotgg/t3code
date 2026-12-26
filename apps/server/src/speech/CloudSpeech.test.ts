@@ -209,7 +209,7 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
   }),
 );
 
-it.effect("keeps what the provider said on a failed transcription, for the server trace", () =>
+it.effect("maps transport, HTTP 5xx, and invalid JSON failures to unavailable", () =>
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>();
     const service = yield* CloudSpeech.CloudSpeech.pipe(
@@ -231,57 +231,62 @@ it.effect("keeps what the provider said on a failed transcription, for the serve
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
     );
     upstream.mockRejectedValueOnce(new TypeError("fetch failed"));
-    expect((yield* failure).cause).toBeDefined();
+    expect(yield* failure).toMatchObject({ _tag: "CloudSpeechError", reason: "unavailable" });
     upstream.mockResolvedValueOnce(new Response("upstream overloaded", { status: 500 }));
-    expect((yield* failure).cause).toBeDefined();
+    expect(yield* failure).toMatchObject({ _tag: "CloudSpeechError", reason: "unavailable" });
     upstream.mockResolvedValueOnce(Response.json({ transcript: "hello" }));
-    expect((yield* failure).cause).toBeDefined();
+    expect(yield* failure).toMatchObject({ _tag: "CloudSpeechError", reason: "unavailable" });
   }),
 );
 
-it.effect("keeps the status-specific reason when the provider's error body stalls", () =>
-  Effect.gen(function* () {
-    let bodyRead!: () => void;
-    const reading = new Promise<void>((resolve) => (bodyRead = resolve));
-    let sent!: () => void;
-    const sending = new Promise<void>((resolve) => (sent = resolve));
-    let answer!: () => void;
-    const answered = new Promise<void>((resolve) => (answer = resolve));
-    const upstream = vi.fn<typeof fetch>(async () => {
-      sent();
-      await answered;
-      const body = new ReadableStream<Uint8Array>({
-        start: (controller) => controller.enqueue(new TextEncoder().encode('{"error":')),
-        pull: () => bodyRead(),
+it.effect(
+  "keeps the status-specific reason immediately when the provider's error body stalls",
+  () =>
+    Effect.gen(function* () {
+      let bodyPulled = false;
+      let sent!: () => void;
+      const sending = new Promise<void>((resolve) => (sent = resolve));
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      const upstream = vi.fn<typeof fetch>(async () => {
+        sent();
+        await answered;
+        const body = new ReadableStream<Uint8Array>({
+          start: (controller) => controller.enqueue(new TextEncoder().encode('{"error":')),
+          pull: () => {
+            bodyPulled = true;
+          },
+        });
+        return new Response(body, { status: 429 });
       });
-      return new Response(body, { status: 429 });
-    });
-    const service = yield* CloudSpeech.CloudSpeech.pipe(
-      Effect.provide(
-        CloudSpeech.layer.pipe(
-          Layer.provide(FetchHttpClient.layer),
-          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
-          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+      const service = yield* CloudSpeech.CloudSpeech.pipe(
+        Effect.provide(
+          CloudSpeech.layer.pipe(
+            Layer.provide(FetchHttpClient.layer),
+            Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+          ),
         ),
-      ),
-    );
-    yield* service.setKey("openai", Redacted.make("openai-key"));
-    const fiber = yield* service
-      .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
-        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        speechLanguage: "en",
-      })
-      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip, Effect.forkChild);
-    // Headers arrive just before the transcription deadline, then the body stalls.
-    yield* Effect.promise(() => sending);
-    yield* TestClock.adjust("119 seconds");
-    answer();
-    yield* Effect.promise(() => reading);
-    yield* TestClock.adjust("2 minutes");
-    const error = yield* Fiber.join(fiber);
-    expect(error).toMatchObject({ _tag: "CloudSpeechError", reason: "rate-limit" });
-    expect(error.cause).toBeDefined();
-  }),
+      );
+      yield* service.setKey("openai", Redacted.make("openai-key"));
+      const fiber = yield* service
+        .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage: "en",
+        })
+        .pipe(
+          Effect.provideService(FetchHttpClient.Fetch, upstream),
+          Effect.flip,
+          Effect.forkChild,
+        );
+      // Headers arrive just before the transcription deadline; non-2xx fails without reading the stalled body.
+      yield* Effect.promise(() => sending);
+      yield* TestClock.adjust("119 seconds");
+      answer();
+      const error = yield* Fiber.join(fiber);
+      expect(error).toMatchObject({ _tag: "CloudSpeechError", reason: "rate-limit" });
+      expect(bodyPulled).toBe(false);
+    }),
 );
 
 it.effect(

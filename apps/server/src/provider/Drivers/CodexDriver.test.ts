@@ -428,7 +428,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         status: "behind_latest",
         currentVersion: "0.166.0",
         latestVersion: "0.177.3",
-        canUpdate: true,
+        canUpdate: false,
         updateCommand: null,
       });
     }).pipe(Effect.scoped),

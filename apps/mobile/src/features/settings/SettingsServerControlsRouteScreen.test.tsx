@@ -102,6 +102,7 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
 vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
@@ -293,7 +294,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.projectSelected = true;
     act(() => root.render(<SettingsThreadsRouteScreen />));
     const header = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="T3 Code tools, 3 always allowed"]',
+      'button[aria-label="AgentVela tools, 3 always allowed"]',
     )!;
     act(() => header.click());
     const reset = container.querySelector<HTMLButtonElement>('button[aria-label="Reset all"]')!;

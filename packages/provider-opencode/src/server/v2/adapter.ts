@@ -41,6 +41,7 @@ import {
   type PlanId,
   type ProviderApprovalDecision,
   type ProviderInstanceId,
+  type ProviderThreadId,
   type RunId,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
@@ -6106,15 +6107,228 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     // The session borrows the instance's server for as long as it is open, so a
-    // spawned server is not idle-stopped under a long tool call.
+    // spawned server is not idle-stopped under a long tool call. Threads with distinct
+    // runtimePolicy.environment values (such as per-repo GH_TOKEN) are partitioned onto
+    // separate env-scoped server connections so credentials never cross repositories.
     openSession: Effect.fn("OpenCode2Adapter.borrowAndOpenSession")(
       function* (input) {
-        const scope = yield* Scope.make();
-        yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
-        const connection = yield* borrow(
-          ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
-        ).pipe(Effect.provideService(Scope.Scope, scope));
-        return yield* openSession(input, { connection, scope });
+        interface EnvPartition {
+          readonly envKey: string;
+          readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+          readonly scope: Scope.Closeable;
+        }
+        const sessionScope = yield* Effect.scope;
+        const muxEvents = yield* Queue.unbounded<
+          ProviderAdapter.ProviderAdapterV2Event,
+          Cause.Done
+        >();
+        const partitionsByEnvKey = new Map<string, EnvPartition>();
+        const partitionByThreadId = new Map<ProviderThreadId, EnvPartition>();
+        const partitionByRequestId = new Map<RuntimeRequestId, EnvPartition>();
+        const partitionLock = yield* Semaphore.make(1);
+
+        const openPartition = Effect.fn("OpenCode2Adapter.openPartition")(function* (
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+        ) {
+          const envKey = ProviderAdapter.runtimePolicyEnvironmentKey(runtimePolicy);
+          const partitionScope = yield* Scope.fork(sessionScope);
+          return yield* Effect.gen(function* () {
+            const borrowScope = yield* Scope.make();
+            const connection = yield* borrow(
+              ProviderAdapter.runtimePolicyEnvironment(runtimePolicy),
+            ).pipe(
+              Effect.provideService(Scope.Scope, borrowScope),
+              Effect.onError(() => Scope.close(borrowScope, Exit.void)),
+            );
+            const inner = yield* openSession(
+              { ...input, runtimePolicy },
+              { connection, scope: borrowScope },
+            ).pipe(
+              Effect.provideService(Scope.Scope, partitionScope),
+              Effect.onError(() => Scope.close(borrowScope, Exit.void)),
+            );
+            const partition: EnvPartition = { envKey, runtime: inner, scope: partitionScope };
+            partitionsByEnvKey.set(envKey, partition);
+            yield* inner.events.pipe(
+              Stream.runForEach((event) =>
+                Effect.suspend(() => {
+                  if (event.type === "provider_thread.updated") {
+                    partitionByThreadId.set(event.providerThread.id, partition);
+                  } else if (event.type === "runtime_request.updated") {
+                    if (event.runtimeRequest.status === "pending") {
+                      partitionByRequestId.set(event.runtimeRequest.id, partition);
+                    } else {
+                      partitionByRequestId.delete(event.runtimeRequest.id);
+                    }
+                  }
+                  return Queue.offer(muxEvents, event).pipe(Effect.asVoid);
+                }),
+              ),
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (partitionsByEnvKey.get(envKey) === partition) {
+                    partitionsByEnvKey.delete(envKey);
+                    for (const [tid, owner] of partitionByThreadId) {
+                      if (owner === partition) partitionByThreadId.delete(tid);
+                    }
+                    for (const [rid, owner] of partitionByRequestId) {
+                      if (owner === partition) partitionByRequestId.delete(rid);
+                    }
+                  }
+                  if (primaryPartition === partition) {
+                    const replacement = partitionsByEnvKey.values().next().value;
+                    if (replacement !== undefined) primaryPartition = replacement;
+                  }
+                  return partitionsByEnvKey.size === 0
+                    ? Queue.end(muxEvents).pipe(Effect.asVoid)
+                    : Effect.void;
+                }),
+              ),
+              Effect.forkIn(partitionScope),
+            );
+            return partition;
+          }).pipe(Effect.onError(() => Scope.close(partitionScope, Exit.void)));
+        });
+
+        let primaryPartition = yield* openPartition(input.runtimePolicy);
+
+        const partitionForPolicy = (
+          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+        ): Effect.Effect<EnvPartition, ProviderAdapter.ProviderAdapterProtocolError> => {
+          const envKey = ProviderAdapter.runtimePolicyEnvironmentKey(runtimePolicy);
+          const existing = partitionsByEnvKey.get(envKey);
+          if (existing !== undefined) return Effect.succeed(existing);
+          return partitionLock.withPermits(1)(
+            Effect.suspend(() => {
+              const cached = partitionsByEnvKey.get(envKey);
+              if (cached !== undefined) return Effect.succeed(cached);
+              return openPartition(runtimePolicy).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "Failed to open environment-scoped OpenCode 2 session.",
+                      cause,
+                    }),
+                ),
+              );
+            }),
+          );
+        };
+
+        const partitionForThread = (providerThread: OrchestrationV2ProviderThread): EnvPartition =>
+          partitionByThreadId.get(providerThread.id) ?? primaryPartition;
+
+        const migrateThreadIfNeeded = (
+          providerThread: OrchestrationV2ProviderThread,
+          target: EnvPartition,
+        ) => {
+          const previous = partitionByThreadId.get(providerThread.id);
+          if (previous === undefined || previous === target) return Effect.succeed(false);
+          partitionByThreadId.set(providerThread.id, target);
+          return (previous.runtime.unloadThread?.({ providerThread }) ?? Effect.void).pipe(
+            Effect.ignore,
+            Effect.as(true),
+          );
+        };
+
+        const muxRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+          instanceId,
+          driver,
+          providerSessionId: input.providerSessionId,
+          get providerSession() {
+            return primaryPartition.runtime.providerSession;
+          },
+          events: Stream.fromQueue(muxEvents),
+          hasPendingBackgroundWork: Effect.suspend(() =>
+            Effect.forEach(
+              [...partitionsByEnvKey.values()],
+              (partition) => partition.runtime.hasPendingBackgroundWork ?? Effect.succeed(false),
+            ).pipe(Effect.map((results) => results.some(Boolean))),
+          ),
+          hasPendingBackgroundWorkForThread: (providerThread) =>
+            partitionForThread(providerThread).runtime.hasPendingBackgroundWorkForThread?.(
+              providerThread,
+            ) ?? Effect.succeed(false),
+          getModelContextWindow: (selection, cwd) => {
+            for (const partition of partitionsByEnvKey.values()) {
+              const window = partition.runtime.getModelContextWindow?.(selection, cwd);
+              if (window !== undefined) return window;
+            }
+            return undefined;
+          },
+          ensureThread: Effect.fn("OpenCode2Adapter.mux.ensureThread")(function* (threadInput) {
+            const target = yield* partitionForPolicy(threadInput.runtimePolicy);
+            if (threadInput.existingProviderThread !== undefined) {
+              yield* migrateThreadIfNeeded(threadInput.existingProviderThread, target);
+            }
+            const thread = yield* target.runtime.ensureThread(threadInput);
+            partitionByThreadId.set(thread.id, target);
+            return thread;
+          }),
+          resumeThread: Effect.fn("OpenCode2Adapter.mux.resumeThread")(function* (threadInput) {
+            const target =
+              threadInput.runtimePolicy === undefined
+                ? partitionForThread(threadInput.providerThread)
+                : yield* partitionForPolicy(threadInput.runtimePolicy);
+            yield* migrateThreadIfNeeded(threadInput.providerThread, target);
+            partitionByThreadId.set(threadInput.providerThread.id, target);
+            return yield* target.runtime.resumeThread(threadInput);
+          }),
+          compactThread: (turnInput) =>
+            muxRuntime.startTurn({
+              ...turnInput,
+              message: { ...turnInput.message, text: "/compact" },
+            }),
+          resumeTurn: (turnInput) =>
+            muxRuntime.startTurn(ProviderAdapter.resumeTurnInput(turnInput)),
+          startTurn: Effect.fn("OpenCode2Adapter.mux.startTurn")(function* (turnInput) {
+            const target = yield* partitionForPolicy(turnInput.runtimePolicy);
+            const migrated = yield* migrateThreadIfNeeded(turnInput.providerThread, target);
+            partitionByThreadId.set(turnInput.providerThread.id, target);
+            if (migrated) {
+              yield* target.runtime.resumeThread({
+                providerThread: turnInput.providerThread,
+                threadId: turnInput.threadId,
+                modelSelection: turnInput.modelSelection,
+                runtimePolicy: turnInput.runtimePolicy,
+              });
+            }
+            return yield* target.runtime.startTurn(turnInput);
+          }),
+          steerTurn: (steerInput) =>
+            partitionForThread(steerInput.providerThread).runtime.steerTurn!(steerInput),
+          interruptTurn: (interruptInput) =>
+            partitionForThread(interruptInput.providerThread).runtime.interruptTurn(interruptInput),
+          awaitBackgroundTasks: (waitInput) =>
+            partitionForThread(waitInput.providerThread).runtime.awaitBackgroundTasks!(waitInput),
+          stopTask: (stopInput) =>
+            partitionForThread(stopInput.providerThread).runtime.stopTask!(stopInput),
+          unloadThread: (unloadInput) =>
+            Effect.suspend(() => {
+              const target = partitionForThread(unloadInput.providerThread);
+              partitionByThreadId.delete(unloadInput.providerThread.id);
+              return target.runtime.unloadThread?.(unloadInput) ?? Effect.void;
+            }),
+          respondToRuntimeRequest: (respondInput) => {
+            const target = partitionByRequestId.get(respondInput.requestId) ?? primaryPartition;
+            return target.runtime.respondToRuntimeRequest(respondInput);
+          },
+          readThreadSnapshot: (readInput) =>
+            partitionForThread(readInput.providerThread).runtime.readThreadSnapshot(readInput),
+          rollbackThread: (rollbackInput) =>
+            partitionForThread(rollbackInput.providerThread).runtime.rollbackThread(rollbackInput),
+          forkThread: Effect.fn("OpenCode2Adapter.mux.forkThread")(function* (forkInput) {
+            const target =
+              forkInput.runtimePolicy === undefined
+                ? partitionForThread(forkInput.sourceProviderThread)
+                : yield* partitionForPolicy(forkInput.runtimePolicy);
+            const forked = yield* target.runtime.forkThread(forkInput);
+            partitionByThreadId.set(forked.id, target);
+            return forked;
+          }),
+        };
+        return muxRuntime;
       },
       (effect, input) =>
         effect.pipe(

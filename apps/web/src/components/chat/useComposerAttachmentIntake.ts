@@ -298,10 +298,10 @@ export function useComposerAttachmentIntake(input: {
         ?.files.map((f) => f.id),
     );
     const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
-    const keepDistinctFiles = async () => {
-      if (repeatedFiles.length === 0 || questionAttachmentTarget) return;
+    const keepDistinctFiles = () => {
+      if (repeatedFiles.length === 0 || questionAttachmentTarget) return Promise.resolve();
       pendingDraftWork.begin(attachmentTargetKey);
-      try {
+      return (async () => {
         for (const file of repeatedFiles) {
           // Another paste can add a match during a read, so read until none is left unread.
           const compared = new Set<string>();
@@ -335,9 +335,9 @@ export function useComposerAttachmentIntake(input: {
             );
           }
         }
-      } finally {
+      })().finally(() => {
         pendingDraftWork.end(attachmentTargetKey);
-      }
+      });
     };
     if (acceptedImages.length === 0) {
       await keepDistinctFiles();
