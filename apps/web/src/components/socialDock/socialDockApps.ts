@@ -1,11 +1,6 @@
 import { createElement, type ComponentType, type SVGProps } from "react";
 
-export type SocialDockAppId =
-  | "tiktok"
-  | "instagram"
-  | "x"
-  | "youtubeShorts"
-  | "facebook";
+export type SocialDockAppId = "tiktok" | "instagram" | "x" | "youtubeShorts" | "facebook";
 
 export type SocialDockSettingKey =
   | "sideDockTikTokEnabled"

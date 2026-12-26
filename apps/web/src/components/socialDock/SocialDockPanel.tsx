@@ -82,7 +82,9 @@ export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelP
         } else {
           const deltaY = edge === "top" ? startY - moveEvent.clientY : moveEvent.clientY - startY;
           const maxAllowed = Math.floor(window.innerHeight * 0.92);
-          setPanelHeight(Math.max(MIN_PANEL_HEIGHT, Math.min(maxAllowed, startHeight + deltaY * 2)));
+          setPanelHeight(
+            Math.max(MIN_PANEL_HEIGHT, Math.min(maxAllowed, startHeight + deltaY * 2)),
+          );
         }
       };
 
