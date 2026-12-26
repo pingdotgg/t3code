@@ -1007,8 +1007,20 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
     );
   };
-  const canonicalPath = (dir: string) =>
-    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+  // A deleted T3 home still has one identity through a symlinked parent.
+  const canonicalPath = (dir: string): Effect.Effect<string> =>
+    fs.realPath(dir).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => {
+        const resolved = path.resolve(dir);
+        const parent = path.dirname(resolved);
+        return parent === resolved
+          ? Effect.succeed(resolved)
+          : Effect.map(canonicalPath(parent), (realParent) =>
+              path.join(realParent, path.basename(resolved)),
+            );
+      }),
+      Effect.orElseSucceed(() => path.resolve(dir)),
+    );
   const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
   // The nearest enclosing repository below home, else the directory itself.
   const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {

@@ -245,9 +245,10 @@ function formatServiceStatus(
 const runServiceCommand = Effect.fn("cli.service.run")(function* <A, E, R>(
   flags: { readonly baseDir: Parameters<typeof resolveCliAuthConfig>[0]["baseDir"] },
   run: Effect.Effect<A, E, R>,
+  options?: { readonly prepareDirectories?: boolean },
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
-  const config = yield* resolveCliAuthConfig(flags, logLevel);
+  const config = yield* resolveCliAuthConfig(flags, logLevel, options);
   return yield* run.pipe(Effect.provide(Layer.merge(layer(config), ServerConfig.layer(config))));
 });
 
@@ -363,6 +364,7 @@ const serviceUninstallCommand = Command.make("uninstall", projectLocationFlags).
           removed ? "Removed the T3 Code service." : "T3 Code service is not installed.",
         );
       }),
+      { prepareDirectories: false },
     ),
   ),
 );
@@ -391,6 +393,7 @@ const serviceStatusCommand = Command.make("status", projectLocationFlags).pipe(
         };
         yield* Console.log(formatServiceStatus(status, packageJson.version, commands, protection));
       }),
+      { prepareDirectories: false },
     ),
   ),
 );

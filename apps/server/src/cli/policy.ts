@@ -90,7 +90,9 @@ const showCommand = Command.make("show", projectLocationFlags).pipe(
       );
       const installed = yield* ManagedPolicy.loadedPolicy(policy);
       yield* Console.log(describePolicy(policy, installed));
-      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel);
+      const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
+        prepareDirectories: false,
+      });
       yield* Console.log(yield* describeRunningServer(config.serverRuntimeStatePath, installed));
     }),
   ),
