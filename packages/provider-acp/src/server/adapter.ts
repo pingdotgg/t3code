@@ -1889,8 +1889,7 @@ function isAcpPlanModeId(id: string): boolean {
   return name === "plan" || name === "architect";
 }
 
-const BYPASS_PERMISSIONS = /bypass[\s_-]*(?:all[\s_-]*)?(?:permission|approval)/i;
-const BYPASS_ID = /[_-]bypass\b/i;
+const BYPASS_ID = /(?:^|[_-])bypass\b|bypass[\s_-]*(?:all[\s_-]*)?(?:permission|approval)/i;
 // Labels need spaces between the words, so a file name such as `bypass_approval.ts` is not a mode.
 const BYPASS_LABEL = /\bbypass\s+(?:all\s+)?(?:permissions?|approvals?)\b/i;
 const ACCEPT_EDITS = /accept[\s_-]*(?:all[\s_-]*)?edits/i;
@@ -1903,7 +1902,7 @@ const AUTO_MODE_ID = /(?:\b|_)auto(?:\b|_)/i;
  */
 function laterWorkApproved(option: EffectAcpSchema.PermissionOption): number {
   const id = option.optionId.trim();
-  if (BYPASS_ID.test(id) || BYPASS_PERMISSIONS.test(id) || BYPASS_LABEL.test(option.name)) {
+  if (BYPASS_ID.test(id) || BYPASS_LABEL.test(option.name)) {
     return Infinity;
   }
   if (ACCEPT_EDITS.test(id) || ACCEPT_EDITS.test(option.name)) return 1;
