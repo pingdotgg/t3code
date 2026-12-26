@@ -37,7 +37,7 @@ import { createAttachmentId, removeAttachmentFiles } from "../attachmentStore.ts
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
-import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
+import { decodeHtmlAttribute, HTML_ATTRIBUTE_RE } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
@@ -296,7 +296,18 @@ const CODE_ELEMENT = /^(?:script|style)$/;
 const TEXT_ELEMENT = /^(?:textarea|title|xmp|iframe|noembed|noframes|noscript)$/;
 const FOREIGN_ELEMENT = /^(?:svg|math)$/;
 // Elements inside SVG/MathML whose children browsers parse as HTML again.
-const HTML_INTEGRATION_POINT = /^(?:svg (?:foreignobject|desc)|math (?:mi|mo|mn|ms|mtext))$/;
+const opensHtmlIntegrationPoint = (root: string, name: string, tag: string) => {
+  if (root === "svg") return name === "foreignobject" || name === "desc";
+  if (/^(?:mi|mo|mn|ms|mtext)$/.test(name)) return true;
+  if (name !== "annotation-xml") return false;
+  for (const [, attr, doubleQuoted, singleQuoted, unquoted] of tag.matchAll(HTML_ATTRIBUTE_RE)) {
+    if (attr?.toLowerCase() !== "encoding") continue;
+    const raw = doubleQuoted ?? singleQuoted ?? unquoted ?? "";
+    const encoding = decodeHtmlAttribute(raw, true).toLowerCase();
+    return encoding === "text/html" || encoding === "application/xhtml+xml";
+  }
+  return false;
+};
 const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
 const blankPlainTextAttrs = (tag: string) =>
   tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
@@ -320,7 +331,10 @@ const findLocalImages = (html: string) => {
   // Inside SVG/MathML `<x/>` closes itself and `</svg>` ends an unclosed `title`. Script and style
   // still end only at their own close tag, since SVG script bodies may quote markup in CDATA.
   // One entry per open `<svg>`/`<math>`, with the HTML integration point open in it, if any.
-  const foreignRoots: Array<{ readonly root: string; htmlIn?: string | undefined }> = [];
+  const foreignRoots: Array<{
+    readonly root: string;
+    htmlIn?: { readonly name: string; depth: number } | undefined;
+  }> = [];
   const tokens = new RegExp(HTML_TOKEN);
   for (let token = tokens.exec(html); token; token = tokens.exec(html)) {
     const [source, closing, rawName] = token;
@@ -329,10 +343,17 @@ const findLocalImages = (html: string) => {
     const current = foreignRoots.at(-1);
     if (closing) {
       if (FOREIGN_ELEMENT.test(name)) foreignRoots.pop();
-      else if (current?.htmlIn === name) current.htmlIn = undefined;
+      else if (current?.htmlIn?.name === name) {
+        current.htmlIn.depth -= 1;
+        if (current.htmlIn.depth === 0) current.htmlIn = undefined;
+      }
       continue;
     }
     scan(token.index, blankPlainTextAttrs(source), true);
+    if (current?.htmlIn?.name === name) {
+      current.htmlIn.depth += 1;
+      continue;
+    }
     // Unquoted values keep a trailing `/` (`data-base=/assets/>`), so drop attributes first.
     const selfClosing = source.replace(HTML_TAG_ATTR, "").endsWith("/>");
     const foreign = current !== undefined && current.htmlIn === undefined;
@@ -341,8 +362,8 @@ const findLocalImages = (html: string) => {
       if (!selfClosing) foreignRoots.push({ root: foreign ? current.root : name });
       continue;
     }
-    if (foreign && !selfClosing && HTML_INTEGRATION_POINT.test(`${current.root} ${name}`)) {
-      current.htmlIn = name;
+    if (foreign && !selfClosing && opensHtmlIntegrationPoint(current.root, name, source)) {
+      current.htmlIn = { name, depth: 1 };
       continue;
     }
     if (!foreign && name === "plaintext") break;

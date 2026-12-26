@@ -81,10 +81,14 @@ describe("HtmlRender", () => {
         `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
         false,
       );
-      yield* htmlRender.prepare(
-        `<svg><foreignObject><textarea/>Example: <img src="${png}"></textarea></foreignObject></svg>`,
-        false,
-      );
+      const example = `<textarea/>Example: <img src="${png}"></textarea>`;
+      for (const html of [
+        `<svg><foreignObject>${example}</foreignObject></svg>`,
+        `<svg><foreignObject><foreignObject></foreignObject>${example}</foreignObject></svg>`,
+        `<math><annotation-xml encoding="text/html">${example}</annotation-xml></math>`,
+      ]) {
+        expect(yield* htmlRender.prepare(html, false)).toContain(html);
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 
