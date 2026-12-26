@@ -66,6 +66,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
   type RefObject,
@@ -137,7 +138,11 @@ import {
   promptFileCommentEntries,
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
-import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
+import {
+  clearFileEditorNativeSelection,
+  installFileEditorDismissal,
+  isFileEditorFocused,
+} from "./fileEditorDismissal";
 import {
   FILE_LINK_REVEAL_ATTRIBUTE,
   FILE_LINK_REVEAL_UNSAFE_CSS,
@@ -1015,6 +1020,8 @@ function useFileLineReveal(
 
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
+const NO_SUBSCRIPTION = () => () => {};
+
 const createFileEditor: EditorFactory<FileCommentAnnotationGroup, undefined> = (
   editorType,
   options,
@@ -1027,11 +1034,12 @@ function editableFileContents(
   cwd: string,
   relativePath: string,
   contents: string,
+  externalRevision: number,
 ): FileContents {
   return {
     name: relativePath,
     contents,
-    cacheKey: `editor:${environmentId}:${projectFileCacheKey(cwd, relativePath, contents)}`,
+    cacheKey: `editor:${environmentId}:${projectFileCacheKey(cwd, relativePath, contents)}:${externalRevision}`,
   };
 }
 
@@ -1109,13 +1117,18 @@ function EditableFileSurface({
   const selectionFrameRef = useRef<number | null>(null);
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
+  const [externalRevision, setExternalRevision] = useState(0);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
   const [externalFile, setExternalFile] = useState(() =>
-    editableFileContents(environmentId, cwd, relativePath, contents),
+    editableFileContents(environmentId, cwd, relativePath, contents, externalRevision),
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
   if (contents !== (editedContents ?? externalFile.contents)) {
-    setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
+    const nextExternalRevision = externalRevision + 1;
+    setExternalRevision(nextExternalRevision);
+    setExternalFile(
+      editableFileContents(environmentId, cwd, relativePath, contents, nextExternalRevision),
+    );
     setEditedContents(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
@@ -1141,8 +1154,15 @@ function EditableFileSurface({
       );
     }
   }
-  const { ready: editable, onPostRender: onEditablePostRender } =
-    useEditableAfterHighlight(externalFile);
+  // Switching the editor off loses the caret, so it stays on while the user is in it.
+  const editorHasKeyboard = useSyncExternalStore(
+    NO_SUBSCRIPTION,
+    () => scrollContainer !== null && isFileEditorFocused(scrollContainer),
+  );
+  const { ready: editable, onPostRender: onEditablePostRender } = useEditableAfterHighlight(
+    externalFile,
+    { keepOn: editorHasKeyboard },
+  );
   const editorRef = useRef<FileEditor | null>(null);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     onAttach: (editor) => {
@@ -1154,6 +1174,11 @@ function EditableFileSurface({
       onEditorChange(null);
     },
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor owns its history and reports no change when only line endings differ, so Redo could bring back text from before the reload
+  useEffect(() => {
+    if (externalRevision > 0) editorRef.current?.getEditState()?.document?.clearHistory();
+  }, [externalRevision]);
 
   const editorBaseline = uniformLineEndings(externalFile.contents);
   const handleEditChange = ({

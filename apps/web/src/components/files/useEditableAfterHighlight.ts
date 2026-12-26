@@ -23,13 +23,22 @@ function needsWorkerHighlight(workerPool: WorkerPoolManager | undefined, file: F
 }
 
 /** Enable editing only after worker highlighting renders; active edit sessions highlight on the main
- * thread. */
-export function useEditableAfterHighlight(file: FileContents) {
+ * thread. With `keepOn`, a new version of the file leaves the editor on. That makes the new version
+ * an edit the user can undo, which the caller has to prevent. */
+export function useEditableAfterHighlight(file: FileContents, { keepOn = false } = {}) {
   const workerPool = useWorkerPool();
   const [highlightedFile, setHighlightedFile] = useState<FileContents | null>(null);
   const needsHighlight = needsWorkerHighlight(workerPool, file);
-  const ready =
-    !needsHighlight || (highlightedFile?.name === file.name && highlightedFile.lang === file.lang);
+  const ready = !needsHighlight || highlightedFile === file;
+  // Settled per version, so a later change of `keepOn` does not switch the editor off.
+  if (
+    keepOn &&
+    !ready &&
+    highlightedFile?.name === file.name &&
+    highlightedFile.lang === file.lang
+  ) {
+    setHighlightedFile(file);
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- primes the worker pool's highlight cache for this file and falls back to plain text if it fails
   useEffect(() => {

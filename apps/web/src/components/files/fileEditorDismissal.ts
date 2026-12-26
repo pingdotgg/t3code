@@ -40,7 +40,7 @@ function dismissFileEditorInteraction({
   clearFileEditorNativeSelection(root);
 }
 
-function isFileEditorFocused(root: HTMLElement): boolean {
+export function isFileEditorFocused(root: HTMLElement): boolean {
   const file = root.querySelector<HTMLElement>("diffs-container");
   return file?.shadowRoot?.activeElement?.hasAttribute("data-content") === true;
 }
