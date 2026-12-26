@@ -4879,18 +4879,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const positioning =
       index === -1
         ? undefined
-        : list.scrollToIndex(
-            jumpsToOpenAnchor
-              ? {
-                  index,
-                  viewPosition: 0,
-                  // A native content inset already clears the bars.
-                  viewOffset:
-                    (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
-                  animated: false,
-                }
-              : { index, viewPosition: 0.2, animated: false },
-          );
+        : list.scrollToIndex({
+            index,
+            // Placing it lower depends on its height, which is a guess until the row is drawn.
+            viewPosition: 0,
+            // A native content inset already clears the bars.
+            viewOffset: (usesNativeAutomaticInsets ? 0 : anchorTopInset) + CHAT_LIST_ANCHOR_OFFSET,
+            animated: false,
+          });
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
       if (jumpsToOpenAnchor) {
