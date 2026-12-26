@@ -21,14 +21,7 @@ import {
 import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
-// apps/mobile's useEnrichedLinkVariants pill geometry.
-const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
-
-/**
- * One entry of the native view's `linksJson`. `icon` is a path in the module's bundled `icons`
- * folder. With a `pill` the link is one unbreakable box showing `label`; without, it keeps its
- * own text behind the icon and wraps.
- */
+/** One native `linksJson` entry. A replacement label wraps with its icon while preserving its URL. */
 export interface MarkdownLinkEntry {
   readonly url: string;
   /** An ICU regex over the link's URL, which the iOS view prefers to `url`. */
@@ -37,17 +30,7 @@ export interface MarkdownLinkEntry {
   readonly fontFamily?: string;
   readonly icon?: string;
   readonly iconTint?: string;
-  readonly pill?: {
-    readonly label: string;
-    readonly radius: number;
-    readonly paddingHorizontal: number;
-    readonly paddingVertical: number;
-  };
-}
-
-/** A pill showing `label` in place of the link's text. */
-export function markdownLinkPill(label: string): NonNullable<MarkdownLinkEntry["pill"]> {
-  return { label, ...PILL };
+  readonly label?: string;
 }
 
 /** Two `linksJson` arrays as one, `first`'s entries in front; neither is parsed. */
@@ -293,13 +276,13 @@ function fileLinkEntryJson(url: string, fileColor: string): string {
     url,
     color: fileColor,
     icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-    pill: markdownLinkPill(fileLinkLabel(target, new Map())),
+    label: fileLinkLabel(target, new Map()),
   };
   return JSON.stringify(entry);
 }
 
 /**
- * The document's file links as pills of their file name and icon, like apps/mobile's
+ * The document's file links as their file name and icon, like apps/mobile's
  * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
  * links are style-wide variants (markdownStyle.ts), so they need nothing here.
  */

@@ -102,6 +102,25 @@ describe("mention links", () => {
     expect(mentionLinksJson([], [], mentionLook)).toBe("");
   });
 
+  it("uses wrapping labels for long skill and model names without changing their targets", () => {
+    const longSkill = "RepositoryInternationalizationReviewWithoutWordBreaks";
+    const longModel = "Claude extended context · a very long model display name";
+    const entries = JSON.parse(
+      mentionLinksJson(
+        [{ ...skills[0]!, displayName: longSkill }],
+        [{ ...models[0]!, label: longModel }],
+        mentionLook,
+      ),
+    );
+    expect(entries.find((entry: { url?: string }) => entry.url === "$review")).toMatchObject({
+      label: longSkill,
+    });
+    expect(
+      entries.find((entry: { url?: string }) => entry.url === models[0]!.source),
+    ).toMatchObject({ label: longModel });
+    expect(entries.every((entry: { pill?: unknown }) => entry.pill === undefined)).toBe(true);
+  });
+
   it("names what a mention's URL opens", () => {
     expect(mentionLinkTarget("$review", skills, models)).toEqual({
       kind: "skill",
