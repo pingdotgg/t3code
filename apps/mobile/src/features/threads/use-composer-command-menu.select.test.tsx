@@ -362,8 +362,10 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
 it.each([
   ["an image", { attachments: [{ id: "image-1" }] }],
   ["context", { context: { version: 1, records: [] } }],
+  ["context still copying", { importing: true }],
 ])("/fork from the menu leaves a draft with %s alone, as sending /fork does", async (_, extra) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  appAtomRegistry.set(composerContextImportsAtom, { draft: "importing" in extra });
   vi.mocked(getComposerDraftSnapshot).mockReturnValue({
     text: "/fork",
     attachments: [],

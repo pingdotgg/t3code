@@ -952,6 +952,7 @@ export function useComposerCommandMenu({
           draft.text === text &&
           draft.attachments.length === 0 &&
           draft.context === undefined &&
+          !appAtomRegistry.get(composerContextImportsAtom)[ownerKey] &&
           clearTrigger()
         );
       });

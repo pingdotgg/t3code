@@ -823,12 +823,14 @@ export const Composer = memo(function Composer(props: {
     replaceDraft(readComposerDraft(draftKey).text);
   };
 
+  const loadingPasteRef = useRef(false);
   const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
     latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
       if (
         expectedDraftKey !== undefined &&
         (draftKey !== expectedDraftKey ||
+          loadingPasteRef.current ||
           !navigation.isFocused() ||
           menuTrigger !== trigger ||
           !sameComposerTrigger(
@@ -900,7 +902,6 @@ export const Composer = memo(function Composer(props: {
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
-  const loadingPasteRef = useRef(false);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
   // A keyboard submit can arrive before React sees an import start or the new attachments.
   const attachmentsCurrent = () =>
