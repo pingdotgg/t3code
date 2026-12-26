@@ -295,7 +295,7 @@ interface MessagesTimelineProps {
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
-  runlessWorkActive?: boolean;
+  runlessWorkActive: boolean;
   activeTurnStartedAt?: string | null;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
   providerStartingLabel?: string | null;
@@ -440,7 +440,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onReplyToResponse,
   isWorking,
   syncing = false,
-  runlessWorkActive = false,
+  runlessWorkActive,
   activeTurnStartedAt = null,
   providerStartingLabel = null,
   providerStarting = null,

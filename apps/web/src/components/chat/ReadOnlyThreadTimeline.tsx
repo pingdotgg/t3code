@@ -117,6 +117,7 @@ export function ReadOnlyThreadTimeline(props: {
             listRef={listRef}
             timelineEntries={entries}
             isWorking={isWorking}
+            runlessWorkActive={runlessWorkStartedAt !== null}
             activeTurnStartedAt={workStartedAt}
             latestRun={activityRun}
             runningRunId={runningRunId}
