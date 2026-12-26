@@ -281,6 +281,47 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
+  it.effect("exits on a repeated quit once a Linux update install has stalled", () =>
+    Effect.gen(function* () {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const exitCodes: number[] = [];
+      const exit = (code: number) =>
+        Effect.sync(() => {
+          exitCodes.push(code);
+        });
+      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+        platform: "linux",
+        isDevelopment: false,
+        appImagePath: Option.none(),
+      } as DesktopEnvironment.DesktopEnvironment["Service"]);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners, Effect.void, exit)),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow()),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(layerEnvironment),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+          // An unanswered polkit prompt keeps the install active forever.
+          yield* lifecycle.register(Effect.succeed(true));
+
+          const event = { preventDefault: () => {} } as Electron.Event;
+          appListeners.get("before-quit")?.(event);
+          yield* TestClock.adjust("10 seconds");
+          assert.deepEqual(exitCodes, [], "the first quit must not cut the install short");
+
+          appListeners.get("before-quit")?.(event);
+          assert.deepEqual(exitCodes, [0]);
+        }),
+      ).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("exits on a repeated quit only once shutdown has stalled", () =>
     Effect.gen(function* () {
       const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
