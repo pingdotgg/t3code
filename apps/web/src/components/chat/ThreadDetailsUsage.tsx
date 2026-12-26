@@ -195,8 +195,19 @@ export function ThreadDetailsUsage({
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
           const [weekly] = weeklyLimits;
-          const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
-          const overflow = (weekly ? weeklyLimits : limits).length - summary.length;
+          // Weekly groups start folded, so a tighter limit that is running out takes Weekly's place.
+          const headline =
+            weekly &&
+            limits.reduce(
+              (tightest, limit) =>
+                limit.reading.tone !== null && limit.reading.left < tightest.reading.left
+                  ? limit
+                  : tightest,
+              weekly,
+            );
+          const summary = headline ? [headline] : limits.length > 3 ? limits.slice(0, 2) : limits;
+          const overflow =
+            (headline ? new Set([headline, ...weeklyLimits]).size : limits.length) - summary.length;
           return (
             <Collapsible
               key={key}
@@ -216,9 +227,9 @@ export function ThreadDetailsUsage({
                 ) : null}
                 <span className="flex min-w-0 items-baseline gap-1.5">
                   <span className="truncate">{label}</span>
-                  {weekly ? (
+                  {headline ? (
                     <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
-                      {weekly.reading.window.label}
+                      {headline.reading.window.label}
                     </span>
                   ) : null}
                   {accountLabel ? (
@@ -243,12 +254,12 @@ export function ThreadDetailsUsage({
                   <span
                     className={cn(
                       "flex items-center text-xs tabular-nums group-aria-expanded/limits:hidden",
-                      weekly ? "gap-1.5" : "gap-3",
+                      headline ? "gap-1.5" : "gap-3",
                     )}
                   >
                     {summary.map(({ key, reading: { window, displayed, tone } }) => (
                       <span key={key} className={limitValueColor(tone)}>
-                        {!weekly && <span className="sr-only">{window.label} </span>}
+                        {!headline && <span className="sr-only">{window.label} </span>}
                         {displayed}%
                       </span>
                     ))}
