@@ -1288,6 +1288,54 @@ it("pastes oversized local files as path chips in full access and keeps the limi
     .not.toBeInTheDocument();
 });
 
+it("a slow Wayland paste stays ahead of later typing and is not left out of a send", async () => {
+  const thread = threadWithHistory("slow-wayland-paste", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _uploads = acceptAttachmentUploads();
+  const clipboard = Promise.withResolvers<ClipboardItem[]>();
+  using _read = vi.spyOn(navigator.clipboard, "read").mockReturnValue(clipboard.promise);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  let takeClipboardFiles = async (_inputId: string): Promise<boolean[]> => [];
+  using _bridge = stubGlobal("desktopBridge", {
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+    getWindowZoomFactor: () => 1,
+    takeClipboardFiles: (inputId: string) => takeClipboardFiles(inputId),
+  });
+
+  await userEvent.keyboard("{Control>}v{/Control}");
+  await insertText(" world");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveTextContent("world");
+
+  clipboard.resolve([
+    new ClipboardItem({ "text/plain": new Blob(["hello"], { type: "text/plain" }) }),
+  ]);
+  await expect.element(editor).toHaveTextContent("hello world");
+  await insertText("!");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "hello world!" }),
+    ),
+  );
+
+  const copied = Promise.withResolvers<void>();
+  takeClipboardFiles = async (inputId) => {
+    await copied.promise;
+    const files = new DataTransfer();
+    files.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
+    (document.getElementById(inputId) as HTMLInputElement).files = files.files;
+    return [false];
+  };
+  await userEvent.keyboard("{Control>}v{/Control}");
+  await insertText("?");
+  copied.resolve();
+  await vi.waitFor(() => expect(editor.element().textContent).toMatch(/notes\.txt[^]*\?/));
+});
+
 it("opening the right panel keeps the chat on screen", async () => {
   const thread = threadWithHistory("thread-panel", 1);
   using _environment = installFakeEnvironment([thread]);

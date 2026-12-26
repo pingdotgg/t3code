@@ -65,11 +65,15 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
   const dispose = () => {
     editor.off("transaction", track);
   };
+  const takeRange = () => {
+    dispose();
+    if (editor.isDestroyed || !followDraft(editor.state.doc) || lost) return null;
+    return { from, to };
+  };
   return {
+    takeRange,
     insert: (references: ReadonlyArray<ComposerContextReference>): boolean => {
-      dispose();
-      if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
-      if (lost || references.length === 0) return false;
+      if (takeRange() === null || references.length === 0) return false;
       const nodeType = editor.schema.nodes["composer-context-reference"];
       if (!nodeType) return false;
       const map = serializeEditorDoc(editor.state.doc);
