@@ -427,7 +427,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (typeof parsed.codeWordBreak === "boolean") preferences.codeWordBreak = parsed.codeWordBreak;
   if (typeof parsed.usageLimitsShowUsed === "boolean")
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
-  if (typeof parsed.usageEnvironments === "string")
+  // Null stays: dropped, a later save would bring back the selection loaded at startup.
+  if (typeof parsed.usageEnvironments === "string" || parsed.usageEnvironments === null)
     preferences.usageEnvironments = parsed.usageEnvironments;
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;

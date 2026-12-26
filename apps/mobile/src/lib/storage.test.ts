@@ -185,6 +185,12 @@ describe("mobile connection storage", () => {
         hiddenNavigationTabs,
         baseFontSize: 19,
       });
+
+      // Dropping the null here would let the selection loaded at launch come back.
+      yield* savePreferencesPatch({ usageEnvironments: null });
+      expect(yield* savePreferencesPatch({ baseFontSize: 18 })).toMatchObject({
+        usageEnvironments: null,
+      });
     }).pipe(Effect.provide(PreferencesLayer)),
   );
 
