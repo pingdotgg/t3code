@@ -34,7 +34,8 @@ export function PullRequestInlineCommentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const params = useRoute().params as DetailRoutes["PullRequestInlineComment"];
+  const route = useRoute();
+  const params = route.params as DetailRoutes["PullRequestInlineComment"];
   const store = usePullRequestReviewDraft(params);
   const saved = store.draft.comments.find((draft) => draft.id === params.draftId);
   // A retry after a failed write must replace the comment the first try added.
@@ -95,7 +96,9 @@ export function PullRequestInlineCommentScreen() {
     // false when the write failed; the store's error says why.
     const written = await store.flush();
     setBusy(false);
-    if (written && navigation.isFocused()) navigation.goBack();
+    // goBack() closes whichever page is on top. isFocused() is false while another tab is shown.
+    const isOnTop = navigation.getState().routes.at(-1)?.key === route.key;
+    if (written && isOnTop) navigation.goBack();
     else pending.current = false;
   };
 

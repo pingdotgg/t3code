@@ -1246,14 +1246,18 @@ function EditableFileSurface({
 
   const removeAnnotationEntry = (entryId: string) => {
     const isDraft = draft?.id === entryId;
-    // Closing a box the user returned to keeps the comment it was added as.
-    const isReturnedBox = isDraft && hasOpenCommentForm && unsent.box.isSaved;
-    if (!isReturnedBox) removeReviewComment(composerDraftTarget, entryId);
+    // Closing a box keeps the comment already added from it, in another view or before an undo.
+    const isOpenBox = isDraft && hasOpenCommentForm;
+    const savedText = isOpenBox && reviewComments.find(({ id }) => id === entryId)?.text;
+    if (!isOpenBox) removeReviewComment(composerDraftTarget, entryId);
     if (isDraft) setDraft(null);
     setSelectedRange(null);
     setLineAnnotations((current) => {
       return current.flatMap((annotation) => {
-        const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
+        const entries = annotation.metadata.entries.flatMap((entry) => {
+          if (entry.id !== entryId) return [entry];
+          return savedText ? [{ ...entry, kind: "comment" as const, text: savedText }] : [];
+        });
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       });
     });
