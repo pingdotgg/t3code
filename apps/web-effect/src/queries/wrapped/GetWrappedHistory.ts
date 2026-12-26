@@ -1,30 +1,50 @@
+import {
+  EnvironmentQueryStore,
+  persistQuery,
+} from "@t3tools/client-runtime/state/query-persistence";
+import { queryPersistenceKey } from "@t3tools/client-runtime/state/runtime";
 import { isUnknownRequestTag } from "@t3tools/client-runtime/state/server";
+import {
+  isFinalWrappedHistory,
+  WRAPPED_HISTORY_QUERY_LABEL,
+} from "@t3tools/client-runtime/state/wrapped-thread-history";
 import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { WrappedHistory } from "@t3tools/contracts/wrapped";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Query from "effect/ui/Query";
 
+import { makeQueryStore } from "../../services/connection/cacheStore.ts";
 import * as Environments from "../../services/Environments.ts";
 import { T3Rpc } from "../../services/T3Rpc.ts";
 import { environmentRouter } from "../environment.ts";
 
 /**
- * Why a connected machine adds nothing to Wrapped: its session may not read its history
- * (`denied`), it runs a T3 Code from before Wrapped (`outdated`), or the read failed.
+ * Why a machine adds nothing to Wrapped: its session may not read its history (`denied`), it runs
+ * a T3 Code from before Wrapped and its threads could not tell the year (`outdated`), the read
+ * failed, or it is not connected and this device saved no year of it (`offline`).
  */
 export class WrappedHistoryError extends Schema.TaggedError<WrappedHistoryError>()(
   "WrappedHistoryError",
-  { reason: Schema.Literals(["denied", "outdated", "failed"]) },
+  { reason: Schema.Literals(["denied", "outdated", "failed", "offline"]) },
 ) {}
 
-/** One machine's year, as apps/web's `serverEnvironment.wrappedHistory` reads it. */
+/** apps/web's key for a machine's year in its per-query cache. */
+const SAVED_KEY = queryPersistenceKey(WRAPPED_HISTORY_QUERY_LABEL, {});
+const saved = persistQuery(WrappedHistory);
+
+/**
+ * One machine's year, as apps/web's `serverEnvironment.wrappedHistory` reads it: a year saved on
+ * this device answers while the machine is offline.
+ */
 export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
   "wrapped/GetWrappedHistory",
   {
-    args: { environmentId: EnvironmentId },
+    // A machine that connects reads again, so its year replaces the one saved while it was away.
+    args: { environmentId: EnvironmentId, connected: Schema.Boolean },
     success: WrappedHistory,
     error: WrappedHistoryError,
     // The year is over, so an answer never changes.
@@ -35,9 +55,39 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
     Effect.gen(function* () {
       const environments = yield* Environments.Environments;
       const route = yield* environmentRouter<T3Rpc>();
+      // apps/web's per-query cache; a host that provides none (tests) gets this app's database.
+      const store = (yield* EnvironmentQueryStore) ?? (yield* makeQueryStore);
+      const persisted = <A, E>(effect: Effect.Effect<A, E>) =>
+        Effect.provideService(effect, EnvironmentQueryStore, store);
       const failed = new WrappedHistoryError({ reason: "failed" });
-      return ({ environmentId }) =>
+      const outdated = new WrappedHistoryError({ reason: "outdated" });
+
+      /** The machine's year; null from a server from before `server.getWrappedHistory`. */
+      const read = (environmentId: EnvironmentId) =>
+        route
+          .effect(
+            environmentId,
+            Effect.gen(function* () {
+              const client = yield* (yield* T3Rpc).client;
+              return yield* client[WS_METHODS.serverGetWrappedHistory]({});
+            }),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              isUnknownRequestTag(cause) ? Effect.succeed(null) : Effect.fail(failed),
+            ),
+            Effect.timeoutOrElse({ duration: "2 minutes", orElse: () => Effect.fail(failed) }),
+          );
+
+      return ({ environmentId, connected }) =>
         Effect.gen(function* () {
+          const previous = yield* persisted(saved.load(environmentId, SAVED_KEY));
+          if (!connected) {
+            if (Option.isNone(previous)) {
+              return yield* new WrappedHistoryError({ reason: "offline" });
+            }
+            return previous.value;
+          }
           const grants = yield* environments
             .sessionGrants(environmentId)
             .pipe(Effect.mapError(() => failed));
@@ -48,22 +98,17 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
           ) {
             return yield* new WrappedHistoryError({ reason: "denied" });
           }
-          return yield* route.effect(
-            environmentId,
-            Effect.gen(function* () {
-              const client = yield* (yield* T3Rpc).client;
-              return yield* client[WS_METHODS.serverGetWrappedHistory]({});
-            }).pipe(
-              Effect.catchCause((cause) =>
-                Effect.fail(
-                  isUnknownRequestTag(cause)
-                    ? new WrappedHistoryError({ reason: "outdated" })
-                    : failed,
-                ),
-              ),
-              Effect.timeoutOrElse({ duration: "2 minutes", orElse: () => Effect.fail(failed) }),
-            ),
-          );
+          if (Option.isSome(previous) && isFinalWrappedHistory(previous.value)) {
+            return previous.value;
+          }
+          const history = yield* read(environmentId);
+          if (history === null) {
+            // A year read from threads before stays until the server can send its own.
+            if (Option.isSome(previous)) return previous.value;
+            return yield* outdated;
+          }
+          yield* persisted(saved.save(environmentId, SAVED_KEY, history));
+          return history;
         });
     }),
   );

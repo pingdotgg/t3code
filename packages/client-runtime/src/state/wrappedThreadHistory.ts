@@ -63,6 +63,18 @@ const readShells = Effect.fnUntraced(function* () {
   return shells;
 });
 
+/** The query label apps/web saves each machine's year under, in its per-query cache. */
+export const WRAPPED_HISTORY_QUERY_LABEL = "environment-data:server:wrapped-history";
+
+/**
+ * Whether a saved year is final, so it is never read again: not one rebuilt from threads, and with
+ * the spend by day that newer servers send.
+ */
+export const isFinalWrappedHistory = (saved: WrappedHistory): boolean =>
+  saved.fromThreads !== 1 &&
+  saved.spend?.byDay !== undefined &&
+  saved.spend.items.every(({ d }) => d !== undefined);
+
 /** Null for a thread the server cannot load, such as one deleted since it was listed. */
 const readThread = (threadId: OrchestrationV2ThreadShell["id"]) =>
   request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {

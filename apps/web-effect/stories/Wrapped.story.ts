@@ -1,3 +1,4 @@
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
@@ -9,6 +10,7 @@ import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
@@ -221,3 +223,48 @@ it.effect("the dot reads every machine's threads, also those the sidebar's filte
     ),
   ),
 );
+
+/** apps/web's per-query cache as this browser keeps it, keyed as client-runtime's store is. */
+const queryCache = (records: Map<string, string>) =>
+  Layer.succeed(EnvironmentQueryStore, {
+    load: Effect.fn("EnvironmentQueryStore.load")((environmentId: EnvironmentId, key: string) =>
+      Effect.sync(() => Option.fromUndefinedOr(records.get(`${environmentId} ${key}`))),
+    ),
+    save: Effect.fn("EnvironmentQueryStore.save")(
+      (environmentId: EnvironmentId, key: string, payload: string) =>
+        Effect.sync(() => void records.set(`${environmentId} ${key}`, payload)),
+    ),
+  });
+
+/** apps/web's key for a machine's year: its wrapped-history query's label and empty input. */
+const SAVED_YEAR_KEY = JSON.stringify(["environment-data:server:wrapped-history", {}]);
+
+it.effect("a machine that is offline now counts with the year this device saved of it", () => {
+  const records = new Map([[`build-box ${SAVED_YEAR_KEY}`, JSON.stringify(WRAPPED_HISTORY)]]);
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(firstSlide).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/wrapped",
+          primary: { wrapped: {} },
+          saved: [
+            {
+              environmentId: EnvironmentId.make("build-box"),
+              label: "Build box",
+              transport: (host) => {
+                host.endpointBehavior().failSocketOpen = true;
+              },
+            },
+          ],
+        }).pipe(Layer.provide(queryCache(records))),
+        queryCache(records),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});

@@ -70,7 +70,11 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
+import {
+  isFinalWrappedHistory,
+  readWrappedThreadHistory,
+  WRAPPED_HISTORY_QUERY_LABEL,
+} from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -1869,14 +1873,11 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     /** A finished year, so a saved answer is never read again. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:wrapped-history",
+      label: WRAPPED_HISTORY_QUERY_LABEL,
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
       execute: (input, _emit, saved) =>
-        Option.isSome(saved) &&
-        saved.value.fromThreads !== 1 &&
-        saved.value.spend?.byDay !== undefined &&
-        saved.value.spend.items.every(({ d }) => d !== undefined)
+        Option.isSome(saved) && isFinalWrappedHistory(saved.value)
           ? Effect.succeed(saved.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
               Effect.catchCauseIf(

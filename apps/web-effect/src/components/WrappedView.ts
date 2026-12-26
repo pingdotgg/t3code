@@ -102,7 +102,7 @@ const WrappedModel = Schema.Struct({
 type WrappedModel = typeof WrappedModel.Type;
 
 type HistoryResult = {
-  readonly args: { readonly environmentId: EnvironmentId };
+  readonly args: { readonly environmentId: EnvironmentId; readonly connected: boolean };
   readonly result: AsyncResult.AsyncResult<WrappedHistory, WrappedHistoryError>;
 };
 
@@ -117,15 +117,16 @@ const wrappedState = (
   const statuses = environments.map((env): EnvironmentWrappedStatus => {
     const result = byId.get(env.environmentId);
     const status = ((): EnvironmentWrappedStatus["status"] => {
-      if (!env.connected || result === undefined) return env.connecting ? "loading" : "offline";
-      if (result._tag === "Success") {
+      // A saved year answers at once, also for a machine that is offline now.
+      if (result?._tag === "Success") {
         ready.push(result.value);
         return "ready";
       }
+      if (!env.connected || result === undefined) return env.connecting ? "loading" : "offline";
       if (result._tag === "Initial" || result.waiting) return "loading";
       return Option.match(AsyncResult.error(result), {
         onNone: () => "failed" as const,
-        onSome: (error) => error.reason,
+        onSome: (error) => (error.reason === "offline" ? "failed" : error.reason),
       });
     })();
     return { environmentId: env.environmentId, label: env.label, status };
@@ -166,9 +167,7 @@ const WrappedViewBase = Html.component({
     histories: {
       queryMany: GetWrappedHistory,
       args: ({ props }) =>
-        props.environments
-          .filter((env) => env.connected)
-          .map(({ environmentId }) => ({ environmentId })),
+        props.environments.map(({ environmentId, connected }) => ({ environmentId, connected })),
     },
   },
   restore: false,
