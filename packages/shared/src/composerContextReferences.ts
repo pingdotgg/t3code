@@ -594,6 +594,39 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
+/** Attached data in a projected prompt, in offset order. Steers can join several projections. */
+export function projectedComposerContextRanges(text: string) {
+  const ranges: Array<{ start: number; end: number; ref?: string }> = [];
+  const referenced = new Map<string, number>();
+  let cursor = 0;
+  while (true) {
+    const open = text.indexOf(MARKER_ENVELOPE_PREFIX, cursor);
+    if (open === -1) break;
+    const close = text.indexOf(ENVELOPE_CLOSE, open);
+    if (close === -1) break;
+    // Payload tags are escaped. An earlier opening tag can be part of the request.
+    const start = text.lastIndexOf(MARKER_ENVELOPE_PREFIX, close);
+    for (const marker of text.slice(cursor, start).matchAll(PROVIDER_MARKER)) {
+      const ref = marker[3]!;
+      const offset = cursor + marker.index;
+      ranges.push({ start: offset, end: offset + marker[0].length, ref });
+      if (!referenced.has(ref)) referenced.set(ref, -1);
+    }
+    let linked = false;
+    for (const entry of text
+      .slice(start, close)
+      .matchAll(/<context kind="[a-z0-9-]+" id="([\w-]+)"/g)) {
+      if (!referenced.has(entry[1]!)) continue;
+      referenced.set(entry[1]!, start);
+      linked = true;
+    }
+    cursor = close + ENVELOPE_CLOSE.length;
+    if (linked) ranges.push({ start, end: cursor });
+  }
+  // Leave typed examples alone unless a later envelope contains the referenced record.
+  return ranges.filter(({ ref, start }) => ref === undefined || start < referenced.get(ref)!);
+}
+
 /**
  * Readable form of a single-reference `projectComposerContextForProvider` output, as question
  * answers store it. Only an envelope right after its own marker is removed; typed XML stays.

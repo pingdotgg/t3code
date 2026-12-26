@@ -1,5 +1,6 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import { projectedComposerContextRanges } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -8,8 +9,21 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
  * https://github.com/anthropics/claude-code/issues/87113
  */
 
+function* claudeSkillMentions(text: string) {
+  let context: ReturnType<typeof projectedComposerContextRanges> | undefined;
+  let range = 0;
+  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
+    context ??= projectedComposerContextRanges(text);
+    const start = match.index + (match[1]?.length ?? 0);
+    while (range < context.length && start >= context[range]!.end) range++;
+    if (range < context.length && start >= context[range]!.start) continue;
+    yield { name: match[2] ?? "", start, end: match.index + match[0].length };
+  }
+}
+
+/** Check the projected prompt even when no installed-skill map is available yet. */
 export function hasClaudeSkillMention(text: string): boolean {
-  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+  return !claudeSkillMentions(text).next().done;
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -37,13 +51,12 @@ export function planClaudeSkillDispatch(
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
+  /** The adapter may append filenames and captured window text after the request. */
+  mentionsUntil = prompt.length,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
-    const name = match[2] ?? "";
-    const skill = skills.get(name);
-    const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
-    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
+  const mentions = [...claudeSkillMentions(prompt.slice(0, mentionsUntil))].flatMap((mention) => {
+    const skill = skills.get(mention.name);
+    return skill && mention.start >= mentionsFrom ? [{ ...mention, skill }] : [];
   });
   const last = mentions.at(-1);
   if (!last) {
