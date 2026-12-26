@@ -46,9 +46,9 @@ import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
 import {
+  deferSystemCertificates,
   extendConnectionAttemptTimeout,
   keepOutboundFetchOnHttp1,
-  trustSystemCertificates,
 } from "./outboundHttp.ts";
 
 const layerCliRuntime = Layer.mergeAll(
@@ -417,7 +417,7 @@ export const runCliWith = (
 export function runCli() {
   extendConnectionAttemptTimeout();
   keepOutboundFetchOnHttp1();
-  trustSystemCertificates();
+  deferSystemCertificates();
   const args = process.argv.slice(2);
   // A child started over IPC (a service launcher) has no one to answer.
   const interactive =

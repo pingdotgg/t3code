@@ -108,6 +108,32 @@ export function trustSystemCertificates(tls: CaStore = NodeTls): void {
   );
 }
 
+let systemCertificatesPending = false;
+
+/** Reads the OS roots now if `deferSystemCertificates` has not needed them yet. */
+export function trustDeferredSystemCertificates(tls?: CaStore): void {
+  if (!systemCertificatesPending) return;
+  systemCertificatesPending = false;
+  trustSystemCertificates(tls);
+}
+
+/**
+ * Reading the OS roots costs every command tens of milliseconds, and most only talk to the local
+ * server over HTTP. fetch, https, http2 and WebSocket all open TLS through `tls.connect`.
+ */
+export function deferSystemCertificates(store: CaStore = NodeTls): void {
+  // Without a replaceable default store the roots go into fetch's dispatcher, which must exist first.
+  if (!store.setDefaultCACertificates) return trustSystemCertificates(store);
+  systemCertificatesPending = true;
+  const tls = process.getBuiltinModule("node:tls");
+  const connect = tls.connect as (...args: ReadonlyArray<unknown>) => NodeTls.TLSSocket;
+  tls.connect = (...args: ReadonlyArray<unknown>) => {
+    trustDeferredSystemCertificates(store);
+    return connect(...args);
+  };
+  NodeModule.syncBuiltinESMExports();
+}
+
 /**
  * Node's 250 ms Happy Eyeballs attempt timeout abandons a working-but-slow IPv4
  * connect when IPv6 is advertised but unroutable, which broke the ACP registry

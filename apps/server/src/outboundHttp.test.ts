@@ -1,4 +1,5 @@
 import * as NodeHttp2 from "node:http2";
+import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 import { it } from "@effect/vitest";
@@ -10,8 +11,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, vi } from "vite-plus/
 
 import {
   builtinFetchUsesHttp2,
+  deferSystemCertificates,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  trustDeferredSystemCertificates,
   trustSystemCertificates,
 } from "./outboundHttp.ts";
 
@@ -148,6 +151,52 @@ describe("trustSystemCertificates", () => {
       if (fallback) expect(version).toBe("1.1");
     }).pipe(Effect.scoped),
   );
+});
+
+describe("deferSystemCertificates", () => {
+  const originalConnect = NodeTls.connect;
+  afterEach(() => {
+    process.getBuiltinModule("node:tls").connect = originalConnect;
+    NodeModule.syncBuiltinESMExports();
+    NodeTls.setDefaultCACertificates([...defaultCaCertificates, TEST_CERT]);
+  });
+
+  const makeStore = () => {
+    const reads: Array<string | undefined> = [];
+    return {
+      reads,
+      getCACertificates: (type?: Parameters<typeof NodeTls.getCACertificates>[0]) => {
+        reads.push(type);
+        return type === "system" ? [TEST_CERT] : NodeTls.getCACertificates(type);
+      },
+      setDefaultCACertificates: NodeTls.setDefaultCACertificates,
+    };
+  };
+
+  it.effect("reads the system CAs once, before the first TLS connection", () =>
+    Effect.gen(function* () {
+      NodeTls.setDefaultCACertificates(defaultCaCertificates);
+      // An earlier test may have left an open connection in the default dispatcher's pool.
+      Undici.setGlobalDispatcher(new Undici.Agent());
+      const store = makeStore();
+      deferSystemCertificates(store);
+      expect(store.reads).toEqual([]);
+
+      yield* versionViaBuiltinFetch();
+      yield* versionViaBuiltinFetch();
+      expect(store.reads.filter((type) => type === "system")).toHaveLength(1);
+    }),
+  );
+
+  it("reads the system CAs on request for the server", () => {
+    NodeTls.setDefaultCACertificates(defaultCaCertificates);
+    const store = makeStore();
+    deferSystemCertificates(store);
+    trustDeferredSystemCertificates(store);
+    trustDeferredSystemCertificates(store);
+    expect(store.reads.filter((type) => type === "system")).toHaveLength(1);
+    expect(NodeTls.getCACertificates("default")).toHaveLength(defaultCaCertificates.length + 1);
+  });
 });
 
 describe("ignoreMacosTypeOfServiceEinval", () => {
