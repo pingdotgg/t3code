@@ -11,6 +11,8 @@ import {
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { type BetterT3UpdateDetails, useBetterT3Update } from "../../state/betterT3Update";
+import { BetterT3Mark } from "../BetterT3Mark";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
@@ -60,6 +62,68 @@ function ReleaseLink({
   );
 }
 
+function ReleaseNoteItems({ items }: { readonly items: ReadonlyArray<string> }) {
+  return (
+    <ul className="space-y-1.5 pl-4 text-xs leading-5 text-popover-foreground/90">
+      {keyReleaseNoteItems(items).map(({ item, key }) => {
+        const highlight = /^\*\*([^*]+)\*\* (.+)$/.exec(item);
+        return (
+          <li className="list-disc break-words" key={key}>
+            {highlight ? (
+              <>
+                <strong>{highlight[1]}</strong> {highlight[2]}
+              </>
+            ) : (
+              item
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** What a Better T3 update brings, under the app's icon. */
+export function BetterT3ReleaseNotes({
+  className,
+  description,
+  details,
+  shell,
+  title,
+}: {
+  readonly className?: string;
+  readonly description: string;
+  readonly details: BetterT3UpdateDetails | null;
+  readonly shell: DesktopUpdateShell | undefined;
+  readonly title: string;
+}) {
+  const gt = useGT();
+  return (
+    <section aria-label={title} className={cn("text-left text-pretty", className)}>
+      <div className="group/mark flex items-center gap-2.5">
+        <BetterT3Mark aria-hidden className="size-8 shrink-0" />
+        <div className="min-w-0">
+          <div className="text-sm leading-5 font-medium">{title}</div>
+          <div className="text-xs leading-4 text-muted-foreground">{description}</div>
+        </div>
+      </div>
+      {details && details.changes.length > 0 ? (
+        <>
+          <h3 className="mt-3 mb-2 text-foreground text-xs leading-4 font-semibold">
+            <T>What's changed</T>
+          </h3>
+          <ReleaseNoteItems items={details.changes} />
+        </>
+      ) : null}
+      {details?.url ? (
+        <ReleaseLink releaseUrl={details.url} shell={shell}>
+          {gt`View changes on GitHub`}
+        </ReleaseLink>
+      ) : null}
+    </section>
+  );
+}
+
 export function SidebarUpdateReleaseNotes({
   embedded = false,
   shell,
@@ -73,6 +137,7 @@ export function SidebarUpdateReleaseNotes({
   const gt = useGT();
   const m = useMessages();
   const version = getDesktopUpdateDownloadedVersion(state);
+  const betterT3 = useBetterT3Update(version)?.next;
   const releasedAt = state.releaseNotes.find(
     (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
@@ -141,22 +206,7 @@ export function SidebarUpdateReleaseNotes({
                   {releaseNote.intro}
                 </p>
               ) : releaseNote.items.length > 0 ? (
-                <ul className="space-y-1.5 pl-4 text-xs leading-5 text-popover-foreground/90">
-                  {keyReleaseNoteItems(releaseNote.items).map(({ item, key }) => {
-                    const highlight = /^\*\*([^*]+)\*\* (.+)$/.exec(item);
-                    return (
-                      <li className="list-disc break-words" key={key}>
-                        {highlight ? (
-                          <>
-                            <strong>{highlight[1]}</strong> {highlight[2]}
-                          </>
-                        ) : (
-                          item
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+                <ReleaseNoteItems items={releaseNote.items} />
               ) : null}
               {releaseNote.footer && (
                 <p className="mt-2 text-xs leading-5 font-semibold">{releaseNote.footer}</p>
@@ -181,6 +231,19 @@ export function SidebarUpdateReleaseNotes({
               )}`}
             </ReleaseLink>
           </div>
+        ) : null}
+        {betterT3 ? (
+          <BetterT3ReleaseNotes
+            className="mt-3 border-t pt-3"
+            description={
+              betterT3.details
+                ? gt`Updates together with T3 Code`
+                : gt`Update coming soon. You keep your current one until then.`
+            }
+            details={betterT3.details}
+            shell={shell}
+            title={gt`Better T3`}
+          />
         ) : null}
       </div>
     </div>

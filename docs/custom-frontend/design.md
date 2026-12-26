@@ -32,8 +32,10 @@ a T3 Code release: whatever upstream adds should end up looking like it belongs 
 | Dragging into a chat                                            | Works for anything that can be referenced, with the same chip under the pointer                                                                                  | The shared drag chip                                                            |
 | Sidebar                                                         | Chats that need the person first, then groups, then working, then idle                                                                                           | `Sidebar.tsx`                                                                   |
 | Sidebar rows                                                    | Title and status mark on the first line, project under it. Drafts too: the pen is their mark, and it becomes the discard button on hover                         | `sidebar/SidebarThreadRow.tsx`, `sidebar/SidebarDraftBlock.tsx`                 |
+| Better T3 updates                                               | The icon's cells as a button at the bottom right of the sidebar, with what changed on hover. When T3 Code updates too, a part of its own release notes instead   | `sidebar/BetterT3UpdateButton.tsx`, `sidebar/SidebarUpdateReleaseNotes.tsx`     |
 | Horizon                                                         | One theme with its variants, not several themes                                                                                                                  | `horizonTheme.ts`                                                               |
 
 Paths are under `apps/web/src/components`, except `horizonTheme.ts` in `apps/web/src`.
 
-When someone settles a new choice, change this table in the same commit.
+When someone settles a new choice, change this table in the same commit. When a change is one people
+will notice, add a line to [changes.md](./changes.md) too: the update popup shows it.

@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A tiny always-on Node service run by launchd, outside the Effect runtime.
 /**
  * Serves the sidebar's GitHub calendar (GET /github-contributions.json) and the frontend switch
- * (GET /frontend, POST /frontend/{toggle,custom,standard}) to the desktop app's pages only.
+ * (GET /frontend, POST /frontend/{toggle,custom,standard}) to the desktop app's pages only. The
+ * sidebar's update button reads GET /frontend/update?app=<version on offer> and posts to it.
  */
 import * as NodeHttp from "node:http";
 
@@ -71,6 +72,24 @@ const server = NodeHttp.createServer((req, res) => {
   }
   if (req.method === "GET" && path === "/frontend") {
     json(200, JSON.stringify(status()));
+    return;
+  }
+  if (path === "/frontend/update" && (req.method === "GET" || req.method === "POST")) {
+    const failed = (error: unknown) => {
+      console.warn(`[update] ${String(error)}`);
+      json(409, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+    };
+    if (!usesDownloads()) {
+      json(200, JSON.stringify({ ready: null, next: null }));
+      return;
+    }
+    const version = new URL(req.url ?? "", "http://localhost").searchParams.get("app");
+    const next = version !== null && /^\d[\w.-]*$/.test(version) ? version : null;
+    import("./frontendDownload.ts")
+      .then(({ installNow, updateStatus }): Promise<unknown> =>
+        req.method === "GET" ? updateStatus(next) : installNow().then(() => ({ installed: true })),
+      )
+      .then((body) => json(200, JSON.stringify(body)), failed);
     return;
   }
   const action =

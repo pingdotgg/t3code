@@ -3206,3 +3206,32 @@ code {
   height: 100%;
   border-radius: inherit;
 }
+
+/* The running light of the Better T3 icon (BetterT3Mark), three turns and then still. */
+@media (prefers-reduced-motion: no-preference) {
+  .group\/mark:hover .better-t3-cell {
+    animation: better-t3-run 0.88s linear 3;
+  }
+  .group\/mark:hover .better-t3-middle {
+    animation: better-t3-rest 2.64s linear;
+  }
+}
+@keyframes better-t3-run {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  70%,
+  95% {
+    opacity: 0.28;
+  }
+}
+@keyframes better-t3-rest {
+  0%,
+  85% {
+    opacity: 0.28;
+  }
+  100% {
+    opacity: 1;
+  }
+}

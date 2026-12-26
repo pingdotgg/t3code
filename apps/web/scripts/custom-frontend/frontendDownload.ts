@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import {
+  changesSince,
   DESCRIPTOR,
   type Manifest,
   openRelease,
@@ -55,7 +56,7 @@ function readText(file: string): string | null {
   }
 }
 
-function readInstalled(): Pick<Release, "appVersion" | "sequence"> | null {
+function readInstalled(): Release | null {
   try {
     return JSON.parse(readText(INSTALLED_FILE) ?? "null") as Release | null;
   } catch {
@@ -213,6 +214,10 @@ async function updateHelper(next: string) {
   }
 }
 
+const BUSY = "Another update is running.";
+const INSTALLED = "Installed the latest Better T3.";
+const UP_TO_DATE = "Better T3 is up to date.";
+
 let lastCheck: { readonly appVersion: string; readonly at: number } | undefined;
 /** Found, but waiting for the person to step away. */
 let waiting: Release | undefined;
@@ -224,7 +229,7 @@ export async function update({
   force = false,
   isAway = personIsAway,
 }: { readonly force?: boolean; readonly isAway?: () => Promise<boolean> } = {}): Promise<string> {
-  if (!acquireLock()) return "Another update is running.";
+  if (!acquireLock()) return BUSY;
   try {
     const appVersion = installedVersion();
     if (appVersion === null) throw new Error("Can't read the version of T3 Code");
@@ -234,28 +239,29 @@ export async function update({
     const matches = () => hasBuild() && readInstalled()?.appVersion === appVersion;
     // The window has only just opened again after the app's own update.
     const appChanged = lastCheck?.appVersion !== appVersion;
-    let outcome = "Better T3 is up to date.";
+    let outcome = UP_TO_DATE;
     const due = force || appChanged || Date.now() - (lastCheck?.at ?? 0) >= CHECK_MS;
     if (waiting?.appVersion !== appVersion) waiting = undefined;
     if ((due || waiting) && (force || autoUpdate())) {
       try {
-        if (due) {
-          lastCheck = { appVersion, at: Date.now() };
-          waiting = undefined;
-        }
-        const release = waiting ?? (await findRelease(appVersion));
-        waiting = undefined;
+        if (due) lastCheck = { appVersion, at: Date.now() };
+        // `waiting` changes only once the answer is known, so the sidebar's button never flickers.
+        const release = due ? await findRelease(appVersion) : (waiting ?? null);
         const newer =
           release !== null && (!matches() || release.sequence > (readInstalled()?.sequence ?? 0));
         if (release === null) outcome = `No Better T3 build for T3 Code ${appVersion} yet.`;
-        if (newer) {
+        if (!newer) waiting = undefined;
+        else {
           const reloads = hasBuild() && readMode() === "custom" && (matches() || !appChanged);
           if (reloads && !force && !(await isAway())) {
             waiting = release;
             return "An update waits until you're away.";
           }
+          // After a failure the person can press the button again. By itself it retries later.
+          if (!force) waiting = undefined;
           await installRelease(release);
-          outcome = "Installed the latest Better T3.";
+          waiting = undefined;
+          outcome = INSTALLED;
           if (NodeFS.existsSync(RESUME_FILE)) {
             notify("Better T3 is ready. Press ⇧⌘F, or it returns when you step away.");
           }
@@ -283,13 +289,69 @@ export async function update({
     const label = readConfig("SERVICE_LABEL");
     if (restartNeeded && label) {
       restartNeeded = false;
-      NodeChildProcess.execFile("/bin/launchctl", [
-        "kickstart",
-        "-k",
-        `gui/${process.getuid?.()}/${label}`,
-      ]);
+      const args = ["kickstart", "-k", `gui/${process.getuid?.()}/${label}`];
+      // The window that asked for this update still gets its answer from this process.
+      setTimeout(() => NodeChildProcess.execFile("/bin/launchctl", args), 1_000);
     }
   }
+}
+
+interface UpdateDetails {
+  readonly changes: ReadonlyArray<string>;
+  readonly url: string | null;
+}
+
+/** For the sidebar's update button. Matches apps/web/src/state/betterT3Update.ts. */
+export interface UpdateStatus {
+  /** A build that waits for the person: pressing the button installs it now. */
+  readonly ready: UpdateDetails | null;
+  /** Better T3 for the T3 Code update on offer. `details` is null until its build is out. */
+  readonly next: { readonly details: UpdateDetails | null } | null;
+}
+
+function detailsOf(release: Release): UpdateDetails {
+  const installed = readInstalled();
+  const repository = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?=\/releases\/)/.exec(
+    readConfig("RELEASES") ?? "",
+  )?.[0];
+  const page = installed
+    ? `compare/${installed.commit}...${release.commit}`
+    : `commits/${release.commit}`;
+  return {
+    changes: changesSince(release, installed),
+    url: repository ? `${repository}/${page}` : null,
+  };
+}
+
+let nextCheck:
+  | { readonly appVersion: string; readonly at: number; readonly release: Promise<Release | null> }
+  | undefined;
+
+/** `nextAppVersion` is the T3 Code update the app offers, if any. */
+export async function updateStatus(nextAppVersion: string | null): Promise<UpdateStatus> {
+  const installed = installedVersion();
+  const ready = waiting?.appVersion === installed ? waiting : undefined;
+  let next: UpdateStatus["next"] = null;
+  if (nextAppVersion !== null && nextAppVersion !== installed && autoUpdate()) {
+    if (nextCheck?.appVersion !== nextAppVersion || Date.now() - nextCheck.at >= CHECK_MS) {
+      const release = findRelease(nextAppVersion).catch(() => null);
+      nextCheck = { appVersion: nextAppVersion, at: Date.now(), release };
+    }
+    const release = await nextCheck.release;
+    next = { details: release && detailsOf(release) };
+  }
+  return { ready: ready ? detailsOf(ready) : null, next };
+}
+
+/** The sidebar's button. Throws with the reason when nothing could be installed. */
+export async function installNow() {
+  let outcome = await update({ force: true });
+  // The timer's own check holds the lock for a moment.
+  for (let tries = 0; outcome === BUSY && tries < 40; tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    outcome = await update({ force: true });
+  }
+  if (outcome !== INSTALLED && outcome !== UP_TO_DATE) throw new Error(outcome);
 }
 
 /** Reads one small file every 10 s and asks GitHub every 10 minutes, or when the app changes. */

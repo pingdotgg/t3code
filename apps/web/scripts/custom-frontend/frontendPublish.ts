@@ -29,6 +29,9 @@ const PRIVATE_KEY_FILE =
   );
 
 const REPO = NodePath.resolve(import.meta.dirname, "../../../..");
+const CHANGES_FILE = "docs/custom-frontend/changes.md";
+/** Enough for someone who skipped a few builds. The popup shows the first ones they don't have. */
+const MAX_CHANGES = 30;
 const HELPER = [
   "apps/web/scripts/custom-frontend/frontendDownload.ts",
   "apps/web/scripts/custom-frontend/frontendRelease.ts",
@@ -52,6 +55,10 @@ export function keygen(publicKeyFile: string) {
   NodeFS.writeFileSync(publicKeyFile, publicKey);
 }
 
+/** The list items of changes.md, each on one line. */
+export const readChanges = (markdown: string) =>
+  [...markdown.matchAll(/^- (.+)$/gm)].map((match) => match[1]!.trim()).slice(0, MAX_CHANGES);
+
 function assertNothingPersonal(path: string, bytes: Buffer) {
   const text = bytes.toString("latin1");
   if (text.includes(NodeOS.homedir()) || /\bgh[opsu]_[A-Za-z0-9]{36}\b/.test(text)) {
@@ -59,7 +66,15 @@ function assertNothingPersonal(path: string, bytes: Buffer) {
   }
 }
 
-export function pack(build: string, out: string, appVersion: string, commit: string): Release {
+export function pack(
+  build: string,
+  out: string,
+  appVersion: string,
+  commit: string,
+  changes: ReadonlyArray<string> = readChanges(
+    NodeFS.readFileSync(NodePath.join(REPO, CHANGES_FILE), "utf8"),
+  ),
+): Release {
   // First, so a pack that fails can't leave an older one to be uploaded under this commit.
   NodeFS.rmSync(out, { recursive: true, force: true });
   if (status().standardVersion !== appVersion) {
@@ -111,6 +126,7 @@ export function pack(build: string, out: string, appVersion: string, commit: str
       appVersion,
       commit,
       sequence: Date.now(),
+      changes,
       archive: { name, sha256: sha256(bytes), size: bytes.length },
     };
     // Written last: update.sh treats it as "ready to upload".

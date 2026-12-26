@@ -15,10 +15,10 @@ const published = NodePath.join(root, "published");
 process.env.T3CODE_CUSTOM_FRONTEND_STATE = state;
 process.env.T3CODE_CUSTOM_FRONTEND_SIGNING_KEY = NodePath.join(root, "key/signing-key.pem");
 
-const { keygen, pack } = await import("./frontendPublish.ts");
+const { keygen, pack, readChanges } = await import("./frontendPublish.ts");
 const { releaseTag } = await import("./frontendRelease.ts");
 const frontend = await import("./frontendSwitch.ts");
-const { setAutoUpdate, update } = await import("./frontendDownload.ts");
+const { installNow, setAutoUpdate, update, updateStatus } = await import("./frontendDownload.ts");
 
 let requests: Array<string> = [];
 const server = NodeHttp.createServer((request, response) => {
@@ -75,7 +75,7 @@ function installApp(version: string) {
   );
 }
 
-function publish(version: string, name: string) {
+function publish(version: string, name: string, changes: ReadonlyArray<string> = []) {
   const build = NodePath.join(root, "build");
   NodeFS.rmSync(build, { recursive: true, force: true });
   write(NodePath.join(build, "index.html"), `<head></head>custom ${name}`);
@@ -85,7 +85,7 @@ function publish(version: string, name: string) {
   write(NodePath.join(build, "github-contributions.json"), "private");
   frontend.refreshStandard();
   const out = NodePath.join(published, releaseTag(version));
-  return { out, release: pack(build, out, version, name.padEnd(40, "0")) };
+  return { out, release: pack(build, out, version, name.padEnd(40, "0"), changes) };
 }
 
 const shown = () => NodeFS.readFileSync(NodePath.join(state, "frontend/index.html"), "utf8");
@@ -199,6 +199,68 @@ NodeTest.test("a new build for the same app waits until the person is away", asy
   NodeAssert.match(shown(), /custom one/);
   await restart.update(away);
   NodeAssert.match(shown(), /custom two/);
+});
+
+NodeTest.test(
+  "the button lists what the person doesn't have yet, and installs it now",
+  async () => {
+    publish(version, "one", ["First"]);
+    await update(away);
+    NodeAssert.deepEqual(await updateStatus(null), { ready: null, next: null });
+    const { restart } = await restarted();
+    publish(version, "two", ["Third", "Second", "First"]);
+    await restart.update(busy);
+    const status = await restart.updateStatus(null);
+    NodeAssert.deepEqual(status.ready?.changes, ["Third", "Second"]);
+
+    // A download that fails keeps the button, so the person can try again.
+    const broken = publish(version, "three", ["Fourth", "Third", "Second", "First"]);
+    const archive = NodePath.join(broken.out, broken.release.archive.name);
+    const bytes = NodeFS.readFileSync(archive);
+    NodeFS.writeFileSync(archive, "");
+    await NodeAssert.rejects(restart.installNow(), /damaged/);
+    NodeAssert.notEqual((await restart.updateStatus(null)).ready, null);
+    NodeFS.writeFileSync(archive, bytes);
+    await restart.installNow();
+    NodeAssert.match(shown(), /custom three/);
+    NodeAssert.equal((await restart.updateStatus(null)).ready, null);
+  },
+);
+
+NodeTest.test("says whether Better T3 is out for the T3 Code update on offer", async (test) => {
+  test.mock.timers.enable({ apis: ["Date"], now: 1_900_000_000_000 });
+  publish(version, "one", ["First"]);
+  await update(away);
+  const installed = version;
+  const offered = nextVersion();
+  NodeAssert.deepEqual((await updateStatus(offered)).next, { details: null });
+  installApp(offered);
+  publish(offered, "two", ["Second", "First"]);
+  installApp(installed);
+  requests = [];
+  await updateStatus(offered);
+  NodeAssert.deepEqual(requests, [], "GitHub is asked every 10 minutes at most");
+  test.mock.timers.tick(10 * 60_000);
+  NodeAssert.deepEqual((await updateStatus(offered)).next?.details?.changes, ["Second"]);
+  setAutoUpdate(false);
+  NodeAssert.equal((await updateStatus(offered)).next, null);
+});
+
+NodeTest.test("changes.md holds one change per line", () => {
+  NodeAssert.deepEqual(readChanges("# Changes\n\nText\n\n- Newest\n- Older one\n"), [
+    "Newest",
+    "Older one",
+  ]);
+});
+
+NodeTest.test("installing waits for a check that is already running", async () => {
+  publish(version, "one");
+  const pid = NodePath.join(state, "update.lock/pid");
+  write(pid, `${process.pid}`);
+  const installing = installNow();
+  NodeFS.rmSync(NodePath.dirname(pid), { recursive: true });
+  await installing;
+  NodeAssert.match(shown(), /custom one/);
 });
 
 NodeTest.test(

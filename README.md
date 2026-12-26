@@ -195,7 +195,7 @@ The [install guide](./docs/custom-frontend/agent-install.md) explains what it in
 
 ### Updates
 
-Better T3 updates itself. After a T3 Code update it downloads the build made for that version, usually less than 10 MB. If that build isn't out yet, you keep the Better T3 you have until it is. New builds arrive while you are away from the Mac, so nothing reloads while you work. If something looks broken right after a T3 Code update, press **⇧⌘F** for the standard interface.
+Better T3 updates itself. After a T3 Code update it downloads the build made for that version, usually less than 10 MB. If that build isn't out yet, you keep the Better T3 you have until it is. New builds arrive while you are away from the Mac, so nothing reloads while you work. If you don't want to wait, press the Better T3 icon at the bottom right of the sidebar: hover it to see what changed. If something looks broken right after a T3 Code update, press **⇧⌘F** for the standard interface.
 
 Every build is signed, and one that isn't from this repo's maintainer is refused. Still, automatic updates mean that you trust future versions of this code too. Turn them off if you would rather decide each time.
 

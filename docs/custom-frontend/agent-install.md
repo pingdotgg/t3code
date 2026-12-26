@@ -44,7 +44,8 @@ are the same in T3 Code are copied from the app, so downloads stay small.
 - **No build for this version yet:** the Better T3 in place stays on, even though it was made for the
   version before. If it misbehaves, ⇧⌘F shows the standard frontend, which always matches the app.
 - **A build that comes out later** waits until the person is away, since it reloads the window.
-  `~/.local/bin/t3-frontend update` installs it at once.
+  Meanwhile a button at the bottom right of the sidebar shows what changed and installs it at once.
+  So does `~/.local/bin/t3-frontend update`.
 - **A download that fails or doesn't check out** changes nothing. The next check tries again.
 
 | Symptom                                | Fix                                                                                               |

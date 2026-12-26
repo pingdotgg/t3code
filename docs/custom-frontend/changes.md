@@ -1,0 +1,8 @@
+# What's changed in Better T3
+
+The newest change first, one line each. These lines appear in the sidebar's update popup for everyone
+who installed Better T3, so write what a person will notice, in a few plain words. Leave out changes
+nobody sees. Don't reword a line once it is published: it would show up as new again.
+
+- Loading images are light in light mode
+- The Wrapped icon matches the others

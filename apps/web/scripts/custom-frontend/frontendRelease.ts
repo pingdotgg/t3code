@@ -17,12 +17,23 @@ export interface Release {
   readonly commit: string;
   /** Publish time in ms. Orders builds of one app version, so an old one can't be replayed. */
   readonly sequence: number;
+  /** What changed for the person, newest first, from docs/custom-frontend/changes.md. */
+  readonly changes: ReadonlyArray<string>;
   readonly archive: { readonly name: string; readonly sha256: string; readonly size: number };
 }
 
 /** `manifest.json` in the archive: every file of the build. `shared` ones come from the app. */
 export interface Manifest {
   readonly files: Record<string, { readonly sha256: string; readonly shared: boolean }>;
+}
+
+/** What `next` changes for someone who has `installed`, however many builds they skipped. */
+export function changesSince(
+  next: Pick<Release, "changes">,
+  installed: Pick<Release, "changes"> | null,
+): ReadonlyArray<string> {
+  const known = new Set(installed?.changes);
+  return next.changes.filter((change) => !known.has(change)).slice(0, 6);
 }
 
 export const sha256 = (bytes: Uint8Array) =>
