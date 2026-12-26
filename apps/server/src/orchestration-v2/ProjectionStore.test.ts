@@ -10188,6 +10188,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           }),
         );
         assert.deepEqual(single, targetShell);
+        const inheritedRuns = statements.find(([query]) => query.includes("AS rolled_back_at"));
+        assert.include(
+          (yield* queryPlan(inheritedRuns?.[0])).join("\n"),
+          "USING COVERING INDEX orchestration_v2_projection_runs_ordinal_range_idx",
+        );
         const path = `file:/fork-shell-${sourceRuns}?vfs=memdb`;
         using copy = new NodeSqlite.DatabaseSync(path);
         yield* sql`VACUUM INTO ${path}`;
