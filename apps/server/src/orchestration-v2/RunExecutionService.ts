@@ -2119,6 +2119,7 @@ export const layer: Layer.Layer<
         const storeDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
           deliveredEvent: ProviderAdapter.ProviderAdapterEvent,
+          onlyIfRunCurrent = false,
         ) {
           const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
           const isRootProviderThreadUpdate =
@@ -2157,24 +2158,24 @@ export const layer: Layer.Layer<
             nodeId: input.rootNode.id,
             event: deliveredEvent,
             ...(writesDelayed ? { keepLaterEnd: true } : {}),
-            ...(isRootProviderThreadUpdate
-              ? rootTerminalAlreadySeen
+            ...(isRootProviderThreadUpdate && rootTerminalAlreadySeen
+              ? {
+                  writeIfProviderThreadOwner: {
+                    providerThreadId: input.providerThread.id,
+                    runId: input.run.id,
+                    activeAttemptId: input.attempt.id,
+                    expectedLastRunOrdinal: input.run.ordinal,
+                  },
+                }
+              : isRootProviderThreadUpdate || onlyIfRunCurrent
                 ? {
-                    writeIfProviderThreadOwner: {
-                      providerThreadId: input.providerThread.id,
-                      runId: input.run.id,
-                      activeAttemptId: input.attempt.id,
-                      expectedLastRunOrdinal: input.run.ordinal,
-                    },
-                  }
-                : {
                     writeIfRunCurrent: {
                       runId: input.run.id,
                       activeAttemptId: input.attempt.id,
                       expectedStatus: "running" as const,
                     },
                   }
-              : {}),
+                : {}),
           });
           if (
             event.type === "turn.terminal" ||
@@ -2365,27 +2366,19 @@ export const layer: Layer.Layer<
             !rootTurnOwnershipChecked
               ? event.providerTurn
               : undefined;
-          const shouldStartProviderTurn = input.shouldStartProviderTurn;
-          if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
+          if (deliveredEvent && startedRootTurn !== undefined && input.shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
             const { onPromptAccepted } = input;
             // Some providers report the turn before a send that can still be refused.
             if (onPromptAccepted && !(yield* Deferred.await(promptAccepted))) return;
-            // Stop plans under this lock from stored turns. Storing the first turn and rechecking
-            // the attempt under it means Stop either saw the turn or already settled the run.
-            const storeTurn = Effect.all([
-              ingestDelivered(event, deliveredEvent),
-              shouldStartProviderTurn().pipe(
-                Effect.retry({ times: 2 }),
-                // Unknown ownership must not leave a stopped turn running unattended.
-                Effect.catch((cause) =>
-                  Effect.logWarning(
-                    "orchestration V2 interrupts a provider turn whose run ownership cannot be read",
-                    { runId: input.run.id, cause },
-                  ).pipe(Effect.as(false)),
-                ),
-              ),
-            ]);
+            // Stop plans under this lock from stored turns. Storing the first turn only while the
+            // attempt is current means Stop either saw the turn or already settled the run. The
+            // write itself decides, so no separate read can fail and leave a stopped turn running.
+            const storeTurn = Effect.gen(function* () {
+              const stored = yield* ingestDelivered(event, deliveredEvent, true);
+              if (stored > 0) return [stored, true] as const;
+              return [yield* ingestDelivered(event, deliveredEvent), false] as const;
+            });
             const [stored, owned] = yield* threadCommands.withLock(
               input.run.threadId,
               onPromptAccepted === undefined

@@ -422,23 +422,28 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  const failingRunReads = (name: string) => {
+    const reads = { fail: false };
+    const story = Story.make({
+      name,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getRun: (threadId, runId) =>
+          Effect.suspend(() =>
+            reads.fail
+              ? Effect.fail(new ProjectionStoreReadError({ threadId }))
+              : store.getRun(threadId, runId),
+          ),
+      }),
+    });
+    return { reads, story };
+  };
+
   it.effect.each([{ read: "succeeds" }, { read: "fails" }] as const)(
     "[#66243] interrupts a turn that starts after Stop when the ownership read $read",
     ({ read }) => {
       const t1 = Thread.ref(`stop-before-turn-${read}`);
-      let failRunReads = false;
-      const racing = Story.make({
-        name: `stop-before-turn-${read}`,
-        wrapProjectionStore: (store) => ({
-          ...store,
-          getRun: (threadId, runId) =>
-            Effect.suspend(() =>
-              failRunReads
-                ? Effect.fail(new ProjectionStoreReadError({ threadId }))
-                : store.getRun(threadId, runId),
-            ),
-        }),
-      });
+      const { reads, story: racing } = failingRunReads(`stop-before-turn-${read}`);
       return racing(
         Story.when(Thread.create(t1)),
         Story.when(Thread.send(t1, "first")),
@@ -448,7 +453,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.when(Thread.stop(t1)),
         Story.runs(t1, ["interrupted"]),
         Story.projection(t1, () => {
-          failRunReads = read === "fails";
+          reads.fail = read === "fails";
         }),
         Story.emit(Provider.turnRunning(t1)),
         Story.call(Provider.interruptTurn, { threadId: t1 }),
@@ -456,6 +461,26 @@ describe("Spec: Thread Stop & Held Queues", () => {
       );
     },
   );
+
+  it.effect("[#66243] keeps a turn nobody stopped when run reads fail as it starts", () => {
+    const t1 = Thread.ref("run-reads-fail");
+    const { reads, story: healthy } = failingRunReads("run-reads-fail");
+    return healthy(
+      Story.when(Thread.create(t1)),
+      Story.when(Thread.send(t1, "first")),
+      Story.call(Provider.startTurn, { threadId: t1 }),
+      Story.succeed(Provider.startTurn),
+      Story.projection(t1, () => {
+        reads.fail = true;
+      }),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.projection(t1, () => {
+        reads.fail = false;
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+    );
+  });
 
   it.effect(
     "settles an unconfirmed stop after the 2s bound and holds a provider wake that raced it",
