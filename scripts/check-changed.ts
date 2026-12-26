@@ -412,16 +412,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const records = raw.toString().split("\0");
     const trailing = records.pop();
     const paths = records.filter((_, i) => i % 2);
+    // Staging replaces Git's zero destination ID with a blob ID. Hash the modes
+    // and worktree bytes so staging an unchanged edit keeps the passing result.
     const regular =
-      /^:(?:100644|100755|000000) (?:100644|100755|000000) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+      /^:((?:100644|100755|000000) (?:100644|100755|000000)) [a-f0-9]+ [a-f0-9]+ [AMD]$/;
+    const modes = records.filter((_, i) => i % 2 === 0).map((meta) => regular.exec(meta)?.[1]);
     // Links, submodules, unmerged records and non-UTF8 paths still need the full patch.
     const needsPatch =
       trailing !== "" ||
       records.length % 2 !== 0 ||
-      records.some((value, i) => (i % 2 ? value.includes("\uFFFD") : !regular.test(value)));
+      modes.includes(undefined) ||
+      paths.some((file) => file.includes("\uFFFD"));
     const tracked = needsPatch
       ? yield* hashFiles(yield* changedFiles, yield* git(root, ["diff", "--binary", ...flags]))
-      : yield* hashFiles(paths, raw);
+      : yield* hashFiles(paths, Buffer.from(modes.join("\0")));
     const ignored = yield* ignoredCheckInputs(root);
     const byCategory = {
       untracked: [...(yield* untrackedFiles)],
