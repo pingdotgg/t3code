@@ -148,7 +148,7 @@ private final class T3SocksConnection {
   // Both swap on every connection, since a page under one name can load from the other.
   private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
   private var toPage = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.value, to: $0.key) })
-  private var hasReply = false
+  private var replyStart: [UInt8] = []
 
   init(
     connection: NWConnection,
@@ -279,9 +279,10 @@ private final class T3SocksConnection {
   /// still swaps there, since a page can open the URLs it is sent.
   private func swapToPage(_ data: Data) -> Data {
     guard toPage.isEnabled else { return data }
-    if !hasReply {
-      hasReply = true
-      if data.starts(with: "HTTP/1.1 101".utf8) { toPage.keepNamesOnly() }
+    let upgrade = Array("HTTP/1.1 101".utf8)
+    if replyStart.count < upgrade.count {
+      replyStart += data.prefix(upgrade.count - replyStart.count)
+      if replyStart == upgrade { toPage.keepNamesOnly() }
     }
     return toPage.apply(data)
   }
@@ -372,8 +373,10 @@ struct T3HostSwap {
       for (from, to) in swaps where bytes[index] == from[0] && index + from.count <= bytes.count {
         let end = index + from.count
         if bytes[index..<end].elementsEqual(from) {
-          // 127.0.0.1 also starts 127.0.0.10, another address.
-          if isDigit(from.last), end < bytes.count, isDigit(bytes[end]) { continue }
+          // 127.0.0.1 is also part of 127.0.0.10, another address.
+          let before = index > 0 ? bytes[index - 1] : nil
+          let after = end < bytes.count ? bytes[end] : nil
+          if isDigit(from.last), isDigit(before) || isDigit(after) { continue }
           bytes.replaceSubrange(index..<end, with: to)
           index = end
           continue scan
