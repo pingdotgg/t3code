@@ -99,7 +99,7 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
-import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { openSideThread } from "../../lib/sideChatPane";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
@@ -847,15 +847,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
 
   // Idle children can be omitted from the shell; opening one loads its own detail.
   const openThread = (threadId: ThreadId) => {
-    const routeRef = resolveThreadOpenRoute(
-      scopeThreadRef(props.environmentId, threadId),
-      graph.nodes.get(threadId)?.thread ?? null,
-      view !== window,
-    );
-    if (routeRef.threadId === ref.threadId) return;
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(routeRef),
+      params: buildThreadRouteParams(scopeThreadRef(props.environmentId, threadId)),
     });
   };
 
