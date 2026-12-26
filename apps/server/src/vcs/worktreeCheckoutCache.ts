@@ -63,6 +63,8 @@ export const runPostCheckoutHook = Effect.fn("runPostCheckoutHook")(function* (
     args: ["hook", "run", "--ignore-missing", "post-checkout", "--", nullOid, input.commit, "1"],
     env: { LANGUAGE: "C" },
     allowNonZeroExit: true,
+    // Hooks may print without bound.
+    appendTruncationMarker: true,
     timeoutMs: null,
   });
   if (hook.exitCode === 0) return;

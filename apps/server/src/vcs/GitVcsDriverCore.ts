@@ -11095,21 +11095,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               // Only one move can succeed, so neither a second send nor its deletion can share it.
               const moved = yield* restore(Deferred.await(early.ready)).pipe(
                 Effect.andThen(git(input.cwd, "worktree", "move", "--", early.path, worktreePath)),
-                Effect.andThen(git(worktreePath, "symbolic-ref", "HEAD", ref)),
-                Effect.andThen(Deferred.succeed(early.used, undefined)),
                 Effect.isSuccess,
               );
               if (!moved) return false;
+              yield* Deferred.succeed(early.used, undefined);
+              const target = { cwd: input.cwd, path: worktreePath, force: true };
+              const remove = removeWorktree(target).pipe(Effect.ignore);
+              yield* git(worktreePath, "symbolic-ref", "HEAD", ref).pipe(
+                Effect.onError(() => remove),
+              );
               // Held back until now, as the hook may use the branch or keep the folder's path.
               yield* restore(
                 runPostCheckoutHook(execute, { cwd: input.cwd, worktreePath, commit: commitSha }),
-              ).pipe(
-                Effect.onInterrupt(() =>
-                  removeWorktree({ cwd: input.cwd, path: worktreePath, force: true }).pipe(
-                    Effect.ignore,
-                  ),
-                ),
-              );
+              ).pipe(Effect.onInterrupt(() => remove));
               if (onWorktreeClaimed) {
                 yield* onWorktreeClaimed(worktreePath);
                 claimed = true;
@@ -11302,7 +11300,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
-  /** Deletes this repository's early worktrees that a killed server left, unless they changed. */
+  // Removal without force would still drop ignored files and commits that no ref holds.
+  const holdsWork = Effect.fn("GitVcsDriver.earlyWorktreeHoldsWork")(function* (folder: string) {
+    const operation = "GitVcsDriver.removeAbandonedEarlyWorktrees";
+    const status = ["status", "--porcelain", "--ignored", "--untracked-files=normal"];
+    const files = yield* runGitStdout(operation, folder, status);
+    if (files !== "") return true;
+    const refs = ["--branches", "--remotes", "--tags"];
+    const unsaved = ["rev-list", "--max-count=1", "HEAD", "--not", ...refs];
+    return (yield* runGitStdout(operation, folder, unsaved)) !== "";
+  });
+
+  /** Deletes this repository's early worktrees that a killed server left, unless they hold work. */
   const removeAbandonedEarlyWorktrees = Effect.fn("removeAbandonedEarlyWorktrees")(
     function* (cwd: string, directory: string) {
       const now = yield* Clock.currentTimeMillis;
@@ -11310,12 +11319,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (!name.startsWith(EARLY_WORKTREE_PREFIX)) continue;
         const folder = path.join(directory, name);
         yield* fileSystem.stat(folder).pipe(
-          Effect.flatMap(({ mtime }) =>
+          Effect.map(
             // Another server can share this directory, and its own is minutes old at most.
-            now - (Option.getOrUndefined(mtime)?.getTime() ?? now) > EARLY_WORKTREE_ABANDONED_MS
-              ? removeWorktree({ cwd, path: folder })
-              : Effect.void,
+            ({ mtime }) =>
+              now - (Option.getOrUndefined(mtime)?.getTime() ?? now) > EARLY_WORKTREE_ABANDONED_MS,
           ),
+          Effect.flatMap((old) => (old ? holdsWork(folder) : Effect.succeed(true))),
+          Effect.flatMap((keep) => (keep ? Effect.void : removeWorktree({ cwd, path: folder }))),
           Effect.uninterruptible,
           Effect.ignore,
         );
