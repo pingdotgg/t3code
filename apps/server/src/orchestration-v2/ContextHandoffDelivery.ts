@@ -26,7 +26,7 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
-/** `git/hello` for `/git/hello WORLD`. A path has the same shape, so only the provider's command list tells them apart. */
+/** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check the name against the provider's commands. */
 export const groupedCommandName = (text: string): string | undefined =>
   /^\s*\/([^\s/]+\/\S+)/u.exec(text)?.[1];
 

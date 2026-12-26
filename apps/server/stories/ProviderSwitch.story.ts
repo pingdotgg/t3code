@@ -1160,13 +1160,25 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   );
 
   it.effect(
-    "[#65641] a listed grouped command runs as typed and leaves history and files for the next prompt",
+    "[#65641] a grouped command runs bare and leaves history and files for the next prompt",
     () => {
       const command = Thread.ref("grouped-command-handoff");
       const path = Thread.ref("path-prompt-handoff");
+      const removed = Thread.ref("removed-command-handoff");
+      const withFile = Thread.ref("grouped-command-with-file");
+      const steered = Thread.ref("grouped-command-with-startup-steer");
       const dropped = Thread.ref("dropped-file-before-command");
-      // The registry lists `git/hello` for both providers, as the composer shows it.
-      const listedCommands = Effect.provideServiceEffect(
+      const switched = Thread.ref("dropped-file-before-switch");
+      const withCommands = Story.make({
+        name: "provider-switch-grouped-commands",
+        defaultModel: codexModel,
+        providers: {
+          codex: { driver: "opencode", commands: ["git/hello"] },
+          claude: { driver: "claudeAgent", commands: ["git/hello"], scriptEnsureThread: true },
+        },
+      });
+      // `git/removed` is still in T3 Code's cached list, but the provider no longer has it.
+      const cachedCommands = Effect.provideServiceEffect(
         ProviderRegistry.ProviderRegistry,
         Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
           ...registry,
@@ -1181,17 +1193,33 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
               auth: { status: "authenticated" as const },
               checkedAt: "2026-12-25T00:00:00.000Z",
               models: [],
-              slashCommands: [{ name: "git/hello" }],
+              slashCommands: [{ name: "git/hello" }, { name: "git/removed" }],
               skills: [],
             })),
           ),
         })).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
       );
-      const switchToClaude = (thread: ThreadId, text: string) => [
+      const switchToClaude = (
+        thread: ThreadId,
+        text: string,
+        options: {
+          readonly attachments?: ReadonlyArray<typeof recording>;
+          readonly steer?: string;
+        } = {},
+      ) => [
         Story.when(Thread.switchProvider(thread, claudeModel)),
-        Story.when(Thread.send(thread, text)),
+        Story.when(
+          Thread.send(
+            thread,
+            text,
+            options.attachments === undefined ? {} : { attachments: options.attachments },
+          ),
+        ),
         Story.call(codex.unloadThread, { threadId: thread }),
         Story.succeed(codex.unloadThread),
+        Story.call(claude.ensureThread, { threadId: thread }),
+        ...(options.steer === undefined ? [] : [Story.when(Thread.steer(thread, options.steer))]),
+        Story.succeed(claude.ensureThread),
       ];
       const turn = (
         thread: ThreadId,
@@ -1210,7 +1238,16 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           Story.emit(Provider.assistantMessage(thread, "Ship the cache fix first.")),
           Story.emit(Provider.turnCompleted(thread)),
         ] as const;
-      return story(
+      const droppedRecording = (thread: ThreadId) =>
+        [
+          Story.when(Thread.create(thread)),
+          Story.when(Thread.send(thread, "", { attachments: [recording] })),
+          Story.turnStarts(thread, ""),
+          Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+          Story.when(Thread.send(thread, "/git/hello WORLD")),
+          ...turn(thread, codex, { text: "/git/hello WORLD", attachments: [] }),
+        ] as const;
+      return withCommands(
         ...reviewed(command),
         ...switchToClaude(command, "/git/hello WORLD"),
         ...turn(command, claude, { text: "/git/hello WORLD" }),
@@ -1219,7 +1256,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.when(Thread.send(command, "Thanks")),
         ...turn(command, claude, { text: "Thanks" }),
 
-        // An unlisted first word with the same shape is a path and takes the history.
+        // None of these can run as a command without losing something, so each takes the history.
         ...reviewed(path),
         ...switchToClaude(path, "/etc/hosts looks wrong"),
         ...turn(path, claude, {
@@ -1227,18 +1264,35 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         }),
         Story.when(Thread.send(path, "Thanks")),
         ...turn(path, claude, { text: "Thanks" }),
+        ...reviewed(removed),
+        ...switchToClaude(removed, "/git/removed WORLD"),
+        ...turn(removed, claude, {
+          text: /Ship the cache fix first\.[\s\S]*\/git\/removed WORLD$/,
+        }),
+        Story.when(Thread.send(removed, "Thanks")),
+        ...turn(removed, claude, { text: "Thanks" }),
+        ...reviewed(withFile),
+        ...switchToClaude(withFile, "/git/hello WORLD", { attachments: [recording] }),
+        ...turn(withFile, claude, {
+          text: /Ship the cache fix first\.[\s\S]*\/git\/hello WORLD$/,
+          attachments: ["recording.wav"],
+        }),
+        ...reviewed(steered),
+        ...switchToClaude(steered, "/git/hello WORLD", { steer: "Also check the new files" }),
+        ...turn(steered, claude, {
+          text: /Ship the cache fix first\.[\s\S]*\/git\/hello WORLD\s+Also check the new files$/,
+        }),
 
-        Story.when(Thread.create(dropped)),
-        Story.when(Thread.send(dropped, "", { attachments: [recording] })),
-        Story.turnStarts(dropped, ""),
-        Story.emit(Provider.turnInterrupted(dropped, { promptDropped: true })),
-        Story.when(Thread.send(dropped, "/git/hello WORLD")),
-        ...turn(dropped, codex, { text: "/git/hello WORLD", attachments: [] }),
+        ...droppedRecording(dropped),
         Story.when(Thread.send(dropped, "continue")),
         ...turn(dropped, codex, { attachments: ["recording.wav"] }),
         Story.when(Thread.send(dropped, "Thanks")),
         ...turn(dropped, codex, { text: "Thanks", attachments: [] }),
-      ).pipe(listedCommands);
+
+        ...droppedRecording(switched),
+        ...switchToClaude(switched, "continue"),
+        ...turn(switched, claude, { attachments: ["recording.wav"] }),
+      ).pipe(cachedCommands);
     },
   );
 });
