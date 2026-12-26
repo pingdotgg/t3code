@@ -1542,10 +1542,11 @@ export const Composer = memo(function Composer(props: {
   const queuedFollowUp = useRef<{
     readonly draftKey: string;
     readonly followUp: ActiveTurnComposerAction | undefined;
+    readonly keepFocus: boolean | undefined;
   } | null>(null);
-  const sendDictation = (followUp?: ActiveTurnComposerAction) => {
+  const sendDictation = (followUp?: ActiveTurnComposerAction, keepFocus?: boolean) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
-      queuedFollowUp.current = { draftKey, followUp };
+      queuedFollowUp.current = { draftKey, followUp, keepFocus };
     }
   };
   // Cancel only the queued send so the transcript can still reach the editable draft.
@@ -1561,7 +1562,7 @@ export const Composer = memo(function Composer(props: {
     if (!dictation.takeQueuedSend()) return;
     queuedFollowUp.current = null;
     if (queued !== null && queued.draftKey !== draftKey) return;
-    void send(queued?.followUp);
+    void send(queued?.followUp, queued?.keepFocus);
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {
@@ -2138,7 +2139,8 @@ export const Composer = memo(function Composer(props: {
                     alternate && presentation.alternate !== null
                       ? presentation.alternate
                       : undefined,
-                    true,
+                    // Android's soft keyboard Send also submits here and should still dismiss.
+                    Platform.OS === "ios",
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
