@@ -645,6 +645,61 @@ describe("DirectEndpoints Tailscale Serve", () => {
         yield* Deferred.succeed(finishOlderProbe, undefined);
         expect(yield* Fiber.join(olderDiscovery)).toEqual(newerResult);
         expect(yield* overlapping.resolveAvailable()).toEqual(newerResult);
+
+        // If a later Tailscale status lookup fails after Serve was learned, preserve the HTTPS
+        // URL and keep suppressing the plain-HTTP tailnet endpoint.
+        const failStatus = yield* Ref.make(false);
+        const transientStatusFailure = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", { port: 3773, servePort: 3773 }),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+              NodeFileSystem.layer,
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make(() =>
+                  Ref.get(failStatus).pipe(
+                    Effect.map((failing) =>
+                      ChildProcessSpawner.makeHandle({
+                        pid: ChildProcessSpawner.ProcessId(1),
+                        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(failing ? 1 : 0)),
+                        exitStatus: Effect.succeed({
+                          _tag: "Exited",
+                          code: ChildProcessSpawner.ExitCode(failing ? 1 : 0),
+                        }),
+                        isRunning: Effect.succeed(false),
+                        kill: () => Effect.void,
+                        unref: Effect.succeed(Effect.void),
+                        stdin: Sink.drain,
+                        stdout: failing
+                          ? Stream.empty
+                          : Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
+                        stderr: Stream.empty,
+                        all: Stream.empty,
+                        getInputFd: () => Sink.drain,
+                        getOutputFd: () => Stream.empty,
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
+              ),
+            ),
+          ),
+        );
+        const learned = [
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net:3773/" },
+        ];
+        expect(yield* transientStatusFailure.resolve()).toEqual(learned);
+        yield* Ref.set(failStatus, true);
+        expect(yield* transientStatusFailure.resolve()).toEqual(learned);
+        expect(yield* transientStatusFailure.resolveAvailable()).toEqual(learned);
       }),
   );
 });

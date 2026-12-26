@@ -41,8 +41,8 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
-const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+// Stay below the 5s config discovery timeout together with the 2.5s HTTPS probe.
+const TAILSCALE_STATUS_TIMEOUT = Duration.seconds(2);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -298,7 +298,7 @@ export const make = Effect.gen(function* () {
     if (config.tailscaleServeEnabled) {
       const discoverySeq = ++serveDiscoverySeq;
       const status = yield* readTailscaleStatus.pipe(
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
+        Effect.timeoutOption(TAILSCALE_STATUS_TIMEOUT),
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -335,7 +335,12 @@ export const make = Effect.gen(function* () {
         }
       }
       yield* Ref.update(serveState, (current) =>
-        discoverySeq < current.seq ? current : { seq: discoverySeq, state: nextServeState },
+        discoverySeq < current.seq
+          ? current
+          : {
+              seq: discoverySeq,
+              state: status === undefined ? current.state : nextServeState,
+            },
       );
     }
     return yield* resolveAvailable();
