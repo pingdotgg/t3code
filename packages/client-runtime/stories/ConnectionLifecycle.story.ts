@@ -1037,4 +1037,58 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       );
     },
   );
+
+  it.effect("a Focus allowlist pauses other environments without changing their switches", () => {
+    const allowed = Story.Host.define("env-focus-allowed", {
+      label: "Allowed Box",
+      httpBaseUrl: "https://focus-allowed.example.test",
+    });
+    const paused = Story.Host.define("env-focus-paused", {
+      label: "Paused Box",
+      httpBaseUrl: "https://focus-paused.example.test",
+    });
+    const switchedOff = Story.Host.define("env-focus-off", {
+      label: "Switched Off Box",
+      httpBaseUrl: "https://focus-off.example.test",
+    });
+    const pausedByFocus = (s: { readonly desired: boolean }) => !s.desired;
+
+    return Story.make({
+      name: "focus-allowlist-pauses-without-switching",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [allowed, paused, switchedOff],
+    })(
+      Story.Relay.linkHost(allowed),
+      Story.Relay.linkHost(paused),
+      Story.Relay.linkHost(switchedOff),
+      Story.Client.registerRelay(allowed),
+      Story.Client.registerRelay(paused),
+      Story.Client.registerRelay(switchedOff),
+      Story.Client.awaitConnected(allowed, { minGeneration: 1 }),
+      Story.Client.awaitConnected(paused, { minGeneration: 1 }),
+      Story.Client.setEnabled(switchedOff, false),
+      Story.Client.awaitPhase(switchedOff, "available"),
+
+      Connection.setFocusAllowlist([allowed, switchedOff]),
+      Story.Client.awaitPhase(paused, "available", pausedByFocus),
+      Story.Client.expectConnected(allowed),
+      Connection.expectEntry(paused, { enabled: true }),
+      Connection.expectStorage(paused, { disabled: false }),
+      // Allowing an environment does not override its own switch.
+      Story.Client.awaitPhase(switchedOff, "available", pausedByFocus),
+      Connection.expectStorage(switchedOff, { disabled: true }),
+
+      // Switching on an environment the Focus excludes stores the switch only.
+      Connection.setFocusAllowlist([allowed]),
+      Story.Client.setEnabled(switchedOff, true),
+      Connection.expectEntry(switchedOff, { enabled: true }),
+      Connection.expectStorage(switchedOff, { disabled: false }),
+      Story.Client.awaitPhase(switchedOff, "available", pausedByFocus),
+
+      Connection.setFocusAllowlist(null),
+      Story.Client.awaitConnected(paused, { minGeneration: 2 }),
+      Story.Client.awaitConnected(switchedOff),
+      Story.Client.expectConnected(allowed, { generation: 1 }),
+    );
+  });
 });

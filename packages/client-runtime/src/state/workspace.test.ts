@@ -11,6 +11,7 @@ function machine(id: string, overrides: Partial<WorkspaceEnvironment>): Workspac
     isRelayManaged: false,
     isEnabled: true,
     isPinned: false,
+    isPausedByFocus: false,
     connectionState: "connecting",
     connectionError: null,
     connectionErrorTraceId: null,
