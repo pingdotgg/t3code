@@ -228,7 +228,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       }
       let (downloaded, response) = try await URLSession.shared.download(from: target)
       defer { try? FileManager.default.removeItem(at: downloaded) }
-      if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+      if let http = response as? HTTPURLResponse, http.statusCode != 200 {
         throw RuntimeError("Could not download the file (\(http.statusCode)).")
       }
       let file = try Self.stagedShareFile(named: fileName)

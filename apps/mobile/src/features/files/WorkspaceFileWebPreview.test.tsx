@@ -14,7 +14,10 @@ const webView = vi.hoisted(() => ({
   shouldStartLoad: null as ShouldStartLoad | null,
   load: null as LoadHandlers | null,
 }));
-const platform = vi.hoisted(() => ({ OS: "android" }));
+// The release transform inlines Platform.OS in the load handler before these mocks run.
+const platform = vi.hoisted(() => ({
+  OS: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios",
+}));
 const openURL = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("react-native", () => {
@@ -73,14 +76,12 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(openURL).not.toHaveBeenCalled();
 });
 
-it("reports a page that iOS cut while it loaded, but no page that finished", async () => {
+it("reports a cut page only on iOS and never reports a finished page", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
-  platform.OS = "ios";
   const root = createRoot(document.createElement("div"));
   onTestFinished(() => {
     act(() => root.unmount());
-    platform.OS = "android";
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -108,5 +109,5 @@ it("reports a page that iOS cut while it loaded, but no page that finished", asy
     progress(1);
   });
   act(() => vi.advanceTimersByTime(5_000));
-  expect(onLoadError).toHaveBeenCalledTimes(1);
+  expect(onLoadError).toHaveBeenCalledTimes(platform.OS === "ios" ? 1 : 0);
 });

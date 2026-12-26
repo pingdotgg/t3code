@@ -698,7 +698,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
     try {
       val status = connection.responseCode
-      if (status !in 200..299) error("Could not download the $kind ($status).")
+      if (status != 200) error("Could not download the $kind ($status).")
       return connection.inputStream.use(read)
     } finally {
       connection.disconnect()

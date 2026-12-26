@@ -523,7 +523,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
       });
       text = await downloadText(current.byteLength);
       unsubscribe();
-      if (superseded) return;
+      if (superseded || !mounted.current) return;
     }
     if (text !== null && (await copyFileText(text))) return;
     if (!mounted.current) return;
