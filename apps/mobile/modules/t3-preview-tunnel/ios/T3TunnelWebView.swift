@@ -189,6 +189,12 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
     withError error: Error
   ) {
     let nsError = error as NSError
+    // `decidePolicyFor` cancels an address to load its replacement, which is not a failure.
+    if let cancelled = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+      T3Loopback.standIn(cancelled) != cancelled
+    {
+      return
+    }
     if !(nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled) {
       let failing = nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String
       failedUrl = failing.flatMap(URL.init(string:)) ?? requestedUrl
@@ -196,7 +202,8 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
     reportError(error)
   }
 
-  /// Links and redirects to loopback go to the stand-in host, which is the one the proxy carries.
+  /// Links and redirects to loopback go to a stand-in host, which is what the proxy carries, and
+  /// those to another site name the real one.
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
@@ -273,8 +280,8 @@ private final class T3EnvironmentProxy {
     var proxy = ProxyConfiguration(
       socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: proxyPort)!)
     )
-    // Only the stand-in host belongs to the environment; everything else loads directly.
-    proxy.matchDomains = [T3Loopback.standInHost]
+    // Only the stand-in hosts belong to the environment; everything else loads directly.
+    proxy.matchDomains = Array(T3Loopback.hostsByStandIn.keys)
     proxy.allowFailover = false
     store.proxyConfigurations = [proxy]
     dataStore = store
@@ -348,11 +355,13 @@ private struct WeakView {
 }
 
 /// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
-/// view loads them under a stand-in host the proxy does carry, and shows `localhost` instead.
-/// It is as long as `localhost`, so the proxy can swap the two in plain HTTP without
-/// changing a message's length.
+/// view loads them under a stand-in host the proxy does carry, and shows the real one instead.
+/// Each is as long as its host, so the proxy can swap them in plain HTTP. `127.0.0.1` has its own,
+/// as a server can refuse the other name, on the same site so calls between the two send cookies.
 enum T3Loopback {
-  static let standInHost = "t3lo.test"
+  static let localhostStandIn = "l.t3.test"
+  static let addressStandIn = "n.t3.test"
+  static let hostsByStandIn = [localhostStandIn: "localhost", addressStandIn: "127.0.0.1"]
 
   static func isLoopbackHost(_ host: String) -> Bool {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -362,14 +371,22 @@ enum T3Loopback {
     return false
   }
 
+  /// The address to load for `url`. Another site gets the real names, since a sign-in page only
+  /// returns to an address it knows.
   static func standIn(_ url: URL) -> URL {
-    guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
-    return replacingHost(url, with: standInHost)
+    guard let host = url.host(percentEncoded: false)?.lowercased(), hostsByStandIn[host] == nil
+    else { return url }
+    guard isLoopbackHost(host) else { return shown(url) }
+    let standIn = hostsByStandIn.first { $0.value == host }?.key
+    return replacingHost(url, with: standIn ?? localhostStandIn)
   }
 
   static func shown(_ url: URL) -> URL {
-    guard url.host(percentEncoded: false)?.lowercased() == standInHost else { return url }
-    return replacingHost(url, with: "localhost")
+    let address = url.absoluteString
+    let real = hostsByStandIn.reduce(address) {
+      $0.replacingOccurrences(of: $1.key, with: $1.value, options: .caseInsensitive)
+    }
+    return real == address ? url : URL(string: real) ?? url
   }
 
   private static func replacingHost(_ url: URL, with host: String) -> URL {
