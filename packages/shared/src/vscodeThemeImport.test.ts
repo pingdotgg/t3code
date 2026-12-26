@@ -143,18 +143,27 @@ describe("VS Code theme import", () => {
       tokenColors: [
         { scope: "keyword", settings: { foreground: "#ff00ff" } },
         { scope: "keyword.control", settings: { foreground: "#ff0000" } },
-        { scope: ["string", "source.ts comment"], settings: { foreground: "#00ff00" } },
+        { scope: ["string.quoted", "source.ts comment"], settings: { foreground: "#00ff00" } },
         { scope: "comment", settings: { foreground: "#ffff0080", fontStyle: "italic bold" } },
+        { scope: "entity.other.attribute-name", settings: { foreground: "#d19a66" } },
+        { scope: "entity.other.attribute-name.id", settings: { foreground: "#61afef" } },
         { scope: "markup.heading", settings: { fontStyle: "bold" } },
         { scope: "variable", settings: { fontStyle: "italic bold" } },
         { scope: "variable.parameter", settings: { fontStyle: "" } },
+        { scope: "markup.inserted.diff", settings: { foreground: "#a6e3a1" } },
+        { scope: "markup.deleted", settings: { foreground: "#f38ba8" } },
       ],
     });
     expect(theme.syntax?.dark).toMatchObject({
       keyword: { color: "#ff0000" },
       operator: { color: "#ff00ff" },
       string: { color: "#00ff00" },
+      "selector.class": { color: "#d19a66" },
+      "selector.id": { color: "#61afef" },
+      "selector.pseudo": { color: "#d19a66" },
       comment: { color: "#888c10", font_style: "italic", font_weight: 700 },
+      "diff.plus": { color: "#a6e3a1" },
+      "diff.minus": { color: "#f38ba8" },
       foreground: { color: "#aabbcc" },
     });
     expect(theme.syntax?.dark?.title).toEqual({ font_weight: 700 });

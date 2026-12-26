@@ -82,6 +82,7 @@ export function startIdleThreadPageSaver(input: {
   readonly save: (ref: ScopedThreadRef) => Promise<unknown>;
 }): () => void {
   let seen: ReadonlyMap<string, SeenThread> = new Map();
+  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
   let waiting: ReadonlyArray<ScopedThreadRef> = [];
   const saving = new Set<EnvironmentId>();
   const saveNext = () => {
@@ -95,10 +96,21 @@ export function startIdleThreadPageSaver(input: {
       });
     }
   };
-  const update = (threads: ReadonlyArray<EnvironmentThreadShell>) => {
+  const update = (listed: ReadonlyArray<EnvironmentThreadShell>) => {
+    const queued = new Set(waiting.map(threadKey));
+    // Streaming updates one row at a time, and a row that kept its object is already in `seen`.
+    // Queued rows always go along: one that is missing has left the list and is not saved.
+    const threads = listed.filter(
+      (thread, index) =>
+        thread !== previous[index] ||
+        (queued.size > 0 &&
+          queued.has(threadKey({ environmentId: thread.environmentId, threadId: thread.id }))),
+    );
+    previous = listed;
+    if (threads.length === 0 && queued.size === 0) return;
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const now = new Date().toISOString();
-    const result = threadsThatWentIdle(seen, threads, now, new Set(waiting.map(threadKey)));
+    const result = threadsThatWentIdle(seen, threads, now, queued);
     seen = result.seen;
     waiting = result.idle;
     saveNext();

@@ -136,12 +136,14 @@ describe("threadsThatWentIdle", () => {
 
 describe("startIdleThreadPageSaver", () => {
   it("saves one page at a time, newest finish first, and gives up past the newest 24", async () => {
-    const rows = (working: (index: number) => boolean) =>
+    const all = (status: "working" | "idle") =>
       Array.from({ length: 30 }, (_, index) =>
-        thread(`t${index}`, working(index) ? "working" : "idle", {
-          completedAt: `2026-06-01T00:${10 + index}:00.000Z`,
-        }),
+        thread(`t${index}`, status, { completedAt: `2026-06-01T00:${10 + index}:00.000Z` }),
       ) as unknown as ReadonlyArray<EnvironmentThreadShell>;
+    const [running, finished] = [all("working"), all("idle")];
+    // Rows that did not change keep their object, as in the app.
+    const rows = (working: (index: number) => boolean) =>
+      finished.map((row, index) => (working(index) ? running[index]! : row));
     const registry = AtomRegistry.make();
     const threadsAtom = Atom.make(rows(() => true));
     const saved: string[] = [];
@@ -174,5 +176,35 @@ describe("startIdleThreadPageSaver", () => {
     }
     const expected = [28, 29, ...Array.from({ length: 22 }, (_, index) => 26 - index)];
     expect(saved).toEqual(expected.map((index) => `t${index}`));
+  });
+
+  it("saves each finished thread once while rows keep their object, move and leave the list", async () => {
+    const row = (...args: Parameters<typeof thread>) =>
+      thread(...args) as unknown as EnvironmentThreadShell;
+    const registry = AtomRegistry.make();
+    const [a, b, c] = [row("a", "working"), row("b", "working"), row("c", "idle")];
+    const threadsAtom = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([a, b, c]);
+    const saved: string[] = [];
+    const stop = startIdleThreadPageSaver({
+      registry,
+      threadsAtom,
+      save: async (ref) => {
+        saved.push(ref.threadId);
+      },
+    });
+
+    const finishedB = row("b", "idle");
+    registry.set(threadsAtom, [a, finishedB, c]);
+    expect(saved).toEqual(["b"]);
+
+    registry.set(threadsAtom, [finishedB, c]);
+    registry.set(threadsAtom, [c, finishedB]);
+    expect(saved).toEqual(["b"]);
+
+    await Promise.resolve();
+    registry.set(threadsAtom, [c, finishedB, row("a", "idle")]);
+    expect(saved).toEqual(["b", "a"]);
+    stop();
+    registry.dispose();
   });
 });
