@@ -19,6 +19,7 @@ const formatTime = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 
 type Capture = {
+  readonly opening: AbortController;
   stream?: MediaStream;
   recorder?: MediaRecorder;
   context?: AudioContext;
@@ -57,6 +58,7 @@ export function MicrophoneTest({
     const current = capture.current;
     if (!current) return;
     capture.current = null;
+    current.opening.abort();
     clearTimeout(current.timer);
     clearInterval(current.elapsedTimer);
     current.worklet?.disconnect();
@@ -98,10 +100,10 @@ export function MicrophoneTest({
       setPhase("idle");
       return;
     }
-    const current: Capture = {};
+    const current: Capture = { opening: new AbortController() };
     capture.current = current;
     try {
-      const stream = await requestMicrophone(microphoneId);
+      const stream = await requestMicrophone(microphoneId, current.opening.signal);
       if (capture.current !== current) {
         stream.getTracks().forEach((track) => track.stop());
         return;
