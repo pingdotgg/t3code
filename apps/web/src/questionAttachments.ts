@@ -29,6 +29,7 @@ import {
   getPreparingComposerImages,
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
+import { restoreDraftAttachments } from "./components/chat/restoreDraftAttachments";
 import { releaseDraftAttachments } from "./lib/attachmentUploadQueue";
 import {
   carryDisplacedCustomAnswerIntoPrompt,
@@ -294,7 +295,8 @@ export function clearQuestionAttachmentDraft(
 /**
  * Moves a draft's files and images (only `ids`, when given) to another draft and returns the
  * ids that arrived. One the destination has no room for, or already holds a copy of, is
- * released. Thread chips stay behind: an answer restored with undo still references them.
+ * released, and a toast names the ones without room. Thread chips stay behind: an answer
+ * restored with undo still references them.
  */
 export function moveDraftAttachments(
   from: ComposerThreadTarget,
@@ -308,8 +310,7 @@ export function moveDraftAttachments(
   const files = draft?.files.filter(wanted) ?? [];
   const attachments = [...images, ...files];
   if (!draft || attachments.length === 0) return [];
-  store.addImages(to, images);
-  store.addFiles(to, files);
+  restoreDraftAttachments(to, images, files);
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
@@ -437,8 +438,7 @@ function returnUnsentAnswersToThreadDraft(
   const images = questionDrafts.flatMap(([, draft]) => draft.images);
   const files = questionDrafts.flatMap(([, draft]) => draft.files);
   if (images.length === 0 && files.length === 0) return;
-  store.addImages(target, images);
-  store.addFiles(target, files);
+  restoreDraftAttachments(target, images, files);
   const moved = useComposerDraftStore.getState().getComposerDraft(target);
   const movedIds = new Set([...(moved?.images ?? []), ...(moved?.files ?? [])].map(({ id }) => id));
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
