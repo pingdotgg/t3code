@@ -16,7 +16,7 @@ import {
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
-import { canSetMcpStartup } from "@t3tools/client-runtime/tools-settings";
+import { canSetMcpStartup, configOf } from "@t3tools/client-runtime/tools-settings";
 import type { AgentMcpServer, McpServerConfig } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
@@ -137,8 +137,8 @@ function McpServerForm({
     const { name, config, result } = await saveServerDraft(mode, draft, {
       signOut: (input) => signOut({ environmentId, input }),
       save: (patch) => save({ environmentId, input: { patch } }),
-      hasServer: (server) =>
-        Object.hasOwn(
+      currentConfig: (server) =>
+        configOf(
           siblingServers(
             appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)),
             mode,

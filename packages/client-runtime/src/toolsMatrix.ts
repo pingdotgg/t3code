@@ -1250,19 +1250,11 @@ export function saveServerDraftTo(
   currentSettings: (environmentId: EnvironmentId) => ServerSettings | null,
 ): Promise<EnvironmentWriteOutcome<ToolsEnvironment>> {
   return writeToEnvironments(environments, async ({ environmentId, policy }) => {
-    const current = (name: string) =>
-      configOf(siblingServers(currentSettings(environmentId), mode), name);
-    const config = mode.kind === "edit" ? current(mode.name) : undefined;
-    if (mode.kind === "edit" && config === undefined) return GONE;
-    const { result } = await saveServerDraft(
-      mode.kind === "edit" && config !== undefined ? { ...mode, config } : mode,
-      draft,
-      {
-        ...commandsFor(environmentId),
-        hasServer: (name) => current(name) !== undefined,
-        canSetStartup: canSetMcpStartup(policy),
-      },
-    );
+    const { result } = await saveServerDraft(mode, draft, {
+      ...commandsFor(environmentId),
+      currentConfig: (name) => configOf(siblingServers(currentSettings(environmentId), mode), name),
+      canSetStartup: canSetMcpStartup(policy),
+    });
     return result ?? GONE;
   });
 }
