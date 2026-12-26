@@ -488,6 +488,66 @@ it.effect("reads each repository as the account its scope names", () =>
   }),
 );
 
+it.effect(
+  "resolves credential scope only for the matched repository when reading one pull request",
+  () =>
+    Effect.gen(function* () {
+      const scopeLookups: Array<string> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+          project({ id: "p2", title: "api", workspaceRoot: "/b", repository: "acme-labs/api" }),
+          project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
+          project({ id: "p4", title: "blog", workspaceRoot: "/d", repository: "me/blog" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            credentialScope: ({ repository }) =>
+              Effect.sync(() => {
+                scopeLookups.push(repository);
+                return repository === "acme-labs/api" ? "work" : "";
+              }),
+            getChangeRequest: ({ number }) =>
+              Effect.succeed({
+                ...hostedChangeRequest("body"),
+                number,
+              }),
+          }),
+        ],
+      });
+
+      // Cross-project lookup: p1 asks for a PR in acme-labs/api (owned by p2).
+      const summary = yield* service.summary({
+        projectId: "p1" as ProjectId,
+        host: "github.com",
+        repository: "acme-labs/api",
+        number: 7,
+      });
+      assert.strictEqual(summary.number, 7);
+      assert.deepStrictEqual([...new Set(scopeLookups)], ["acme-labs/api"]);
+
+      // Inside a shared sweep, multiple PR reads in the same repository resolve the scope once.
+      scopeLookups.length = 0;
+      yield* service.withSharedProjectReads(
+        Effect.forEach([10, 11, 12], (number) =>
+          service.summary({
+            projectId: "p1" as ProjectId,
+            host: "github.com",
+            repository: "acme-labs/api",
+            number,
+          }),
+        ),
+      );
+      assert.deepStrictEqual(scopeLookups, ["acme-labs/api"]);
+
+      // Non-credential helpers should not trigger scope resolution either.
+      scopeLookups.length = 0;
+      assert.isTrue(yield* service.servesProject("p1" as ProjectId));
+      assert.isDefined(yield* service.addressedProject("p1" as ProjectId));
+      assert.deepStrictEqual(scopeLookups, []);
+    }),
+);
+
 it.effect("reads nothing from a host with no implementation, but reports it", () =>
   Effect.gen(function* () {
     const listed: string[] = [];
