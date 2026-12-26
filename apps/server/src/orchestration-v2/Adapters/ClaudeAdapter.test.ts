@@ -13161,6 +13161,13 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         );
         assert.equal(wfMemberEvents(h, 1).at(-1)?.subagent.status, "completed");
         assert.deepEqual(currentAnswers(), beforeEmpty);
+
+        yield* h.claude.emitAndWait(workflowNotification("completed"));
+        const finished = wfCoordinatorEvents(h).at(-1)!.subagent;
+        assert.equal(finished.status, "completed");
+        assert.equal(finished.runId, wfCoordinatorEvents(h)[0]!.subagent.runId);
+        assert.isNotNull(finished.completedAt);
+        assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

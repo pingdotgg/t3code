@@ -13708,7 +13708,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 activeContext: null,
               });
               const registered = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
-              const settled = settledTurnByNativeThread.get(liveQuery.nativeThreadId);
+              if (registered === undefined) return;
+              const workflow = registered.task.workflow !== undefined;
+              if (workflow && liveQuery.subagentsFromEarlierProcesses.has(registered)) return;
+              const settled = workflow
+                ? liveQuery.lastTurn
+                : settledTurnByNativeThread.get(liveQuery.nativeThreadId);
               const hasBufferedStart =
                 (yield* Ref.get(wakeBuffers))
                   .get(liveQuery.nativeThreadId)
@@ -13719,9 +13724,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       entry.task_id === message.task_id,
                   ) ?? false;
               const canApplyOutcome =
-                subagentStopOutcomes.has(message.task_id) ||
-                (!hasBufferedStart && registered?.task.workflow === undefined);
-              if (registered !== undefined && settled !== undefined && canApplyOutcome) {
+                subagentStopOutcomes.has(message.task_id) || !hasBufferedStart;
+              if (settled != null && canApplyOutcome) {
                 yield* discardBufferedSubagentStarts(
                   liveQuery.nativeThreadId,
                   message.task_id,
