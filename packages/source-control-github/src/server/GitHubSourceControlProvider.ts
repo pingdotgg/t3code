@@ -28,7 +28,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY, LOGIN } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -71,7 +71,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 
 import * as GitHubClient from "../shared/definition.ts";
-import { makeGhProcess } from "./gitHubCliProcess.ts";
+import { makeGhProcess, makeShouldDisableGhBus } from "./gitHubCliProcess.ts";
 import {
   PullRequestByNumber,
   PullRequestNode,
@@ -611,6 +611,7 @@ export const make = Effect.gen(function* () {
   const process = sourceControlHost.process;
   const environment = yield* HostProcess.Environment;
   const git = sourceControlHost.git;
+  const shouldDisableBus = yield* makeShouldDisableGhBus;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const gitRead = (cwd: string, args: ReadonlyArray<string>) =>
@@ -1139,8 +1140,51 @@ export const make = Effect.gen(function* () {
     return { title: subject.title, body: subject.body ?? null };
   });
 
+  const fetchHelper = (account: string, base: string, head: string | undefined) =>
+    Effect.fn("GitHubSourceControlProvider.fetchCredentialHelper")(function* (
+      cwd: string,
+      remote: string,
+    ) {
+      const result = yield* gitRead(cwd, ["remote", "get-url", "--", remote]).pipe(Effect.option);
+      if (Option.isNone(result) || result.value.exitCode !== 0 || result.value.stdoutTruncated)
+        return null;
+      const url = result.value.stdout.trim();
+      const repository = /^https:\/\/github\.com\/([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i
+        .exec(url)?.[1]
+        ?.toLowerCase();
+      if (!repository || (repository !== base && repository !== head)) return null;
+      const bus = (yield* shouldDisableBus()) ? "DBUS_SESSION_BUS_ADDRESS=disabled: " : "";
+      // Git invokes helpers through a shell. Only the validated login enters the command.
+      return {
+        url,
+        helper: `!f() { test "$1" = get || return 0; token=$(${bus}gh auth token --hostname github.com --user ${account}) && test -n "$token" || return 1; printf "username=x-access-token\\npassword=%s\\n" "$token"; }; f`,
+      };
+    });
+
   return SourceControlProvider.SourceControlProvider.of({
     kind: SourceControlProviderKind.make("github"),
+    withChangeRequestCheckout: Effect.fn("GitHubSourceControlProvider.withChangeRequestCheckout")(
+      function <A, E, R>(request: ChangeRequest, checkout: Effect.Effect<A, E, R>) {
+        const parsed = parsePullRequestReference(request.url);
+        if (parsed.kind !== "url" || parsed.locator.host !== "github.com") return checkout;
+        const { owner, name } = parsed.locator;
+        const base = `${owner}/${name}`.toLowerCase();
+        const head = request.headRepositoryNameWithOwner?.toLowerCase();
+        return asAccountOf(
+          parsed.locator,
+          Effect.gen(function* () {
+            const held = (yield* GitHubRequestPolicy.GitHubCredentialRepository)?.held;
+            const account = held?.account;
+            if (!held?.namedLogin || !account || !LOGIN.test(account)) return yield* checkout;
+            return yield* Effect.provideService(
+              checkout,
+              SourceControlProvider.FetchCredentialHelper,
+              fetchHelper(account, base, head),
+            );
+          }),
+        );
+      },
+    ),
     refineRepositoryIdentity,
     resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(
       ({ context }) => Effect.succeed(gitHubApiHostForRemote(context.remoteUrl)),

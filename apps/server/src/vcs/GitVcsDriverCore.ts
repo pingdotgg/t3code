@@ -4,6 +4,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
+import { FetchCredentialHelper } from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1895,6 +1896,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
   });
 
+  const fetchCredential = Effect.fnUntraced(function* (cwd: string, args: readonly string[]) {
+    const helper = yield* FetchCredentialHelper;
+    if (!helper) return null;
+    const separator = args.indexOf("--");
+    const remote = separator < 0 ? undefined : args[separator + 1];
+    return remote ? yield* helper(cwd, remote) : null;
+  });
+
   const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
     function* (input) {
       const commandInput = {
@@ -1905,7 +1914,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
-      const runGitCommand = Effect.fn("runGitCommand")(function* () {
+      const runGitCommand = Effect.fn("runGitCommand")(function* (
+        useOverride = true,
+      ): Effect.fn.Return<GitVcsDriver.ExecuteGitResult, GitCommandError, Scope.Scope> {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
         const prePush =
           input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
@@ -1934,6 +1945,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...trace2Monitor.env,
         };
         const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
+        let missingCredential: string | undefined;
+        if (useOverride && commandInput.args[0] === "fetch") {
+          const credential = yield* fetchCredential(input.cwd, commandInput.args);
+          if (credential) {
+            const key = `credential.${credential.url}.helper`;
+            // Clear inherited helpers first so the active login cannot answer ahead of the override.
+            Object.assign(serverEnv, gitConfigEnv(serverEnv, key, "", hostPlatform));
+            Object.assign(serverEnv, gitConfigEnv(serverEnv, key, credential.helper, hostPlatform));
+            // Git asks the next helper only when the first returned no credential. Stop before
+            // prompting and retry with Git's own helpers only in that case, never on a refusal.
+            missingCredential = yield* random.uuidV4();
+            const fallback = `!f() { test "$1" = get || return 0; echo ${missingCredential} >&2; echo quit=true; }; f`;
+            Object.assign(serverEnv, gitConfigEnv(serverEnv, key, fallback, hostPlatform));
+          }
+        }
         const limits = yield* hookLimits(input);
         // Git reads these from the environment since 2.31, well before it had configured hooks.
         const env = { ...serverEnv };
@@ -2063,6 +2089,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { concurrency: "unbounded" },
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
+        if (
+          exitCode !== 0 &&
+          missingCredential &&
+          stderr.text.split(/\r?\n/).includes(missingCredential)
+        ) {
+          return yield* runGitCommand(false);
+        }
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;
