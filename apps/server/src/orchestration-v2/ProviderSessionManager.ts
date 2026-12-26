@@ -1449,7 +1449,10 @@ export const layerWithOptions = (
           readonly entry: LiveSessionEntry;
           readonly reason: ProviderSessionReleaseReason;
           readonly detachedThreadId?: ThreadId;
+          readonly settingsReplaced?: boolean;
         }) {
+          // A settings edit ends background work the user did not stop, as an exit does.
+          const unexpected = input.reason === "runtime_error" || input.settingsReplaced === true;
           if (
             input.reason === "server_shutdown" ||
             input.entry.runtime.backgroundTasksEndWithProcess !== true
@@ -1467,15 +1470,14 @@ export const layerWithOptions = (
             );
             // Read before subscribers fail: a run's consumer may end this work first.
             const openItems =
-              input.reason === "runtime_error" && sessionThreads.length > 0
+              unexpected && sessionThreads.length > 0
                 ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
                     turnItemTypes: lostWorkItemTypes,
                     turnItemStatuses: activeTurnItemStatuses,
                   })).turnItems
                 : [];
             for (const providerThread of sessionThreads) {
-              const noteLostWork =
-                input.reason === "runtime_error" && providerThread.ownerNodeId === null;
+              const noteLostWork = unexpected && providerThread.ownerNodeId === null;
               released.push({
                 threadId,
                 providerSessionId,
@@ -2070,11 +2072,19 @@ export const layerWithOptions = (
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly retireProcess?: boolean;
+        /** The session's settings were replaced: record the background work this ends. */
+        readonly settingsReplaced?: boolean;
+        /** Completes once the session has left the live map or was kept, before its process closes. */
+        readonly removed?: Deferred.Deferred<void>;
         readonly gracefulSubscribers?: boolean;
         readonly eventStreamCause?: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
       }) =>
         Effect.acquireUseRelease(
-          removeLiveEntry(input),
+          removeLiveEntry(input).pipe(
+            Effect.ensuring(
+              input.removed ? Deferred.succeed(input.removed, undefined) : Effect.void,
+            ),
+          ),
           ([entry, releasedAt]) =>
             Option.match(entry, {
               onNone: () => Effect.void,
@@ -2092,6 +2102,7 @@ export const layerWithOptions = (
                     entry,
                     reason: input.reason,
                     ...detachedThread,
+                    ...(input.settingsReplaced === true && { settingsReplaced: true }),
                   });
                   if (input.cancelIdleFiber !== false) {
                     yield* cancelIdleFiber(entry.idleFiber);
@@ -2300,6 +2311,7 @@ export const layerWithOptions = (
               ? {
                   reason: "manual_shutdown" as const,
                   detail: `Provider instance ${probedRuntime.instanceId} was reconfigured.`,
+                  settingsReplaced: true,
                 }
               : { reason: "idle_timeout" as const }),
             cancelIdleFiber: false,
@@ -4157,15 +4169,29 @@ export const layerWithOptions = (
                 (workspaceChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {
+                const settingsReplaced =
+                  !workspaceChanged &&
+                  existing.settingsReplaced !== undefined &&
+                  (yield* Deferred.isDone(existing.settingsReplaced));
+                const removed = settingsReplaced ? yield* Deferred.make<void>() : undefined;
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog or directory.
-                yield* releaseEntry({
+                const release = releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
                   detail: workspaceChanged
                     ? "The thread's working directory changed."
                     : `Provider instance ${existing.runtime.instanceId} was reconfigured.`,
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
+                  ...(removed && { settingsReplaced: true, removed }),
                 });
+                if (removed) {
+                  // The settings edit used to close this process itself, so the send does not wait for it.
+                  yield* release.pipe(
+                    logReleaseFailure(input.providerSessionId),
+                    Effect.forkIn(layerScope, { startImmediately: true }),
+                  );
+                  yield* Deferred.await(removed);
+                } else yield* release;
                 existing = (yield* Ref.get(sessions)).get(key);
                 if (workspaceChanged && existing !== undefined) {
                   return yield* new ProviderSessionOpenError({

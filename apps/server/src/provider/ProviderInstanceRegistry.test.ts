@@ -449,13 +449,25 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     readonly finish: boolean;
     readonly first?: Partial<ProviderInstanceConfig>;
     readonly next: Partial<ProviderInstanceConfig>;
+    readonly shared?: true;
   }>([
-    { edit: "a plain setting", finish: true, next: { config: { apiKey: "old", gcpProject: "b" } } },
+    { edit: "the command", finish: true, next: { config: { apiKey: "old", binaryPath: "b" } } },
     {
-      edit: "the model list, then a plain setting",
+      edit: "the model list, then the command",
       finish: true,
       first: { config: { apiKey: "old", customModels: ["m"] } },
-      next: { config: { apiKey: "old", customModels: ["m"], gcpProject: "b" } },
+      next: { config: { apiKey: "old", customModels: ["m"], binaryPath: "b" } },
+    },
+    {
+      edit: "the command of a process that serves several threads",
+      finish: false,
+      shared: true,
+      next: { config: { apiKey: "old", binaryPath: "b" } },
+    },
+    {
+      edit: "a setting that selects the account",
+      finish: false,
+      next: { config: { apiKey: "old", gcpProject: "b" } },
     },
     {
       edit: "a plain variable beside an unchanged credential",
@@ -474,7 +486,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     },
     { edit: "a secret setting", finish: false, next: { config: { apiKey: "new" } } },
     { edit: "the enabled switch", finish: false, next: { enabled: false } },
-  ])("editing $edit lets open sessions finish: $finish", ({ finish, first, next }) =>
+  ])("editing $edit lets open sessions finish: $finish", ({ finish, first, next, shared }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
       const driver: AnyProviderDriver = {
@@ -484,7 +496,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           Effect.succeed({
             instanceId,
             snapshot: {},
-            orchestrationAdapter: { openSession: () => Effect.never },
+            orchestrationAdapter: {
+              openSession: () => Effect.never,
+              getCapabilities: () =>
+                Effect.succeed({
+                  sessions: { supportsMultipleProviderThreadsPerSession: shared === true },
+                }),
+            },
           } as unknown as ProviderInstance),
       };
       const entry: ProviderInstanceConfig = {

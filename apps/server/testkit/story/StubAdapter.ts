@@ -47,7 +47,7 @@ export interface StoryProviderConfig {
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   /** Sessions offer background compaction; the stub never expects it to be called. */
   readonly prepareCompaction?: true;
-  /** Complete these to edit the provider's settings between two steps. */
+  /** Complete these to edit the provider's settings between two steps. Read once per session. */
   readonly superseded?: Effect.Effect<void>;
   readonly settingsReplaced?: Effect.Effect<void>;
 }

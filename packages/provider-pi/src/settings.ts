@@ -1,6 +1,10 @@
 // Shared with the client settings form; keep schema code browser-safe.
 import { CustomModelSetting } from "@t3tools/contracts/model";
-import { makeBinaryPathSetting, makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import {
+  makeBinaryPathSetting,
+  makeProviderSettingsSchema,
+  startOnlySetting,
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -19,6 +23,7 @@ export const PiSettings = makeProviderSettingsSchema(
     ),
     launchArgs: Schema.String.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
+      startOnlySetting,
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Extra arguments for pi --mode rpc.",

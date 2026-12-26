@@ -4,7 +4,9 @@ import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchest
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
 import * as McpAppModelContext from "../src/mcpApps/McpAppModelContext.ts";
@@ -283,16 +285,30 @@ describe("Spec: Run Execution", () => {
     );
   });
 
-  it.effect.each([true, false] as const)(
-    "records lost background work on idle session exit and wakes only when awaited (%s)",
-    (awaited) => {
+  it.effect.each([
+    { exit: "process", awaited: true },
+    { exit: "process", awaited: false },
+    { exit: "settings-edit", awaited: true },
+  ] as const)(
+    "records lost background work when an idle session ends ($exit) and wakes only when awaited ($awaited)",
+    ({ exit, awaited }) => {
+      const edited = Deferred.makeUnsafe<void>();
+      // A session opened after the edit belongs to the replacement.
+      const replaced = Effect.suspend(() =>
+        Deferred.isDoneUnsafe(edited) ? Effect.never : Deferred.await(edited),
+      );
       const idleExitStory = Story.make({
-        name: `idle-exit-bg-${String(awaited)}`,
+        name: `idle-exit-bg-${exit}-${String(awaited)}`,
         providers: {
-          claudeAgent: { driver: "claudeAgent", backgroundTasksEndWithProcess: true },
+          claudeAgent: {
+            driver: "claudeAgent",
+            backgroundTasksEndWithProcess: true,
+            superseded: replaced,
+            settingsReplaced: replaced,
+          },
         },
       });
-      const t1 = Thread.ref(`idle-exit-bg-${String(awaited)}`);
+      const t1 = Thread.ref(`idle-exit-bg-${exit}-${String(awaited)}`);
       const taskId = "b8sleep180";
       return idleExitStory(
         Story.runningTurn(t1, "Sleep 180 seconds in the background and wait for it."),
@@ -306,8 +322,15 @@ describe("Spec: Run Execution", () => {
             },
           ]),
         ),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.emit(Provider.streamEnded(t1)),
+        // A settings edit during the turn closes the old process when the turn ends.
+        ...(exit === "process"
+          ? [Story.emit(Provider.turnCompleted(t1)), Story.emit(Provider.streamEnded(t1))]
+          : [
+              Story.projection(t1, () => {
+                Deferred.doneUnsafe(edited, Exit.void);
+              }),
+              Story.emit(Provider.turnCompleted(t1)),
+            ]),
         ...(awaited
           ? [
               Story.turnStarts(t1, new RegExp(taskId)),

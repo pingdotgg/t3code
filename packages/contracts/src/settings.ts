@@ -734,6 +734,22 @@ export const UsageModelPriceOverride = Schema.Struct({
 });
 export type UsageModelPriceOverride = typeof UsageModelPriceOverride.Type;
 
+/**
+ * Marks a setting that changes how the provider starts and never which account, sign-in or server
+ * it uses. Turns running when it is edited finish on the old value.
+ */
+export function startOnlySetting<S extends Schema.Top>(schema: S): S["Rebuild"] {
+  return schema.annotateKey({ settingsStartOnly: true });
+}
+
+export function startOnlySettingsFields(schema: {
+  readonly fields: Readonly<Record<string, Schema.Top>>;
+}): ReadonlyArray<string> {
+  return Object.entries(schema.fields).flatMap(([field, fieldSchema]) =>
+    Schema.resolveAnnotationsKey(fieldSchema)?.settingsStartOnly === true ? [field] : [],
+  );
+}
+
 export const makeBinaryPathSetting = (fallback: string) =>
   TrimmedString.pipe(
     Schema.decodeTo(
@@ -744,6 +760,7 @@ export const makeBinaryPathSetting = (fallback: string) =>
       }),
     ),
     Schema.withDecodingDefault(Effect.succeed(fallback)),
+    startOnlySetting,
   );
 
 export type ProviderSettingsFormControl = "text" | "password" | "textarea" | "switch" | "select";
@@ -789,6 +806,8 @@ declare module "effect/Schema" {
       readonly settingsSecret?: boolean | undefined;
       /** Set by `SettingsSecretValue`: the credential may name a secret provider reference. */
       readonly settingsSecretReference?: boolean | undefined;
+      /** Set by `startOnlySetting`. */
+      readonly settingsStartOnly?: boolean | undefined;
       readonly providerSettingsForm?: ProviderSettingsFormAnnotation | undefined;
       readonly providerSettingsFormSchema?: ProviderSettingsFormSchemaAnnotation | undefined;
     }
@@ -867,6 +886,7 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
     launchArgs: CliArgsString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
+      startOnlySetting,
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Extra arguments for codex app-server.",
@@ -933,6 +953,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
     ),
     launchArgs: Schema.String.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
+      startOnlySetting,
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Extra arguments for claude.",
@@ -946,6 +967,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       Schema.isPattern(CLAUDE_AUTO_COMPACT_WINDOW_PATTERN),
     ).pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
+      startOnlySetting,
       Schema.annotateKey({
         title: "Auto-compact after",
         description: "From 100,000 to 1,000,000 tokens.",
@@ -958,6 +980,7 @@ export const ClaudeSettings = makeProviderSettingsSchema(
     ),
     idleCompaction: InstanceIdleCompaction.pipe(
       Schema.withDecodingDefault(Effect.succeed("default" as const)),
+      startOnlySetting,
       Schema.annotateKey({
         title: "Compact idle threads",
         description: "For idle threads over 200,000 tokens.",
@@ -1053,6 +1076,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
     ),
     binaryPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
+      startOnlySetting,
       Schema.annotateKey({
         title: "Command",
         description: "Program to run, as a name or a full path.",

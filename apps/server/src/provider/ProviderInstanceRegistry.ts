@@ -11,8 +11,7 @@ import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   providerInstanceConfigEnabledFlag,
-  resolveProviderInstanceEnabled,
-  secretSettingsFields,
+  startOnlySettingsFields,
 } from "@t3tools/contracts/settings";
 import {
   secretReferencesInSettings,
@@ -66,6 +65,8 @@ interface LiveEntry {
   readonly scope: Scope.Closeable;
   readonly entry: ProviderInstanceConfig;
   readonly secrets: InstanceSecrets;
+  /** One process serves several threads. Read only for an edit, since it loads a lazy adapter. */
+  readonly sharesProcess: Effect.Effect<boolean>;
   readonly drain: (edit: DrainableEdit, onClosed: () => void) => Effect.Effect<boolean>;
   readonly setPresentation: (entry: ProviderInstanceConfig) => void;
 }
@@ -107,7 +108,11 @@ const catalogOnly = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): bool
   );
 };
 
-const sameCredentials = <R>(
+type SettingsSchema = Schema.Top & { readonly fields?: Readonly<Record<string, Schema.Top>> };
+
+// Whether nothing but start-only settings and plain variables changed. Anything else can select
+// an account, a sign-in or a server, and that is never left running on the old value.
+const startOnlyEdit = <R>(
   driver: AnyProviderDriver<R>,
   a: ProviderInstanceConfig,
   b: ProviderInstanceConfig,
@@ -119,37 +124,39 @@ const sameCredentials = <R>(
       .filter((variable) => variable.sensitive || typeof variable.value !== "string")
       .map(nameOf),
   );
-  const schema: Schema.Top & { readonly fields?: Readonly<Record<string, Schema.Top>> } =
-    driver.configSchema;
-  const fields = schema.fields ? secretSettingsFields({ fields: schema.fields }) : [];
-  const credentialsOf = (entry: ProviderInstanceConfig) => ({
+  const schema: SettingsSchema = driver.configSchema;
+  const startOnly = new Set([
+    "customModels",
+    ...(schema.fields ? startOnlySettingsFields({ fields: schema.fields }) : []),
+  ]);
+  const rest = (entry: ProviderInstanceConfig): ProviderInstanceConfig => ({
+    ...entry,
     environment: (entry.environment ?? []).filter((variable) =>
       sensitiveNames.has(nameOf(variable)),
     ),
-    config: fields.map((field) => (entry.config as Record<string, unknown> | null)?.[field] ?? ""),
-    references: configSecretReferences(driver, entry),
+    config:
+      entry.config != null && typeof entry.config === "object" && !Array.isArray(entry.config)
+        ? Object.fromEntries(Object.entries(entry.config).filter(([key]) => !startOnly.has(key)))
+        : (entry.config ?? {}),
   });
-  return Equal.equals(credentialsOf(a), credentialsOf(b));
+  return runtimeEqual(rest(a), rest(b));
 };
 
-// The edits whose running turns may finish on the old instance. Undefined closes it at once:
-// never delay a disable, a removal, a driver switch, or a usage access or credential change.
-const drainableEdit = <R>(
+// The edits whose running turns may finish on the old instance. Undefined closes it at once.
+// A process that serves several threads would also start their next turns on the old settings.
+const drainableEdit = Effect.fnUntraced(function* <R>(
   driver: AnyProviderDriver<R> | undefined,
-  a: ProviderInstanceConfig,
-  b: ProviderInstanceConfig,
-): DrainableEdit | undefined => {
-  if (
-    driver === undefined ||
-    a.driver !== b.driver ||
-    (resolveProviderInstanceEnabled(a) && !resolveProviderInstanceEnabled(b)) ||
-    a.usageAccess !== b.usageAccess ||
-    !sameCredentials(driver, a, b)
-  ) {
-    return undefined;
-  }
-  return catalogOnly(a, b) ? "catalog" : "settings";
-};
+  live: Pick<LiveEntry, "entry" | "sharesProcess">,
+  next: ProviderInstanceConfig,
+) {
+  if (live.entry.usageAccess !== next.usageAccess) return undefined;
+  if (catalogOnly(live.entry, next)) return "catalog" as const;
+  return driver !== undefined &&
+    startOnlyEdit(driver, live.entry, next) &&
+    !(yield* live.sharesProcess)
+    ? ("settings" as const)
+    : undefined;
+});
 
 const sensitiveSecrets = ({ environment, config }: InstanceSecrets) => ({
   environment: environment.filter((variable) => variable.sensitive),
@@ -498,6 +505,10 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const created = createResult.success;
   const superseded = yield* Deferred.make<void>();
   const settingsReplaced = yield* Deferred.make<void>();
+  const sharesProcess = Effect.suspend(() => created.orchestrationAdapter.getCapabilities()).pipe(
+    Effect.map((capabilities) => capabilities.sessions.supportsMultipleProviderThreadsPerSession),
+    Effect.catchCause(() => Effect.succeed(true)),
+  );
   let sessions = 0;
   let onDrained: (() => void) | undefined;
   const lease = Effect.acquireRelease(
@@ -551,6 +562,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       scope: childScope,
       entry,
       secrets,
+      sharesProcess,
       setPresentation: setLiveEntry,
       drain: (edit, onClosed) =>
         Effect.suspend(() => {
@@ -579,10 +591,10 @@ const makeReconcile = <R>(input: {
 ) => Effect.Effect<void, never, R | SecretResolver.SecretResolver>) => {
   const { state, driversById, blockedReason, parentScope } = input;
   const draining = new Set<LiveEntry>();
-  const drainable = (live: ProviderInstanceConfig, next: ProviderInstanceConfig) =>
+  const drainable = (live: LiveEntry, next: ProviderInstanceConfig) =>
     blockedReason(next.driver) === undefined
       ? drainableEdit(driversById.get(next.driver), live, next)
-      : undefined;
+      : Effect.undefined;
   return (configMap, rebuild = new Set(), deferSecrets = false, carried = new Map()) =>
     Effect.gen(function* () {
       const previousEntries = yield* Ref.get(state.entries);
@@ -597,7 +609,7 @@ const makeReconcile = <R>(input: {
       for (const live of draining) {
         const id = live.instance.instanceId;
         const next = configMap[id];
-        const edit = next && !rebuild.has(id) ? drainable(live.entry, next) : undefined;
+        const edit = next && !rebuild.has(id) ? yield* drainable(live, next) : undefined;
         if (edit) {
           // A settings edit after a model-list edit: tell the sessions their process is stale now.
           yield* live.drain(edit, () => draining.delete(live));
@@ -623,7 +635,7 @@ const makeReconcile = <R>(input: {
         ) {
           replacedIds.add(instanceId);
           const edit =
-            nextEntry && !rebuild.has(instanceId) ? drainable(live.entry, nextEntry) : undefined;
+            nextEntry && !rebuild.has(instanceId) ? yield* drainable(live, nextEntry) : undefined;
           if (edit) drained.set(instanceId, [live, edit]);
         }
       }
