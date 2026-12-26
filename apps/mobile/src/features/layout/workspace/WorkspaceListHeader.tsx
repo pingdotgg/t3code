@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { useDeviceType } from "../../../native/native-layout-metrics";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
@@ -23,6 +24,7 @@ function SidebarColumnHeader(
 ) {
   const gt = useGT();
   const m = useMessages();
+  const deviceType = useDeviceType();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const lastNativeQueryRef = useRef(search.value);
@@ -51,7 +53,8 @@ function SidebarColumnHeader(
       title: gt`Thread list options`,
       items: props.filter.items,
     },
-    onOpenSettings: props.onOpenSettings,
+    // The iPad sidebar's tab bar already has Settings.
+    onOpenSettings: deviceType === "pad" ? undefined : props.onOpenSettings,
     resolve: m,
   });
 
