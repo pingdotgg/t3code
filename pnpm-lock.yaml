@@ -466,7 +466,7 @@ patchedDependencies:
   app-builder-lib@26.16.1: c21e83315cd3cbd425c1a2a66acacd8c167820aad385253976c74e096a3f5c01
   dbus-next@0.10.2: 106e4eb30a91772bdbd43527c94c8b69e4a6fd487119a572f9c9b7c68a0fe86a
   effect@4.2.2: e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453
-  electron-updater@6.8.9: 1155dbd933faab74ff909296e2f5c7fcddd1aa1d150c42683260e7502a3e9293
+  electron-updater@6.8.9: afad0cac6ab963b07e7828c691c6e7189b3b6851beb25bd922ee1d7b6c2977c4
   expo-audio@58.0.12: ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2
   expo-camera@58.0.14: 1764985677bc2215652889506d6505cfed4b3d83b706ce69456cf9865c261c1b
   expo-image-manipulator@58.0.16: f287251b6a1a6977d3caf5e65cfb48c4660637f812dbc0ecf2b5e44b46082b66
@@ -571,7 +571,7 @@ importers:
         version: 8.2.0
       electron-updater:
         specifier: 6.8.9
-        version: 6.8.9(patch_hash=1155dbd933faab74ff909296e2f5c7fcddd1aa1d150c42683260e7502a3e9293)(supports-color@8.1.1)
+        version: 6.8.9(patch_hash=afad0cac6ab963b07e7828c691c6e7189b3b6851beb25bd922ee1d7b6c2977c4)(supports-color@8.1.1)
       electron-webauthn:
         specifier: 'catalog:'
         version: 1.3.1(typescript@6.0.3)
@@ -23781,7 +23781,7 @@ snapshots:
 
   electron-to-chromium@1.5.430: {}
 
-  electron-updater@6.8.9(patch_hash=1155dbd933faab74ff909296e2f5c7fcddd1aa1d150c42683260e7502a3e9293)(supports-color@8.1.1):
+  electron-updater@6.8.9(patch_hash=afad0cac6ab963b07e7828c691c6e7189b3b6851beb25bd922ee1d7b6c2977c4)(supports-color@8.1.1):
     dependencies:
       builder-util-runtime: 9.7.0(supports-color@8.1.1)
       fs-extra: 10.1.0
