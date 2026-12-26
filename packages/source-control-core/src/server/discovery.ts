@@ -93,7 +93,7 @@ type SourceControlCliRemoteRefinementSpec = SourceControlCliDiscoverySpec & {
 
 const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
 /** An API host that stalls must not hold the whole discovery answer behind it. */
-const API_PROBE_TIMEOUT = "3 seconds";
+export const API_PROBE_TIMEOUT = "3 seconds";
 
 function probeTimeoutMs(spec: SourceControlCliDiscoverySpec): number {
   return spec.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
@@ -451,10 +451,7 @@ function refineWithSpec(input: {
     return spec.refineUnknownRemote({ cwd: input.cwd, context });
   }
   if (spec.type === "api") {
-    if (!spec.refineUnknownRemote) return Effect.succeed(null);
-    return spec
-      .refineUnknownRemote({ cwd: input.cwd, context })
-      .pipe(Effect.timeout(API_PROBE_TIMEOUT));
+    return spec.refineUnknownRemote?.({ cwd: input.cwd, context }) ?? Effect.succeed(null);
   }
   if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
   const args = spec.remoteRefinementArgs?.(context) ?? spec.authArgs;

@@ -3,11 +3,15 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { refineUnknownRemoteProvider } from "@t3tools/source-control-core/server/discovery";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import type { SourceControlDriverInstance } from "@t3tools/source-control-core/server/driver";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Digest from "effect/crypto/Digest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
@@ -32,6 +36,7 @@ type Reply = { readonly status?: number; readonly body?: unknown; readonly heade
 const withDriver = <A, E>(
   reply: (request: Sent) => Reply,
   use: (driver: SourceControlDriverInstance, sent: ReadonlyArray<Sent>) => Effect.Effect<A, E>,
+  beforeReply: Effect.Effect<void> = Effect.void,
 ) => {
   const sent: Array<Sent> = [];
   const http = HttpClient.make((request) =>
@@ -56,7 +61,7 @@ const withDriver = <A, E>(
           headers: { "x-ausername": "mo", ...headers },
         }),
       );
-    }),
+    }).pipe(Effect.tap(beforeReply)),
   );
   return driver.make.pipe(
     Effect.flatMap((instance) => use(instance, sent)),
@@ -140,6 +145,40 @@ describe("Bitbucket Data Center driver", () => {
         expect(sent).toHaveLength(1);
       }),
     ),
+  );
+
+  it.effect("stops waiting for a slow SSH host but uses its answer on the next lookup", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      yield* withDriver(
+        () => ({ body: { values: [shop], isLastPage: true } }),
+        Effect.fnUntraced(function* ({ discovery }, sent) {
+          const lookup = refineUnknownRemoteProvider({
+            specs: [discovery],
+            cwd: "/repo",
+            process: { run: () => Effect.die("unexpected command") },
+            context: {
+              remoteName: "origin",
+              remoteUrl: "git@ssh.acme.test:web/shop.git",
+              provider: {
+                kind: SourceControlProviderKind.make("unknown"),
+                name: "ssh.acme.test",
+                baseUrl: "https://ssh.acme.test",
+              },
+            },
+          });
+          const first = yield* lookup.pipe(Effect.forkChild);
+          yield* TestClock.adjust("3 seconds");
+          assert.isDefined(first.pollUnsafe());
+          assert.deepStrictEqual(yield* Fiber.join(first), { provider: null, settled: false });
+
+          yield* Deferred.succeed(release, undefined);
+          assert.strictEqual((yield* lookup).provider?.kind, "bitbucket-data-center");
+          assert.strictEqual(sent.length, 1);
+        }),
+        Deferred.await(release),
+      );
+    }),
   );
 
   it.effect("keys HTTP and SSH remotes by the web address and leaves other hosts alone", () =>
