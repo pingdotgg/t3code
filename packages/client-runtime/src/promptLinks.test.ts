@@ -192,7 +192,7 @@ describe("parseNewThreadLink", () => {
       "https://gitlab.com/group/project/-/issues/9",
       "https://gitlab.com/groups/gitlab-org",
       "https://github.com/a/b/c",
-      "https://bitbucket.org/ws/web/downloads",
+      "https://bitbucket.org/ws/web/downloads/app.zip",
       "https://source.tanstack.com/@TanStack/router/settings",
       "https://git.cafe/owner/repo/settings",
       "https://git.cafe/owner/repo/commit/0123456",
