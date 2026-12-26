@@ -183,6 +183,45 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("tells whether repeatable reads would still return the same rows", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      yield* sql`CREATE TABLE unrelated(name TEXT NOT NULL)`;
+      const reads = Effect.gen(function* () {
+        const [first] = yield* sql<{ name: string }>`SELECT name FROM entries ORDER BY rowid`;
+        return yield* sql<{
+          size: number;
+        }>`SELECT length(${first!.name}) AS size, COUNT(*) FROM entries WHERE rowid > ${0n}`;
+      });
+      const { value, unchanged } = yield* sql
+        .withTransaction(SqliteClient.repeatable(sql, reads))
+        .pipe(SqliteClient.readOnly);
+      assert.equal(value[0]?.size, 5);
+      const check = unchanged!;
+      assert.isTrue(yield* check);
+      yield* sql`INSERT INTO unrelated VALUES ('other')`;
+      assert.isTrue(yield* check);
+      // Read inside its own transaction, so a write that has not committed cannot count.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE entries SET name = 'other'`;
+          assert.isTrue(yield* check);
+        }),
+      );
+      assert.isFalse(yield* check);
+      yield* sql`UPDATE entries SET name = 'first'`;
+      assert.isTrue(yield* check);
+      yield* sql`INSERT INTO entries VALUES ('second')`;
+      assert.isFalse(yield* check);
+      yield* sql`DROP TABLE entries`;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(check)));
+
+      // Reads that ran on the writer cannot be checked on a reader.
+      assert.isUndefined((yield* SqliteClient.repeatable(sql, sql`SELECT 1`)).unchanged);
+    }),
+  ),
+);
+
 it.effect("stops an interrupted scan and skips a canceled read queued behind it", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {

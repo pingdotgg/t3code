@@ -32,6 +32,7 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2ArchivedThreadRange,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ContextSourcePoint,
@@ -724,6 +725,20 @@ export interface OrchestratorV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, OrchestratorV2Error>;
+  readonly listArchivedThreadRanges: (
+    newest: number,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ArchivedThreadRange>, OrchestratorV2Error>;
+  readonly readArchivedRange: (range: OrchestrationV2ArchivedThreadRange) => Effect.Effect<
+    {
+      readonly snapshotSequence: number;
+      readonly decode: Effect.Effect<
+        ReadonlyArray<OrchestrationV2ThreadShell>,
+        OrchestratorV2Error
+      >;
+      readonly unchanged?: Effect.Effect<boolean>;
+    },
+    OrchestratorV2Error
+  >;
   readonly readShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<
@@ -21936,6 +21951,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return projectionStore
         .listOlderSettledThreads(query)
         .pipe(Effect.mapError(shellProjectionError));
+    }),
+    listArchivedThreadRanges: Effect.fn("OrchestratorV2.listArchivedThreadRanges")(
+      function (newest) {
+        return projectionStore
+          .listArchivedThreadRanges(newest)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
+    readArchivedRange: Effect.fn("OrchestratorV2.readArchivedRange")(function (range) {
+      return projectionStore.readArchivedRange(range).pipe(
+        Effect.mapError(shellProjectionError),
+        Effect.map((read) => ({
+          ...read,
+          decode: Effect.mapError(read.decode, shellProjectionError),
+        })),
+      );
     }),
     readShellSnapshot: Effect.fn("OrchestratorV2.readShellSnapshot")(function (options) {
       return projectionStore

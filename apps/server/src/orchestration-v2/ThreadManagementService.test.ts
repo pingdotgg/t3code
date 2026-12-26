@@ -15,10 +15,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Command,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  OrchestrationV2ArchivedShellSnapshot,
+  type OrchestrationV2Command,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -34,9 +35,13 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -76,6 +81,7 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { runOutcome } from "./RestartBackgroundNote.ts";
+import { EncodedArchivedShellSnapshot } from "./ShellStream.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -98,8 +104,15 @@ const makeLayer = (options?: {
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
+  readonly databasePath?: string;
 }) => {
-  const layerDb = SqlitePersistence.layerMemory;
+  const layerDb =
+    options?.databasePath === undefined
+      ? SqlitePersistence.layerMemory
+      : SqlitePersistence.layerFromPath(options.databasePath).pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.orDie,
+        );
   const layerSettings = ServerSettings.layerTest(options?.settings);
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-management-test" },
@@ -131,6 +144,21 @@ const makeLayer = (options?: {
   );
   return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
 };
+
+const decodeArchivedShellSnapshot = Schema.decodeEffect(OrchestrationV2ArchivedShellSnapshot);
+const encodeArchivedExit = Schema.encodeEffect(
+  Schema.toCodecJson(Schema.Exit(EncodedArchivedShellSnapshot, Schema.Never, Schema.Defect())),
+);
+
+/** Only a file has the reader workers that production reads run on. */
+const layerFileDatabase = Layer.unwrap(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-management-" });
+    return makeLayer({ databasePath: path.join(directory, "statev2.sqlite") });
+  }),
+).pipe(Layer.provide(NodeServices.layer));
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {
   const command: OrchestrationV2Command = {
@@ -1881,3 +1909,79 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+it.effect("reads the newest archived threads and names the ranges after them", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const older = ThreadId.make("thread:archive-parts:older");
+    const newer = ThreadId.make("thread:archive-parts:newer");
+    for (const threadId of [older, newer]) {
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("project:archive-parts"),
+        title: "Archived",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* TestClock.adjust("1 second");
+      yield* threads.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${threadId}:archive`),
+        threadId,
+      });
+    }
+    const read = Effect.fnUntraced(function* (newest?: number) {
+      const snapshot = yield* yield* threads.readArchivedThreads(
+        newest === undefined ? {} : { newest },
+      );
+      return { ids: snapshot.archivedThreads.map(({ id }) => id), older: snapshot.older };
+    });
+
+    const newest = yield* read(1);
+    expect(newest.ids).toEqual([newer]);
+    expect(newest.older).toHaveLength(1);
+    const whole = yield* read();
+    expect(whole.ids).toHaveLength(2);
+    expect(whole.older).toEqual([]);
+
+    const readRange = threads.getArchivedRange({ range: newest.older[0]!, compactShell: true });
+    const answer = yield* readRange;
+    // The socket sends an answer as it was encoded here.
+    expect(yield* encodeArchivedExit(Exit.succeed(answer))).toHaveProperty("value", answer);
+    const decoded = yield* decodeArchivedShellSnapshot(structuredClone(answer));
+    expect(decoded.projects).toEqual([]);
+    expect(decoded.threads).toEqual(
+      (yield* yield* threads.readArchivedThreads({})).archivedThreads.filter(
+        ({ id }) => id === older,
+      ),
+    );
+    // Every write commits here, so only what the range holds decides whether its answer is reused.
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`${newer}:rename`),
+      threadId: newer,
+      title: "Outside the range",
+    });
+    expect(yield* readRange).toBe(answer);
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`${older}:rename`),
+      threadId: older,
+      title: "Inside the range",
+    });
+    expect(yield* readRange).toMatchObject({ threads: [{ id: older, title: "Inside the range" }] });
+    yield* threads.dispatch({
+      type: "thread.unarchive",
+      commandId: CommandId.make(`${older}:unarchive`),
+      threadId: older,
+    });
+    expect(yield* readRange).not.toHaveProperty("threads.0");
+  }).pipe(Effect.provide(layerFileDatabase), Effect.scoped),
+);

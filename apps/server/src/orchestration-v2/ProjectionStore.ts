@@ -51,6 +51,7 @@ import {
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ArchivedThreadRange,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ExecutionNode,
@@ -822,6 +823,8 @@ export interface ProjectionTimelinePage {
   readonly hasEarlier: boolean;
 }
 
+const ARCHIVED_RANGE_THREADS = 250;
+
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
@@ -836,6 +839,7 @@ export interface ShellSnapshotOptions {
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
   readonly groupId?: string;
+  readonly archivedRange?: OrchestrationV2ArchivedThreadRange | undefined;
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -1049,6 +1053,25 @@ export interface ProjectionStoreV2Shape {
   readonly listOlderSettledThreads: (
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, ProjectionStoreV2Error>;
+  /** Splits the archive into its `newest` threads and ranges of older ones, in that order. */
+  readonly listArchivedThreadRanges: (
+    newest: number,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ArchivedThreadRange>, ProjectionStoreV2Error>;
+  /**
+   * Reads one of those ranges. `unchanged` later tells whether the same threads would be read, for
+   * less than reading them; it is absent when that cannot be known.
+   */
+  readonly readArchivedRange: (range: OrchestrationV2ArchivedThreadRange) => Effect.Effect<
+    {
+      readonly snapshotSequence: number;
+      readonly decode: Effect.Effect<
+        ReadonlyArray<OrchestrationV2ThreadShell>,
+        ProjectionStoreV2Error
+      >;
+      readonly unchanged?: Effect.Effect<boolean>;
+    },
+    ProjectionStoreV2Error
+  >;
   /**
    * Callers that combine the shell with other reads run this inside their own
    * transaction and the returned decode after it commits, so the shared
@@ -2156,6 +2179,20 @@ const decodeProviderSessionPayload = Schema.decodeUnknownEffect(
 export const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
+/** What a shell reads from a provider thread. A list decodes one or more for each thread. */
+const ShellProviderThread = OrchestrationV2ProviderThreadJsonSchema.mapFields((fields) => ({
+  id: fields.id,
+  providerInstanceId: fields.providerInstanceId,
+  appThreadId: fields.appThreadId,
+  ownerNodeId: fields.ownerNodeId,
+  pendingBackgroundTasks: fields.pendingBackgroundTasks,
+  goal: fields.goal,
+  createdAt: fields.createdAt,
+}));
+type ShellProviderThread = typeof ShellProviderThread.Type;
+const decodeShellProviderThread = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ShellProviderThread),
+);
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );
@@ -2795,9 +2832,7 @@ export function threadShellFromProjection(
 
 function providerInstanceHistoryForShell(input: {
   readonly threadId: ThreadId;
-  readonly providerThreads: ReadonlyArray<
-    OrchestrationV2ThreadProjection["providerThreads"][number]
-  >;
+  readonly providerThreads: ReadonlyArray<ShellProviderThread>;
 }): ReadonlyArray<ProviderInstanceId> {
   const history: Array<ProviderInstanceId> = [];
   for (const providerThread of input.providerThreads
@@ -2815,7 +2850,7 @@ function providerInstanceHistoryForShell(input: {
 }
 
 function activeProviderGoalForShell(
-  providerThreads: ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>,
+  providerThreads: ReadonlyArray<ShellProviderThread>,
   activeProviderThreadId: OrchestrationV2ThreadProjection["thread"]["activeProviderThreadId"],
 ): OrchestrationV2ThreadShell["goal"] {
   return providerThreads.find((thread) => thread.id === activeProviderThreadId)?.goal ?? null;
@@ -13363,6 +13398,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         worktreePath,
         threadIds,
         groupId,
+        archivedRange,
         listedOnly = false,
         awarenessOnly = false,
       }: ShellSnapshotOptions & {
@@ -13581,6 +13617,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
               groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
+            }${
+              archivedRange === undefined
+                ? sql``
+                : // Finds the range in an index, so only its threads are read and computed.
+                  sql` AND t.thread_id IN (
+                    SELECT ranged.thread_id FROM orchestration_v2_projection_threads ranged
+                    WHERE ranged.deleted_at IS NULL AND ranged.archived_at IS NOT NULL
+                      AND (ranged.archived_at, ranged.thread_id)
+                        >= (${archivedRange.through.archivedAt}, ${archivedRange.through.threadId})${
+                          archivedRange.before === undefined
+                            ? sql``
+                            : sql` AND (ranged.archived_at, ranged.thread_id)
+                              < (${archivedRange.before.archivedAt}, ${archivedRange.before.threadId})`
+                        }
+                  )`
             }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
@@ -13791,12 +13842,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly providerThreadRows: ReadonlyArray<PayloadRow & { readonly thread_id: string }>;
       readonly pendingTurnItemRows: ReadonlyArray<ShellPendingTurnItemRow>;
     }) {
-      const providerThreadsByThreadId = new Map<
-        ThreadId,
-        Array<OrchestrationV2ThreadProjection["providerThreads"][number]>
-      >();
+      const providerThreadsByThreadId = new Map<ThreadId, Array<ShellProviderThread>>();
       for (const row of input.providerThreadRows) {
-        const providerThread = yield* decodeProviderThreadPayload(row.payload_json);
+        const providerThread = yield* decodeShellProviderThread(row.payload_json);
         const threadId =
           row.thread_id.length > 0 ? ThreadId.make(row.thread_id) : providerThread.appThreadId;
         if (threadId === null) {
@@ -14159,7 +14207,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly itemCount: number;
         readonly providerThreadsByThreadId: ReadonlyMap<
           ThreadId,
-          ReadonlyArray<OrchestrationV2ThreadProjection["providerThreads"][number]>
+          ReadonlyArray<ShellProviderThread>
         >;
         readonly pendingTurnItemsByThreadId: ReadonlyMap<
           ThreadId,
@@ -14430,6 +14478,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return shells;
     });
 
+    const latestThreadSequence = sql<{ readonly snapshot_sequence: number | null }>`
+        SELECT MAX(sequence) AS snapshot_sequence
+        FROM orchestration_events
+        WHERE application_event_version = 2
+          AND aggregate_kind = 'thread'
+      `.pipe(Effect.map((rows) => rows[0]?.snapshot_sequence ?? 0));
+
     const readShellSnapshotRows = Effect.fn("ProjectionStore.readShellSnapshotRows")(function* (
       options: ShellSnapshotOptions | undefined,
     ) {
@@ -14443,13 +14498,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
       );
       const rows = yield* readShellRows(targetThreadRows);
-      const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
-        SELECT MAX(sequence) AS snapshot_sequence
-        FROM orchestration_events
-        WHERE application_event_version = 2
-          AND aggregate_kind = 'thread'
-      `;
-      return { rows, snapshotSequence: sequenceRows[0]?.snapshot_sequence ?? 0 };
+      return { rows, snapshotSequence: yield* latestThreadSequence };
     });
 
     const decodeShellSnapshot = Effect.fn("ProjectionStore.decodeShellSnapshot")(function* ({
@@ -15066,6 +15115,54 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listArchivedThreadRanges: ProjectionStoreV2Shape["listArchivedThreadRanges"] = Effect.fn(
+      "ProjectionStore.listArchivedThreadRanges",
+    )(function* (newest) {
+      // The last thread of each range. The older ranges are counted from the oldest thread, so
+      // archiving another one moves only the range next to the newest threads.
+      const rows = yield* sql<{ readonly archived_at: string; readonly thread_id: string }>`
+        SELECT archived_at, thread_id FROM (
+          SELECT archived_at, thread_id, count(*) OVER () AS total,
+            row_number() OVER (ORDER BY archived_at DESC, thread_id DESC) AS place
+          FROM orchestration_v2_projection_threads
+          WHERE deleted_at IS NULL AND archived_at IS NOT NULL
+        )
+        WHERE place = min(${newest}, total)
+          OR (place > ${newest} AND (total - place) % ${ARCHIVED_RANGE_THREADS} = 0)
+        ORDER BY place
+      `;
+      const ends = rows.map((row) => ({
+        archivedAt: row.archived_at,
+        threadId: ThreadId.make(row.thread_id),
+      }));
+      return ends.map((through, index) => {
+        const before = ends[index - 1];
+        return before === undefined ? { through } : { before, through };
+      });
+    }, Effect.mapError(shellSnapshotReadError));
+
+    const readArchivedRange: ProjectionStoreV2Shape["readArchivedRange"] = Effect.fn(
+      "ProjectionStore.readArchivedRange",
+    )(function* (archivedRange) {
+      const { snapshotSequence, rows } = yield* sql.withTransaction(
+        Effect.all({
+          snapshotSequence: latestThreadSequence,
+          rows: NodeSqliteClient.repeatable(
+            sql,
+            selectShellThreadRows(undefined, { archivedRange }).pipe(Effect.flatMap(readShellRows)),
+          ),
+        }),
+      );
+      return {
+        snapshotSequence,
+        decode: decodeShells(rows.value).pipe(Effect.mapError(shellSnapshotReadError)),
+        ...(rows.unchanged === undefined
+          ? {}
+          : // A failed check only costs a normal read, which reports the failure.
+            { unchanged: Effect.orElseSucceed(rows.unchanged, () => false) }),
+      };
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -15219,6 +15316,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveThreadPage: readOnReader(listActiveThreadPage),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
+      listArchivedThreadRanges: readOnReader(listArchivedThreadRanges),
+      readArchivedRange: readOnReader(readArchivedRange),
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),

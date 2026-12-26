@@ -5,6 +5,7 @@ import {
   OrchestrationProjectShell as ProjectShellSchema,
 } from "@t3tools/contracts/orchestrationProject";
 import {
+  OrchestrationV2ArchivedShellSnapshot,
   type OrchestrationV2OlderSettledCount,
   type OrchestrationV2OlderSettledThreads,
   type OrchestrationV2ShellSnapshot,
@@ -23,6 +24,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
 import type * as Arr from "effect/Array";
+import type * as Brand from "effect/Brand";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -553,13 +555,14 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
  * reading it.
  */
 export const loadShellSnapshotParts = Effect.fn("ShellStream.loadShellSnapshotParts")(function* <
+  Threads,
   E1,
   E2,
   E3,
   E4,
 >(input: {
   readonly sql: SqlClient.SqlClient;
-  readonly readThreads: Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E2>, E1>;
+  readonly readThreads: Effect.Effect<Effect.Effect<Threads, E2>, E1>;
   readonly listProjects: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, E3>;
   readonly latestSequence: Effect.Effect<number, E4>;
 }) {
@@ -578,6 +581,22 @@ export const loadShellSnapshotParts = Effect.fn("ShellStream.loadShellSnapshotPa
     snapshotSequence: read.snapshotSequence,
   };
 });
+
+export type EncodedArchivedShellSnapshot = Brand.Branded<object, "EncodedArchivedShellSnapshot">;
+
+const encodeArchivedSnapshot = Schema.encodeEffect(OrchestrationV2ArchivedShellSnapshot);
+
+/** Encodes an archive answer up front, so one kept in memory is sent without encoding it again. */
+export const encodeArchivedShellSnapshot = (snapshot: OrchestrationV2ArchivedShellSnapshot) =>
+  encodeArchivedSnapshot(snapshot).pipe(
+    Effect.map((encoded) => encoded as EncodedArchivedShellSnapshot),
+  );
+
+/** The RPC success schema for those answers: it passes them on as they are. */
+export const EncodedArchivedShellSnapshot = Schema.declare(
+  (_: unknown): _ is EncodedArchivedShellSnapshot => true,
+  { toCodecJson: () => undefined },
+);
 
 /** A page of older settled threads, read and decoded like `loadShellSnapshotParts`. */
 export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettledThreadsPage")(

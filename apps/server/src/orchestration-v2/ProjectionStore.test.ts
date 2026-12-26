@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type OrchestrationV2ArchivedThreadRange,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -40,6 +41,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -3779,6 +3781,109 @@ it.effect("SQL list older settled threads below a cursor", () =>
     assert.isTrue(step?.lineage.workflowStep);
     assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
     assert.notInclude((yield* list(before, 10)).threadIds, id("step"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reads the archive in ranges without decoding threads outside them", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const at = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 9, day));
+    const id = (name: string) => ThreadId.make(`thread:archive-range:${name}`);
+    // `b` and `c` tie. Updates run against the archive order, so only the archive time decides.
+    const archivedDays = { a: 9, b: 7, c: 7, d: 5, e: 3 };
+    const create = (
+      name: string,
+      archivedAt: DateTime.Utc | null,
+      deletedAt: DateTime.Utc | null,
+    ) =>
+      store.apply(
+        threadCreatedEvent(
+          `event:archive-range:${name}`,
+          makeThread(id(name), at(1), {
+            updatedAt: at(archivedAt === null ? 20 : 20 - DateTime.getPartUtc(archivedAt, "day")),
+            archivedAt,
+            deletedAt,
+          }),
+        ),
+      );
+    for (const [name, day] of Object.entries(archivedDays)) yield* create(name, at(day), null);
+    yield* create("active", null, null);
+    yield* create("deleted", at(10), at(11));
+
+    const read = Effect.fnUntraced(function* (archivedRange?: OrchestrationV2ArchivedThreadRange) {
+      const decode = yield* store.readShellSnapshot({ location: "archive", archivedRange });
+      const { threads, archivedThreads } = yield* decode;
+      assert.deepEqual(threads, []);
+      return archivedThreads;
+    });
+    const whole = yield* read();
+    const ranges = yield* store.listArchivedThreadRanges(2);
+    // The first range ends inside the tie, and nothing is older than the last one.
+    const place = (name: "b" | "c" | "e") => ({
+      archivedAt: DateTime.formatIso(at(archivedDays[name])),
+      threadId: id(name),
+    });
+    assert.deepEqual(ranges, [
+      { through: place("c") },
+      { before: place("c"), through: place("e") },
+    ]);
+    const parts = yield* Effect.forEach(ranges, read);
+    assert.deepEqual(
+      parts.map((part) => part.length),
+      [2, 3],
+    );
+    assert.sameDeepMembers(parts.flat(), [...whole]);
+    // The store in memory has no reader that could compare a later read.
+    const range = yield* store.readArchivedRange(ranges[1]!);
+    assert.sameDeepMembers([...(yield* range.decode)], [...parts[1]!]);
+    assert.isUndefined(range.unchanged);
+    // One range holds an archive of at most the asked size.
+    assert.deepEqual(yield* store.listArchivedThreadRanges(5), [{ through: place("e") }]);
+
+    // Decoding this row fails, so the newest range must not reach it.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+      WHERE thread_id = ${id("d")}`;
+    assert.sameMembers(
+      (yield* read(ranges[0])).map((thread) => thread.id),
+      [id("a"), id("c")],
+    );
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(read(ranges[1]))));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("archiving a thread moves only the range next to the newest threads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = DateTime.makeUnsafe(Date.UTC(2026, 9, 1));
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:archive-order",
+        makeThread(ThreadId.make("thread:archive-order"), now, { archivedAt: now }),
+      ),
+    );
+    const archive = (first: number, last: number) => sql`
+      WITH RECURSIVE place(n) AS (
+        SELECT ${first} UNION ALL SELECT n + 1 FROM place WHERE n < ${last}
+      )
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+        interaction_mode, created_at, updated_at, archived_at, payload_json
+      )
+      SELECT printf('archived-%04d', n), project_id, title, default_provider, provider_instance_id,
+        runtime_mode, interaction_mode, created_at, updated_at,
+        printf('2026-11-01T%02d:%02d:%02d.000Z', n / 3600, n / 60 % 60, n % 60), payload_json
+      FROM orchestration_v2_projection_threads, place
+      WHERE thread_id = 'thread:archive-order'`;
+    yield* archive(1, 599);
+    const ends = Effect.map(store.listArchivedThreadRanges(50), (ranges) =>
+      ranges.map(({ through }) => through.threadId),
+    );
+    const settled = ["archived-0500", "archived-0250", "thread:archive-order"];
+    assert.deepEqual(yield* ends, ["archived-0550", ...settled]);
+    yield* archive(600, 600);
+    assert.deepEqual(yield* ends, ["archived-0551", ...settled]);
   }).pipe(Effect.provide(layerTest)),
 );
 

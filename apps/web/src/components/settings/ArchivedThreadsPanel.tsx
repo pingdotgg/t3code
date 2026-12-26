@@ -387,6 +387,24 @@ export function ArchivedThreadsPanel() {
   };
 
   const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
+  // Rows can be on screen before the rest of an archive has arrived.
+  const incomplete = archivedSnapshots.some(({ snapshot }) => snapshot.older !== undefined);
+  const statusRow = (
+    <SettingsRow
+      role="status"
+      title={
+        <span className="inline-flex items-center gap-2">
+          {isLoadingArchive ? (
+            <Spinner aria-hidden size="sm" tone="muted" />
+          ) : (
+            <ArchiveIcon className="size-3.5 text-muted-foreground" />
+          )}
+          {isLoadingArchive ? gt`Loading archived threads` : gt`Could not load archived threads`}
+        </span>
+      }
+      description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
+    />
+  );
   return (
     <SettingsPageContainer className={empty ? "min-h-full" : ""}>
       {empty ? (
@@ -421,21 +439,7 @@ export function ArchivedThreadsPanel() {
           id={isLoadingArchive ? undefined : searchableSetting("archive").id}
           title={searchableSetting("archive").title}
         >
-          <SettingsRow
-            title={
-              <span className="inline-flex items-center gap-2">
-                {isLoadingArchive ? (
-                  <Spinner size="sm" tone="muted" />
-                ) : (
-                  <ArchiveIcon className="size-3.5 text-muted-foreground" />
-                )}
-                {isLoadingArchive
-                  ? gt`Loading archived threads`
-                  : gt`Could not load archived threads`}
-              </span>
-            }
-            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
-          />
+          {statusRow}
         </SettingsSection>
       ) : (
         <>
@@ -486,7 +490,7 @@ export function ArchivedThreadsPanel() {
               ) : null}
             </InputGroup>
           </SettingsSearchTarget>
-          {filteredGroups.length === 0 ? (
+          {filteredGroups.length === 0 && !incomplete ? (
             <div role="status">
               <PageEmptyState
                 icon={<SearchIcon />}
@@ -516,6 +520,11 @@ export function ArchivedThreadsPanel() {
               </SettingsSection>
             ))
           )}
+          {incomplete ? (
+            <SettingsSection title={searchableSetting("archive").title} hideTitle>
+              {statusRow}
+            </SettingsSection>
+          ) : null}
         </>
       )}
     </SettingsPageContainer>
