@@ -3,6 +3,7 @@ import {
   accessibilityElement,
   accessibilityLabel,
   containerBackground,
+  dynamicTypeSize,
   environment,
   fixedSize,
   font,
@@ -78,7 +79,7 @@ function SubscriptionUsage(
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
   ];
-  const columns = providers.map((provider) => {
+  const usage = providers.map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
       widgetEnvironment.configuration?.[
@@ -117,6 +118,33 @@ function SubscriptionUsage(
         : provider.detail;
     const hiddenCount =
       (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) - limit;
+    return {
+      provider,
+      stale,
+      period,
+      tightest,
+      shown,
+      detail,
+      showsHidden: !compact && !stale && hiddenCount > 0,
+      hiddenCount,
+    };
+  });
+  // Short cards have no room for a blank detail line unless it aligns the rows with another column.
+  const showsDetail = !dense || usage.some(({ detail }) => detail !== text.subscriptionRemaining);
+  // WidgetKit clips overflow, so the more rows a short card stacks, the less its text may grow.
+  const load = compact
+    ? usage.reduce((sum, { shown }) => sum + shown.length, 1)
+    : Math.max(
+        0,
+        ...usage.map(
+          ({ shown, showsHidden }) =>
+            shown.length * 2 + (showsDetail ? 1 : 0) + (showsHidden ? 1 : 0),
+        ),
+      );
+  const maxTextSize =
+    !dense || load < 4 ? undefined : load === 4 ? "xxLarge" : load === 5 ? "xLarge" : "large";
+  const columns = usage.map((column) => {
+    const { provider, stale, period, tightest, shown, detail, showsHidden, hiddenCount } = column;
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
@@ -196,7 +224,7 @@ function SubscriptionUsage(
         >
           {provider.name}
         </Text>
-        {!compact || shown.length === 0 ? (
+        {(!compact && showsDetail) || shown.length === 0 ? (
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
@@ -258,7 +286,7 @@ function SubscriptionUsage(
             ) : null}
           </VStack>
         ))}
-        {!compact && !stale && hiddenCount > 0 ? (
+        {showsHidden ? (
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
@@ -275,6 +303,7 @@ function SubscriptionUsage(
       spacing={accessory || dense ? 2 : 6}
       modifiers={[
         ...(props.url ? [widgetURL(props.url)] : []),
+        ...(maxTextSize ? [dynamicTypeSize({ max: maxTextSize })] : []),
         ...(palette
           ? [
               containerBackground(palette.background, "widget"),

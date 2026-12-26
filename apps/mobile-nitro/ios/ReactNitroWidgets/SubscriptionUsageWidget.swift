@@ -122,6 +122,19 @@ struct SubscriptionUsageWidget: Widget {
   }
 }
 
+private struct SubscriptionUsageColumn: Identifiable {
+  let provider: SubscriptionUsageProvider
+  let stale: Bool
+  let period: UsagePeriodOption
+  let tightest: SubscriptionUsageWindow?
+  let shown: [SubscriptionUsageWindow]
+  let detail: String
+  let hiddenCount: Int
+  let showsHidden: Bool
+
+  var id: SubscriptionUsageProvider.ID { provider.id }
+}
+
 private struct SubscriptionUsageWidgetView: View {
   @Environment(\.widgetFamily) private var family
   @Environment(\.colorScheme) private var colorScheme
@@ -184,6 +197,24 @@ private struct SubscriptionUsageWidgetView: View {
       ),
     ]
 
+    let columns = providers.map {
+      usageColumn(
+        provider: $0,
+        nowMs: nowMs,
+        accessory: accessory,
+        compact: compact,
+        limit: limit,
+        refreshText: refreshText,
+        noSessionText: noSessionText,
+        noWeeklyText: noWeeklyText
+      )
+    }
+    // Short cards have no room for a blank detail line unless it aligns the rows with another column.
+    let showsDetail = !dense || columns.contains { $0.detail != subscriptionRemainingText }
+    let textSizeLimit = dense
+      ? maxTextSize(columns: columns, compact: compact, showsDetail: showsDetail)
+      : .accessibility5
+
     let deepLinkURL = props?.url.flatMap(URL.init(string:))
       ?? URL(string: "\(WidgetAppGroup.urlScheme)://settings/usage?tab=limits")
 
@@ -194,21 +225,17 @@ private struct SubscriptionUsageWidgetView: View {
           .foregroundStyle(secondaryColor)
       } else if compact {
         VStack(alignment: .leading, spacing: accessory || dense ? 4 : 8) {
-          ForEach(providers) { provider in
+          ForEach(columns) { column in
             providerColumn(
-              provider: provider,
-              nowMs: nowMs,
+              column: column,
               accessory: accessory,
               compact: compact,
               dense: dense,
-              limit: limit,
+              showsDetail: showsDetail,
               monochrome: monochrome,
               primaryColor: primaryColor,
               secondaryColor: secondaryColor,
               dangerColor: dangerColor,
-              refreshText: refreshText,
-              noSessionText: noSessionText,
-              noWeeklyText: noWeeklyText,
               subscriptionRemainingText: subscriptionRemainingText,
               percentLeftTemplate: percentLeftTemplate,
               notApplicableText: notApplicableText,
@@ -219,21 +246,17 @@ private struct SubscriptionUsageWidgetView: View {
         }
       } else {
         HStack(alignment: .top, spacing: 16) {
-          ForEach(providers) { provider in
+          ForEach(columns) { column in
             providerColumn(
-              provider: provider,
-              nowMs: nowMs,
+              column: column,
               accessory: accessory,
               compact: compact,
               dense: dense,
-              limit: limit,
+              showsDetail: showsDetail,
               monochrome: monochrome,
               primaryColor: primaryColor,
               secondaryColor: secondaryColor,
               dangerColor: dangerColor,
-              refreshText: refreshText,
-              noSessionText: noSessionText,
-              noWeeklyText: noWeeklyText,
               subscriptionRemainingText: subscriptionRemainingText,
               percentLeftTemplate: percentLeftTemplate,
               notApplicableText: notApplicableText,
@@ -253,6 +276,7 @@ private struct SubscriptionUsageWidgetView: View {
       }
     }
     .widgetURL(deepLinkURL)
+    .dynamicTypeSize(...textSizeLimit)
 
     if let palette {
       content
@@ -273,27 +297,16 @@ private struct SubscriptionUsageWidgetView: View {
     return asOfTemplate.replacingOccurrences(of: "{time}", with: formatted)
   }
 
-  @ViewBuilder
-  private func providerColumn(
+  private func usageColumn(
     provider: SubscriptionUsageProvider,
     nowMs: Double,
     accessory: Bool,
     compact: Bool,
-    dense: Bool,
     limit: Int,
-    monochrome: Bool,
-    primaryColor: Color,
-    secondaryColor: Color,
-    dangerColor: Color,
     refreshText: String,
     noSessionText: String,
-    noWeeklyText: String,
-    subscriptionRemainingText: String,
-    percentLeftTemplate: String,
-    notApplicableText: String,
-    openAppText: String,
-    moreInApp: [String: String]
-  ) -> some View {
+    noWeeklyText: String
+  ) -> SubscriptionUsageColumn {
     let stale = !provider.windows.isEmpty && provider.expiresAt > 0 && nowMs >= provider.expiresAt
     let period = provider.name == "Claude"
       ? entry.configuration.claudePeriod
@@ -331,6 +344,56 @@ private struct SubscriptionUsageWidgetView: View {
 
     let total = period == .auto ? (provider.totalWindows ?? filtered.count) : filtered.count
     let hiddenCount = total - limit
+
+    return SubscriptionUsageColumn(
+      provider: provider,
+      stale: stale,
+      period: period,
+      tightest: tightest,
+      shown: shown,
+      detail: detail,
+      hiddenCount: hiddenCount,
+      showsHidden: !compact && !stale && hiddenCount > 0
+    )
+  }
+
+  /// WidgetKit clips overflow, so the more rows a short card stacks, the less its text may grow.
+  private func maxTextSize(
+    columns: [SubscriptionUsageColumn],
+    compact: Bool,
+    showsDetail: Bool
+  ) -> DynamicTypeSize {
+    let load = compact
+      ? columns.reduce(1) { $0 + $1.shown.count }
+      : columns.map { $0.shown.count * 2 + (showsDetail ? 1 : 0) + ($0.showsHidden ? 1 : 0) }.max() ?? 0
+    switch load {
+    case ..<4: return .accessibility5
+    case 4: return .xxLarge
+    case 5: return .xLarge
+    default: return .large
+    }
+  }
+
+  @ViewBuilder
+  private func providerColumn(
+    column: SubscriptionUsageColumn,
+    accessory: Bool,
+    compact: Bool,
+    dense: Bool,
+    showsDetail: Bool,
+    monochrome: Bool,
+    primaryColor: Color,
+    secondaryColor: Color,
+    dangerColor: Color,
+    subscriptionRemainingText: String,
+    percentLeftTemplate: String,
+    notApplicableText: String,
+    openAppText: String,
+    moreInApp: [String: String]
+  ) -> some View {
+    let provider = column.provider
+    let period = column.period
+    let tightest = column.tightest
     let barTint: Color = provider.name == "Claude" ? Color(hex: "#d97757") : Color(hex: "#8e8e93")
 
     if accessory {
@@ -344,7 +407,7 @@ private struct SubscriptionUsageWidgetView: View {
           Text(
             tightest != nil
               ? percentLeftTemplate.replacingOccurrences(of: "{remaining}", with: "\(tightest!.remaining)")
-              : (period != .auto && !stale && !provider.windows.isEmpty ? notApplicableText : openAppText)
+              : (period != .auto && !column.stale && !provider.windows.isEmpty ? notApplicableText : openAppText)
           )
           .font(.caption.weight(.semibold))
           .lineLimit(1)
@@ -364,14 +427,14 @@ private struct SubscriptionUsageWidgetView: View {
           .lineLimit(1)
           .foregroundStyle(primaryColor)
 
-        if !compact || shown.isEmpty {
-          Text(detail == subscriptionRemainingText ? " " : detail)
+        if (!compact && showsDetail) || column.shown.isEmpty {
+          Text(column.detail == subscriptionRemainingText ? " " : column.detail)
             .font(.caption2)
             .foregroundStyle(secondaryColor)
             .lineLimit(1)
         }
 
-        ForEach(shown) { window in
+        ForEach(column.shown) { window in
           VStack(alignment: .leading, spacing: dense ? 1 : 2) {
             HStack(spacing: 4) {
               Text(window.label)
@@ -409,8 +472,8 @@ private struct SubscriptionUsageWidgetView: View {
           }
         }
 
-        if !compact && !stale && hiddenCount > 0 {
-          Text(moreInApp[String(hiddenCount)] ?? "\(hiddenCount) more in T3")
+        if column.showsHidden {
+          Text(moreInApp[String(column.hiddenCount)] ?? "\(column.hiddenCount) more in T3")
             .font(.caption2)
             .foregroundStyle(secondaryColor)
             .lineLimit(1)
