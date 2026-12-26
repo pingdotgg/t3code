@@ -482,6 +482,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               beforeRunId,
             }));
           }
+          case "merge": {
+            const targetRunId = yield* required(input.targetRunId, "targetRunId");
+            return yield* dispatch(input.threadId, (common) => ({
+              ...common,
+              type: "queued-run.merge",
+              targetRunId,
+              sourceRunId: runId,
+            }));
+          }
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
             return yield* dispatch(input.threadId, (common) => ({

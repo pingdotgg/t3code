@@ -11,7 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { canMergeQueuedRuns, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -40,6 +40,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
@@ -72,7 +73,7 @@ const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
 );
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
-type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
+type QueueAction = "steer" | "copy" | "merge" | "edit" | "moveUp" | "moveDown" | "remove";
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
@@ -166,6 +167,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
+  const merge = useAtomCommand(threadEnvironment.mergeQueuedRuns, "merge queued messages");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
@@ -197,6 +199,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
+    if (action === "copy") {
+      const entry = queuedRuns[index]!;
+      const textToCopy = withoutVoiceReferences(
+        entry.text,
+        entry.context,
+        entry.attachments,
+      ).trim();
+      if (textToCopy.length > 0) void copyTextWithHaptic(textToCopy);
+      return;
+    }
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
@@ -227,32 +239,49 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       navigation.goBack();
       return;
     }
+    const nextEntry = queuedRuns[index + 1];
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
-    if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
+    if (action === "merge" && nextEntry === undefined) return;
+    if (
+      action !== "steer" &&
+      action !== "remove" &&
+      action !== "merge" &&
+      beforeRunId === undefined
+    )
+      return;
     if (action === "steer" && workspaceMissing) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
     const result =
-      beforeRunId !== undefined
-        ? await reorder({
+      action === "merge" && nextEntry !== undefined
+        ? await merge({
             ...target,
-            input: { threadId: target.threadId, runId, beforeRunId },
+            input: {
+              threadId: target.threadId,
+              targetRunId: runId,
+              sourceRunId: nextEntry.run.id,
+            },
           })
-        : action === "remove"
-          ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-          : workflow?.canSendNow
-            ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-            : workflow?.activeRun && workflow.canPromoteToSteer
-              ? await promote({
-                  ...target,
-                  input: {
-                    threadId: target.threadId,
-                    queuedRunId: runId,
-                    targetRunId: workflow.activeRun.id,
-                  },
-                })
-              : null;
+        : beforeRunId !== undefined
+          ? await reorder({
+              ...target,
+              input: { threadId: target.threadId, runId, beforeRunId },
+            })
+          : action === "remove"
+            ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
+            : workflow?.canSendNow
+              ? await resume({ ...target, input: { threadId: target.threadId, runId } })
+              : workflow?.activeRun && workflow.canPromoteToSteer
+                ? await promote({
+                    ...target,
+                    input: {
+                      threadId: target.threadId,
+                      queuedRunId: runId,
+                      targetRunId: workflow.activeRun.id,
+                    },
+                  })
+                : null;
     busyRef.current = false;
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -343,6 +372,17 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const nextEntry = queuedRuns[index + 1];
+        const canMerge =
+          canOperate &&
+          nextEntry !== undefined &&
+          canMergeQueuedRuns(queuedRuns[index]!, nextEntry);
+        const mergeDisabled =
+          resuming ||
+          busyRunId !== null ||
+          editing?.runId === run.id ||
+          editing?.runId === nextEntry?.run.id;
+        const canCopy = withoutVoiceReferences(text, context, attachments).trim().length > 0;
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -374,6 +414,25 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         disabled: resuming || busyRunId !== null || beforeRunId === undefined,
                       },
                     })),
+                    ...(canCopy
+                      ? [
+                          {
+                            id: "copy",
+                            title: gt({ context: "verb, menu action" })`Copy`,
+                            image: "doc.on.doc",
+                          },
+                        ]
+                      : []),
+                    ...(canMerge
+                      ? [
+                          {
+                            id: "merge",
+                            title: gt`Merge with next`,
+                            attributes: { disabled: mergeDisabled },
+                            image: "rectangle.compress.vertical",
+                          },
+                        ]
+                      : []),
                     {
                       id: "edit",
                       title: gt({ context: "verb, menu action" })`Edit`,

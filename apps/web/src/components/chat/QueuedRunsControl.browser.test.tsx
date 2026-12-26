@@ -7,13 +7,14 @@ import type * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
-  commandResult: undefined as unknown,
+  commandResult: { _tag: "Success", value: undefined } as unknown,
   commandCalls: 0,
+  dispatched: [] as Array<unknown>,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -90,8 +91,9 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
+  useAtomCommand: (() => async (payload: unknown) => {
     state.commandCalls += 1;
+    state.dispatched.push(payload);
     return state.commandResult;
   }) as never,
 }));
@@ -111,8 +113,9 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 
 function setup() {
   state.workflow = null;
-  state.commandResult = undefined;
+  state.commandResult = { _tag: "Success", value: undefined };
   state.commandCalls = 0;
+  state.dispatched = [];
 }
 
 const baseProps = {
@@ -226,10 +229,12 @@ it("keeps the send shortcut without sending while editing the first queued messa
     expect(ref.current?.steerNext(false)).toBe(true);
   });
   expect(state.commandCalls).toBe(1);
-  const moveDown = page.getByRole("button", { name: "Move down" });
-  await expect.element(moveDown).toBeEnabled();
+  const reorderHandle = page.getByRole("button", { name: "Reorder queued message" }).first();
+  await expect.element(reorderHandle).toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "Move up" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Move down" })).not.toBeInTheDocument();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
-  await expect.element(moveDown).not.toBeInTheDocument();
+  await expect.element(reorderHandle).not.toBeInTheDocument();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
@@ -276,4 +281,108 @@ it("shows model mentions in a queued message as chips", async () => {
   await expect
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
+});
+
+it("merges a queued message with the next one and exposes a copy button", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:first"), userMessageId: "message:first" },
+        text: "First follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: RunId.make("run:second"), userMessageId: "message:second" },
+        text: "Second follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await userEvent.hover(page.getByText("First follow up", { exact: true }));
+  await expect.element(page.getByRole("button", { name: "Copy message" }).first()).toBeVisible();
+  const mergeButton = page.getByRole("button", { name: "Merge" });
+  await expect.element(mergeButton).toBeVisible();
+  await userEvent.click(mergeButton);
+  expect(state.dispatched).toContainEqual({
+    environmentId: "environment:test",
+    input: {
+      threadId: "thread:test",
+      targetRunId: "run:first",
+      sourceRunId: "run:second",
+    },
+  });
+});
+
+it("reorders queued messages by dragging and keeps dropped items in place", async () => {
+  setup();
+  const order = ["first", "second", "third"];
+  const buildWorkflow = () => ({
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: order.map((id) => ({
+      run: { id: RunId.make(`run:${id}`), userMessageId: `message:${id}` },
+      text: `${id} queued prompt`,
+      attachments: [],
+      stopBlocksPromotion: false,
+    })),
+  });
+  state.workflow = buildWorkflow();
+  const ui = () => (
+    <div style={{ height: 600, overflowY: "auto" }}>
+      <QueuedRunsControl {...baseProps} />
+    </div>
+  );
+  await using screen = await renderUi(ui());
+  const queue = screen.container.querySelector('[data-thread-queue="true"]')!;
+  const handles = queue.querySelectorAll<HTMLElement>(
+    'button[aria-label="Reorder queued message"]',
+  );
+  const firstRect = handles[0]!.getBoundingClientRect();
+  const lastRect = handles[2]!.getBoundingClientRect();
+  const x = firstRect.left + firstRect.width / 2;
+  const startY = firstRect.top + firstRect.height / 2;
+  const endY = lastRect.top + lastRect.height / 2;
+  const pointer = (target: EventTarget, type: string, y: number) =>
+    target.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        pointerId: 1,
+        pointerType: "mouse",
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: x,
+        clientY: y,
+      }),
+    );
+
+  await act(async () => {
+    pointer(handles[0]!, "pointerdown", startY);
+  });
+  for (let step = 1; step <= 12; step += 1) {
+    await act(async () => {
+      pointer(document, "pointermove", startY + ((endY - startY) * step) / 12);
+    });
+  }
+  await act(async () => {
+    pointer(document, "pointerup", endY);
+  });
+
+  expect(state.dispatched).toContainEqual({
+    environmentId: "environment:test",
+    input: {
+      threadId: "thread:test",
+      runId: "run:first",
+      beforeRunId: null,
+    },
+  });
 });

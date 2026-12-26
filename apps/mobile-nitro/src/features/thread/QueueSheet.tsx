@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { canMergeQueuedRuns, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -41,6 +41,7 @@ import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.t
 import {
   beginQueuedRunEdit,
   isQueuedRunEditSaving,
+  mergeQueuedRuns,
   removeQueuedRun,
   reorderQueuedRun,
   resumeQueue,
@@ -56,12 +57,13 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { copyText } from "../../ui/uikit.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
+type QueueAction = "steer" | "copy" | "merge" | "edit" | "moveUp" | "moveDown" | "remove";
 
 const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
 
@@ -144,6 +146,15 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     const entry = queuedRuns[index];
     if (entry === undefined) return;
+    if (action === "copy") {
+      const textToCopy = withoutVoiceReferences(
+        entry.text,
+        entry.context,
+        entry.attachments,
+      ).trim();
+      if (textToCopy.length > 0) copyText(textToCopy);
+      return;
+    }
     if (action === "edit") {
       if (editBlockedReason !== null || savingEdit || isQueuedRunEditSaving(target)) return;
       const thread = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target));
@@ -175,21 +186,31 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       uikit().dismissSheet();
       return;
     }
+    const nextEntry = queuedRuns[index + 1];
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
-    if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
+    if (action === "merge" && nextEntry === undefined) return;
+    if (
+      action !== "steer" &&
+      action !== "remove" &&
+      action !== "merge" &&
+      beforeRunId === undefined
+    )
+      return;
     if (action === "steer" && workspaceMissing) return;
     setBusyRunId(runId);
     setFailure(null);
     const result =
-      beforeRunId !== undefined
-        ? await reorderQueuedRun(target, runId, beforeRunId)
-        : action === "remove"
-          ? await removeQueuedRun(target, runId)
-          : await sendQueuedRunNow(target, runId);
+      action === "merge" && nextEntry !== undefined
+        ? await mergeQueuedRuns(target, runId, nextEntry.run.id)
+        : beforeRunId !== undefined
+          ? await reorderQueuedRun(target, runId, beforeRunId)
+          : action === "remove"
+            ? await removeQueuedRun(target, runId)
+            : await sendQueuedRunNow(target, runId);
     setBusyRunId(null);
     if (action !== "remove" && result?._tag === "Failure") {
       const reason = atomCommandFailureMessage(result, mNow);
-      setFailure({ reason, move: beforeRunId !== undefined });
+      setFailure({ reason, move: beforeRunId !== undefined || action === "merge" });
     }
   };
 
@@ -271,6 +292,14 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+        const nextEntry = queuedRuns[index + 1];
+        const canMerge =
+          canOperate &&
+          nextEntry !== undefined &&
+          canMergeQueuedRuns(queuedRuns[index]!, nextEntry);
+        const mergeDisabled =
+          busy || editing?.runId === run.id || editing?.runId === nextEntry?.run.id;
+        const canCopy = withoutVoiceReferences(text, context, attachments).trim().length > 0;
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
@@ -336,6 +365,30 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       group: "",
                       on: false,
                     })),
+                    ...(canCopy
+                      ? [
+                          {
+                            id: "copy",
+                            title: m(msg({ context: "verb, menu action" })`Copy`),
+                            systemImage: "doc.on.doc",
+                            disabled: false,
+                            group: "",
+                            on: false,
+                          },
+                        ]
+                      : []),
+                    ...(canMerge
+                      ? [
+                          {
+                            id: "merge",
+                            title: m(msg("Merge with next")),
+                            systemImage: "rectangle.compress.vertical",
+                            disabled: mergeDisabled,
+                            group: "",
+                            on: false,
+                          },
+                        ]
+                      : []),
                     {
                       id: "edit",
                       title: m(msg({ context: "verb, menu action" })`Edit`),
