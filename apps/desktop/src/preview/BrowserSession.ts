@@ -393,6 +393,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             // Default to deny so an Enter typed into the page cannot accept a prompt it raised.
             defaultId: 1,
             cancelId: 1,
+            noLink: true,
             message: prompt.message,
             ...(prompt.detail === undefined ? {} : { detail: prompt.detail }),
           },
@@ -559,6 +560,7 @@ ${{ url: truncateForPrompt(url) }}`),
             buttons: [m(msg("Trust and Remember")), m(msg("Cancel"))],
             defaultId: 1,
             cancelId: 1,
+            noLink: true,
             signal: dismiss.signal,
             message: m(msg`${{ host }} has an untrusted certificate`),
             detail: [

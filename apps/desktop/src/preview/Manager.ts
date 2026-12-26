@@ -1340,6 +1340,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               ],
               defaultId: 0,
               cancelId: 1,
+              noLink: true,
               message: m(msg("Leave this page?")),
               detail: m(msg("Changes you made may not be saved.")),
             },
