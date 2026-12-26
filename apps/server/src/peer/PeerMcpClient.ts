@@ -286,6 +286,18 @@ const make = Effect.gen(function* () {
   const call: PeerMcpClient["Service"]["call"] = Effect.fn("PeerMcpClient.call")(
     function* (input) {
       const resolved = yield* links.resolve(input.environmentId);
+      // An older peer can drop the folder and create the project in its default one.
+      if (
+        input.arguments.parentDirectory !== undefined &&
+        resolved.capabilities.newProjectParentDirectory !== true
+      ) {
+        return Result.fail(
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `T3 Code on ${resolved.link.label} is too old for parentDirectory, so nothing ran there. Update it, or leave parentDirectory out.`,
+          }),
+        );
+      }
       const limitHeader = {
         [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
       };
