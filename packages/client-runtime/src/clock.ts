@@ -11,7 +11,53 @@ export interface ClockStore<A> {
   readonly getSnapshot: () => A;
 }
 
-const MINUTE_MS = 60_000;
+// setTimeout fires immediately for delays beyond a signed 32-bit int.
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+// A check later than SLEEP_LATENESS_MS means the computer slept. Browsers run
+// a hidden tab's timers once a minute, so a 50 s check is at most 10 s late there.
+const SLEEP_CHECK_MS = 50_000;
+const SLEEP_LATENESS_MS = 15_000;
+
+const longWaits = new Set<() => void>();
+let sleepCheck: ReturnType<typeof setTimeout> | undefined;
+
+function checkForSleep() {
+  const dueAt = Date.now() + SLEEP_CHECK_MS;
+  sleepCheck = setTimeout(() => {
+    if (Date.now() - dueAt > SLEEP_LATENESS_MS) for (const arm of longWaits) arm();
+    checkForSleep();
+  }, SLEEP_CHECK_MS);
+}
+
+/**
+ * Calls back once at `atMs`, or early if the clock was set back or `atMs` is
+ * weeks away, so callers re-check. Timers stand still while a Mac or Linux
+ * computer sleeps; one shared check re-arms the long ones within a minute of waking.
+ */
+export function wallClockTimeout(atMs: number, callback: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    clearTimeout(timer);
+    if (longWaits.delete(arm) && longWaits.size === 0) clearTimeout(sleepCheck);
+  };
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => {
+        cancel();
+        callback();
+      },
+      Math.min(Math.max(0, atMs - Date.now()), MAX_TIMEOUT_MS),
+    );
+  };
+  arm();
+  if (atMs - Date.now() > SLEEP_CHECK_MS) {
+    longWaits.add(arm);
+    if (longWaits.size === 1) checkForSleep();
+  }
+  return cancel;
+}
 
 function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
   let value = read();
@@ -107,7 +153,7 @@ export function durationClock(
 /** ISO timestamp truncated to the minute (`YYYY-MM-DDTHH:mm`). */
 export const minuteTick: ClockStore<string> = makeTickStore(
   () => new Date().toISOString().slice(0, 16),
-  MINUTE_MS,
+  60_000,
 );
 
 // How far each environment's clock runs ahead of this one. Timers read it on
@@ -208,23 +254,12 @@ function passDeadline(entry: DeadlineEntry) {
   for (const listener of entry.listeners) listener();
 }
 
-// Timers stand still while a Mac or Linux computer sleeps, so only the last
-// minute gets its own timer. Longer waits re-check on the shared minute tick.
 function armDeadline(entry: DeadlineEntry, deadlineMs: number) {
-  const delay = deadlineMs - Date.now();
-  if (delay <= 0) {
+  if (Date.now() >= deadlineMs) {
     passDeadline(entry);
-  } else if (delay <= MINUTE_MS) {
-    const timer = setTimeout(() => armDeadline(entry, deadlineMs), delay);
-    entry.disarm = () => clearTimeout(timer);
-  } else {
-    const stop = minuteTick.subscribe(() => {
-      if (deadlineMs - Date.now() > MINUTE_MS) return;
-      stop();
-      armDeadline(entry, deadlineMs);
-    });
-    entry.disarm = stop;
+    return;
   }
+  entry.disarm = wallClockTimeout(deadlineMs, () => armDeadline(entry, deadlineMs));
 }
 
 /** The epoch-ms deadline `delayMs` from now, for `deadlineStore`. */
@@ -233,7 +268,7 @@ export function deadlineAfter(delayMs: number): number {
 }
 
 /**
- * Whether `Date.now()` has reached `deadlineMs`. One entry per distinct
+ * Whether `Date.now()` has reached `deadlineMs`. One timer per distinct
  * deadline, shared by its subscribers; once passed the snapshot stays true.
  * Deadlines register only while subscribed, so renders React discards leak nothing.
  * A non-finite deadline never passes.

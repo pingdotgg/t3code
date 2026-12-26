@@ -1,7 +1,7 @@
-import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
   formatCompactRelativeTime,
   formatRelativeTimeSentence,
+  subscribeRelativeTime,
   type RelativeTimeSentence,
 } from "@t3tools/client-runtime/relative-time";
 import { useMessages } from "gt-react-native";
@@ -11,9 +11,10 @@ import { useSyncExternalStore } from "react";
 // "5m". A component because the React Compiler caches inline calls on the timestamp alone.
 export function RelativeTime(props: { timestamp: string; sentence?: RelativeTimeSentence }) {
   const messages = useMessages();
+  const subscribe = (onChange: () => void) => subscribeRelativeTime(props.timestamp, onChange);
   const getSnapshot = () =>
     props.sentence
       ? formatRelativeTimeSentence(props.timestamp, props.sentence, messages)
       : formatCompactRelativeTime(props.timestamp, messages);
-  return useSyncExternalStore(minuteTick.subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

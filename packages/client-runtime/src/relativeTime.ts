@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/global-date -- relative labels default to the wall clock.
 import { mSource, msg, part, select, type M, type Msg } from "gt-i18n";
 
+import { wallClockTimeout } from "./clock.ts";
+
 /** `label` is the whole phrase ("5m ago"); `value` and `suffix` split it for styled layouts. */
 export type RelativeTimeParts = { value: string; suffix: string | null; label: string };
 
@@ -24,6 +26,23 @@ export function relativeTimeElapsedMs(
   const elapsedMs = Math.max(0, nowMs - timestamp);
   const unitMs = relativeTimeUnitMs(elapsedMs);
   return Math.floor(elapsedMs / unitMs) * unitMs;
+}
+
+/** Notifies each time the relative-time label for `isoDate` changes. */
+export function subscribeRelativeTime(isoDate: string, onChange: () => void): () => void {
+  const timestamp = Date.parse(isoDate);
+  if (Number.isNaN(timestamp)) return () => {};
+  const waitForChange = () => {
+    const elapsedMs = Math.max(0, Date.now() - timestamp);
+    const unitMs = relativeTimeUnitMs(elapsedMs);
+    const nextChangeMs = timestamp + (Math.floor(elapsedMs / unitMs) + 1) * unitMs;
+    return wallClockTimeout(nextChangeMs, () => {
+      cancel = waitForChange();
+      onChange();
+    });
+  };
+  let cancel = waitForChange();
+  return () => cancel();
 }
 
 export type ElapsedUnit = {
