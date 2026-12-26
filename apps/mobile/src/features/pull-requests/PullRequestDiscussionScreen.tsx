@@ -27,6 +27,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { compareTimestamps } from "../../lib/time";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -240,7 +241,11 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                   <Button
                     label={gt`View file diff`}
                     onPress={() =>
-                      navigation.navigate("PullRequestFile", { ...params, path: filePath })
+                      navigation.navigate("PullRequestFile", {
+                        ...params,
+                        path: filePath,
+                        focus: reviewThreadDiffFocus(thread),
+                      })
                     }
                   />
                 )}
