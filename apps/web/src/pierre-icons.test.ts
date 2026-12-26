@@ -30,10 +30,8 @@ describe("Pierre file icons", () => {
     },
   );
 
-  it("preserves literal backslashes in POSIX absolute paths", () => {
-    expect(basenameOfPath("C:\\repo\\.gitignore")).toBe(".gitignore");
-    expect(basenameOfPath("\\\\server\\share\\Dockerfile")).toBe("Dockerfile");
-    expect(basenameOfPath("/tmp/dir/a\\package.json")).toBe("a\\package.json");
+  it("preserves literal backslashes in POSIX paths", () => {
+    expect(basenameOfPath("src/a\\package.json")).toBe("a\\package.json");
     expect(resolvePierreIconForEntry("/tmp/dir/a\\package.json", "file")?.name).toBe(
       "file-tree-builtin-json",
     );

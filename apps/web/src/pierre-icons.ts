@@ -46,7 +46,8 @@ const LANGUAGE_EXTENSION_ALIASES: Record<string, string> = {
 };
 
 export function basenameOfPath(pathValue: string): string {
-  return fileBasename(pathValue);
+  const slashIndex = pathValue.lastIndexOf("/");
+  return slashIndex === -1 ? pathValue : pathValue.slice(slashIndex + 1);
 }
 
 const LANGUAGE_FILE_NAMES: Record<string, string> = {
@@ -77,7 +78,7 @@ export function resolvePierreIconForEntry(
 function resolveFileIcon(pathValue: string) {
   // @pierre/trees only splits paths on `/` and reads extensions from plain objects
   // (so `.constructor` resolves to Object.prototype).
-  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", basenameOfPath(pathValue));
+  const icon = completeIconResolver.resolveIcon("file-tree-icon-file", fileBasename(pathValue));
   const token: unknown = icon?.token;
   return token === undefined || typeof token === "string"
     ? icon
