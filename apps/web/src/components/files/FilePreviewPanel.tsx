@@ -760,6 +760,19 @@ const REVEAL_MAX_ATTEMPTS = 30;
 const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
 
+/** Calls `onInput` when the reader takes over scrolling; the viewer's own corrections do not. */
+function listenForReaderInput(scroller: HTMLElement, onInput: () => void): () => void {
+  const view = scroller.ownerDocument.defaultView ?? window;
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  scroller.addEventListener("wheel", onInput, { passive: true, signal });
+  scroller.addEventListener("touchstart", onInput, { passive: true, signal });
+  // Capture, because Pierre stops gutter pointer events.
+  scroller.addEventListener("pointerdown", onInput, { passive: true, capture: true, signal });
+  view.addEventListener("keydown", onInput, { capture: true, signal });
+  return () => listeners.abort();
+}
+
 interface FileRevealState {
   frameId: number | null;
   cancelGuard: (() => void) | null;
@@ -771,8 +784,8 @@ interface FileRevealState {
   restoreFrameId: number | null;
   /** False while the render shows only part of a file that is still downloading. */
   complete: boolean;
-  /** A saved offset the partial file could not reach, and where the view was left instead. */
-  heldRestore: { top: number; clampedTop: number } | null;
+  /** A saved offset the partial file could not reach, kept until the reader takes over. */
+  heldRestore: { top: number; release: () => void } | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
@@ -820,22 +833,38 @@ function useFileLineReveal(
         cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
       }
-      state.heldRestore = null;
+      state.heldRestore?.release();
     };
 
-    const restoreScroll = (scroller: HTMLElement, top: number, from: number, attempt: number) => {
+    const restoreScroll = (scroller: HTMLElement, top: number, attempt: number) => {
       state.restoreFrameId = requestAnimationFrame(() => {
         state.restoreFrameId = null;
-        if (!scroller.isConnected || scroller.scrollTop !== from) return;
+        const held = state.heldRestore;
+        // A held restore is dropped by the reader's input; the viewer moves the offset by itself.
+        if (!scroller.isConnected || (held === null && scroller.scrollTop !== 0)) return;
         // Wait for the virtualizer to size the file so the offset is not clamped.
         const fits = scroller.scrollHeight - scroller.clientHeight >= top;
         if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
-          restoreScroll(scroller, top, from, attempt + 1);
+          restoreScroll(scroller, top, attempt + 1);
           return;
         }
         scroller.scrollTop = top;
-        // The download has not reached the offset, so it was clamped; later text can reach it.
-        if (!fits && !state.complete) state.heldRestore = { top, clampedTop: scroller.scrollTop };
+        if (fits || state.complete) {
+          held?.release();
+        } else if (held === null) {
+          // The download has not reached the offset, so it was clamped; later text can reach it.
+          const stopListening = listenForReaderInput(scroller, () => {
+            if (state.restoreFrameId !== null) cancelAnimationFrame(state.restoreFrameId);
+            state.restoreFrameId = null;
+            release();
+          });
+          const release = () => {
+            stopListening();
+            if (state.heldRestore === nextHeld) state.heldRestore = null;
+          };
+          const nextHeld = { top, release };
+          state.heldRestore = nextHeld;
+        }
       });
     };
 
@@ -843,9 +872,7 @@ function useFileLineReveal(
 
     if (phase === "unmount") {
       // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending =
-        state.restoreFrameId !== null ||
-        (state.heldRestore !== null && scrollContainer?.scrollTop === state.heldRestore.clampedTop);
+      const restorePending = state.restoreFrameId !== null || state.heldRestore !== null;
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
@@ -883,19 +910,13 @@ function useFileLineReveal(
         savedScrollTop > 0 &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
-        restoreScroll(scrollContainer, savedScrollTop, 0, 0);
+        restoreScroll(scrollContainer, savedScrollTop, 0);
       }
     } else if (scrollContainer && state.heldRestore && state.restoreFrameId === null) {
-      const { top, clampedTop } = state.heldRestore;
-      const fits = scrollContainer.scrollHeight - scrollContainer.clientHeight >= top;
-      // A view that is no longer where the restore left it belongs to the reader.
-      const moved = scrollContainer.scrollTop !== clampedTop;
-      if (moved || fits || state.complete) state.heldRestore = null;
-      if (!moved && fits) {
-        scrollContainer.scrollTop = top;
-      } else if (!moved && state.complete) {
-        // The whole file is here but may not be sized yet.
-        restoreScroll(scrollContainer, top, clampedTop, 0);
+      const { top } = state.heldRestore;
+      // In a frame, after the viewer has placed this render; the whole file may not be sized yet.
+      if (state.complete || scrollContainer.scrollHeight - scrollContainer.clientHeight >= top) {
+        restoreScroll(scrollContainer, top, 0);
       }
     }
 
