@@ -25,6 +25,7 @@ import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import {
+  FocusOnEnter,
   HighlightFindMatches,
   LockSelectionDuringTimelineDrag,
   TIMELINE_SELECTION_DRAG_LOCK_CLASS,
@@ -496,5 +497,41 @@ it.live(
           expect([query, findRangesIn(scope, query, true).length]).toEqual([query, counted]);
         }
       }).pipe(Effect.provide(layer));
+    }),
+);
+
+const EnterHost = Html.component({
+  name: "FocusOnEnterHost",
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  view: (h) =>
+    h.div
+      .onMount(FocusOnEnter({ onScreen: true, reentries: 0 }))
+      .children(
+        h.div
+          .attr("data-workspace-area", "composer")
+          .children(h.div.attr("data-composer-prompt", "").attr("contenteditable", "true")),
+        h.div.attr("data-terminal-owner", "drawer").children(h.textarea.class("t3-ghostty-input")),
+      ),
+});
+
+it.live(
+  "entering a thread with its terminal open, as after a reload, focuses the composer, as apps/web (#66021)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      (document.activeElement as HTMLElement | null)?.blur();
+      yield* Layer.build(BrowserHost.mount(EnterHost, {}, container));
+      yield* Effect.promise(() =>
+        expectBrowser
+          .poll(() => document.activeElement?.hasAttribute("data-composer-prompt"))
+          .toBe(true),
+      );
     }),
 );
