@@ -32,6 +32,7 @@ const ANTIGRAVITY_TIMEOUT_MS = 180_000;
 const MAX_OUTPUT_CHARS = 128_000;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
+const isAcpRequestError = Schema.is(AcpRequestError);
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 
 type AntigravityTextRuntime = Pick<
@@ -328,9 +329,11 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 operation: input.operation,
                 detail: isProviderSetupError(cause)
                   ? cause.detail
-                  : isAntigravitySignInRequiredError(cause)
-                    ? ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE
-                    : "Antigravity text generation failed.",
+                  : isAcpRequestError(cause) && isProviderSetupError(cause.cause)
+                    ? cause.cause.detail
+                    : isAntigravitySignInRequiredError(cause)
+                      ? ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE
+                      : "Antigravity text generation failed.",
                 cause,
               }),
         ),
