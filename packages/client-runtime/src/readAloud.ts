@@ -21,6 +21,7 @@ import {
   READ_ALOUD_LEVEL_INTERVAL_MS,
   readAloudBlockFrom,
   readAloudPosition,
+  readAloudSentenceEnds,
   readAloudSentenceStart,
   readAloudSpeech,
   smoothReadAloudLevel,
@@ -83,6 +84,8 @@ export type SpeechPlayback = {
   finished: Promise<void>;
   /** Reports each word as it is spoken, and null when none is; returns the unsubscribe. */
   words?: (listener: (word: SpokenWord | null) => void) => () => void;
+  /** The offset reading on would start from, for speech that can be placed without its words. */
+  position?: () => number;
   /** Moves to the word at offset `at` of the text it speaks; false while its time is unknown. */
   seek?: (at: number) => boolean;
   /** Plays at `speed` from now on, for players that can change rate mid-speech. */
@@ -90,6 +93,82 @@ export type SpeechPlayback = {
   /** Reports how loud what plays is, from 0 to 1, while it plays; returns the unsubscribe. */
   levels?: (listener: (level: number) => void) => () => void;
 };
+
+// Voices that have reported a word, so their later speech is spoken in one piece.
+const wordReportingVoices = new Set<string>();
+
+/**
+ * Speech by a platform engine that queues what it is given. Engines need not report the words they
+ * speak, so until `voice` has reported one its text is queued by sentence: the sentences finished
+ * then tell where it is. `speakPiece` queues one piece and reports back on it.
+ */
+export function createSystemSpeech(input: {
+  readonly text: string;
+  /** Identifies the voice among those of this device. */
+  readonly voice: string;
+  readonly speakPiece: (
+    text: string,
+    events: {
+      readonly onWord: (charIndex: number) => void;
+      readonly onDone: () => void;
+      readonly onError: (error: Error) => void;
+    },
+  ) => void;
+}) {
+  const { text, voice } = input;
+  const finished = Promise.withResolvers<void>();
+  const listeners = new Set<(word: SpokenWord | null) => void>();
+  let offset = 0;
+  let generation = 0;
+  return {
+    /** Speaks from the current position to the end. */
+    speak: () => {
+      const current = ++generation;
+      let queuedTo = offset;
+      const ends = wordReportingVoices.has(voice)
+        ? [text.length]
+        : readAloudSentenceEnds(text).filter((end) => end > offset);
+      const queue = (end: number) => {
+        const start = queuedTo;
+        queuedTo = end;
+        input.speakPiece(text.slice(start, end), {
+          onWord: (charIndex) => {
+            if (current !== generation) return;
+            wordReportingVoices.add(voice);
+            offset = start + charIndex;
+            const word = spokenWordAt(text, offset);
+            for (const listener of listeners) listener(word);
+            if (queuedTo < text.length) queue(text.length);
+          },
+          onDone: () => {
+            if (current !== generation) return;
+            offset = end;
+            if (end === text.length) finished.resolve();
+            else if (queuedTo === end) for (const next of ends.slice(1)) queue(next);
+          },
+          onError: (error) => {
+            if (current === generation) finished.reject(error);
+          },
+        });
+      };
+      queue(ends[0] ?? text.length);
+    },
+    /** Ignores what the engine still reports, for the caller to silence it. */
+    interrupt: () => {
+      generation++;
+    },
+    finish: () => finished.resolve(),
+    fail: (error: Error) => finished.reject(error),
+    finished: finished.promise,
+    position: () => spokenWordAt(text, offset).start,
+    words: (listener: (word: SpokenWord | null) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
 
 /** What a read-aloud message is reading now, for clients to highlight. */
 export type ReadAloudHighlight = ReadAloudPosition & { readonly id: string };
@@ -756,6 +835,7 @@ export function createReadAloudController(
         playback.setSpeed(speed);
         return Promise.resolve();
       }
+      if (playback?.position) spokenAt = chunkStart + playback.position();
       const from = current.speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
