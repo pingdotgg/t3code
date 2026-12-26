@@ -2184,6 +2184,7 @@ const make = Effect.gen(function* () {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
+    readonly existingThreadSelection?: ModelSelection;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
@@ -2302,14 +2303,12 @@ const make = Effect.gen(function* () {
       ? validatedOptions.pipe(Effect.orElseSucceed(() => undefined))
       : validatedOptions;
     if (input.skipAgentModeRefusal !== true) {
+      const heldSelection = input.existingThreadSelection ?? inheritedSelection;
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
         picked: requestedOptions,
         descriptors: descriptors ?? [],
-        held:
-          instanceId === input.parent.thread.modelSelection.instanceId
-            ? input.parent.thread.modelSelection.options
-            : undefined,
+        held: instanceId === heldSelection.instanceId ? heldSelection.options : undefined,
       });
     }
 
@@ -4118,6 +4117,7 @@ const make = Effect.gen(function* () {
                 if (!(yield* threadManagement.hasAcceptedReceipt(dispatchCommandId))) {
                   const dispatchTarget = yield* resolveTargetRechecking({
                     parent,
+                    existingThreadSelection: resolvedModelSelection,
                     target: {
                       providerInstanceId: resolvedModelSelection.instanceId,
                       model: resolvedModelSelection.model,
