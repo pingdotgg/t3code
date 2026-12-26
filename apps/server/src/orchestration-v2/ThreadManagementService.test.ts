@@ -1693,6 +1693,174 @@ it.effect("forceStopThread ends the OpenCode server when no other thread is work
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("an OpenCode server T3 started outlives the idle cap while its shell runs silently", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("opencode");
+    const selection = { instanceId, model: "opencode/big-pickle" };
+    const threadId = ThreadId.make("thread:silent-opencode-shell");
+    const providerSessionId = ProviderSessionId.make("provider-session:silent-opencode-shell");
+    const nativeId = "ses_silent_shell";
+    const location = { directory: process.cwd() };
+    const shell = {
+      id: "sh_silent",
+      command: "sleep 36000",
+      status: "running",
+      cwd: location.directory,
+      shell: "/bin/sh",
+      file: "/tmp/output",
+      metadata: { sessionID: nativeId },
+      time: { started: 1 },
+    };
+    const responses: Record<string, unknown> = {
+      "/api/info": { version: "2.2.1", pid: 1, urls: [], paths: { tmp: "/tmp" } },
+      [`/api/session/${nativeId}`]: {
+        data: {
+          id: nativeId,
+          title: "Silent shell",
+          permissions: [],
+          projectID: "global",
+          model: { id: "big-pickle", providerID: "opencode", variant: "default" },
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: 1, updated: 1 },
+          location,
+        },
+      },
+      "/api/session/active": { data: {} },
+      "/api/shell": { location, data: [shell] },
+      "/api/shell/sh_silent": { location, data: shell },
+      "/api/shell/sh_silent/output": {
+        location,
+        data: { output: "", cursor: 0, size: 0, truncated: false },
+      },
+    };
+    const eventStreams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    const heartbeat = new TextEncoder().encode(
+      'data: {"id":"evt_heartbeat","created":1,"type":"server.heartbeat","data":{}}\n\n',
+    );
+    let running = 0;
+    const server = yield* OpenCode2Server.make({
+      binaryPath: "opencode",
+      serverUrl: "",
+      serverPassword: "",
+      directory: location.directory,
+      environment: {},
+    }).pipe(
+      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+        startOpenCodeServerProcess: ({
+          verify,
+        }: Parameters<
+          OpenCodeRuntime.OpenCodeRuntime["Service"]["startOpenCodeServerProcess"]
+        >[0]) =>
+          Effect.gen(function* () {
+            const url = "http://127.0.0.1:4096";
+            yield* Effect.acquireRelease(
+              Effect.sync(() => (running += 1)),
+              () => Effect.sync(() => (running -= 1)),
+            );
+            const version = yield* verify!(url);
+            return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
+          }),
+      } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
+      Effect.provide(
+        OpenCode2Client.layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request, url) =>
+                Effect.sync(() => {
+                  if (url.pathname !== "/api/event") {
+                    return HttpClientResponse.fromWeb(
+                      request,
+                      request.method === "GET"
+                        ? Response.json(responses[url.pathname] ?? { location, data: [] })
+                        : new Response(null, { status: 204 }),
+                    );
+                  }
+                  let stream: ReadableStreamDefaultController<Uint8Array>;
+                  const body = new ReadableStream<Uint8Array>({
+                    start: (controller) => {
+                      stream = controller;
+                      eventStreams.add(controller);
+                    },
+                    cancel: () => {
+                      eventStreams.delete(stream);
+                    },
+                  });
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    new Response(body, { headers: { "content-type": "text/event-stream" } }),
+                  );
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    const adapter = yield* OpenCode2Adapter.make(instanceId).pipe(
+      Effect.provideService(OpenCode2Server.OpenCode2Server, server),
+      Effect.provide(
+        Layer.mergeAll(
+          TestProviderHost.layer(),
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          ProviderContinuationRequests.layer,
+        ),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("silent-opencode-shell:thread", {
+            ...makeThread(threadId, now),
+            modelSelection: selection,
+            providerInstanceId: instanceId,
+          }),
+        ],
+      });
+      const runtimePolicy = {
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        cwd: location.directory,
+      };
+      const session = yield* sessions
+        .open({ threadId, providerSessionId, modelSelection: selection, runtimePolicy })
+        .pipe(Effect.scoped);
+      yield* session.resumeThread({
+        providerThread: makeProviderThread(
+          threadId,
+          ProviderThreadId.make("pt:silent-opencode-shell"),
+          now,
+          {
+            driver: adapter.driver,
+            providerInstanceId: instanceId,
+            providerSessionId,
+            nativeThreadRef: { driver: adapter.driver, nativeId, strength: "strong" },
+          },
+        ),
+        threadId,
+        modelSelection: selection,
+        runtimePolicy,
+      });
+      expect(yield* session.hasPendingBackgroundWork!).toBe(true);
+
+      // The client reconnects after 45 seconds without a heartbeat.
+      for (let elapsed = 0; elapsed < 5 * 60; elapsed += 0.5) {
+        yield* TestClock.adjust("30 seconds");
+        for (const stream of eventStreams) stream.enqueue(heartbeat);
+        expect({ minutes: elapsed, running }).toEqual({ minutes: elapsed, running: 1 });
+      }
+      expect(yield* session.hasPendingBackgroundWork!).toBe(true);
+      expect(yield* sessions.isLive(providerSessionId)).toBe(true);
+    }).pipe(Effect.provide(makeLayer({ adapters: [adapter] })));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("item, timeline and transcript reads carry a running command's live output", () => {
   const projectId = ProjectId.make("project:thread-management:live-output");
   const threadId = ThreadId.make("thread:thread-management:live-output");
