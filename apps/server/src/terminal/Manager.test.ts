@@ -56,6 +56,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as WorktreeSetupRecords from "../project/WorktreeSetupRecords.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as TerminalManager from "./Manager.ts";
@@ -1587,6 +1588,9 @@ it.layer(
               Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
             ),
             ServerSettings.layerTest(),
+            WorktreeSetupRecords.layer.pipe(
+              Layer.provide(ServerConfig.layerTest(baseDir, baseDir)),
+            ),
           ),
         );
         const runner = yield* ProjectSetupScriptRunner.make.pipe(

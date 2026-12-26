@@ -42,6 +42,7 @@ import type { TerminalSummary } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as WorktreeSetupRecords from "./project/WorktreeSetupRecords.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
@@ -408,7 +409,12 @@ const cleanupFixture = (
     const notices: Array<{ threadId: ThreadId; message: string }> = [];
     const threadCommands = yield* ThreadCommandExecutor.make;
     const activated = yield* Deferred.make<void>();
+    const setupRecords = Context.get(
+      yield* Layer.build(WorktreeSetupRecords.layer),
+      WorktreeSetupRecords.WorktreeSetupRecords,
+    );
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
+      Effect.provideService(WorktreeSetupRecords.WorktreeSetupRecords, setupRecords),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
         ...git,
         execute: (input) =>
@@ -594,6 +600,7 @@ const cleanupFixture = (
     );
     return {
       service: Context.get(context, StorageCleanup.StorageCleanup),
+      setupRecords,
       repo,
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
@@ -4115,9 +4122,10 @@ describe("worktrees kept for local changes", () => {
     runCleanupTest(
       Effect.gen(function* () {
         let walks = 0;
-        const { service, fs, repo, worktree, command, notices, activate } = yield* installedFixture(
-          () => Effect.sync(() => walks++),
-        );
+        const { service, setupRecords, fs, repo, worktree, command, notices, activate } =
+          yield* installedFixture(() => Effect.sync(() => walks++));
+        const setup = { projectId: "project-1", worktreePath: worktree, command: "npm ci" };
+        yield* setupRecords.settle({ ...setup, succeeded: true });
         const outside = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-outside-" });
         yield* fs.writeFileString(`${outside}/mine.txt`, "mine\n");
         yield* fs.symlink(outside, `${worktree}/node_modules/linked-package`);
@@ -4152,6 +4160,8 @@ describe("worktrees kept for local changes", () => {
         const freed = ["node_modules", "packages/a/node_modules", "target"];
         expect(yield* present(fs, worktree, freed)).toEqual([]);
         expect(yield* present(fs, worktree, kept)).toEqual(kept);
+        // The install is gone, so the next thread in this worktree runs setup again.
+        expect(yield* setupRecords.has(setup)).toBe(false);
         const entry = report.entries.find(({ path }) => path === worktree);
         expect(entry).toMatchObject({
           outcome: "kept",

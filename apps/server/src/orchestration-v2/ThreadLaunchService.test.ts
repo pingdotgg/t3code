@@ -626,6 +626,41 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
   }),
 );
 
+it.live("only a thread that joins an existing worktree may skip a setup that already ran", () =>
+  withGitRepo("launch-joined-setup-", ({ repo }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const first = yield* launches.launch(
+        launchInput({
+          command: "launch:setup-first",
+          thread: "thread:setup-first",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/joined" },
+        }),
+      );
+      const worktreePath = (yield* preparationSettled(first.threadId)).thread.worktreePath;
+      assert(worktreePath !== null);
+      const second = yield* launches.launch(
+        launchInput({
+          command: "launch:setup-second",
+          thread: "thread:setup-second",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath, branch: "feature/joined" },
+        }),
+      );
+      yield* preparationSettled(second.threadId);
+      assert.deepEqual(
+        fixture.setupCalls.map((call) => [call.worktreePath, call.unlessAlreadyRun]),
+        [
+          [worktreePath, undefined],
+          [worktreePath, true],
+        ],
+      );
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live(
   "cancels tracked worktree setup before provider work is released and cleans up the worktree",
   () =>

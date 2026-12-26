@@ -25,6 +25,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as WorktreeSetupRecords from "./WorktreeSetupRecords.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 export interface ProjectSetupScriptRunnerResultNoScript {
@@ -64,8 +65,14 @@ export interface ProjectSetupScriptRunnerResultSkippedForLink {
   readonly status: "skipped-for-link";
 }
 
+/** This project's setup already succeeded in the worktree, or is running there for another thread. */
+export interface ProjectSetupScriptRunnerResultAlreadyRun {
+  readonly status: "already-run";
+}
+
 export type ProjectSetupScriptRunnerResult =
   | ProjectSetupScriptRunnerResultNoScript
+  | ProjectSetupScriptRunnerResultAlreadyRun
   | ProjectSetupScriptRunnerResultSkippedForLink
   | ProjectSetupScriptRunnerResultStarted;
 
@@ -76,6 +83,8 @@ export interface ProjectSetupScriptRunnerInput {
   readonly worktreePath: string;
   readonly trigger?: "setup" | "settle";
   readonly canWriteCommand?: Effect.Effect<boolean>;
+  /** For a thread that joins a worktree others may have set up; a new checkout always runs setup. */
+  readonly unlessAlreadyRun?: true;
   readonly project?: {
     readonly id: ProjectId;
     readonly workspaceRoot: string;
@@ -291,6 +300,7 @@ export const make = Effect.gen(function* () {
   const terminalManager = yield* TerminalManager.TerminalManager;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
+  const setupRecords = yield* WorktreeSetupRecords.WorktreeSetupRecords;
   const serviceScope = yield* Effect.scope;
 
   const observeTerminalCompletion = Effect.fn("ProjectSetupScriptRunner.observeTerminalCompletion")(
@@ -408,7 +418,14 @@ export const make = Effect.gen(function* () {
       const expectLineEditor = Effect.sync(() => {
         lineEditor = true;
       });
-      return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
+      return {
+        completion,
+        result: Deferred.await(done),
+        unsubscribe,
+        flushPartialLine,
+        abandon,
+        expectLineEditor,
+      };
     },
   );
 
@@ -541,6 +558,14 @@ export const make = Effect.gen(function* () {
         status: "no-script",
       } as const;
     }
+    const setupRecord = {
+      projectId: project.id,
+      worktreePath: input.worktreePath,
+      command: script.command,
+    };
+    if (trigger === "setup" && input.unlessAlreadyRun && (yield* setupRecords.has(setupRecord))) {
+      return { status: "already-run" } as const;
+    }
 
     // Earlier settle shells may still run foreground programs; do not type resumed settles into them.
     const terminalId =
@@ -648,6 +673,20 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
+
+    // Only an observed setup reports how it ended. A settle script can undo the setup, and a
+    // setup nobody observes leaves the worktree in a state nobody knows.
+    if (trigger === "setup" && observed !== undefined) {
+      yield* setupRecords.begin(setupRecord);
+      yield* observed.result.pipe(
+        Effect.flatMap(({ exitCode }) =>
+          setupRecords.settle({ ...setupRecord, succeeded: exitCode === 0 }),
+        ),
+        Effect.forkIn(serviceScope),
+      );
+    } else {
+      yield* setupRecords.forget(input.worktreePath);
+    }
 
     // Return once the terminal exists so callers can show it while a startup prompt waits.
     // PowerShell and cmd have no line-editor signal.

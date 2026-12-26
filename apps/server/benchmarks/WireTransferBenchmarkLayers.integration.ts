@@ -82,6 +82,7 @@ import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentServi
 import * as ProjectFaviconResolver from "../src/project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
+import * as WorktreeSetupRecords from "../src/project/WorktreeSetupRecords.ts";
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
@@ -624,7 +625,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   const stageProjectDerived = Layer.mergeAll(
     ProjectCloneTracker.layer,
-    ProjectSetupScriptRunner.layer,
+    ProjectSetupScriptRunner.layer.pipe(Layer.provide(WorktreeSetupRecords.layer)),
     TextGeneration.layer,
     Layer.effect(
       ManagedProjectFolders.ManagedProjectFolders,

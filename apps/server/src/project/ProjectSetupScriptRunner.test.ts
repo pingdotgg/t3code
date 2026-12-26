@@ -44,6 +44,7 @@ import * as ProjectService from "./ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
+import * as WorktreeSetupRecords from "./WorktreeSetupRecords.ts";
 
 const threadId = "thread-1";
 const terminalId = "setup-setup";
@@ -282,30 +283,36 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectionStore,
           layerSettings,
           layerNode,
+          WorktreeSetupRecords.layer.pipe(Layer.provide(layerConfig), Layer.provide(layerNode)),
         ),
       ),
     ),
   );
   const runner = Context.get(context, ProjectSetupScriptRunner.ProjectSetupScriptRunner);
+  const project = {
+    id: ProjectId.make("project-1"),
+    workspaceRoot: projectRoot,
+    scripts: [
+      {
+        id: "setup",
+        name: "Setup",
+        command: options.command ?? "vp i",
+        icon: "configure" as const,
+        runOnWorktreeCreate: true,
+      },
+    ],
+  };
   const start = runner.runForThread({
     threadId,
     worktreePath,
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
-    project: {
-      id: ProjectId.make("project-1"),
-      workspaceRoot: projectRoot,
-      scripts: [
-        {
-          id: "setup",
-          name: "Setup",
-          command: options.command ?? "vp i",
-          icon: "configure",
-          runOnWorktreeCreate: true,
-        },
-      ],
-    },
+    project,
   });
+  // A second thread that starts in the same worktree, as the launch service asks for it.
+  const join = runner
+    .runForThread({ threadId: "thread-2", worktreePath, unlessAlreadyRun: true, project })
+    .pipe(Effect.map((result) => result.status));
   const emitOutput = (data: string) =>
     Effect.suspend(() => {
       const proc = processes.at(-1);
@@ -346,6 +353,7 @@ const makeHarness = Effect.fn(function* (options: {
   const emitClosed = () => realManager.close({ threadId, terminalId }).pipe(Effect.asVoid);
   return {
     start,
+    join,
     listeners,
     writes,
     outputLines,
@@ -541,6 +549,31 @@ describe("ProjectSetupScriptRunner", () => {
       expect(harness.processes).toHaveLength(2);
       expect(yield* run1.completion).toMatchObject({ exitCode: 0 });
       expect(harness.processes[1]?.killed).toBe(false);
+    }),
+  );
+
+  it.effect("a second thread in a worktree runs setup only where it has not succeeded", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const finish = Effect.fnUntraced(function* (exitCode: number) {
+        const run = yield* harness.start;
+        if (run.status !== "started" || !run.completion) return yield* Effect.die("no run");
+        expect(yield* harness.join).toBe("already-run");
+        yield* harness.emitOutput("% \x1b[?2004h");
+        const sentinel = (yield* Queue.take(harness.writes)).match(
+          /__T3_SETUP_DONE___[a-f0-9]+:/,
+        )?.[0];
+        yield* harness.emitOutput(`${sentinel}${exitCode}\r\n% `);
+        expect(yield* run.completion).toMatchObject({ exitCode });
+      });
+      yield* finish(0);
+      expect(yield* harness.join).toBe("already-run");
+      expect(harness.processes).toHaveLength(1);
+
+      yield* finish(1);
+      expect(yield* harness.join).toBe("started");
+      // That run reports nothing back, so the thread after it runs setup too.
+      expect(yield* harness.join).toBe("started");
     }),
   );
 });

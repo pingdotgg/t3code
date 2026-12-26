@@ -1261,6 +1261,9 @@ const make = Effect.gen(function* () {
                       },
                     }
                   : {}),
+                ...(input.workspaceStrategy.type === "existing_worktree" && reused === undefined
+                  ? { unlessAlreadyRun: true as const }
+                  : {}),
                 project: {
                   id: project.id,
                   workspaceRoot: project.workspaceRoot,

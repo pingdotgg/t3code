@@ -81,6 +81,7 @@ import {
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import * as WorktreeSetupRecords from "./project/WorktreeSetupRecords.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -404,6 +405,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const setupRecords = yield* WorktreeSetupRecords.WorktreeSetupRecords;
   const orphanSizes = new Map<string, number | null>();
 
   const platform = yield* HostProcess.Platform;
@@ -2344,6 +2346,9 @@ const make = Effect.gen(function* () {
                 const whole = yield* Effect.filter(folders, (folder) =>
                   Effect.map(holdsCutDelete(folder), (cut) => !cut),
                 );
+                // The install is going, so the next thread here runs the setup script again.
+                yield* setupRecords.forget(worktreePath);
+                if (checkoutPath !== worktreePath) yield* setupRecords.forget(checkoutPath);
                 yield* removeWorktreeRebuildableFolders(root, folders).pipe(
                   // Once it starts deleting, a delete that fails still took the install.
                   Effect.tapError(() =>
