@@ -89,7 +89,6 @@ function DiffCommentDraftComposer({
   onCancel,
   onSubmit,
 }: DiffCommentDraftComposerProps) {
-  const gt = useGT();
   const [text, setText] = useState(() => draftTextStore.get(entryId));
   const handleTextChange = (nextText: string) => {
     draftTextStore.set(entryId, nextText);
@@ -107,14 +106,6 @@ function DiffCommentDraftComposer({
       onCancel={() => onCancel(entryId)}
       onComment={(submittedText) => onSubmit(entryId, submittedText)}
       onDelete={() => onCancel(entryId)}
-      secondaryAction={{
-        label: gt({
-          context: "verb, quotes selected code into the prompt",
-        })`Quote`,
-        icon: <QuoteIcon className="size-3" aria-hidden="true" />,
-        allowEmpty: true,
-        onAction: (submittedText) => onSubmit(entryId, submittedText),
-      }}
     />
   );
 }
