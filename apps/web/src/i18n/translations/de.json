@@ -6178,13 +6178,17 @@
   "d1873219f29d35d7": "Versuche die Aufnahme erneut.",
   "be40f211fbbc30c2": "SSH-Verifizierungsabfrage fehlgeschlagen.",
   "525b4957642458df": "Diese SSH-Verifizierungsabfrage ist abgelaufen. Versuche erneut, dich zu verbinden.",
+  "2e290697bf88f068": "Sicherheitsschlüssel berühren",
   "f76ea65218a25f9f": "SSH-Verifizierung erforderlich",
+  "e19237c3bec9ee0c": ["Berühre oder bestätige auf deinem Hardware-Sicherheitsschlüssel, um die Verbindung zu", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " fortzusetzen. Dieser Dialog schließt sich automatisch nach der Bestätigung."],
   "cfbb06329c48922a": [
     "Gib das Passwort oder den Verifizierungscode ein, den",
     " ",
     { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
     " verlangt. T3 Code gibt deine Antwort an den lokalen SSH-Prozess weiter und hält sie im Arbeitsspeicher, um sie für diesen Host wiederzuverwenden. T3 Code schreibt sie nicht auf die Festplatte."
   ],
+  "9bc1eb66e72b5afb": ["Gib die PIN oder den Verifizierungscode ein, den", " ", { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } }, " verlangt. T3 Code gibt deine Antwort einmalig an den lokalen SSH-Prozess weiter und hält sie weder im Arbeitsspeicher noch schreibt es sie auf die Festplatte."],
+  "0ef5e5734a5ebb67": "Warte auf Bestätigung des Hardware-Sicherheitsschlüssels…",
   "1c26f62937f27d39": "SSH-Schlüssel können ein Passwort ersetzen, aber dein Server kann trotzdem einen Verifizierungscode verlangen.",
   "542ef10ed251b050": "Zeitüberschreitung beim Faltbefehl.",
   "f3e4e502366e1243": "Faltzustand konnte nicht geändert werden.",

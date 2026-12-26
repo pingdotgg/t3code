@@ -27,6 +27,8 @@ function stubPromptBridge() {
           username: "julius",
           prompt: `julius@${destination}'s password:`,
           expiresAt: "2999-01-01T00:00:00.000Z",
+          kind: "secret",
+          cacheable: true,
         });
       }
     },

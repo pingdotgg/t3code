@@ -457,6 +457,8 @@ export interface DesktopSshPasswordPromptRequest {
   username: string | null;
   prompt: string;
   expiresAt: string;
+  kind: "secret" | "notice";
+  cacheable: boolean;
 }
 
 export const DesktopSshPasswordPromptCancelledType = "ssh-password-prompt-cancelled" as const;

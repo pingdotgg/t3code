@@ -1,24 +1,69 @@
+// oxlint-disable effecttsgo/node-builtin-import -- ssh starts the askpass helper itself, so the bridge back is a loopback node:http server guarded by a node:crypto token.
+import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { SshPasswordPromptError } from "./errors.ts";
+import type { SshPasswordPromptError } from "./errors.ts";
 
 export interface SshPasswordRequest {
   readonly destination: string;
   readonly username: string | null;
   readonly prompt: string;
   readonly attempt: number;
+  /** A notice asks for a touch on the security key and takes no answer. */
+  readonly kind: "secret" | "notice";
+  readonly cacheable: boolean;
+}
+
+type AskpassPromptKind = "reject" | "notice" | "ephemeral-secret" | "cacheable-secret";
+
+// OpenSSH before 8.4 does not set SSH_ASKPASS_PROMPT, so its confirmations are known by their text.
+const CONFIRM_PROMPT_PATTERN =
+  /authenticity of host\b|Are you sure you want to continue connecting|\(yes\/no|Add key .* to agent\?/iu;
+
+const NOTICE_PROMPT_PATTERN = /^Confirm user presence for key /u;
+
+// These name a key path or host, which may itself contain a word from the pattern below.
+const REUSABLE_SECRET_PROMPT_PATTERN = /^Enter passphrase for |'s password:\s*$/u;
+
+const ONE_TIME_SECRET_PROMPT_PATTERN =
+  /\b(?:pin|code|one[- ]time|otp|totp|hotp|passcode|token|2fa|mfa|authenticator|duo|challenge|response)\b/iu;
+
+// OpenSSH puts the login in front of a keyboard-interactive prompt.
+const KEYBOARD_INTERACTIVE_PREFIX_PATTERN = /^\([^)]*\) /u;
+
+export function classifyAskpassPrompt(prompt: string, promptMode = ""): AskpassPromptKind {
+  if (promptMode === "confirm" || (promptMode === "" && CONFIRM_PROMPT_PATTERN.test(prompt))) {
+    return "reject";
+  }
+  if (promptMode === "none" || NOTICE_PROMPT_PATTERN.test(prompt)) {
+    return "notice";
+  }
+  if (REUSABLE_SECRET_PROMPT_PATTERN.test(prompt)) {
+    return "cacheable-secret";
+  }
+  return ONE_TIME_SECRET_PROMPT_PATTERN.test(
+    prompt.replace(KEYBOARD_INTERACTIVE_PREFIX_PATTERN, ""),
+  )
+    ? "ephemeral-secret"
+    : "cacheable-secret";
 }
 
 interface SshAskpassFile {
@@ -32,10 +77,24 @@ export interface SshAskpassHelperDescriptor {
   readonly files: ReadonlyArray<SshAskpassFile>;
 }
 
+export interface LiveSshAskpassConfig {
+  readonly destination: string;
+  readonly username: string | null;
+  /** Reusable answers for this target, by prompt text. */
+  readonly cache: Map<string, string>;
+  /** Null answers from the cache only. */
+  readonly promptService: SshPasswordPromptShape | null;
+  /** Skip every login that needs a secret. ssh still announces a touch in batch mode. */
+  readonly batchMode: boolean;
+  /** The helper files, when a caller already prepares them. */
+  readonly client?: Effect.Effect<SshAskpassClient, PlatformError.PlatformError>;
+  /** How many prompts wait for the user. Deadlines pause meanwhile. */
+  readonly openPrompts?: SubscriptionRef.SubscriptionRef<number>;
+}
+
+/** Without `liveAskpass`, ssh runs in batch mode and fails instead of asking. */
 export interface SshAuthOptions {
-  readonly authSecret?: string | null;
-  readonly batchMode?: "yes" | "no";
-  readonly interactiveAuth?: boolean;
+  readonly liveAskpass?: LiveSshAskpassConfig;
 }
 
 export interface SshPasswordPromptShape {
@@ -60,13 +119,185 @@ export class SshPasswordPrompt extends Context.Service<SshPasswordPrompt, SshPas
 }
 
 export interface SshChildEnvironmentOptions {
-  readonly interactiveAuth?: boolean;
   readonly baseEnv?: NodeJS.ProcessEnv;
-  readonly askpassDirectory?: string;
-  readonly authSecret?: string | null;
+  readonly client?: Effect.Effect<SshAskpassClient, PlatformError.PlatformError>;
+  readonly liveAskpassEnv?: Readonly<Record<string, string>>;
 }
 
 const SSH_ASKPASS_DIR_NAME = "t3code-ssh-askpass";
+const MAX_ASKPASS_BODY_BYTES = 64 * 1024;
+
+const AskpassRequestBodySchema = Schema.fromJsonString(
+  Schema.Struct({
+    prompt: Schema.String,
+    promptMode: Schema.optional(Schema.String),
+  }),
+);
+const decodeAskpassRequestBody = Schema.decodeUnknownOption(AskpassRequestBodySchema);
+
+const encodeAskpassSecretResponse = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ secret: Schema.String })),
+);
+
+interface AskpassReply {
+  readonly status: number;
+  readonly secret?: string;
+}
+
+function isAuthorizedAskpassRequest(header: string | undefined, expected: Buffer): boolean {
+  const actual = Buffer.from(header ?? "", "utf8");
+  return actual.length === expected.length && NodeCrypto.timingSafeEqual(actual, expected);
+}
+
+function sendAskpassReply(res: NodeHttp.ServerResponse, reply: AskpassReply): void {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
+  res.writeHead(reply.status);
+  res.end(
+    reply.secret === undefined ? undefined : encodeAskpassSecretResponse({ secret: reply.secret }),
+  );
+}
+
+export class SshAskpassServerError extends Schema.TaggedError<SshAskpassServerError>()(
+  "SshAskpassServerError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Failed to start the SSH askpass server.";
+  }
+}
+
+/** Serves the prompts of one ssh process until the scope closes, and returns the env it needs. */
+export const acquireLiveSshAskpass = Effect.fn("ssh/auth.acquireLiveSshAskpass")(function* (
+  config: LiveSshAskpassConfig,
+): Effect.fn.Return<Readonly<Record<string, string>>, SshAskpassServerError, Scope.Scope> {
+  const token = NodeCrypto.randomBytes(32).toString("hex");
+  const expectedAuthHeader = Buffer.from(`Bearer ${token}`, "utf8");
+  let cancelled = false;
+  let attempt = 0;
+  const servedCache = new Set<string>();
+
+  // The enclosing ssh run owns the span for each prompt.
+  const answer = Effect.fnUntraced(function* (body: string): Effect.fn.Return<AskpassReply> {
+    const request = Option.getOrUndefined(decodeAskpassRequestBody(body));
+    if (request === undefined) {
+      return { status: 400 };
+    }
+    if (cancelled) {
+      return { status: 409 };
+    }
+    const kind = classifyAskpassPrompt(request.prompt, request.promptMode);
+    if (kind === "reject") {
+      return { status: 403 };
+    }
+    const cacheable = kind === "cacheable-secret";
+    // Serve a remembered answer once. A repeated challenge means the server rejected it.
+    if (cacheable) {
+      const cached = config.cache.get(request.prompt);
+      if (cached !== undefined && !servedCache.has(request.prompt)) {
+        servedCache.add(request.prompt);
+        return { status: 200, secret: cached };
+      }
+    }
+    if (config.promptService === null || (config.batchMode && kind !== "notice")) {
+      return { status: 403 };
+    }
+    attempt += 1;
+    const secret = yield* config.promptService
+      .request({
+        destination: config.destination,
+        username: config.username,
+        prompt: request.prompt,
+        attempt,
+        kind: kind === "notice" ? "notice" : "secret",
+        cacheable,
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (secret === null) {
+      cancelled = true;
+      return { status: 409 };
+    }
+    if (kind === "notice") {
+      return { status: 204 };
+    }
+    if (cacheable && secret !== "") {
+      config.cache.set(request.prompt, secret);
+    }
+    return { status: 200, secret };
+  });
+
+  const runFork = yield* FiberSet.makeRuntime<never>();
+  const server = NodeHttp.createServer((req, res) => {
+    if (
+      req.method !== "POST" ||
+      !isAuthorizedAskpassRequest(req.headers.authorization, expectedAuthHeader)
+    ) {
+      sendAskpassReply(res, { status: 401 });
+      return;
+    }
+    const chunks: Array<Buffer> = [];
+    let totalBytes = 0;
+    req.on("data", (chunk: Buffer) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_ASKPASS_BODY_BYTES) {
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const fiber = runFork(
+        answer(Buffer.concat(chunks).toString("utf8")).pipe(
+          Effect.map((reply) => sendAskpassReply(res, reply)),
+        ),
+      );
+      // ssh kills the helper of a touch notice once the key was touched.
+      res.once("close", () => fiber.interruptUnsafe());
+    });
+  });
+  // The helper's request stays open for as long as the user takes.
+  server.requestTimeout = 0;
+
+  const port = yield* Effect.acquireRelease(
+    Effect.callback<number, SshAskpassServerError>((resume) => {
+      server.once("error", (cause) => resume(Effect.fail(new SshAskpassServerError({ cause }))));
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        resume(
+          address === null || typeof address === "string"
+            ? Effect.die("The SSH askpass server has no TCP port.")
+            : Effect.succeed(address.port),
+        );
+      });
+    }),
+    () =>
+      Effect.callback<void>((resume) => {
+        server.close(() => resume(Effect.void));
+        server.closeAllConnections();
+      }),
+  );
+
+  return {
+    T3_SSH_ASKPASS_URL: `http://127.0.0.1:${port}/askpass`,
+    T3_SSH_ASKPASS_TOKEN: token,
+  };
+});
+
+/** Completes after `durationMs` without an open prompt. A closed prompt starts it over. */
+export const awaitSshDeadline = (
+  openPrompts: SubscriptionRef.SubscriptionRef<number> | undefined,
+  durationMs: number,
+): Effect.Effect<void> =>
+  openPrompts === undefined
+    ? Effect.sleep(durationMs)
+    : SubscriptionRef.changes(openPrompts).pipe(
+        Stream.switchMap((open) =>
+          open > 0 ? Stream.never : Stream.fromEffect(Effect.sleep(durationMs)),
+        ),
+        Stream.runHead,
+        Effect.asVoid,
+      );
 
 function joinSshAskpassPath(
   directory: string,
@@ -78,30 +309,46 @@ function joinSshAskpassPath(
 }
 
 const ASKPASS_POSIX_SCRIPT = `#!/bin/sh
-# Invoked by ssh via SSH_ASKPASS when T3 Code re-runs ssh with a cached password
-# from the renderer's in-app prompt. We never expose a native dialog here - if
-# T3_SSH_AUTH_SECRET is missing, that's a caller bug and we fail loudly.
-if [ "\${T3_SSH_AUTH_SECRET+x}" = "x" ]; then
-  printf "%s\\n" "$T3_SSH_AUTH_SECRET"
-  exit 0
-fi
-printf 'T3 Code ssh-askpass invoked without T3_SSH_AUTH_SECRET.\\n' >&2
-exit 1
+# ssh runs this through SSH_ASKPASS. Every prompt goes to ssh-askpass.cjs.
+export ELECTRON_RUN_AS_NODE=1
+exec "$T3_SSH_ASKPASS_EXEC" "$T3_SSH_ASKPASS_SCRIPT" "$@"
 `;
 
-// Windows has no helper form every ssh can start. Win32-OpenSSH starts `"<node>" "<this file>"`
-// directly; Cygwin/MSYS ssh (Git for Windows) execs ssh-askpass.sh through its own sh. Either
-// way ssh appends the prompt as a plain trailing argument, which the helpers never read.
-const ASKPASS_WINDOWS_NODE_SCRIPT = `// Invoked by ssh via SSH_ASKPASS when T3 Code re-runs ssh with a cached password
-// from the renderer's in-app prompt. Answers from T3_SSH_AUTH_SECRET only and
-// never reads its arguments; if the secret is missing, that's a caller bug and
-// we fail loudly.
-if ("T3_SSH_AUTH_SECRET" in process.env) {
-  process.stdout.write((process.env.T3_SSH_AUTH_SECRET || "") + "\\n");
-  process.exit(0);
-}
-process.stderr.write("T3 Code ssh-askpass invoked without T3_SSH_AUTH_SECRET.\\n");
-process.exit(1);
+// Win32-OpenSSH starts this file with node directly; every other ssh goes through ssh-askpass.sh.
+const ASKPASS_NODE_SCRIPT = `"use strict";
+const http = require("node:http");
+
+const prompt = process.argv.slice(2).join(" ");
+const payload = JSON.stringify({
+  prompt,
+  promptMode: process.env.SSH_ASKPASS_PROMPT || "",
+});
+const fail = () => process.exit(1);
+
+const req = http.request(
+  process.env.T3_SSH_ASKPASS_URL,
+  {
+    method: "POST",
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": Buffer.byteLength(payload),
+      authorization: "Bearer " + process.env.T3_SSH_ASKPASS_TOKEN,
+    },
+  },
+  (res) => {
+    const chunks = [];
+    res.on("data", (chunk) => chunks.push(chunk));
+    res.on("error", fail);
+    res.on("end", () => {
+      if (res.statusCode === 204) process.exit(0);
+      if (res.statusCode !== 200) fail();
+      const { secret } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      process.stdout.write(secret + "\\n", () => process.exit(0));
+    });
+  },
+);
+req.on("error", fail);
+req.end(payload);
 `;
 
 const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelperDescriptor")(
@@ -117,7 +364,7 @@ const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelpe
       return {
         helperPath,
         files: [
-          { path: helperPath, contents: ASKPASS_WINDOWS_NODE_SCRIPT },
+          { path: helperPath, contents: ASKPASS_NODE_SCRIPT },
           {
             path: joinSshAskpassPath(directory, "ssh-askpass.sh", platform),
             contents: ASKPASS_POSIX_SCRIPT,
@@ -126,13 +373,19 @@ const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelpe
       };
     }
 
+    const helperPath = path.join(directory, "ssh-askpass.sh");
     return {
-      helperPath: path.join(directory, "ssh-askpass.sh"),
+      helperPath,
       files: [
         {
-          path: path.join(directory, "ssh-askpass.sh"),
+          path: helperPath,
           contents: ASKPASS_POSIX_SCRIPT,
           mode: 0o700,
+        },
+        {
+          path: path.join(directory, "ssh-askpass.cjs"),
+          contents: ASKPASS_NODE_SCRIPT,
+          mode: 0o600,
         },
       ],
     };
@@ -200,18 +453,54 @@ const ensureDefaultSshAskpassHelpers = Effect.fn("ssh/auth.ensureDefaultSshAskpa
   (effect) => defaultSshAskpassLock.withPermit(Effect.uninterruptible(effect)),
 );
 
+const win32OpenSshBySpawner = new WeakMap<
+  ChildProcessSpawner.ChildProcessSpawner["Service"],
+  boolean
+>();
+
 // Anything that does not identify as Win32-OpenSSH gets the shell helper. A client that cannot
-// start it fails to authenticate.
+// start it fails to authenticate. Every connect needs to know, so the answer is kept.
 const isWin32OpenSsh = Effect.fn("ssh/auth.isWin32OpenSsh")(
   function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const known = win32OpenSshBySpawner.get(spawner);
+    if (known !== undefined) {
+      return known;
+    }
     const handle = yield* spawner.spawn(ChildProcess.make("ssh.exe", ["-V"]));
     const banner = yield* handle.stderr.pipe(Stream.decodeText(), Stream.mkString);
-    return banner.includes("OpenSSH_for_Windows");
+    const isWin32 = banner.includes("OpenSSH_for_Windows");
+    win32OpenSshBySpawner.set(spawner, isWin32);
+    return isWin32;
   },
   Effect.scoped,
   Effect.orElseSucceed(() => false),
 );
+
+export interface SshAskpassClient {
+  readonly helperPath: string;
+  readonly isWin32OpenSsh: boolean;
+}
+
+export const prepareSshAskpassClient = Effect.fn("ssh/auth.prepareSshAskpassClient")(function* (
+  directory?: string,
+): Effect.fn.Return<
+  SshAskpassClient,
+  PlatformError.PlatformError,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
+  const platform = yield* HostProcess.Platform;
+  return yield* Effect.all(
+    {
+      helperPath:
+        directory === undefined
+          ? ensureDefaultSshAskpassHelpers()
+          : ensureSshAskpassHelpers({ directory }),
+      isWin32OpenSsh: platform === "win32" ? isWin32OpenSsh() : Effect.succeed(false),
+    },
+    { concurrency: "unbounded" },
+  );
+});
 
 export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnvironment")(function* (
   input: SshChildEnvironmentOptions = {},
@@ -221,11 +510,13 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const baseEnv = { ...input.baseEnv };
-  if (!input.interactiveAuth) {
+  if (input.liveAskpassEnv === undefined) {
     return baseEnv;
   }
 
   const platform = yield* HostProcess.Platform;
+  const path = yield* Path.Path;
+  const execPath = yield* HostProcess.ExecutablePath;
   const hostDisplay = input.baseEnv
     ? input.baseEnv.DISPLAY
     : yield* Config.String("DISPLAY").pipe(
@@ -233,45 +524,31 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
         Effect.orElseSucceed(() => Option.none<string>()),
         Effect.map(Option.getOrUndefined),
       );
-  const helperPath =
-    input.askpassDirectory === undefined
-      ? yield* ensureDefaultSshAskpassHelpers()
-      : yield* ensureSshAskpassHelpers({ directory: input.askpassDirectory });
-
-  const authSecretEnv =
-    input.authSecret === undefined ? {} : { T3_SSH_AUTH_SECRET: input.authSecret ?? "" };
+  const client = yield* input.client ?? prepareSshAskpassClient();
+  const { helperPath } = client;
 
   if (platform === "win32") {
-    if (!(yield* isWin32OpenSsh())) {
-      return {
-        ...baseEnv,
-        SSH_ASKPASS: helperPath.replace(/\.cjs$/u, ".sh"),
-        SSH_ASKPASS_REQUIRE: "force",
-        ...authSecretEnv,
-      };
-    }
-    // Win32-OpenSSH uses a value that starts with a quote as the command line as written; an
-    // unquoted one is split after a lower-case ".exe" only. The single-executable t3.exe ignores
-    // a script argument, so it loads the helper through NODE_OPTIONS instead.
-    const execPath = yield* HostProcess.ExecutablePath;
-    const preload = (yield* HostProcess.IsExecutable)
-      ? { NODE_OPTIONS: `--require "${helperPath.replaceAll("\\", "/")}"` }
-      : {};
-    return {
+    const env = {
       ...baseEnv,
-      SSH_ASKPASS: `"${execPath}" "${helperPath}"`,
+      ...input.liveAskpassEnv,
       SSH_ASKPASS_REQUIRE: "force",
-      ELECTRON_RUN_AS_NODE: "1",
-      ...preload,
-      ...authSecretEnv,
+      T3_SSH_ASKPASS_EXEC: execPath,
+      T3_SSH_ASKPASS_SCRIPT: helperPath,
     };
+    // Win32-OpenSSH uses a value that starts with a quote as the command line as written; an
+    // unquoted one is split after a lower-case ".exe" only.
+    return client.isWin32OpenSsh
+      ? { ...env, SSH_ASKPASS: `"${execPath}" "${helperPath}"`, ELECTRON_RUN_AS_NODE: "1" }
+      : { ...env, SSH_ASKPASS: helperPath.replace(/\.cjs$/u, ".sh") };
   }
 
   return {
     ...baseEnv,
+    ...input.liveAskpassEnv,
     SSH_ASKPASS: helperPath,
     SSH_ASKPASS_REQUIRE: "force",
-    ...authSecretEnv,
+    T3_SSH_ASKPASS_EXEC: execPath,
+    T3_SSH_ASKPASS_SCRIPT: path.join(path.dirname(helperPath), "ssh-askpass.cjs"),
     ...(baseEnv.DISPLAY || hostDisplay ? {} : { DISPLAY: "t3code" }),
   };
 });

@@ -401,7 +401,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         ChildProcess.make(
           ssh,
           [
-            ...baseSshArgs(targetFor(config), { batchMode: "yes" }),
+            ...baseSshArgs(targetFor(config)),
             ...identityArgs(config),
             "-o",
             "ExitOnForwardFailure=yes",

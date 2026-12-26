@@ -1,7 +1,6 @@
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +11,12 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import {
+  acquireLiveSshAskpass,
+  awaitSshDeadline,
+  buildSshChildEnvironment,
+  type SshAuthOptions,
+} from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -112,11 +116,15 @@ export const buildSshHostSpecEffect = (
 
 export function baseSshArgs(
   target: DesktopSshEnvironmentTarget,
-  input?: { readonly batchMode?: "yes" | "no" },
+  { liveAskpass }: SshAuthOptions = {},
 ): string[] {
   return [
     "-o",
-    `BatchMode=${input?.batchMode ?? "no"}`,
+    `BatchMode=${liveAskpass === undefined || liveAskpass.batchMode ? "yes" : "no"}`,
+    // Interactive login asks once; a mistyped secret retries as a new login.
+    ...(liveAskpass !== undefined && !liveAskpass.batchMode
+      ? ["-o", "NumberOfPasswordPrompts=1"]
+      : []),
     "-o",
     "ConnectTimeout=10",
     // T3 always supplies its own remote command or only forwards ports, so a host
@@ -250,9 +258,17 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const hostSpec = yield* buildSshHostSpecEffect(target);
-  const environment = yield* buildSshChildEnvironment({
-    ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-    ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+  const environment = yield* Effect.gen(function* () {
+    const liveAskpassEnv =
+      input.liveAskpass === undefined
+        ? undefined
+        : yield* acquireLiveSshAskpass(input.liveAskpass).pipe(
+            Effect.provideService(Scope.Scope, commandScope),
+          );
+    return yield* buildSshChildEnvironment({
+      ...(liveAskpassEnv === undefined ? {} : { liveAskpassEnv }),
+      ...(input.liveAskpass?.client === undefined ? {} : { client: input.liveAskpass.client }),
+    });
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -266,9 +282,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ),
   );
   const args = [
-    ...baseSshArgs(target, {
-      batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
-    }),
+    ...baseSshArgs(target, input),
     // Cold installs need a long command budget; a lost connection must fail sooner.
     "-o",
     "ServerAliveInterval=15",
@@ -386,7 +400,13 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   return yield* Effect.scopedWith((commandScope) =>
     runSshCommandInScope(target, input, commandScope, output),
   ).pipe(
-    Effect.timeoutOption(Duration.millis(input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS)),
+    Effect.asSome,
+    Effect.raceFirst(
+      awaitSshDeadline(
+        input.liveAskpass?.openPrompts,
+        input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
+      ).pipe(Effect.as(Option.none<SshCommandResult>())),
+    ),
     Effect.flatMap((result) =>
       Option.match(result, {
         onSome: Effect.succeed,
