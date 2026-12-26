@@ -55,9 +55,7 @@ const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSel
  * Pi's standalone bun-binary release ships export-html/ beside the executable (npm installs keep it
  * under dist/). Distro packages launch it from a wrapper script that `exec`s the release binary.
  */
-const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(function* (
-  commandPath: string,
-) {
+const inspectLauncher = Effect.fn("PiMaintenance.inspectLauncher")(function* (commandPath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const releaseDir = (binary: string) =>
@@ -71,41 +69,42 @@ const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(funct
       Effect.orElseSucceed(() => null),
     );
   const direct = yield* releaseDir(commandPath);
-  if (direct !== null) return direct;
+  if (direct !== null) return { releaseDir: direct, script: "" };
   const script = yield* readWrapperScript(commandPath);
-  if (!script.startsWith("#!")) return null;
+  if (!script.startsWith("#!")) return { releaseDir: null, script: "" };
   const match = /^[ \t]*exec[ \t]+(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(\/\S+))/m.exec(script);
   const target = match?.[1] ?? match?.[2] ?? match?.[3];
-  return target === undefined ? null : yield* releaseDir(target);
+  return { releaseDir: target === undefined ? null : yield* releaseDir(target), script };
 });
 
 /**
- * Whether a launcher script runs a Pi npm package outside every global root. Pi only updates global
- * installs: npm keeps them in `lib/node_modules`, and pnpm, Yarn and Bun below a `global` folder.
+ * Paths Pi may update: npm's global `lib/node_modules`, and any path it attributes to pnpm, Yarn or
+ * Bun, whose global folder can be anywhere and only they can name.
  */
-const launchesProjectLocalPackage = Effect.fn("PiMaintenance.launchesProjectLocalPackage")(
-  function* (commandPath: string) {
-    const script = yield* readWrapperScript(commandPath);
-    if (!script.startsWith("#!")) return false;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const targets = script
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("#"))
-      .flatMap((line) => [...line.matchAll(/"(\/[^"]+)"|'(\/[^']+)'|(?<!\S)(\/[^\s"';&|]+)/g)])
-      .map((match) => match[1] ?? match[2] ?? match[3] ?? "")
-      .filter((target) => target.includes("/node_modules/"));
-    let found = false;
-    for (const target of targets) {
-      const real = yield* fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => ""));
-      if (!real.includes(`/node_modules/${NPM_PACKAGE_NAME}/`)) continue;
-      // Pi accepts the install when either its entrypoint or its real path is global.
-      if ([target, real].some((file) => /\/(?:lib\/node_modules|global)\//.test(file)))
-        return false;
-      found = true;
-    }
-    return found;
-  },
-);
+const MAYBE_GLOBAL_PATH =
+  /\/(?:lib\/node_modules|\.?pnpm|\.?yarn|install\/global\/node_modules)\//i;
+
+/** Whether a launcher script runs a project's npm install of Pi, which Pi refuses to update. */
+const launchesProjectNpmInstall = Effect.fn("PiMaintenance.launchesProjectNpmInstall")(function* (
+  script: string,
+) {
+  const targets = script
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .flatMap((line) => [...line.matchAll(/"(\/[^"]+)"|'(\/[^']+)'|(?<!\S)(\/[^\s"';&|]+)/g)])
+    .map((match) => match[1] ?? match[2] ?? match[3] ?? "")
+    .filter(
+      (target) =>
+        target.includes(`/node_modules/${NPM_PACKAGE_NAME}/`) ||
+        target.endsWith("/node_modules/.bin/pi"),
+    );
+  const target = targets[0];
+  if (target === undefined || targets.some((path) => MAYBE_GLOBAL_PATH.test(path))) return false;
+  const fileSystem = yield* FileSystem.FileSystem;
+  // A pnpm global folder is only recognizable by the `.pnpm` store its packages link to.
+  const real = yield* fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => ""));
+  return real.includes(`/node_modules/${NPM_PACKAGE_NAME}/`) && !MAYBE_GLOBAL_PATH.test(real);
+});
 
 const decodeReleaseManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -133,8 +132,8 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
   const update = capabilities.update;
   if (!context || update?.lockKey !== `${DRIVER_KIND}-native`) return capabilities;
   // The package-managed resolver may follow a shim, so check the executable it will run.
-  const releaseDir = yield* bunBinaryReleaseDir(update.executable);
-  if (releaseDir === null && !(yield* launchesProjectLocalPackage(update.executable))) {
+  const { releaseDir, script } = yield* inspectLauncher(update.executable);
+  if (releaseDir === null && !(yield* launchesProjectNpmInstall(script))) {
     return capabilities;
   }
   const packageName =

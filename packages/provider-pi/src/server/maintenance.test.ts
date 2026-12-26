@@ -104,15 +104,19 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         const configured = yield* resolve({ PI_SELF_UPDATE_COMMAND: "my-updater" });
         assert.deepEqual(configured.update?.args, ["update", "--self"]);
 
-        // Pi can update the same package from npm's global root.
-        yield* fileSystem.makeDirectory(path.join(root, "lib"));
-        yield* fileSystem.rename(
-          path.join(root, "node_modules"),
-          path.join(root, "lib", "node_modules"),
-        );
-        const globalCli = cli.replace(root, path.join(root, "lib"));
-        yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec node ${globalCli} "$@"\n`);
-        assert.deepEqual((yield* resolve()).update?.args, ["update", "--self"]);
+        // Pi can update npm's global root, and asks Yarn where its global folder is.
+        let installDir = root;
+        for (const globalDir of [path.join(root, "lib"), path.join(root, "yarn", "tools")]) {
+          yield* fileSystem.makeDirectory(globalDir, { recursive: true });
+          yield* fileSystem.rename(
+            path.join(installDir, "node_modules"),
+            path.join(globalDir, "node_modules"),
+          );
+          installDir = globalDir;
+          const globalCli = cli.replace(root, globalDir);
+          yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec node ${globalCli} "$@"\n`);
+          assert.deepEqual((yield* resolve()).update?.args, ["update", "--self"]);
+        }
       }).pipe(Effect.scoped),
   );
 });
