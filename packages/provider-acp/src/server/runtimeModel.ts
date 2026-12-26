@@ -915,7 +915,8 @@ function toolCallLocationsChanged(previous: AcpToolCallState, next: AcpToolCallS
 
 function rawOutputChanged(before: unknown, after: unknown): boolean {
   if (before === after) return false;
-  // Streamed output grows on every chunk, so a differing text field settles it without encoding.
+  // Streamed output grows on every chunk, so differing text settles it without encoding.
+  if (typeof before === "string" && typeof after === "string") return true;
   if (isRecord(before) && isRecord(after)) {
     for (const [key, text] of Object.entries(before)) {
       const nextText = after[key];
