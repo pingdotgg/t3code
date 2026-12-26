@@ -6,6 +6,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -709,6 +710,27 @@ export function projectContextHandoffForWire(
   };
 }
 
+function projectProviderThreadForWire(
+  providerThread: OrchestrationV2ProviderThread,
+): OrchestrationV2ProviderThread {
+  if (providerThread.nativeMetadata?.openCodeSessionGrants === undefined) {
+    return providerThread;
+  }
+  const { openCodeSessionGrants: _openCodeSessionGrants, ...nativeMetadata } =
+    providerThread.nativeMetadata;
+  return {
+    ...providerThread,
+    nativeMetadata: Object.keys(nativeMetadata).length === 0 ? null : nativeMetadata,
+  };
+}
+
+function projectProviderThreadEventForWire(
+  event: Extract<OrchestrationV2DomainEvent, { readonly type: "provider-thread.updated" }>,
+): OrchestrationV2DomainEvent {
+  const payload = projectProviderThreadForWire(event.payload);
+  return payload === event.payload ? event : { ...event, payload };
+}
+
 export function projectThreadProjectionForWire(
   projection: OrchestrationV2ThreadProjection,
   options?: WireProjectionOptions,
@@ -726,6 +748,7 @@ export function projectThreadProjectionForWire(
     ...projection,
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
+    providerThreads: projection.providerThreads.map(projectProviderThreadForWire),
     ...(options?.compactItemBodies === true
       ? { subagents: projection.subagents.map(compactSubagentRecordForWire) }
       : {}),
@@ -746,7 +769,9 @@ export function projectDomainEventForWire(
       ? { ...event, payload: projectContextHandoffForWire(event.payload) }
       : event.type === "checkpoint.captured"
         ? { ...event, payload: projectRewindCheckpoint(event.payload) }
-        : event;
+        : event.type === "provider-thread.updated"
+          ? projectProviderThreadEventForWire(event)
+          : event;
 }
 
 // Keyed on the stored event PubSub hands every subscriber, so all of them share one projection

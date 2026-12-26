@@ -358,6 +358,18 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
         ),
       ],
     });
+    const afterStaleWrite = (yield* projections.getThreadRecords(threadId, [
+      "providerThreads",
+    ])).providerThreads.find((candidate) => candidate.id === grantThread.id);
+    assert.equal(afterStaleWrite?.status, "active");
+    assert.equal(afterStaleWrite?.lastRunOrdinal, 2);
+    assert.deepEqual(afterStaleWrite?.nativeMetadata?.openCodeSessionGrants, {
+      nativeThreadId: "ses-original",
+      grants: [
+        { action: "shell", resource: "echo *" },
+        { action: "shell", resource: "git *" },
+      ],
+    });
     yield* sink.writeWithEffects({
       keepStoredContextUsage: true,
       effects: [],
