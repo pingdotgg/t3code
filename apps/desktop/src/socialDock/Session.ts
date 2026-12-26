@@ -17,17 +17,7 @@ const socialDomains = [
   "youtube.com",
   "facebook.com",
 ];
-const subdomainSuffixes = [
-  ...socialDomains,
-  "tiktokcdn.com",
-  "cdninstagram.com",
-  "fbcdn.net",
-  "twimg.com",
-  "ytimg.com",
-  "googlevideo.com",
-  "gstatic.com",
-  "googleapis.com",
-].map((domain) => `.${domain}`);
+const subdomainSuffixes = socialDomains.map((domain) => `.${domain}`);
 
 export function isAllowedSocialDockNavigationUrl(rawUrl: string): boolean {
   try {
@@ -60,7 +50,7 @@ export function ensureSocialDockSession(): Electron.Session {
 }
 
 export function isSocialDockSession(candidate: Electron.Session): boolean {
-  return candidate === dockSession;
+  return dockSession !== undefined && candidate === dockSession;
 }
 
 export async function clearSocialDockStorageData(): Promise<void> {
