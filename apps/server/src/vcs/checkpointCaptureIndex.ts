@@ -593,6 +593,7 @@ export const make = (
           "status",
           "--porcelain=v2",
           "--branch",
+          "--no-ahead-behind",
           "-z",
           "--no-renames",
           "--untracked-files=all",
