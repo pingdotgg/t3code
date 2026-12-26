@@ -7427,7 +7427,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect.each([
-    { name: "503 cooldown", status: 503, cooldown: "4m 6s", seconds: 246, proxy: false },
+    {
+      name: "503 cooldown",
+      status: 503,
+      cooldown: "4m 6s",
+      seconds: 246,
+      proxy: false,
+      baseUrl: "https://gateway.example.test/v1",
+    },
     {
       name: "503 overloaded_error non-limit",
       status: 503,
@@ -7445,12 +7452,35 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       sdkResetSeconds: 60,
     },
     {
-      name: "429 short retry after",
+      name: "a gateway's 429 outlasts the account window even if settings change mid-request",
+      status: 429,
+      cooldown: "30m0s",
+      seconds: 1800,
+      proxy: true,
+      sdkResetSeconds: 60,
+      settingsBaseUrl: "https://gateway.example.test/v1",
+      result:
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (reset after 30m0s)",
+    },
+    {
+      name: "a gateway's own 429 wording limits just one model",
+      status: 429,
+      cooldown: "3h33m25s",
+      seconds: 12805,
+      proxy: true,
+      baseUrl: "https://gateway.example.test/v1",
+      result:
+        'API Error: Request rejected (429) · usage limit reached: every account that serves "codex/gpt-6.3-astra" has used up its allowance\nmagpie: (reset after 3h33m25s)',
+    },
+    {
+      name: "429 retry stays account-wide when Claude's effective settings override a gateway",
       status: 429,
       cooldown: "short retry after",
       seconds: 256,
       proxy: true,
       modelScoped: false,
+      baseUrl: "https://gateway.example.test/v1",
+      settingsBaseUrl: "https://api.anthropic.com",
       result:
         "API Error: Request rejected (429) · This request would exceed your account's rate limit. Please try again later. (retry after 4m16s)",
     },
@@ -7552,9 +7582,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     },
   ])("recovers wrapped & direct gateway limits: $name", (row) =>
     Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
+      let settingsBaseUrl = row.settingsBaseUrl;
+      const h = yield* makeClaudeHarness({
+        query: { settingsBaseUrl: Effect.sync(() => settingsBaseUrl) },
+        environment: { ANTHROPIC_BASE_URL: row.baseUrl },
+      });
       const now = yield* DateTime.now;
       yield* h.startTurn("Continue.");
+      settingsBaseUrl = undefined;
       const resultText =
         "result" in row && row.result !== undefined
           ? row.result
@@ -7608,7 +7643,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         );
         if ("modelScoped" in row && !row.modelScoped) {
           assert.equal(terminal.modelCooldown, undefined);
-        } else if (row.proxy) {
+        } else {
           assert.equal(terminal.modelCooldown?.resetAt, modelReset);
           assert.equal(
             terminal.modelCooldown?.accountResetAt,

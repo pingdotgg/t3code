@@ -499,6 +499,7 @@ export interface FakeClaudeQueryOptions {
   readonly closeEndsStream?: boolean | ((processIndex: number) => boolean);
   readonly allocateSessionId?: Effect.Effect<string, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
   readonly onOpen?: QueryHook<ClaudeAdapter.ClaudeAgentSdkQueryOpenInput>;
+  readonly settingsBaseUrl?: ClaudeAdapter.ClaudeAgentSdkQuerySession["settingsBaseUrl"];
   readonly onOffer?: QueryHook<SDKUserMessage>;
   readonly onSetModel?: QueryHook<string>;
   readonly onApplyFlagSettings?: QueryHook<ClaudeFlagSettings>;
@@ -875,6 +876,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
 
       const querySession: ClaudeAdapter.ClaudeAgentSdkQuerySession = {
         messages,
+        settingsBaseUrl: options.settingsBaseUrl,
         offer: Effect.fn("ClaudeQueryFake.offer")(function* (message, onQueued) {
           offers.push(message);
           if (options.onOffer !== undefined) {
