@@ -613,6 +613,7 @@ describe("wordsHast", () => {
     const options = { ...ASSISTANT, math: true };
     expect(toHtml(wordsHast("Pasted: $a\u001bb + c$", options))).toContain("<svg ");
     expect(toHtml(wordsHast("$$\na = 1 \\\\\n\nb = 2\n$$", options))).toContain("<svg ");
+    expect(toHtml(wordsHast("\\[ a\n=\nb \\]", options))).toContain("<svg ");
     expect(toHtml(wordsHast("$$\n\\frac{a}{b}", options))).toBe(
       '<p dir="ltr">$$\n\\frac{a}{b}</p>',
     );

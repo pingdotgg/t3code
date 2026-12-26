@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { markdownWithWholeMathBlocks } from "@t3tools/shared/markdownMathBlocks";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -84,10 +85,11 @@ function preparedForRenderer(
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
+  const source = variant === "userBubble" ? text : markdownWithWholeMathBlocks(text);
   const preparedText =
     variant === "forge"
-      ? markdownWithoutFileLinks(text, Platform.OS === "ios")
-      : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+      ? markdownWithoutFileLinks(source, Platform.OS === "ios")
+      : preparedMarkdown(source, Platform.OS === "ios", windowsDrivePaths);
   return {
     preparedText,
     fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
