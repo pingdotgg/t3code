@@ -1,7 +1,16 @@
 diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
+index 6eb3817789f89c684d4b5e1830b21a9cc4b2ba03..dc6f78e90658ff5001340c3d3714a54c4ee652fe 100644
 --- a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
 +++ b/android/src/main/java/com/reactnativekeyboardcontroller/listeners/KeyboardAnimationCallback.kt
-@@ -66,6 +66,7 @@
+@@ -18,7 +18,6 @@ import com.reactnativekeyboardcontroller.constants.UIThread
+ import com.reactnativekeyboardcontroller.events.KeyboardTransitionEvent
+ import com.reactnativekeyboardcontroller.extensions.appearance
+ import com.reactnativekeyboardcontroller.extensions.dispatchEvent
+-import com.reactnativekeyboardcontroller.extensions.dp
+ import com.reactnativekeyboardcontroller.extensions.emitEvent
+ import com.reactnativekeyboardcontroller.extensions.isKeyboardAnimation
+ import com.reactnativekeyboardcontroller.extensions.keepShadowNodesInSync
+@@ -66,6 +65,7 @@ class KeyboardAnimationCallback(
    // state variables
    private var persistentKeyboardHeight = getCurrentKeyboardHeight()
    private var prevKeyboardHeight = getCurrentKeyboardHeight()
@@ -9,7 +18,18 @@ diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/K
    private var isKeyboardVisible = false
    private var isTransitioning = false
    private var duration = 0
-@@ -176,7 +177,10 @@
+@@ -147,7 +147,9 @@ class KeyboardAnimationCallback(
+     val keyboardHeight = getCurrentKeyboardHeight()
+     // when keyboard appears values will be (false && true)
+     // when keyboard disappears values will be (true && false)
+-    val isKeyboardShown = isKeyboardVisible && isKeyboardVisible()
++    // A floating IME (or a hidden IME behind a hardware keyboard) reports the IME as visible
++    // while keeping a zero bottom inset; require a non-zero height to treat it as shown.
++    val isKeyboardShown = isKeyboardVisible && isKeyboardVisible() && keyboardHeight > 0.0
+     // `isTransitioning` check is needed to avoid calls of `onApplyWindowInsets` during keyboard animation
+     // having such check allows us not to dispatch unnecessary incorrect events
+     // the condition will be executed only when keyboard is opened and changes its size
+@@ -176,7 +178,10 @@ class KeyboardAnimationCallback(
      // always verify insets, because sometimes default lifecycle methods may not be invoked
      // (when we press "Share" on Android 16, when Modal closes keyboard, when permission Alert presented etc.)
      val newHeight = getCurrentKeyboardHeight(insets)
@@ -21,6 +41,72 @@ diff --git a/android/src/main/java/com/reactnativekeyboardcontroller/listeners/K
        Logger.w(
          TAG,
          "detected desynchronized state - force updating it: $newHeight",
+@@ -207,9 +212,10 @@ class KeyboardAnimationCallback(
+     }
+ 
+     pendingStartEvent = null
+-    isKeyboardVisible = isKeyboardVisible()
+     duration = animation.durationMillis.toInt()
+     val keyboardHeight = getCurrentKeyboardHeight()
++    // A zero-height visible IME is a floating/hidden keyboard, not a keyboard on screen.
++    isKeyboardVisible = isKeyboardVisible() && keyboardHeight > 0.0
+ 
+     if (isKeyboardVisible) {
+       // do not update it on hide, since back progress will be invalid
+@@ -277,11 +283,11 @@ class KeyboardAnimationCallback(
+         Insets.max(it, Insets.NONE)
+       }
+     val diffY = (diff.bottom - diff.top).toFloat()
+-    val height = diffY.dp
++    val height = pxToDp(diffY)
+ 
+     var progress = 0.0
+     try {
+-      progress = abs((height / persistentKeyboardHeight)).let { if (it.isNaN() || it.isInfinite()) 0.0 else it }
++      progress = abs((height / persistentKeyboardHeight)).let { if (it.isNaN() || it.isInfinite()) 0.0 else it.coerceIn(0.0, 1.0) }
+     } catch (e: ArithmeticException) {
+       // do nothing, just log an exception send progress as 0
+       Logger.w(TAG, "Caught arithmetic exception during `progress` calculation: $e")
+@@ -330,7 +336,8 @@ class KeyboardAnimationCallback(
+       Runnable {
+         val keyboardHeight = getCurrentKeyboardHeight()
+ 
+-        isKeyboardVisible = isKeyboardVisible()
++        // A floating IME keeps the IME insets visible with zero height; treat it as hidden.
++        isKeyboardVisible = isKeyboardVisible() && keyboardHeight > 0.0
+         prevKeyboardHeight = keyboardHeight
+ 
+         if (animation in animationsToSkip) {
+@@ -380,7 +387,7 @@ class KeyboardAnimationCallback(
+   ) {
+     val keyboardHeight = height ?: getCurrentKeyboardHeight()
+     // update internal state
+-    isKeyboardVisible = isVisible ?: isKeyboardVisible()
++    isKeyboardVisible = (isVisible ?: isKeyboardVisible()) && keyboardHeight > 0.0
+     prevKeyboardHeight = keyboardHeight
+     isTransitioning = false
+     duration = 0
+@@ -451,6 +458,11 @@ class KeyboardAnimationCallback(
+     this.persistentKeyboardHeight = keyboardHeight
+   }
+ 
++  // The view's Resources follow the active display. On foldables the inner and cover screens
++  // can report different densities, while Resources.getSystem() stays on the system default.
++  private fun pxToDp(px: Float): Double =
++    (px / view.resources.displayMetrics.density.coerceAtLeast(1f)).toDouble()
++
+   private fun isKeyboardVisible(): Boolean {
+     val insets = ViewCompat.getRootWindowInsets(view)
+ 
+@@ -469,7 +481,7 @@ class KeyboardAnimationCallback(
+       }
+ 
+     // on hide it will be negative value, so we are using max function
+-    return (keyboardHeight - navigationBar).toFloat().dp.coerceAtLeast(0.0)
++    return pxToDp((keyboardHeight - navigationBar).toFloat()).coerceAtLeast(0.0)
+   }
+ 
+   private fun flushPendingStartEvent() {
 diff --git a/ios/observers/movement/observer/KeyboardMovementObserver+Lifecycle.swift b/ios/observers/movement/observer/KeyboardMovementObserver+Lifecycle.swift
 index cdbd63359be9c04fbb0cb30b3cbd1e399bb72d9a..41a72bcc5ebde85237e6aa6bd8240712fdebc0cd 100644
 --- a/ios/observers/movement/observer/KeyboardMovementObserver+Lifecycle.swift
@@ -400,6 +486,25 @@ index 444fef5eea3988b60cb62a6b4b42084ef0510fd9..3e684bf71d5e58659a8367733a7c2ee4
      }
    }, [offset]);
  }
+diff --git a/lib/commonjs/components/KeyboardStickyView/index.js b/lib/commonjs/components/KeyboardStickyView/index.js
+index 2c431d1f72fa5c7ae2312ee965df17e6da6b0d75..5aabe87e879ca76dab189542e9c070ae2b4aaa73 100644
+--- a/lib/commonjs/components/KeyboardStickyView/index.js
++++ b/lib/commonjs/components/KeyboardStickyView/index.js
+@@ -38,10 +38,12 @@ const KeyboardStickyView = /*#__PURE__*/(0, _react.forwardRef)(({
+     progress
+   } = (0, _hooks.useReanimatedKeyboardAnimation)();
+   const stickyViewStyle = (0, _reanimated.useAnimatedStyle)(() => {
+-    const offset = (0, _reactNativeReanimated.interpolate)(progress.value, [0, 1], [closed, opened]);
++    const offset = (0, _reactNativeReanimated.interpolate)(progress.value, [0, 1], [closed, opened], _reactNativeReanimated.Extrapolation.CLAMP);
++    // Never move below the closed position (e.g. a zero-height keyboard reporting progress 1).
++    const translateY = enabled && height.value < 0 ? Math.min(closed, height.value + offset) : closed;
+     return {
+       transform: [{
+-        translateY: enabled ? height.value + offset : closed
++        translateY
+       }]
+     };
+   }, [closed, opened, enabled]);
 diff --git a/lib/commonjs/hooks/useKeyboardState/index.js b/lib/commonjs/hooks/useKeyboardState/index.js
 index a4b287006a47011a58c8a16f19b31a479087f44e..4084025d644c8555b269f9d496266e2cb3234024 100644
 --- a/lib/commonjs/hooks/useKeyboardState/index.js
@@ -713,6 +818,33 @@ index eddfd75913fef9111178771b4d5b4ba49864d217..d03dbd1e1fcbecb1866fb02547961a75
      }
    }, [offset]);
  }
+diff --git a/lib/module/components/KeyboardStickyView/index.js b/lib/module/components/KeyboardStickyView/index.js
+index a030950de6dd63e06273a39b292f16ad88ad7035..f0a5608111034229240e480a5475ff09720bb42b 100644
+--- a/lib/module/components/KeyboardStickyView/index.js
++++ b/lib/module/components/KeyboardStickyView/index.js
+@@ -1,6 +1,6 @@
+ function _extends() { return _extends = Object.assign ? Object.assign.bind() : function (n) { for (var e = 1; e < arguments.length; e++) { var t = arguments[e]; for (var r in t) ({}).hasOwnProperty.call(t, r) && (n[r] = t[r]); } return n; }, _extends.apply(null, arguments); }
+ import React, { forwardRef, useMemo } from "react";
+-import Reanimated, { interpolate } from "react-native-reanimated";
++import Reanimated, { Extrapolation, interpolate } from "react-native-reanimated";
+ import { useReanimatedKeyboardAnimation } from "../../hooks";
+ import { useAnimatedStyle } from "../../reanimated";
+ /**
+@@ -31,10 +31,12 @@ const KeyboardStickyView = /*#__PURE__*/forwardRef(({
+     progress
+   } = useReanimatedKeyboardAnimation();
+   const stickyViewStyle = useAnimatedStyle(() => {
+-    const offset = interpolate(progress.value, [0, 1], [closed, opened]);
++    const offset = interpolate(progress.value, [0, 1], [closed, opened], Extrapolation.CLAMP);
++    // Never move below the closed position (e.g. a zero-height keyboard reporting progress 1).
++    const translateY = enabled && height.value < 0 ? Math.min(closed, height.value + offset) : closed;
+     return {
+       transform: [{
+-        translateY: enabled ? height.value + offset : closed
++        translateY
+       }]
+     };
+   }, [closed, opened, enabled]);
 diff --git a/lib/module/hooks/useKeyboardState/index.js b/lib/module/hooks/useKeyboardState/index.js
 index 8da7c09fbb398253420d7bfcd9a85abdb981065b..31b1ff4370d8328a0569e559e3bbfa4b201f5a9d 100644
 --- a/lib/module/hooks/useKeyboardState/index.js
@@ -1234,6 +1366,38 @@ index 00b01bf2e8c8e948c15e1b89318bb82fef2c5f3f..26c4560230921074aa8ce31fad4615e5
        }
      },
      [offset],
+diff --git a/src/components/KeyboardStickyView/index.tsx b/src/components/KeyboardStickyView/index.tsx
+index 46b36f2bedbd97c62c3f4e872760bdcc8dcc4628..1cca3be906eb15316011584a296d579651220ed1 100644
+--- a/src/components/KeyboardStickyView/index.tsx
++++ b/src/components/KeyboardStickyView/index.tsx
+@@ -1,5 +1,5 @@
+ import React, { forwardRef, useMemo } from "react";
+-import Reanimated, { interpolate } from "react-native-reanimated";
++import Reanimated, { Extrapolation, interpolate } from "react-native-reanimated";
+ 
+ import { useReanimatedKeyboardAnimation } from "../../hooks";
+ import { useAnimatedStyle } from "../../reanimated";
+@@ -55,10 +55,18 @@ const KeyboardStickyView = forwardRef<
+     const { height, progress } = useReanimatedKeyboardAnimation();
+ 
+     const stickyViewStyle = useAnimatedStyle(() => {
+-      const offset = interpolate(progress.value, [0, 1], [closed, opened]);
++      const offset = interpolate(
++        progress.value,
++        [0, 1],
++        [closed, opened],
++        Extrapolation.CLAMP,
++      );
++      // Never move below the closed position (e.g. a zero-height keyboard reporting progress 1).
++      const translateY =
++        enabled && height.value < 0 ? Math.min(closed, height.value + offset) : closed;
+ 
+       return {
+-        transform: [{ translateY: enabled ? height.value + offset : closed }],
++        transform: [{ translateY }],
+       };
+     }, [closed, opened, enabled]);
+ 
 diff --git a/src/hooks/useKeyboardState/index.ts b/src/hooks/useKeyboardState/index.ts
 index e5fe38dd8e7b8370bfb575296259933094857ca5..d0b98f60a6d7ad7f72ebd70b22e1ce6b7fb56874 100644
 --- a/src/hooks/useKeyboardState/index.ts
