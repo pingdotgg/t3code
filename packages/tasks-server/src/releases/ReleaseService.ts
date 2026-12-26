@@ -441,7 +441,7 @@ async function resolveBaseBranch(cwd: string): Promise<string> {
 async function listDirtyTrackedFiles(cwd: string): Promise<ReadonlyArray<string>> {
   const status = await runCommand(
     "git",
-    ["status", "--porcelain", "--untracked-files=no"],
+    ["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"],
     cwd,
     10_000,
   );
@@ -450,6 +450,52 @@ async function listDirtyTrackedFiles(cwd: string): Promise<ReadonlyArray<string>
     .split("\n")
     .map((line) => line.replace(/^\s*[MADRCU?!]{1,2}\s+/, "").trim())
     .filter(Boolean);
+}
+
+interface CheckoutState {
+  /** `HEAD` when detached; null when unknown or the branch has no commits yet. */
+  readonly branch: string | null;
+  readonly headSha: string | null;
+  readonly dirty: boolean;
+}
+
+function parseCheckoutState(porcelainV2: string): CheckoutState {
+  const lines = porcelainV2.split("\n");
+  const header = (name: string) =>
+    lines.find((line) => line.startsWith(`# ${name} `))?.slice(name.length + 3) ?? null;
+  const dirty = lines.some((line) => line !== "" && !line.startsWith("# "));
+  const headSha = header("branch.oid");
+  if (headSha === "(initial)") return { branch: null, headSha: null, dirty };
+  const branch = header("branch.head");
+  return { branch: branch === "(detached)" ? "HEAD" : branch, headSha, dirty };
+}
+
+async function readCheckoutState(cwd: string): Promise<CheckoutState> {
+  const status = await runCommand(
+    "git",
+    [
+      "--no-optional-locks",
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "--no-ahead-behind",
+      "--untracked-files=no",
+    ],
+    cwd,
+    10_000,
+  );
+  if (status.ok) return parseCheckoutState(status.stdout);
+  // A slow or failed status must not hide which commit is checked out.
+  const [branch, head] = await Promise.all([
+    runCommand("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 5_000),
+    runCommand("git", ["rev-parse", "HEAD"], cwd, 5_000),
+  ]);
+  return {
+    branch: branch.ok && branch.stdout ? branch.stdout : null,
+    headSha: head.ok && head.stdout ? head.stdout : null,
+    // A list too long to read in full still shows that something changed.
+    dirty: parseCheckoutState(status.stdout).dirty,
+  };
 }
 
 async function removeReleaseWorktree(tmpDir: string, repoCwd: string): Promise<void> {
@@ -495,7 +541,12 @@ export async function fastForwardCheckout(input: {
     const [symbolic, head, status] = await Promise.all([
       runCommand("git", ["symbolic-ref", "-q", "HEAD"], dir, 10_000),
       runCommand("git", ["rev-parse", "HEAD"], dir, 10_000),
-      runCommand("git", ["status", "--porcelain", "--untracked-files=no"], dir, 15_000),
+      runCommand(
+        "git",
+        ["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"],
+        dir,
+        15_000,
+      ),
     ]);
     if (!symbolic.ok || symbolic.stdout !== `refs/heads/${branch}`) return false;
     if (!head.ok || head.stdout !== fromSha || !status.ok || status.stdout !== "") return false;
@@ -2443,11 +2494,12 @@ export const ReleaseServiceLive = Layer.effect(
 
       const [branchResult, shaResult] = yield* Effect.promise(() =>
         Promise.all([
-          runCommand("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 10_000),
+          // The same name the status check reports, also when a tag shares it.
+          runCommand("git", ["branch", "--show-current"], cwd, 10_000),
           runCommand("git", ["rev-parse", "HEAD"], cwd, 10_000),
         ]),
       );
-      const branch = branchResult.ok ? branchResult.stdout : (shell.branch ?? "HEAD");
+      const branch = branchResult.ok ? branchResult.stdout || "HEAD" : (shell.branch ?? "HEAD");
       const headSha = shaResult.ok && shaResult.stdout ? shaResult.stdout : null;
 
       if (input.kind === "merge" && !headSha) {
@@ -2630,22 +2682,9 @@ export const ReleaseServiceLive = Layer.effect(
         projectTitle,
       });
 
-      const [branchResult, shaResult, dirtyFiles] = cwd
-        ? yield* Effect.promise(() =>
-            Promise.all([
-              runCommand("git", ["rev-parse", "--abbrev-ref", "HEAD"], cwd, 5_000),
-              runCommand("git", ["rev-parse", "HEAD"], cwd, 5_000),
-              listDirtyTrackedFiles(cwd),
-            ]),
-          )
-        : [
-            { ok: false, stdout: "", stderr: "", code: 1 },
-            { ok: false, stdout: "", stderr: "", code: 1 },
-            [] as ReadonlyArray<string>,
-          ];
-      const branch =
-        branchResult.ok && branchResult.stdout ? branchResult.stdout : (shell.branch ?? "HEAD");
-      const headSha = shaResult.ok && shaResult.stdout ? shaResult.stdout : null;
+      const checkout = cwd ? yield* Effect.promise(() => readCheckoutState(cwd)) : null;
+      const branch = checkout?.branch ?? shell.branch ?? "HEAD";
+      const headSha = checkout?.headSha ?? null;
 
       const stored = yield* releaseStateLock.withPermits(1)(Effect.sync(() => readReleaseState()));
       const record = selectLatestDeployRecord(stored.deployments, projectId, branch);
@@ -2657,7 +2696,7 @@ export const ReleaseServiceLive = Layer.effect(
       let undeployedCommits = 0;
 
       // A dirty worktree cannot start a deploy yet, so do not advertise commits as ready to deploy.
-      if (hasDeployScript && headSha && cwd && dirtyFiles.length === 0) {
+      if (hasDeployScript && headSha && cwd && !checkout?.dirty) {
         const baseline = yield* Effect.promise(() =>
           resolveUndeployedCommits({
             cwd,

@@ -613,6 +613,14 @@ it.effect("counts undeployed commits accurately since lastDeployedSha in a real 
     NodeChildProcess.execFileSync("git", ["commit", "-m", "commit 3"], { cwd: repoDir });
     const afterCleanCommit = yield* releases.getDeployStatus({ threadId });
     expect(afterCleanCommit.undeployedCommits).toBe(3);
+
+    NodeChildProcess.execFileSync("git", ["checkout", "--detach"], { cwd: repoDir });
+    const detached = yield* releases.getDeployStatus({ threadId });
+    expect(detached).toEqual({ ...afterCleanCommit, branch: "HEAD" });
+
+    // A failed status (here a corrupt index) still reports the checked-out commit.
+    NodeFS.writeFileSync(NodePath.join(repoDir, ".git", "index"), "corrupt");
+    expect(yield* releases.getDeployStatus({ threadId })).toEqual(detached);
   }).pipe(
     Effect.ensuring(
       Effect.sync(() => {
