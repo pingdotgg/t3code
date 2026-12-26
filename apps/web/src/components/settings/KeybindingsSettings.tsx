@@ -824,59 +824,61 @@ function ShortcutField({
   };
 
   return (
-    <div className="relative min-w-0 flex-1">
-      <InputGroup data-keybinding-capture="">
-        <InputGroupInput
-          autoFocus
-          readOnly
-          aria-label={fieldLabel}
-          style={recordedShortcut ? { color: "transparent" } : undefined}
-          value={listening ? held : recordedShortcut ? formatShortcutLabel(recordedShortcut) : ""}
-          placeholder={gt`Press the keys`}
-          size="sm"
-          onBlur={() => {
-            setHeld("");
-            if (listening) onRecordedChange(null);
-          }}
-          onKeyUp={(event) => setHeld(heldModifierLabel(event))}
-          onKeyDown={(event) => {
-            if (event.key === "Tab" && !listening) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (isBareEscape(event)) {
-              cancel(event.currentTarget);
-              return;
-            }
-            if (event.repeat) return;
-            if (!listening && event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
-              onSubmit();
-              return;
-            }
-            const next = keybindingFromKeyboardEvent(event.nativeEvent, navigator.platform, {
-              layoutCharacter: true,
-            });
-            if (next === null) {
-              if (listening) setHeld(heldModifierLabel(event));
-              return;
-            }
-            setHeld("");
-            onRecordedChange(next);
-          }}
-        />
-        {listening ? (
-          <InputGroupAddon align="inline-end">
-            <Kbd variant="keycap">Esc</Kbd>
-          </InputGroupAddon>
-        ) : null}
-      </InputGroup>
+    <div
+      data-keybinding-capture=""
+      className="relative flex min-h-7 min-w-0 flex-1 items-center justify-end px-1"
+    >
+      <input
+        className="peer absolute inset-0 size-full cursor-pointer opacity-0"
+        autoFocus
+        readOnly
+        aria-label={fieldLabel}
+        value={listening ? held : recordedShortcut ? formatShortcutLabel(recordedShortcut) : ""}
+        onBlur={() => {
+          setHeld("");
+          if (listening) onRecordedChange(null);
+        }}
+        onKeyUp={(event) => setHeld(heldModifierLabel(event))}
+        onKeyDown={(event) => {
+          if (event.key === "Tab" && !listening) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (isBareEscape(event)) {
+            cancel(event.currentTarget);
+            return;
+          }
+          if (event.repeat) return;
+          if (!listening && event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
+            onSubmit();
+            return;
+          }
+          const next = keybindingFromKeyboardEvent(event.nativeEvent, navigator.platform, {
+            layoutCharacter: true,
+          });
+          if (next === null) {
+            if (listening) setHeld(heldModifierLabel(event));
+            return;
+          }
+          setHeld("");
+          onRecordedChange(next);
+        }}
+      />
       {recordedShortcut ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 start-2 end-1 flex items-center overflow-x-auto"
+          className="pointer-events-none inline-flex peer-focus-visible:[&_kbd[data-slot=kbd]]:border-foreground/50"
         >
           <KeybindingPill shortcut={recordedShortcut} />
         </span>
-      ) : null}
+      ) : (
+        <span
+          aria-hidden
+          className="pointer-events-none flex w-full items-center justify-between gap-1 rounded-md border border-dashed border-foreground/30 px-2 py-1 text-xs text-muted-foreground"
+        >
+          <span>{held || gt`Press the keys`}</span>
+          <Kbd variant="outline">Esc</Kbd>
+        </span>
+      )}
     </div>
   );
 }

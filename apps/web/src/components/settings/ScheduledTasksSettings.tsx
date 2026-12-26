@@ -1943,7 +1943,7 @@ function ScheduledTaskEditorForm({
               <Field label={gt`Prompt`} htmlFor="scheduled-task-prompt">
                 <Textarea
                   id="scheduled-task-prompt"
-                  className="min-h-36 max-h-52 overflow-y-auto"
+                  className="min-h-28 max-h-52 overflow-y-auto"
                   placeholder={gt`What should the agent do each time this runs?`}
                   dir={markdownProseDirection(draft.prompt)}
                   value={draft.prompt}
@@ -2014,12 +2014,12 @@ function ScheduledTaskEditorForm({
                   </p>
                 ) : null}
                 {/* Wraps the toggle below the label when both don't fit, as on phones. */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col gap-1.5">
                   <Label>
                     <T>Schedule</T>
                   </Label>
                   <ToggleGroup
-                    className="max-w-full flex-wrap"
+                    className="w-full flex-wrap *:flex-1"
                     aria-label={gt`Schedule type`}
                     value={[draft.scheduleMode]}
                     onValueChange={(values) => {
@@ -2272,62 +2272,68 @@ function ScheduledTaskEditorForm({
                     />
                   </div>
                 ) : draft.scheduleMode === "fixed" ? (
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="flex w-full flex-wrap items-center gap-2">
-                      <Label htmlFor="scheduled-task-time">
-                        <T>Run at</T>
-                      </Label>
-                      <Input
-                        type="time"
-                        id="scheduled-task-time"
-                        aria-describedby={
-                          runAtZone === undefined ? undefined : "scheduled-task-time-zone"
-                        }
-                        nativeInput
-                        className="w-32"
-                        value={draft.timeOfDay}
-                        onChange={(event) =>
-                          setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
-                        }
-                      />
-                      {runAtZone === undefined ? null : (
-                        <span
-                          id="scheduled-task-time-zone"
-                          className="text-xs text-muted-foreground"
+                  <div className="@container/timing">
+                    <div className="grid items-end gap-4 @min-[26rem]/timing:grid-cols-[minmax(0,1fr)_auto]">
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-1">
+                          <Label htmlFor="scheduled-task-time">
+                            <T>Run at</T>
+                          </Label>
+                          {runAtZone === undefined ? null : (
+                            <span
+                              id="scheduled-task-time-zone"
+                              className="text-xs text-muted-foreground"
+                            >
+                              {runAtZone}
+                            </span>
+                          )}
+                        </div>
+                        <Input
+                          type="time"
+                          id="scheduled-task-time"
+                          aria-describedby={
+                            runAtZone === undefined ? undefined : "scheduled-task-time-zone"
+                          }
+                          nativeInput
+                          className="w-full"
+                          value={draft.timeOfDay}
+                          onChange={(event) =>
+                            setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="min-w-0 space-y-1.5">
+                        <Label>
+                          <T>Days to run</T>
+                        </Label>
+                        <div
+                          role="group"
+                          aria-label={gt`Days to run`}
+                          className="grid grid-cols-7 gap-1.5"
                         >
-                          {runAtZone}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <Label>
-                        <T>Days to run</T>
-                      </Label>
-                      <ToggleGroup
-                        multiple
-                        variant="outline"
-                        size="sm"
-                        className="max-w-full flex-wrap"
-                        aria-label={gt`Days to run`}
-                        value={[...draft.weekdays].map(String)}
-                        onValueChange={(values) => {
-                          if (values.length === 0) return;
-                          setDraft((current) => ({
-                            ...current,
-                            weekdays: new Set(values.map(Number)),
-                          }));
-                        }}
-                      >
-                        {WEEKDAY_ORDER.map((day) => (
-                          <Toggle
-                            key={day}
-                            value={String(day)}
-                            aria-label={weekdayShortLabel(day, locale)}
-                          >
-                            {messages(WEEKDAY_SHORT[day])}
-                          </Toggle>
-                        ))}
-                      </ToggleGroup>
+                          {WEEKDAY_ORDER.map((day) => (
+                            <button
+                              key={day}
+                              type="button"
+                              aria-pressed={draft.weekdays.has(day)}
+                              aria-label={weekdayShortLabel(day, locale)}
+                              className="h-8 min-w-0 cursor-pointer rounded-lg border border-border bg-background text-xs font-medium text-muted-foreground outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-transparent aria-pressed:bg-foreground aria-pressed:text-background @min-[26rem]/timing:w-8"
+                              onClick={() =>
+                                setDraft((current) => {
+                                  const weekdays = new Set(current.weekdays);
+                                  if (weekdays.has(day)) {
+                                    if (weekdays.size === 1) return current;
+                                    weekdays.delete(day);
+                                  } else weekdays.add(day);
+                                  return { ...current, weekdays };
+                                })
+                              }
+                            >
+                              {messages(WEEKDAY_SHORT[day])}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 ) : (

@@ -10,6 +10,9 @@ import {
 } from "@dnd-kit/core";
 import { T, useGT, useMessages } from "gt-react";
 import {
+  ArrowUpIcon,
+  ArrowDownIcon,
+  XIcon,
   ChevronDownIcon,
   ClockIcon,
   FolderIcon,
@@ -130,6 +133,7 @@ export function SidebarRowLayoutRow() {
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
+  const [view, setView] = useState<EditorView>("canvas");
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -153,17 +157,31 @@ export function SidebarRowLayoutRow() {
           <DialogTrigger render={<Button type="button" variant="outline" size="sm" />}>
             <T>Customize</T>
           </DialogTrigger>
-          <DialogPopup className="max-w-5xl">
+          <DialogPopup className="max-w-[58rem]">
             <DialogHeader>
-              <DialogTitle>
-                <T>Thread rows</T>
-              </DialogTitle>
-              <DialogDescription>
-                <T>Drag items between lines or use the arrow keys to move them.</T>
+              <div className="flex flex-wrap items-center justify-between gap-3 pe-7">
+                <DialogTitle>
+                  <T>Thread rows</T>
+                </DialogTitle>
+                <ToggleGroup
+                  variant="segmented"
+                  aria-label={gt`Editor view`}
+                  value={[view]}
+                  onValueChange={([next]) => {
+                    if (next === "canvas" || next === "items" || next === "lines") setView(next);
+                  }}
+                >
+                  <Toggle value="canvas">{gt`Canvas`}</Toggle>
+                  <Toggle value="items">{gt`Items`}</Toggle>
+                  <Toggle value="lines">{gt`By line`}</Toggle>
+                </ToggleGroup>
+              </div>
+              <DialogDescription className="sr-only">
+                <T>Choose which details appear in each thread row.</T>
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <SidebarRowLayoutEditor sensorRef={sensorRef} />
+              <SidebarRowLayoutEditor view={view} sensorRef={sensorRef} />
             </DialogPanel>
             <DialogFooter>
               <Button
@@ -191,9 +209,12 @@ export function SidebarRowLayoutRow() {
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
+type EditorView = "canvas" | "items" | "lines";
 function SidebarRowLayoutEditor({
   sensorRef,
+  view,
 }: {
+  view: EditorView;
   sensorRef: RefObject<SidebarPointerSensor | null>;
 }) {
   const gt = useGT();
@@ -351,6 +372,8 @@ function SidebarRowLayoutEditor({
     hidden: gt({ context: "sidebar row items that are not shown" })`Hidden`,
   };
 
+  if (view !== "canvas")
+    return <ItemEditor layout={layout} byLine={view === "lines"} labels={lineLabels} />;
   return (
     <DndContext
       sensors={sensors}
@@ -378,16 +401,19 @@ function SidebarRowLayoutEditor({
       onDragEnd={handleDragEnd}
       onDragCancel={endDrag}
     >
-      <div ref={rootRef} className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_21rem]">
+      <div ref={rootRef} className="flex flex-col gap-4">
         <div aria-live="polite" className="sr-only">
           {announcement}
         </div>
-        <div className="flex min-w-0 flex-col gap-6">
+        <section className="flex flex-col gap-2">
+          <PreviewSidebar layout={layout} strip />
+        </section>
+        <div className="flex min-w-0 flex-col gap-4">
           <section className="flex flex-col gap-2">
             <div className="flex min-h-7 items-center justify-between gap-2">
-              <h3 className="text-sm font-medium">
-                <T>Layout</T>
-              </h3>
+              <p className="text-xs text-muted-foreground">
+                <T>Drag items between lines or use the arrow keys.</T>
+              </p>
               <Button
                 type="button"
                 size="xs"
@@ -420,9 +446,6 @@ function SidebarRowLayoutEditor({
           </section>
           <RowHeightChoice layout={layout} />
         </div>
-        <section className="flex min-h-0 min-w-0 flex-col gap-2 max-lg:order-first lg:relative">
-          <PreviewSidebar layout={layout} />
-        </section>
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
           Outside it, the overlay must let the release through, or the next click closes the dialog. */}
@@ -438,6 +461,183 @@ function SidebarRowLayoutEditor({
 
 const tokenIdOf = (layout: SidebarRowLayout, key: string | number) =>
   findSidebarRowToken(layout, String(key))?.token.id ?? "spacer";
+
+function ItemEditor({
+  layout,
+  byLine,
+  labels,
+}: {
+  layout: SidebarRowLayout;
+  byLine: boolean;
+  labels: Record<SidebarRowLine, string>;
+}) {
+  const gt = useGT();
+  const label = useItemLabel();
+  const [line, setLine] = useState<Exclude<SidebarRowLine, "hidden">>("top");
+  const all = LINES.flatMap((l) => layout[l]);
+  const items = byLine ? layout[line] : all;
+  const move = (token: SidebarRowToken, to: SidebarRowLine, index = layout[to].length) =>
+    saveLayout(moveSidebarRowToken(layout, token.key, to, index));
+  const addSpacer = (
+    <Button
+      size="xs"
+      variant="outline"
+      onClick={() =>
+        saveLayout(
+          insertSidebarRowSpacer(layout, byLine ? line : "bottom", Number.POSITIVE_INFINITY).layout,
+        )
+      }
+    >
+      <PlusIcon />
+      <T>Spacer</T>
+    </Button>
+  );
+  const list = (
+    <div className="divide-y divide-border/60">
+      {items.map((token) => {
+        const found = findSidebarRowToken(layout, token.key)!;
+        const name = label(token.id);
+        return (
+          <div key={token.key} className="flex min-h-10 flex-wrap items-center gap-1 py-1 text-xs">
+            <div className="flex min-w-28 flex-1 items-center gap-1">
+              {token.id === "spacer" ? (
+                <span className="text-muted-foreground">
+                  <T>Spacer</T>
+                </span>
+              ) : (
+                <ItemFace token={token} />
+              )}
+              {token.form !== null ? (
+                <ItemFormMenu token={token} layout={layout} name={name} />
+              ) : null}
+            </div>
+            <div className="flex items-center gap-0.5">
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                disabled={found.index === 0}
+                aria-label={gt`Move ${{ item: name }} earlier`}
+                onClick={() => move(token, found.line, found.index - 1)}
+              >
+                <ArrowUpIcon />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                disabled={found.index === layout[found.line].length - 1}
+                aria-label={gt`Move ${{ item: name }} later`}
+                onClick={() => move(token, found.line, found.index + 1)}
+              >
+                <ArrowDownIcon />
+              </Button>
+            </div>
+            {byLine ? (
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                disabled={token.id === "title"}
+                aria-label={gt`Remove ${{ item: name }}`}
+                onClick={() => move(token, "hidden")}
+              >
+                <XIcon />
+              </Button>
+            ) : (
+              <ToggleGroup
+                variant="segmented"
+                aria-label={name}
+                value={[found.line]}
+                onValueChange={([next]) => {
+                  const target = LINES.find((l) => l === next);
+                  if (target) move(token, target);
+                }}
+              >
+                {LINES.map((l) => (
+                  <Toggle key={l} value={l} disabled={l === "hidden" && token.id === "title"}>
+                    {l === "hidden" && token.id === "spacer" ? gt`Remove` : labels[l]}
+                  </Toggle>
+                ))}
+              </ToggleGroup>
+            )}
+          </div>
+        );
+      })}
+      {items.length === 0 ? (
+        <p className="py-5 text-sm text-muted-foreground">
+          <T>Choose an item to add it to this line.</T>
+        </p>
+      ) : null}
+    </div>
+  );
+  if (!byLine)
+    return (
+      <div className="grid gap-6 lg:grid-cols-[21rem_minmax(0,1fr)]">
+        <section className="flex min-h-0 min-w-0 flex-col gap-3">
+          <PreviewSidebar layout={layout} />
+          <RowHeightChoice layout={layout} />
+        </section>
+        <section className="min-w-0">
+          <div className="flex items-center justify-between gap-2 pb-2">
+            <p className="text-xs text-muted-foreground">
+              <T>Choose a line for each item.</T>
+            </p>
+            {addSpacer}
+          </div>
+          {list}
+        </section>
+      </div>
+    );
+  return (
+    <div className="grid gap-6 lg:min-h-[30rem] lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <section className="min-w-0 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ToggleGroup
+            variant="segmented"
+            aria-label={gt`Edit line`}
+            value={[line]}
+            onValueChange={([next]) => {
+              if (next === "top" || next === "middle" || next === "bottom") setLine(next);
+            }}
+          >
+            {(["top", "middle", "bottom"] as const).map((l) => (
+              <Toggle key={l} value={l}>
+                {labels[l]} · {layout[l].length}
+              </Toggle>
+            ))}
+          </ToggleGroup>
+          {addSpacer}
+        </div>
+        <div className="max-h-64 overflow-y-auto">{list}</div>
+        <div className="space-y-3 border-t border-border/60 pt-4">
+          <h3 className="text-sm font-medium">
+            <T>Move to this line</T>
+          </h3>
+          <div className="grid gap-1 sm:grid-cols-2">
+            {all
+              .filter((t) => t.id !== "spacer" && !items.includes(t))
+              .map((t) => (
+                <Button
+                  key={t.key}
+                  size="sm"
+                  variant="ghost"
+                  title={labels[findSidebarRowToken(layout, t.key)!.line]}
+                  onClick={() => move(t, line)}
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    <ItemFace token={t} />
+                  </span>
+                  <PlusIcon />
+                </Button>
+              ))}
+          </div>
+        </div>
+      </section>
+      <section className="flex min-h-0 min-w-0 flex-col gap-3 max-lg:order-first">
+        <PreviewSidebar layout={layout} />
+        <RowHeightChoice layout={layout} />
+      </section>
+    </div>
+  );
+}
 
 function Lane(props: {
   layout: SidebarRowLayout;
@@ -690,7 +890,7 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: { layout: SidebarRowLayout }) {
+function PreviewSidebar(props: { layout: SidebarRowLayout; strip?: boolean }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
@@ -724,7 +924,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
     <>
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <h3 className="text-sm font-medium text-foreground">
-          <T>Machines</T>
+          <T>Preview</T>
         </h3>
         <span className="flex flex-wrap items-center gap-1">
           <ToggleGroup
@@ -735,8 +935,8 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
               if (next) setSeveral(next === "several");
             }}
           >
-            <Toggle value="one">{gt`One`}</Toggle>
-            <Toggle value="several">{gt`Several`}</Toggle>
+            <Toggle value="one">{gt`One machine`}</Toggle>
+            <Toggle value="several">{gt`Several machines`}</Toggle>
           </ToggleGroup>
           <Button
             type="button"
@@ -752,16 +952,28 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
       </div>
       <div className="relative min-h-0 flex-1">
         {/* The whole box scrolls, so the wheel works anywhere over the preview. */}
-        <div className="flex h-48 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/40 px-4 py-3 lg:absolute lg:inset-0 lg:h-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div
+          className={cn(
+            "scrollbar-gutter-both flex justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/40 px-3 py-3",
+            props.strip ? "max-h-44" : "h-48 lg:absolute lg:inset-0 lg:h-auto",
+          )}
+        >
           <div
-            className="relative h-fit max-w-full shrink-0 rounded-lg bg-sidebar text-sidebar-foreground shadow-sm ring-1 ring-border/70"
-            style={{ width }}
+            className={cn(
+              "relative h-fit max-w-full shrink-0 text-sidebar-foreground",
+              props.strip ? "w-full" : "rounded-lg bg-sidebar shadow-sm ring-1 ring-border/70",
+            )}
+            style={props.strip ? undefined : { width }}
           >
             {/* Rows hover like the sidebar's, but a click only selects one: caught here before
               any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
             <ul
               role="presentation"
-              className="flex flex-col p-1"
+              className={
+                props.strip
+                  ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3 [&>li]:min-w-0 [&>li]:rounded-lg [&>li]:bg-sidebar [&>li]:shadow-xs [&>li]:ring-1 [&>li]:ring-border/60 max-sm:[&>li:nth-child(n+2)]:hidden max-lg:[&>li:nth-child(n+3)]:hidden"
+                  : "flex flex-col p-1"
+              }
               onClickCapture={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -778,7 +990,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 event.stopPropagation();
               }}
             >
-              {threads.map((sample) => (
+              {(props.strip ? threads.slice(0, 3) : threads).map((sample) => (
                 <SidebarThreadRow
                   key={sample.thread.id}
                   preview
@@ -833,11 +1045,13 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 />
               ))}
             </ul>
-            <PreviewWidthHandle
-              width={width}
-              onWidthChange={(next) => setWidth(Math.max(PREVIEW_MIN_WIDTH, Math.round(next)))}
-              onReset={() => setWidth(readSidebarWidth())}
-            />
+            {!props.strip ? (
+              <PreviewWidthHandle
+                width={width}
+                onWidthChange={(next) => setWidth(Math.max(PREVIEW_MIN_WIDTH, Math.round(next)))}
+                onReset={() => setWidth(readSidebarWidth())}
+              />
+            ) : null}
           </div>
         </div>
       </div>
