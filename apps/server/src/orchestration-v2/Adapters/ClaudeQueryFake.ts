@@ -516,7 +516,7 @@ export interface FakeClaudeQueryOptions {
       | "readMcpResource"
       | "callMcpTool"
       | "listPermissionRules"
-      | "timedOutMcpServers"
+      | "mcpRegistrationTimedOut"
       | "unavailableMcpServers"
     >
   >;
@@ -943,7 +943,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         callMcpTool:
           options.mcp?.callMcpTool ?? (() => Effect.die("ClaudeQueryFake: unexpected callMcpTool")),
         listPermissionRules: options.mcp?.listPermissionRules ?? Effect.succeed([]),
-        timedOutMcpServers: options.mcp?.timedOutMcpServers ?? [],
+        mcpRegistrationTimedOut: options.mcp?.mcpRegistrationTimedOut ?? (() => false),
         ...(options.mcp?.unavailableMcpServers === undefined
           ? {}
           : { unavailableMcpServers: options.mcp.unavailableMcpServers }),

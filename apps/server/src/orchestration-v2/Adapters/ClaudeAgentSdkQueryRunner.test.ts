@@ -306,7 +306,10 @@ it.effect(
       }
       assert.deepEqual(secondRegistrationCalls, [input.options.mcpServers]);
       assert.isUndefined(session.unavailableMcpServers);
-      assert.deepEqual(session.timedOutMcpServers, ["offline"]);
+      assert.deepEqual(
+        ["offline", "tracker", "t3-code"].filter((name) => session.mcpRegistrationTimedOut?.(name)),
+        ["offline"],
+      );
       const message = {
         type: "user",
         message: { role: "user", content: "Continue where you left off." },

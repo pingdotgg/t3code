@@ -2181,7 +2181,7 @@ export const makeClaudeQueryRunner = (
               ([name]) => name !== CLAUDE_T3_MCP_SERVER && input.retryMcpInBackground?.(name),
             )
           : [];
-      let timedOutMcpServers: ReadonlyArray<string> = [];
+      let mcpRegistrationTimedOut = (_server: string) => false;
       const closeStdio = Effect.sync(() => stdio?.close());
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
@@ -2289,16 +2289,13 @@ export const makeClaudeQueryRunner = (
                     catch: (cause) => queryRunnerError(cause, "setMcpServers"),
                   }).pipe(
                     Effect.map(({ errors }) => {
-                      const names = Object.keys(errors);
                       // Only Claude's connection timeout after the full wait counts. Pending, sign-in
                       // and immediate failures don't tell us a command stalled.
-                      timedOutMcpServers = names.filter(
-                        (name) =>
-                          name !== CLAUDE_T3_MCP_SERVER &&
-                          Object.hasOwn(foreground, name) &&
-                          errors[name]?.includes("connection timed out"),
-                      );
-                      return names;
+                      mcpRegistrationTimedOut = (name) =>
+                        name !== CLAUDE_T3_MCP_SERVER &&
+                        Object.hasOwn(foreground, name) &&
+                        errors[name]?.includes("connection timed out") === true;
+                      return Object.keys(errors);
                     }),
                     Effect.orElseSucceed(() => Object.keys(foreground)),
                     Effect.timeoutOrElse({
@@ -2359,7 +2356,7 @@ export const makeClaudeQueryRunner = (
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
       return {
         ...(stdio && { failedStdio, lostStdioRoute: stdio.lostStdioRoute }),
-        timedOutMcpServers,
+        mcpRegistrationTimedOut,
         messages: Stream.fromAsyncIterable(
           claudeQueryMessages(queryRuntime),
           (cause) => cause,
@@ -17098,6 +17095,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           for (const [key, until] of stalledMcpServers)
             if (until <= now) stalledMcpServers.delete(key);
           // Keyed on the project, so each of its worktrees doesn't wait out the same dead server.
+          // A gateway server's own config holds this session's bearer, so use what it stands for.
+          const gatewayUpstreams = mcpSession?.tools?.gatewayUpstreams;
           const startupKey = (program: string | undefined, name: string) =>
             NodeCrypto.hash(
               "sha256",
@@ -17105,7 +17104,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 program,
                 turnInput.appThread.projectId,
                 name,
-                queryOptions.mcpServers?.[name],
+                gatewayUpstreams?.get(name) ?? queryOptions.mcpServers?.[name],
               ]),
             );
           const canRetryMcp = allowMcpRetry && !hasMcpWait(turnInput.runtimePolicy.environment);
@@ -17318,7 +17317,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         firstInit &&
                         canRetryMcp &&
                         server.status === "failed" &&
-                        querySession.timedOutMcpServers?.includes(server.name) &&
+                        querySession.mcpRegistrationTimedOut?.(server.name) &&
                         // Older CLIs reject stdin setup.
                         parseSemver(message.claude_code_version ?? "") &&
                         compareSemverVersions(message.claude_code_version, "2.1.326") >= 0

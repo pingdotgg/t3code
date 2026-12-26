@@ -466,9 +466,11 @@ const openHeldStream = Effect.fn("openHeldStream")(function* (
 
 it.live("points every agent at the gateway while it is on", () =>
   Effect.gen(function* () {
-    const { route, upstream, gateway } = yield* setup;
+    const { route, upstream, gateway, logs } = yield* setup;
     {
       const tools = yield* route();
+      // Another session gets another bearer, so this is what tells the server is the same one.
+      assert.deepStrictEqual([...(tools.gatewayUpstreams ?? [])], [["logs", logs.transport]]);
       const routed = tools.servers.find((server) => server.name === "logs");
       assert.deepStrictEqual(routed?.transport, {
         type: "http",
