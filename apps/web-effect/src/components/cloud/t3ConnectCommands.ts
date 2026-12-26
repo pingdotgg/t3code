@@ -205,7 +205,7 @@ export class CheckCloudReachability extends Command.Service<CheckCloudReachabili
         connect.checkReachability(environmentId).pipe(
           Effect.map((reachability) => ({ reachability, error: null })),
           Effect.catchTags({
-            CloudLinkError: (error) =>
+            CloudEnvironmentLinkError: (error) =>
               Effect.succeed({ reachability: null, error: error.i18nMessage }),
           }),
         );

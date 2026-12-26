@@ -5,7 +5,7 @@ import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { RotateCw } from "lucide";
 
-import type { ManagedTunnelUpgrade } from "../../cloud/t3ConnectState.ts";
+import type { ManagedTunnelUpgrade } from "@t3tools/client-runtime/t3-connect-state";
 import { Button, LucideIcon } from "../../ui/index.ts";
 
 // apps/web/src/components/clerk/ClerkUserProfilePage.tsx and the tunnel meter from

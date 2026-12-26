@@ -1,5 +1,6 @@
 import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
 import { providerInstanceRemovalPrompt } from "@t3tools/client-runtime/provider-instance-settings";
+import { providerSignOutNote } from "@t3tools/client-runtime/provider-sign-in";
 import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
 import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
@@ -147,6 +148,7 @@ import {
   Alert,
   Badge,
   Button,
+  ConfirmDialog,
   LucideIcon,
   Popover,
   Settings,
@@ -656,6 +658,28 @@ const saveSettings = (patch: Parameters<typeof SaveServerSettings.make>[0]["patc
   SaveServerSettings.make({ patch }).pipe(
     agentsResult((error) => Msg.CompletedSaveSettings({ error })),
   );
+
+/** An auth step's answer: its state, and the error it left, if any. */
+const completedAuth = (
+  instanceId: ProviderInstanceId,
+  state: AgentsAuthState | null,
+  error: string | null,
+) => ({
+  authPending: null,
+  error,
+  auth: (auth: ProvidersSettingsModel["auth"]) =>
+    state === null ? auth : { ...auth, [instanceId]: state },
+  authWatching: (watching: ProviderInstanceId | null) =>
+    state !== null && AUTH_ACTIVE.has(state.phase)
+      ? instanceId
+      : watching === instanceId
+        ? null
+        : watching,
+  credentialValues: (values: ProvidersSettingsModel["credentialValues"]) =>
+    state !== null && state.interactionType !== "credentials"
+      ? { ...values, [instanceId]: {} }
+      : values,
+});
 
 const runAuth = (
   action: "read" | "start" | "accept" | "cancel" | "logout",
@@ -1584,6 +1608,7 @@ export const restoreProvidersSettings = (
   updating: [],
   updatingAll: false,
   advisoryOpen: null,
+  confirmSignOut: null,
 });
 
 const ProvidersSettingsDefinition = Html.component({
@@ -1710,6 +1735,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     acpPreparing: null,
     acpPrepareError: null,
     removal: null,
+    confirmSignOut: null,
     variableDraft: null,
     customModelDraft: null,
     customModelEdit: null,
@@ -2235,7 +2261,66 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         runAuth("cancel", instanceId, $.model.auth[instanceId]),
       ),
     PressedSignOut: ($, { instanceId }) =>
-      $.evolve({ authPending: instanceId }).run(runAuth("logout", instanceId, undefined)),
+      withRow($, instanceId, (row, environment) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const name = row.live?.displayName ?? row.driverLabel;
+        const environmentLabel = environment.environmentLabel;
+        const note = providerSignOutNote(
+          { driver: ProviderDriverKind.make(row.driver) },
+          environmentLabel,
+        );
+        return $.evolve({
+          confirmSignOut: ConfirmDialog.opened(
+            {
+              title: m(
+                msg`Sign out of ${{ provider: name }} on ${{ environment: environmentLabel }}? This stops running threads that share this sign-in. Thread history is kept.`,
+              ),
+              description: note === null ? undefined : m(note),
+              confirmLabel: m(msg("Sign out")),
+              destructive: true,
+            },
+            { instanceId, name },
+          ),
+        });
+      }),
+    ConfirmedSignOut: ($) => {
+      const confirm = $.model.confirmSignOut;
+      if (confirm === null || !confirm.open) return $.model;
+      const { instanceId, name } = confirm.subject;
+      const title = messagesFor($.reads.i18n.locale)(msg`Signed out of ${{ provider: name }}`);
+      return $.evolve({
+        confirmSignOut: ConfirmDialog.closed(confirm),
+        authPending: instanceId,
+      }).run(
+        RunProviderAuth.make({
+          action: "logout",
+          instanceId,
+          flowId: null,
+          interactionId: null,
+        }).pipe(
+          Command.match({
+            onSuccess: (state) => Msg.CompletedSignOut({ instanceId, state, title }),
+            onFailure: (error) =>
+              Msg.CompletedProviderAuth({
+                instanceId,
+                state: null,
+                error: SettingsAgentsApi.settingsAgentsErrorText(error),
+              }),
+          }),
+        ),
+      );
+    },
+    CancelledSignOut: ($) =>
+      $.evolve({ confirmSignOut: (confirm) => ConfirmDialog.closed(confirm) }),
+    CompletedSignOut: ($, { instanceId, state, title }) =>
+      $.evolve(completedAuth(instanceId, state, null)).send(
+        Toast.Owner,
+        Toast.add({ id: `provider-sign-out:${instanceId}`, variant: "success", title }),
+      ),
+    FailedCopySignInLink: ($) =>
+      $.evolve({
+        error: messagesFor($.reads.i18n.locale)(msg("Could not copy the sign-in link.")),
+      }),
     ChangedAuthMethod: ($, { instanceId, methodId }) =>
       $.evolve({ authMethod: (methods) => ({ ...methods, [instanceId]: methodId }) }),
     PressedRemoveAuthMethod: ($, { instanceId, methodId }) =>
@@ -2274,21 +2359,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         }),
       ),
     CompletedProviderAuth: ($, { instanceId, state, error }) =>
-      $.evolve({
-        authPending: null,
-        error,
-        auth: (auth) => (state === null ? auth : { ...auth, [instanceId]: state }),
-        authWatching: (watching) =>
-          state !== null && AUTH_ACTIVE.has(state.phase)
-            ? instanceId
-            : watching === instanceId
-              ? null
-              : watching,
-        credentialValues: (values) =>
-          state !== null && state.interactionType !== "credentials"
-            ? { ...values, [instanceId]: {} }
-            : values,
-      }),
+      $.evolve(completedAuth(instanceId, state, error)),
     ReceivedAuthState: ($, { state }) =>
       $.evolve({
         auth: (auth) => ({ ...auth, [state.instanceId]: state }),
@@ -2849,6 +2920,13 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         model.error === null
           ? null
           : AgentsBanner(h, { tone: "error", text: model.error, onDismiss: Msg.DismissedBanner() }),
+        ConfirmDialog.Root(h, {
+          key: "provider-sign-out",
+          m,
+          state: model.confirmSignOut,
+          onConfirm: Msg.ConfirmedSignOut(),
+          onCancel: Msg.CancelledSignOut(),
+        }),
         UsageSourcesSettings(h, { props: { environmentId: h.props.environmentId } }),
         policy?.limits?.providers?.allowedDrivers === undefined
           ? TextGeneratorsSettings(h, { props: { environmentId: h.props.environmentId } })

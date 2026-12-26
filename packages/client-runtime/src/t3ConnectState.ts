@@ -1,7 +1,10 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
-import type {
-  RelayManagedEndpoint,
-  RelayManagedEndpointProviderKind,
+import {
+  DEFAULT_MANAGED_TUNNEL_LIMIT,
+  T3CHAT_PLAN_TUNNEL_LIMITS,
+  type RelayManagedEndpoint,
+  type RelayManagedEndpointProviderKind,
+  type RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -79,4 +82,28 @@ export function resolveT3ConnectTurnOn(input: {
   return input.linkableHere && input.cloudConfigured && input.canReadRelay && input.canWriteRelay
     ? { kind: "here" }
     : { kind: "on-host" };
+}
+
+/** How this account can raise its tunnel cap: link T3 Chat, or upgrade the linked plan. */
+export type ManagedTunnelUpgrade = "link" | "pro" | "premier" | null;
+
+// Mirrors the relay's cap: a manual override is exact, otherwise the T3 Chat plan raises the default.
+export function managedTunnelCap(t3Chat: RelayT3ChatLinkResponse): {
+  readonly limit: number;
+  readonly upgrade: ManagedTunnelUpgrade;
+} {
+  if (t3Chat.maxTunnelsOverride !== undefined) {
+    return { limit: t3Chat.maxTunnelsOverride, upgrade: null };
+  }
+  if (!t3Chat.available) return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: null };
+  switch (t3Chat.link?.plan) {
+    case "premier":
+      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
+    case "pro":
+      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.pro, upgrade: "premier" };
+    case "free":
+      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "pro" };
+    case undefined:
+      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "link" };
+  }
 }

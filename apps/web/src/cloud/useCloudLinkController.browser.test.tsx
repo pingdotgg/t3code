@@ -213,6 +213,7 @@ describe("useCloudLinkController", () => {
         Cause.fail(
           new CloudEnvironmentLinkError({
             message: "environment-links failed",
+            i18nMessage: ["environment-links failed"],
             cause: new ManagedRelay.ManagedRelayRequestFailedError({
               action: "link relay environment",
               cause: null,

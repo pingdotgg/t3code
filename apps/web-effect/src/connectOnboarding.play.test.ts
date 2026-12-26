@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 
-import { CloudLinkError } from "./cloud/linkEnvironment.ts";
+import { CloudEnvironmentLinkError } from "@t3tools/client-runtime/cloud-link";
 import { CloudEnvironmentConnectRows } from "./components/cloud/CloudEnvironmentConnectList.ts";
 import { ConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialog.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -147,7 +147,7 @@ it.effect("a link state the sign-in could not read is read again, and its error 
           ...connect,
           linkState: (environmentId) =>
             (reads += 1) === 1
-              ? Effect.fail(CloudLinkError.of([msg("The relay did not answer.")]))
+              ? Effect.fail(CloudEnvironmentLinkError.of([msg("The relay did not answer.")]))
               : connect.linkState(environmentId),
         }),
       ),

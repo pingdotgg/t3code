@@ -19,8 +19,6 @@ import {
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  DEFAULT_MANAGED_TUNNEL_LIMIT,
-  T3CHAT_PLAN_TUNNEL_LIMITS,
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
   type RelayHostRequest,
@@ -28,6 +26,7 @@ import {
 } from "@t3tools/contracts/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { deadlineAfter, secondTick } from "@t3tools/client-runtime/clock";
+import { managedTunnelCap } from "@t3tools/client-runtime/t3-connect-state";
 import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -253,30 +252,6 @@ export function useManagedRelayDevices() {
     accountId,
     refresh,
   };
-}
-
-/** How this account can raise its tunnel cap: link T3 Chat, or upgrade the linked plan. */
-export type ManagedTunnelUpgrade = "link" | "pro" | "premier" | null;
-
-// Mirrors the relay's cap: a manual override is exact, otherwise the T3 Chat plan raises the default.
-function managedTunnelCap(t3Chat: RelayT3ChatLinkResponse): {
-  readonly limit: number;
-  readonly upgrade: ManagedTunnelUpgrade;
-} {
-  if (t3Chat.maxTunnelsOverride !== undefined) {
-    return { limit: t3Chat.maxTunnelsOverride, upgrade: null };
-  }
-  if (!t3Chat.available) return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: null };
-  switch (t3Chat.link?.plan) {
-    case "premier":
-      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.premier, upgrade: null };
-    case "pro":
-      return { limit: T3CHAT_PLAN_TUNNEL_LIMITS.pro, upgrade: "premier" };
-    case "free":
-      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "pro" };
-    case undefined:
-      return { limit: DEFAULT_MANAGED_TUNNEL_LIMIT, upgrade: "link" };
-  }
 }
 
 /** Refetches the account's environments and T3 Chat plan after a tunnel changes. */

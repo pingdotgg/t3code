@@ -6,6 +6,7 @@ import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -667,6 +668,104 @@ it.effect("one environment's own T3 Connect switch asks before turning its tunne
           url: "/settings/access",
           connectAccountId: "user_owner",
           primary: { connect: { link: tunnelOn } },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect("a save that failed on one environment offers Try again, which saves it there", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const servers = yield* PlayServers;
+    yield* openClients(play);
+    servers.get(BUILD_BOX).settings.failWrites(1);
+    yield* play.click(previewSwitch(true));
+    // A closed toast stays in the DOM, ending, until its exit plays.
+    const toast = Locator.and(
+      Locator.attr("data-slot", "toast"),
+      Locator.not(Locator.attr("data-ending-style", "")),
+    );
+    yield* play.expect(toast).toHaveText(/Not saved on 1 environment/);
+    assert.isFalse(servers.primary.host.serverConfig.settings.enablePreviewTunnel);
+    assert.isTrue(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
+    yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
+    yield* play.expect(previewSwitch(false)).toExist();
+    assert.isFalse(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
+    yield* play.expect(toast).toHaveCount(0);
+  }).pipe(Effect.provide(previewTunnelApp(true, true))),
+);
+
+it.effect("a switch still saving after a moment shows a spinner, and is busy until it saves", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const servers = yield* PlayServers;
+    yield* openClients(play);
+    const spinner = Locator.inside(
+      settingsSection,
+      HtmlLocator.role("status", { name: "Loading" }),
+    );
+    const busy = Locator.inside(settingsSection, Locator.attr("aria-busy", "true"));
+    servers.primary.settings.holdWrites();
+    servers.get(BUILD_BOX).settings.holdWrites();
+    yield* play.click(previewSwitch(true));
+    yield* play.expect(busy).toExist();
+    yield* play.expect(spinner).toHaveCount(0);
+    yield* TestClock.adjust("500 millis");
+    yield* play.expect(spinner).toExist();
+    yield* servers.primary.settings.releaseWrite;
+    yield* servers.get(BUILD_BOX).settings.releaseWrite;
+    yield* play.expect(busy).toHaveCount(0);
+    // Once shown, it stays a moment, so it never flashes.
+    yield* play.expect(spinner).toExist();
+    yield* TestClock.adjust("400 millis");
+    yield* play.expect(spinner).toHaveCount(0);
+  }).pipe(Effect.provide(previewTunnelApp(true, true))),
+);
+
+it.effect("an environment whose T3 Connect link can't be read says so and offers Try again", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const servers = yield* PlayServers;
+    yield* openClients(play);
+    const row = Locator.inside(
+      settingsSection,
+      Locator.text("Couldn't check T3 Connect", { exact: false }),
+    );
+    // Each read is tried again eight times, a second apart, before it counts as failed.
+    yield* TestClock.adjust("8 seconds");
+    yield* play.expect(row).toExist();
+    yield* play
+      .expect(
+        Locator.inside(
+          settingsSection,
+          Locator.text("Could not read environment cloud link state.", { exact: false }),
+        ),
+      )
+      .toExist();
+    const reads = servers.get(BUILD_BOX).connect.linkStateReads.length;
+    yield* play.click(
+      Locator.inside(settingsSection, HtmlLocator.role("button", { name: "Try again" })),
+    );
+    yield* play
+      .expect(Locator.inside(settingsSection, HtmlLocator.role("button", { name: "Checking…" })))
+      .toBeDisabled();
+    assert.isAbove(servers.get(BUILD_BOX).connect.linkStateReads.length, reads);
+    yield* TestClock.adjust("8 seconds");
+    yield* play
+      .expect(Locator.inside(settingsSection, HtmlLocator.role("button", { name: "Try again" })))
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/settings/access",
+          connectAccountId: "user_owner",
+          primary: { connect: { link: tunnelOn } },
+          saved: [
+            { environmentId: BUILD_BOX, label: "Build box", connect: { linkStateFails: true } },
+          ],
         }),
         TestGlobalEvents.layer,
       ),

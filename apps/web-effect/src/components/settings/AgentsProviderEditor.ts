@@ -49,6 +49,7 @@ import { SettingsSelect } from "./DataSelect.ts";
 import {
   Button,
   Checkbox,
+  CopyButton,
   Input,
   LinkButton,
   LucideIcon,
@@ -1128,6 +1129,19 @@ export const AccountRow = (
             ? LinkButton(h, { href: state.url, variant: "outline", size: "compact" })
                 .on("click", Msg.PressedOpenSignIn({ instanceId }))
                 .children(Icons.externalLink(h, 12), m(msg("Open browser")))
+            : null,
+          // apps/web's CopySignInLinkButton: a copied link still records consent, as opening it does.
+          state.url
+            ? CopyButton(h, {
+                key: `copy-sign-in:${instanceId}`,
+                text: state.url,
+                label: m(msg("Copy sign-in link")),
+                iconOnly: true,
+                size: "icon-sm",
+                disabled: pending,
+                onCopied: Msg.PressedOpenSignIn({ instanceId }),
+                onFailed: () => Msg.FailedCopySignInLink(),
+              })
             : null,
           Button(h, {
             variant: "ghost-muted",

@@ -1,6 +1,7 @@
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
+import * as Subscription from "effect/ui/Subscription";
 import * as Html from "effect/ui/html/Html";
 import {
   type AccessEnvironment,
@@ -33,11 +34,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Clock from "effect/Clock";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 import { CloudConfigured } from "../../cloud/publicConfig.ts";
-import { isManagedTunnelActive } from "../../cloud/t3ConnectState.ts";
+import { isManagedTunnelActive } from "@t3tools/client-runtime/t3-connect-state";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
@@ -54,23 +56,30 @@ import * as CloudAuth from "../../services/CloudAuth.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import * as T3Connect from "../../services/T3Connect.ts";
-import { Button, ConfirmDialog, Dialog, Settings, Switch, Table, Toast } from "../../ui/index.ts";
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  Settings,
+  Spinner,
+  Switch,
+  Table,
+  Toast,
+} from "../../ui/index.ts";
 import {
   CloudLinkTag,
   cloudAuthSubscription,
   OpenCloudSignIn,
 } from "../cloud/t3ConnectCommands.ts";
+import {
+  AccessSettingId as AccessSettingIdSchema,
+  AccessSettingRetries,
+  accessSettingRetryToastId,
+  parseAccessSettingRetryToastId,
+} from "./accessSettingRetry.ts";
 
 /** The settings search target of the switches that write to every environment at once. */
 export const ACCESS_SETTINGS_SECTION_ID = "access-settings";
-
-const AccessSettingIdSchema = Schema.Literals([
-  "approval",
-  "tunnel",
-  "preview",
-  "activity",
-  "webhooks",
-]);
 
 const SaveTarget = Schema.Struct({ environmentId: EnvironmentId, throughTunnel: Schema.Boolean });
 
@@ -198,6 +207,9 @@ const AccessSettingsSectionMessage = UiSchema.TaggedEnum({
     result: SaveResult,
   },
   PressedRetryLinks: {},
+  PressedRetrySave: { toastId: Schema.String },
+  TurnedSlow: { id: AccessSettingIdSchema, at: Schema.Number },
+  EndedSlow: { id: AccessSettingIdSchema },
   PressedShowPermissions: {},
   ClosedPermissions: {},
 });
@@ -211,6 +223,8 @@ const AccessSettingsSectionModel = Schema.Struct({
   saves: Schema.Number,
   confirmTunnelOff: ConfirmDialog.State(TunnelOff),
   permissionsOpen: Schema.Boolean,
+  /** apps/web's delayed spinner: a save still running after a moment, and when it showed. */
+  slow: Schema.Array(Schema.Struct({ id: AccessSettingIdSchema, since: Schema.Number })),
 });
 type Model = typeof AccessSettingsSectionModel.Type;
 
@@ -295,6 +309,9 @@ const TITLES = {
   webhooks: msg("Hold webhooks while offline"),
 } as const satisfies Record<AccessSettingId, unknown>;
 
+const SLOW_SAVE_MS = 500;
+const SLOW_MIN_VISIBLE_MS = 400;
+
 /** Starts a save: the picked value shows at once and the writes go out. */
 const startSave = (
   model: Model,
@@ -364,7 +381,7 @@ export const AccessSettingsSection = Html.component({
           : undefined,
     },
   },
-  restore: (model) => ({ ...model, confirmTunnelOff: null, permissionsOpen: false }),
+  restore: (model) => ({ ...model, confirmTunnelOff: null, permissionsOpen: false, slow: [] }),
 })
   .make({
     init: () => ({
@@ -373,11 +390,50 @@ export const AccessSettingsSection = Html.component({
       saves: 0,
       confirmTunnelOff: null,
       permissionsOpen: false,
+      slow: [],
     }),
-    subscriptions: () => [
+    subscriptions: ({ model }) => [
       cloudAuthSubscription("access-settings-auth", (auth) =>
         AccessSettingsSectionMessage.ReceivedCloudAuth({ auth }),
       ),
+      Subscription.make(
+        "access-settings-retries",
+        Stream.unwrap(
+          Effect.map(AccessSettingRetries, (retries) =>
+            retries.retries.pipe(
+              Stream.map((toastId) => AccessSettingsSectionMessage.PressedRetrySave({ toastId })),
+            ),
+          ),
+        ),
+      ),
+      ...ACCESS_SETTINGS.map(({ id }) => {
+        const saving = model.pending.some((change) => change.id === id && change.saving);
+        const slow = model.slow.find((entry) => entry.id === id);
+        if (saving && slow === undefined) {
+          return Subscription.make("access-settings-slow", id, (id) =>
+            Stream.fromEffect(
+              Effect.sleep(SLOW_SAVE_MS).pipe(
+                Effect.andThen(Clock.currentTimeMillis),
+                Effect.map((at) => AccessSettingsSectionMessage.TurnedSlow({ id, at })),
+              ),
+            ),
+          );
+        }
+        // Once shown, it stays a moment, so a save that ends just after never flashes it.
+        if (!saving && slow !== undefined) {
+          return Subscription.make("access-settings-unslow", id, (id) =>
+            Stream.fromEffect(
+              Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) =>
+                  Effect.sleep(Math.max(0, slow.since + SLOW_MIN_VISIBLE_MS - now)),
+                ),
+                Effect.as(AccessSettingsSectionMessage.EndedSlow({ id })),
+              ),
+            ),
+          );
+        }
+        return null;
+      }),
     ],
     update: {
       ReceivedCloudAuth: ($, { auth }) => $.evolve({ auth }),
@@ -474,7 +530,11 @@ export const AccessSettingsSection = Html.component({
           : next.send(
               Toast.Owner,
               Toast.add({
-                id: `access-settings:${id}`,
+                id: accessSettingRetryToastId({
+                  id,
+                  on,
+                  environmentIds: result.failed.map(({ environmentId }) => environmentId),
+                }),
                 variant: "error",
                 title: failure.title,
                 description: failure.message,
@@ -482,6 +542,22 @@ export const AccessSettingsSection = Html.component({
             );
       },
       PressedRetryLinks: ($) => $.run(RetryLinks.make().pipe(Command.asNoop)),
+      PressedRetrySave: ($, { toastId }) => {
+        const retry = parseAccessSettingRetryToastId(toastId);
+        if (retry === null) return $.model;
+        const closed = $.send(Toast.Owner, Toast.close(toastId));
+        const m = messagesFor($.reads.i18n.locale);
+        const entries = entriesOf($.model, $.queries, $.reads.cloud, m);
+        if (isAccessSettingSaving(retry.id, entries)) return closed;
+        const started = startSave($.model, entries, retry.id, retry.on, retry.environmentIds);
+        return closed.evolve(started.model).run(started.command);
+      },
+      TurnedSlow: ($, { id, at }) =>
+        $.model.pending.some((change) => change.id === id && change.saving)
+          ? $.evolve({ slow: (slow) => [...slow, { id, since: at }] })
+          : $.model,
+      EndedSlow: ($, { id }) =>
+        $.evolve({ slow: (slow) => slow.filter((entry) => entry.id !== id) }),
       PressedShowPermissions: ($) => $.evolve({ permissionsOpen: true }),
       ClosedPermissions: ($) => $.evolve({ permissionsOpen: false }),
     },
@@ -522,6 +598,7 @@ export const AccessSettingsSection = Html.component({
                 title,
                 presence === "checking" ? m(msg("Checking…")) : m(DESCRIPTIONS[id]),
                 settings,
+                model.slow.some((entry) => entry.id === id),
                 m,
               ).key(id);
             }),
@@ -622,6 +699,7 @@ const AccessSwitch = (
   title: string,
   description: string,
   settings: ReadonlyArray<AccessSettingsEnvironment>,
+  slow: boolean,
   m: Messages,
 ) => {
   const state = scopedSwitch(
@@ -638,14 +716,20 @@ const AccessSwitch = (
         : h.span
             .class("block whitespace-pre-line text-muted-foreground")
             .children(state.mixed ? state.note : (state.details ?? state.note)),
-    control: Switch(h, {
-      label: title,
-      mixed: state.mixed,
-      checked: state.value,
-      disabled: state.disabled,
-      onCheckedChange: (on) =>
-        saving ? undefined : AccessSettingsSectionMessage.ToggledSetting({ id, on }),
-    }),
+    control: h.div.class("flex items-center gap-2").children(
+      h.span
+        .class("flex size-4 items-center justify-center")
+        .children(slow ? Spinner(h, { size: 16, resolve: m }) : null),
+      Switch(h, {
+        label: title,
+        mixed: state.mixed,
+        checked: state.value,
+        disabled: state.disabled,
+        element: h.button.attr("aria-busy", saving ? "true" : "false"),
+        onCheckedChange: (on) =>
+          saving ? undefined : AccessSettingsSectionMessage.ToggledSetting({ id, on }),
+      }),
+    ),
   });
 };
 

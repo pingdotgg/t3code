@@ -41,6 +41,7 @@ const CopyButtonProps = Schema.Struct({
   variant: Schema.optional(Schema.Literals(BUTTON_VARIANTS)),
   size: Schema.optional(Schema.Literals(BUTTON_SIZES)),
   iconOnly: Schema.optional(Schema.Boolean),
+  disabled: Schema.optional(Schema.Boolean),
 });
 
 export const CopyButtonMessage = UiSchema.TaggedEnum({
@@ -52,6 +53,7 @@ export const CopyButtonMessage = UiSchema.TaggedEnum({
 
 export const CopyButtonEvents = UiSchema.TaggedEnum({
   FailedCopy: { message: Schema.String },
+  Copied: {},
 });
 
 // `switch`: a press replaces a copy still running, so only the latest result arrives.
@@ -90,7 +92,8 @@ export const CopyButtonComponent = Html.component({
     // A pending reset would flip a repeated copy back before its own result arrives.
     PressedCopy: ($) =>
       $.run(Command.interrupt(WaitBeforeReset), CopyText.make({ text: $.props.text })),
-    SucceededCopyText: ($) => $.evolve({ copied: true }).run(WaitBeforeReset.make({})),
+    SucceededCopyText: ($) =>
+      $.evolve({ copied: true }).run(WaitBeforeReset.make({})).emit(CopyButtonEvents.Copied()),
     FailedCopyText: ($, { message }) =>
       $.evolve({ copied: false }).emit(CopyButtonEvents.FailedCopy({ message })),
     CompletedWaitBeforeReset: ($) => $.evolve({ copied: false }),
@@ -104,6 +107,7 @@ export const CopyButtonComponent = Html.component({
         variant: h.props.variant ?? "ghost-muted",
         size: h.props.size ?? (h.props.iconOnly ? "icon-xs" : "xs"),
         onPress: CopyButtonMessage.PressedCopy(),
+        disabled: h.props.disabled,
         element,
       })
         .attr("data-slot", "copy-button")
@@ -144,10 +148,13 @@ export const CopyButton = <M>(
     readonly variant?: ButtonVariant | undefined;
     readonly size?: ButtonSize | undefined;
     readonly iconOnly?: boolean | undefined;
+    readonly disabled?: boolean | undefined;
     readonly onFailed?: ((message: string) => M | undefined) | undefined;
+    /** Hears a copy that reached the clipboard. */
+    readonly onCopied?: M | undefined;
   },
 ) => {
-  const onFailed = options.onFailed;
+  const { onFailed, onCopied } = options;
   return CopyButtonComponent(h, {
     key: options.key,
     props: {
@@ -157,7 +164,8 @@ export const CopyButton = <M>(
       variant: options.variant,
       size: options.size,
       iconOnly: options.iconOnly,
+      disabled: options.disabled,
     },
-    onEmit: (event) => onFailed?.(event.message),
+    onEmit: (event) => (event._tag === "Copied" ? onCopied : onFailed?.(event.message)),
   });
 };

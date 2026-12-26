@@ -147,7 +147,7 @@ export class ConnectRelayEnvironment extends Command.Service<ConnectRelayEnviron
         connect.connectRelayEnvironment(environmentId, label).pipe(
           Effect.as<ConnectOutcome>({ error: null, traceId: null }),
           Effect.catchTags({
-            CloudLinkError: (error) =>
+            CloudEnvironmentLinkError: (error) =>
               Effect.logError("[t3-connect] Could not connect environment", { error }).pipe(
                 Effect.as<ConnectOutcome>({
                   error: error.i18nMessage,

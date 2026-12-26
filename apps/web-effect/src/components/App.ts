@@ -166,6 +166,11 @@ import { AppView } from "./app/AppView.ts";
 import { parseThreadToastId, threadToastIcon } from "./app/ThreadNotifications.ts";
 
 import { RunAccessAction } from "./settings/AgentsCommands.ts";
+import {
+  AccessSettingRetries,
+  parseAccessSettingRetryToastId,
+  RetryAccessSetting,
+} from "./settings/accessSettingRetry.ts";
 import { OpenLocalWorkspace, PasteAsText } from "./app/desktopCommands.ts";
 import { desktopMenuMessage, desktopThemeOf, systemUiLanguageChanges } from "./app/desktopShell.ts";
 import * as DesktopShell from "../services/desktop/DesktopShell.ts";
@@ -1911,6 +1916,7 @@ export const AppNoDeps = Html.component({
       PressedHostRequestToast: ($, { choice }) => $.run(ChooseHostRequestToast.make({ choice })),
       PressedProjectCloneToast: ($, { project, choice }) =>
         $.run(ChooseProjectCloneAction.make({ project, choice })),
+      PressedAccessSettingRetry: ($, { toastId }) => $.run(RetryAccessSetting.make({ toastId })),
       PressedConnectDeviceDecision: ($, { decision, linkId }) =>
         $.run(
           RunAccessAction.make({
@@ -2550,6 +2556,13 @@ export const AppNoDeps = Html.component({
                       onPress: AppMessage.PressedReplaceLinkedDraft({ threadKey: linkedThreadKey }),
                     };
                   }
+                  // apps/web's failed Sharing & access save offers to save it again.
+                  if (parseAccessSettingRetryToastId(toast.id) !== null) {
+                    return {
+                      label: messagesFor(model.locale)(msg("Try again")),
+                      onPress: AppMessage.PressedAccessSettingRetry({ toastId: toast.id }),
+                    };
+                  }
                   if (parseOpenLinkToastId(toast.id) !== null) {
                     return {
                       label: messagesFor(model.locale)(msg("Open link")),
@@ -2652,6 +2665,7 @@ export const AppNoDeps = Html.component({
         Layer.provideMerge(PermissionUpdateNoticesService.layer),
       ),
       ChooseProjectCloneAction.layer.pipe(Layer.provideMerge(ProjectCloneToastsService.layer)),
+      RetryAccessSetting.layer.pipe(Layer.provideMerge(AccessSettingRetries.layer)),
       LegacyThreadMigration.layer,
     ]),
     Component.provide(

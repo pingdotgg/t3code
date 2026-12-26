@@ -12,7 +12,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { Server } from "lucide";
 
-import { managedTunnelCap } from "../../cloud/t3ConnectState.ts";
+import { managedTunnelCap } from "@t3tools/client-runtime/t3-connect-state";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, Empty, InlineButton, LucideIcon, Toast } from "../../ui/index.ts";

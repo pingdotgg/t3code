@@ -50,6 +50,7 @@ import {
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
 import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
+import { visibleModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering";
 import {
   AlarmClock,
   ArrowRight,
@@ -612,6 +613,29 @@ const withShownModel = (
   return automatic === null
     ? draft
     : { ...draft, modelInstanceId: automatic.instanceId, model: automatic.model };
+};
+
+/**
+ * The picker's models, less the ones Settings hides, in its order, as apps/web's; the task's own
+ * model stays listed though hidden after it was picked.
+ */
+const pickerModels = (
+  models: ReadonlyArray<SettingsDataApi.DataModelOption>,
+  source: SettingsDataApi.DataScheduledTaskModelSource | null,
+  kept: TaskDraft,
+): ReadonlyArray<SettingsDataApi.DataModelOption> => {
+  const preferences = source?.settings.providerModelPreferences;
+  if (preferences == null) return models;
+  const providers = [...new Set(models.map(({ provider }) => provider))];
+  return providers.flatMap((provider) =>
+    visibleModelsForProviderInstance(
+      models.flatMap((option) =>
+        option.provider === provider ? [{ ...option, slug: option.model }] : [],
+      ),
+      preferences[provider],
+      kept.modelInstanceId === provider ? kept.model : null,
+    ).map(({ slug: _, ...option }) => option),
+  );
 };
 
 export const ScheduledTasksSettings = Html.component({
@@ -1338,6 +1362,7 @@ export const ScheduledTasksSettings = Html.component({
                     ),
                   );
 
+        const shown = withShownModel(draft, model.models);
         const offersThreadModes =
           draftEnvironment !== null &&
           (tasks?.threadModeEnvironments.includes(draftEnvironment) ?? false);
@@ -1960,13 +1985,11 @@ export const ScheduledTasksSettings = Html.component({
                                 key: "draft-model",
                                 props: {
                                   label: m(msg("Model")),
-                                  value: (() => {
-                                    const shown = withShownModel(draft, model.models);
-                                    return shown.model === "" || shown.modelInstanceId === null
+                                  value:
+                                    shown.model === "" || shown.modelInstanceId === null
                                       ? null
-                                      : { instanceId: shown.modelInstanceId, model: shown.model };
-                                  })(),
-                                  models: model.models,
+                                      : { instanceId: shown.modelInstanceId, model: shown.model },
+                                  models: pickerModels(model.models, model.modelSource, shown),
                                   optionValues: draft.modelOptions,
                                   // A bound thread keeps its own model; the saved one only seeds new threads.
                                   showOptions: draft.threadId === null,
