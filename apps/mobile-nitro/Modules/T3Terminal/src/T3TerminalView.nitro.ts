@@ -41,6 +41,8 @@ export declare class T3TerminalView extends View {
   writeOutput(data: string, reset: boolean): void;
   /** Drops the input field's IME composition after input that bypassed it. */
   resetInput(): void;
+  /** Returns to the prompt for input that bypassed the field, which does so itself. */
+  scrollToBottom(): void;
   dismissKeyboard(): void;
 
   setOnInput(listener?: (data: string) => void): void;

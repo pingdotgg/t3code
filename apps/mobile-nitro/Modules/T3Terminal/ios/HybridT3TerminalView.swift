@@ -43,6 +43,10 @@ final class HybridT3TerminalView: HybridT3TerminalViewSpec {
     view.resetInputField()
   }
 
+  func scrollToBottom() throws {
+    view.scrollToBottom()
+  }
+
   func dismissKeyboard() throws {
     view.dismissKeyboard()
   }

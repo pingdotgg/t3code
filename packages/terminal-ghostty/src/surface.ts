@@ -1201,7 +1201,7 @@ export class GhosttyTerminalSurface {
     this.pasteShortcutToken += 1;
     if (text.length === 0) return;
     const encoded = this.core.encodePaste(text);
-    if (encoded.length > 0) this.options.onData(encoded);
+    if (encoded.length > 0) this.sendUserInput(encoded);
   }
 
   // The terminal selection is the only browser-readable PRIMARY-like buffer.
@@ -1350,6 +1350,16 @@ export class GhosttyTerminalSurface {
     this.forceFullRender = true;
     this.scrollbarDirty = true;
     this.requestRender();
+  }
+
+  /** Brings a view left in history back to the prompt; call it for input the user typed or pasted. */
+  revealPrompt(): void {
+    if (!this.input.readOnly && !this.isAtBottom()) this.scrollToBottom();
+  }
+
+  private sendUserInput(data: string): void {
+    this.revealPrompt();
+    this.options.onData(data);
   }
 
   isAtBottom(): boolean {
@@ -1516,7 +1526,7 @@ export class GhosttyTerminalSurface {
               this.pasteShortcutToken += 1;
               if (text.length === 0) return;
               if (this.pasteShortcutGesture === gesture) gesture.readText = text;
-              this.options.onData(this.core.encodePaste(text));
+              this.sendUserInput(this.core.encodePaste(text));
             },
             () => {},
           );
@@ -1558,7 +1568,9 @@ export class GhosttyTerminalSurface {
         snapshot.cursorY,
       ).text.trimEnd();
     }
-    this.options.onData(data);
+    // Kitty sessions can report a bare modifier, which may only start Shift+PageUp or a copy chord.
+    if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) this.options.onData(data);
+    else this.sendUserInput(data);
   };
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
@@ -1683,7 +1695,7 @@ export class GhosttyTerminalSurface {
     // The native paste won the race with actual text; a pending clipboard read
     // must not double. An empty native paste leaves the read as the only path.
     this.pasteShortcutToken += 1;
-    this.options.onData(this.core.encodePaste(data));
+    this.sendUserInput(this.core.encodePaste(data));
   };
 
   // Text is about to land in the textarea; the input handler reads the whole value as typed.
@@ -1743,6 +1755,7 @@ export class GhosttyTerminalSurface {
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
     this.composing = true;
+    this.revealPrompt();
     // The PTY only receives committed text. Let the native textarea draw the
     // preedit and its selection at the cursor until the IME commits or cancels.
     this.sizeComposition();
@@ -1772,7 +1785,7 @@ export class GhosttyTerminalSurface {
     this.input.style.width = "1px";
     this.input.style.transform = "";
     const data = this.input.value || event.data;
-    if (data.length > 0) this.options.onData(data);
+    if (data.length > 0) this.sendUserInput(data);
     this.input.value = "";
     this.compositionInputToSuppress = data;
     this.compositionSuppressionTimer = window.setTimeout(() => {
@@ -1795,7 +1808,7 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.clearCompositionInputSuppression();
-    if (data.length > 0) this.options.onData(data);
+    if (data.length > 0) this.sendUserInput(data);
     this.input.value = "";
   };
 

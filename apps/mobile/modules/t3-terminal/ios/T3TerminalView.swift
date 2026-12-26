@@ -606,6 +606,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     sentInput = Self.inputSentinel
   }
 
+  func scrollToBottom() {
+    terminalViewport.scrollToBottom()
+  }
+
   private var hasSurface: Bool {
     terminalViewport.hasTerminal
   }

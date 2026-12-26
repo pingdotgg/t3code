@@ -443,7 +443,12 @@ function ThreadTerminal(props: {
   const pasteText = (readText: () => Promise<string>) =>
     pasteSession.paste({
       readText,
-      write: writeInput,
+      write: async (data, phase) => {
+        if (!(await writeInput(data, phase))) return false;
+        // An empty or failed clipboard read sends nothing, so it leaves the scroll position alone.
+        if (phase === undefined || phase === "start") surface.current?.scrollToBottom();
+        return true;
+      },
       onReadError: (cause) => {
         console.error(
           `Failed to read the clipboard for a paste into terminal ${terminalId}.`,
@@ -547,6 +552,7 @@ function ThreadTerminal(props: {
       return;
     }
     writeModifiedInput(action.data);
+    surface.current?.scrollToBottom();
   };
 
   const showsSurface =

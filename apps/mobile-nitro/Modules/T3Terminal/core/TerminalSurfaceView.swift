@@ -637,6 +637,10 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
     sentInput = Self.inputSentinel
   }
 
+  public func scrollToBottom() {
+    terminalViewport.scrollToBottom()
+  }
+
   public func dismissKeyboard() {
     inputField.resignFirstResponder()
   }

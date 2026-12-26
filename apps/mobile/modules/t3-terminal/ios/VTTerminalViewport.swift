@@ -206,7 +206,7 @@ final class VTTerminalViewport: UIView {
   }
 
   func scrollToBottom() {
-    guard let terminal else { return }
+    guard let terminal, !terminalFlag(GHOSTTY_TERMINAL_DATA_VIEWPORT_ACTIVE) else { return }
     var scroll = GhosttyTerminalScrollViewport()
     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM
     ghostty_terminal_scroll_viewport(terminal, scroll)

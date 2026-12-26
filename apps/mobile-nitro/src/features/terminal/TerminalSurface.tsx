@@ -84,6 +84,8 @@ export interface TerminalAccessoryItem {
 export interface TerminalSurfaceHandle {
   /** Drops the native field's IME context after input that bypassed it. */
   readonly resetInput: () => void;
+  /** Returns to the prompt for input that bypassed the native field, which does so itself. */
+  readonly scrollToBottom: () => void;
   readonly dismissKeyboard: () => void;
 }
 
@@ -165,6 +167,7 @@ export function TerminalSurface(
     props.handle,
     () => ({
       resetInput: () => view?.resetInput(),
+      scrollToBottom: () => view?.scrollToBottom(),
       dismissKeyboard: () => view?.dismissKeyboard(),
     }),
     [view],
