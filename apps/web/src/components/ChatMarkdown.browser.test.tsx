@@ -250,6 +250,11 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
 } from "@t3tools/shared/markdownClipboard";
+import {
+  captureAssistantTextSelection,
+  createAssistantTextSelector,
+  resolveAssistantCitationRange,
+} from "../lib/assistantTextSelection";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,
@@ -1052,6 +1057,58 @@ describe("ChatMarkdown media previews", () => {
       ]);
       expect(audio[0]!.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
     });
+  });
+});
+
+describe("ChatMarkdown quotes", () => {
+  it("keeps the names of chips, and still finds quotes saved without them", async () => {
+    setup();
+    await using screen = await render(
+      <div data-assistant-citation-source="reply">
+        <ChatMarkdown
+          cwd="/tmp/project"
+          threadRef={{
+            environmentId: EnvironmentId.make("models"),
+            threadId: ThreadId.make("thread"),
+          }}
+          skills={[{ name: "design-kit", displayName: "Design Kit" }]}
+          text={[
+            "# Design Kit",
+            "$design-kit is ready for the page you asked about.",
+            "Ask model:codex/gpt-6.1 or $design-kit.",
+            "Play ![](talk.mp3) now.",
+          ].join("\n\n")}
+        />
+      </div>,
+    );
+    const source = screen.container.querySelector<HTMLElement>("[data-assistant-citation-source]")!;
+    const heading = source.querySelector("h1")!;
+    const [, sentence, audio] = source.querySelectorAll("p");
+    const quote = (node: Node) => {
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(node);
+      return captureAssistantTextSelection(screen.container, selection)!.selector;
+    };
+
+    const quoted = quote(sentence!);
+    expect(quoted.text).toBe("Ask GPT-6.1 or Design Kit.");
+    expect(resolveAssistantCitationRange(source, quoted)!.toString()).toBe(quoted.text);
+    const chip = sentence!.querySelector("button")!;
+    const model = quote(chip);
+    expect(model.text).toBe("GPT-6.1");
+    expect(chip.contains(resolveAssistantCitationRange(source, model)!.startContainer)).toBe(true);
+    expect(quote(audio!).text).toContain("Play talk.mp3");
+
+    // What a quote saved before this read: the same reply with no chip names.
+    const saved = "Design Kit\n is ready for the page you asked about.\nAsk  or .";
+    const savedQuote = (text: string) =>
+      createAssistantTextSelector(saved, saved.indexOf(text), saved.indexOf(text) + text.length)!;
+    expect(resolveAssistantCitationRange(source, savedQuote("Ask  or ."))!.toString()).toBe(
+      quoted.text,
+    );
+    // The heading's saved context also fits the chip that repeats its words.
+    const savedHeading = resolveAssistantCitationRange(source, savedQuote("Design Kit"))!;
+    expect(heading.contains(savedHeading.startContainer)).toBe(true);
   });
 });
 

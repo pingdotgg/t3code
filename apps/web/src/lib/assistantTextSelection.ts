@@ -40,59 +40,117 @@ export function findAssistantCitationSourceAnchor(
   return range ? { source, range, viewport } : null;
 }
 
-const CONTROL_SELECTOR = "button, input, textarea, select, [role=button], [contenteditable]";
-const EXCLUDED_SELECTOR = `${CONTROL_SELECTOR}, ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
+const CHIP_LABEL_SELECTOR = "[data-slot=context-chip-label]";
+const NON_TEXT_SELECTOR = `input, textarea, select, [role=button], [contenteditable], ${MARKDOWN_CHROME_SELECTOR}, [hidden], [aria-hidden=true], script, style, template, noscript, svg`;
+const EXCLUDED_SELECTOR = `button, ${NON_TEXT_SELECTOR}`;
 const BLOCK_SELECTOR =
   "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, td, th, tr, ul";
 
 /** A text node, or a whole rendered formula standing for its TeX. */
-type TextChunk = { node: Text | Element; start: number; end: number };
+type TextChunk = {
+  node: Text | Element;
+  start: number;
+  end: number;
+  /** A block or line break lies between this chunk and the one before it. */
+  separated: boolean;
+  /** Text of a chip's name inside a button, which quotes left out before they kept chip names. */
+  chipName: boolean;
+};
+type TextStream = { text: string; chunks: TextChunk[]; hasChipNames: boolean };
 
 const isText = (node: Node): node is Text => node.nodeType === 3;
 
-function readAssistantText(root: HTMLElement) {
+/** The element holding a chip's name, when `excluded` is a chip's button or the button around the
+ * name. Every other button is a control. A chip's trigger may replace its `data-slot`, so the
+ * label is what marks it. */
+function chipNameOf(excluded: Element): Element | null {
+  if (excluded.tagName !== "BUTTON" || excluded.matches(NON_TEXT_SELECTOR)) return null;
+  if (excluded.parentElement?.matches(CHIP_LABEL_SELECTOR)) return excluded;
+  for (const child of excluded.childNodes) {
+    if (child.nodeType === 1 && (child as Element).matches(CHIP_LABEL_SELECTOR)) {
+      return child as Element;
+    }
+  }
+  return null;
+}
+
+function textStreamBuilder() {
   const parts: string[] = [];
-  const chunks: TextChunk[] = [];
+  const stream: TextStream = { text: "", chunks: [], hasChipNames: false };
   let length = 0;
+  return {
+    append(node: Text | Element, text: string, separated: boolean, chipName: boolean) {
+      if (separated && length > 0) {
+        parts.push("\n");
+        length += 1;
+      }
+      stream.chunks.push({ node, start: length, end: length + text.length, separated, chipName });
+      stream.hasChipNames ||= chipName;
+      parts.push(text);
+      length += text.length;
+    },
+    finish(): TextStream {
+      stream.text = parts.join("");
+      return stream;
+    },
+  };
+}
+
+function readAssistantText(root: HTMLElement): TextStream {
+  const builder = textStreamBuilder();
   let separator = false;
 
-  const append = (node: Text | Element, text: string) => {
-    if (separator && length > 0) {
-      parts.push("\n");
-      length += 1;
-    }
+  const append = (node: Text | Element, text: string, chipName: boolean) => {
+    builder.append(node, text, separator, chipName);
     separator = false;
-    chunks.push({ node, start: length, end: length + text.length });
-    parts.push(text);
-    length += text.length;
   };
 
-  const visit = (node: Node) => {
+  const visit = (node: Node, chipName: boolean) => {
     if (node.nodeType === 3) {
       const text = node as Text;
-      if (text.length > 0) append(text, text.data);
+      if (text.length > 0) append(text, text.data, chipName);
       return;
     }
     if (node.nodeType !== 1) return;
     const element = node as Element;
-    if (element.matches(EXCLUDED_SELECTOR)) return;
-    const block = element.matches(BLOCK_SELECTOR);
-    if (block || element.tagName === "BR") separator = true;
+    if (element.matches(EXCLUDED_SELECTOR)) {
+      const name = chipNameOf(element);
+      if (name !== null) for (const child of name.childNodes) visit(child, true);
+      return;
+    }
+    // A chip's name is inline, and blocks inside it must not move the breaks of the text around it.
+    const block = !chipName && element.matches(BLOCK_SELECTOR);
+    if (block || (!chipName && element.tagName === "BR")) separator = true;
     if (element.matches("[data-markdown-math]")) {
-      append(element, element.getAttribute("data-markdown-copy")?.trim() ?? "");
+      append(element, element.getAttribute("data-markdown-copy")?.trim() ?? "", chipName);
     } else {
-      for (const child of element.childNodes) visit(child);
+      for (const child of element.childNodes) visit(child, chipName);
     }
     if (block) separator = true;
   };
 
-  visit(root);
-  return { text: parts.join(""), chunks };
+  visit(root, false);
+  return builder.finish();
+}
+
+/** The text as quotes read it before they kept chip names, rebuilt without walking the DOM again. */
+function withoutChipNames(stream: TextStream): TextStream {
+  const builder = textStreamBuilder();
+  let separator = false;
+  for (const chunk of stream.chunks) {
+    separator ||= chunk.separated;
+    if (chunk.chipName) continue;
+    builder.append(chunk.node, stream.text.slice(chunk.start, chunk.end), separator, false);
+    separator = false;
+  }
+  return builder.finish();
 }
 
 function excludedAncestor(node: Node): Element | null {
   const element = node.nodeType === 1 ? (node as Element) : node.parentElement;
-  return element?.closest(EXCLUDED_SELECTOR) ?? null;
+  const excluded = element?.closest(EXCLUDED_SELECTOR) ?? null;
+  if (excluded === null || !chipNameOf(excluded)?.contains(node)) return excluded;
+  return excluded.parentElement === null ? null : excludedAncestor(excluded.parentElement);
 }
 
 function isUsableRange(root: HTMLElement, range: Range): boolean {
@@ -212,8 +270,18 @@ export function resolveAssistantCitationRange(
   selector: AssistantTextSelector,
 ): Range | null {
   if (excludedAncestor(root) !== null) return null;
-  const stream = readAssistantText(root);
-  const match = findAssistantCitationText(stream.text, selector);
+  let stream = readAssistantText(root);
+  let match = findAssistantCitationText(stream.text, selector);
+  // A quote saved before chip names were kept counts its place and context without them. Such a
+  // quote is not found at its saved place here, and only then is the earlier reading tried.
+  if (match?.start !== selector.start && stream.hasChipNames) {
+    const earlier = withoutChipNames(stream);
+    const earlierMatch = findAssistantCitationText(earlier.text, selector);
+    if (earlierMatch !== null && (match === null || earlierMatch.start === selector.start)) {
+      stream = earlier;
+      match = earlierMatch;
+    }
+  }
   if (match === null) return null;
 
   const start = rawTextOffset(stream.text, match.start);
