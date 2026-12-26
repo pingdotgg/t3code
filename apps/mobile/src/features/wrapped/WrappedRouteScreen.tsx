@@ -411,6 +411,10 @@ export function WrappedRouteScreen() {
           <SlideButton label={gt`Back`} onPress={handleClose} />
 
           {unread.length > 0 ? <SlideButton label={gt`Reconnect`} onPress={reconnect} /> : null}
+
+          {live.isLoading && !isBusy && !isTooFew && live.report !== null ? (
+            <SlideButton label={gt`Start anyway`} onPress={() => setPlaying(live.report)} />
+          ) : null}
         </View>
 
         <View style={{ marginLeft: "auto" }}>
@@ -423,9 +427,9 @@ export function WrappedRouteScreen() {
             />
           ) : (
             <SlideButton
-              label={isBusy ? gt`Reading your year…` : gt`Start`}
+              label={isBusy || live.isLoading ? gt`Reading your year…` : gt`Start`}
               primary
-              disabled={isBusy || live.report === null}
+              disabled={isBusy || live.isLoading || live.report === null}
               onPress={() => setPlaying(live.report)}
             />
           )}

@@ -522,7 +522,10 @@ export function HtmlRenderDocument(props: {
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
-      props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
+      followHeight(size.height, frame.clientWidth, (height) => {
+        // A paused height can land after the frame is gone, and must not be saved for its next mount.
+        if (frame.isConnected) props.onContentHeight?.(height, size);
+      });
       return;
     }
     const active = frame.ownerDocument.activeElement;

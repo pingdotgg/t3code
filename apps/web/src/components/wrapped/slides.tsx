@@ -3179,7 +3179,6 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
   const lanes = lanesOf(spans);
   const length = endedAt - startedAt;
   const place = (time: number) => ((time - startedAt) / length) * 100;
-  const when = (time: number) => (AWAY_TIME * (time - startedAt)) / length;
   const clock = (time: number) =>
     new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(time);
   const runs = (span: Run, time: number) => span.startedAt <= time && span.endedAt > time;
@@ -3284,37 +3283,49 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
         onPointerLeave={() => setPointed(null)}
         onClick={read}
       >
-        {lanes.map((lane) => (
-          <div
-            key={`${lane[0]!.startedAt} ${lane[0]!.threadId}`}
-            style={{ position: "relative", flex: 1, minHeight: 0, maxHeight: 84 }}
-          >
-            {lane.map((span) => (
-              <span
-                key={span.startedAt}
-                data-thread={span.threadId}
-                className="wr-run"
-                style={{
-                  position: "absolute",
-                  top: "9%",
-                  bottom: "9%",
-                  left: `${place(span.startedAt)}%`,
-                  width: `max(3px, calc(${place(span.endedAt) - place(span.startedAt)}% - 2px))`,
-                  borderRadius: 4,
-                  background: THREAD_COLORS[threads.indexOf(span.threadId) % THREAD_COLORS.length],
-                  opacity:
-                    pointed === null ||
-                    (title === undefined ? runs(span, pointed) : span.threadId === thread)
-                      ? 1
-                      : 0.22,
-                  transition: "opacity 140ms ease-out",
-                  animationDuration: `${Math.max(90, Math.round(when(span.endedAt) - when(span.startedAt)))}ms`,
-                  ...d(SWEEP_DELAY + Math.round(when(span.startedAt))),
-                }}
-              />
-            ))}
-          </div>
-        ))}
+        {/* One reveal for all of them: a busy break has thousands of runs, too many to animate each. */}
+        <div
+          className="wr-reveal"
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            animationDuration: `${AWAY_TIME}ms`,
+            animationTimingFunction: "linear",
+            ...d(SWEEP_DELAY),
+          }}
+        >
+          {lanes.map((lane) => (
+            <div
+              key={`${lane[0]!.startedAt} ${lane[0]!.threadId}`}
+              style={{ position: "relative", flex: 1, minHeight: 0, maxHeight: 84 }}
+            >
+              {lane.map((span) => (
+                <span
+                  key={span.startedAt}
+                  data-thread={span.threadId}
+                  style={{
+                    position: "absolute",
+                    top: "9%",
+                    bottom: "9%",
+                    left: `${place(span.startedAt)}%`,
+                    width: `max(3px, calc(${place(span.endedAt) - place(span.startedAt)}% - 2px))`,
+                    borderRadius: 4,
+                    background:
+                      THREAD_COLORS[threads.indexOf(span.threadId) % THREAD_COLORS.length],
+                    opacity:
+                      pointed === null ||
+                      (title === undefined ? runs(span, pointed) : span.threadId === thread)
+                        ? 1
+                        : 0.22,
+                    transition: "opacity 140ms ease-out",
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
         {pointed === null ? null : (
           <div
             aria-hidden="true"

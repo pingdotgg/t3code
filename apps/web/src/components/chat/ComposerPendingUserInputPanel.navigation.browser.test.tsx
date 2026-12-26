@@ -275,8 +275,14 @@ it("stays on the question when an own answer is typed right after picking an opt
     />,
   );
   using _timers = fakeTimers();
-  await userEvent.click(screen.getByRole("button", { name: /Incremental/ }));
-  await userEvent.type(screen.getByRole("textbox", { name: "Answer" }), "s");
+  // userEvent.click and type advance fake timers while they run; keyboard does not.
+  screen
+    .getByRole("button", { name: /Incremental/ })
+    .element()
+    .focus();
+  await userEvent.keyboard("{Enter}");
+  screen.getByRole("textbox", { name: "Answer" }).element().focus();
+  await userEvent.keyboard("s");
   await act(() => vi.advanceTimersByTime(200));
   await expect.element(screen.getByText("Choose for question 1")).toBeVisible();
   await expect.element(screen.getByRole("textbox", { name: "Answer" })).toHaveValue("s");
