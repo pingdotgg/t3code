@@ -14,18 +14,14 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react";
 
-import {
-  getClientSettings,
-  persistClientSettingsPatch,
-  useMergedSettings,
-} from "../../hooks/useSettings";
-import { offersScopedModel } from "../../modelSelection";
+import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSettings";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
+import { readEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
+import { readScopedModelSource } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import {
   createScopedSettingsWriter,
@@ -169,16 +165,7 @@ export function useUpdateScopedSettings() {
   ) => {
     const source = options?.source ?? target;
     const resetTextGenerationModel = options?.resetTextGenerationModel === true;
-    const modelSource =
-      source && targets.length > 1
-        ? {
-            projectId: source.projectId,
-            settings: source.settings,
-            providers: readEnvironmentProviders(source.environmentId) ?? [],
-            providersFor: readEnvironmentProviders,
-            offersModel: offersScopedModel(getClientSettings()),
-          }
-        : undefined;
+    const modelSource = source && targets.length > 1 ? readScopedModelSource(source) : undefined;
     const lacking = modelSource
       ? targetsLackingModel(targets, modelSource, patch, resetTextGenerationModel)
       : [];

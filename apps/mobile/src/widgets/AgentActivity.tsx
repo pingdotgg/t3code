@@ -1,9 +1,10 @@
-import { HStack, Image, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui";
+import { HStack, Image, Link, Spacer, Text, VStack, ZStack } from "@expo/ui/swift-ui";
 import type { ComponentProps } from "react";
 import {
   accessibilityElement,
   accessibilityLabel,
   activityBackgroundTint,
+  buttonStyle,
   font,
   foregroundStyle,
   frame,
@@ -175,11 +176,11 @@ function AgentActivity(
   const summary = attentionSuffix || activeLabel;
 
   // Widget taps target the containing app, so its production scheme is safe in every build.
-  const deepLinkRow = attentionRow ?? row0;
-  const deepLink =
-    deepLinkRow && deepLinkRow.deepLink.startsWith("/") && !deepLinkRow.deepLink.startsWith("//")
-      ? `t3code://${deepLinkRow.deepLink.slice(1)}`
+  const rowDeepLink = (row: AgentActivityRowProps | undefined): string | null =>
+    row && row.deepLink.startsWith("/") && !row.deepLink.startsWith("//")
+      ? `t3code://${row.deepLink.slice(1)}`
       : null;
+  const deepLink = rowDeepLink(attentionRow ?? row0);
   const linkModifiers = deepLink ? [widgetURL(deepLink)] : [];
 
   type SFName = NonNullable<ComponentProps<typeof Image>["systemName"]>;
@@ -219,7 +220,7 @@ function AgentActivity(
     </HStack>
   );
 
-  const renderCompactRow = (row: AgentActivityRowProps) => (
+  const renderCompactRowContent = (row: AgentActivityRowProps) => (
     <HStack spacing={7} alignment="center">
       <Text
         modifiers={[
@@ -246,6 +247,18 @@ function AgentActivity(
       </Text>
     </HStack>
   );
+
+  // widgetURL covers the whole card, so each row links to its own thread.
+  const renderCompactRow = (row: AgentActivityRowProps) => {
+    const destination = rowDeepLink(row);
+    return destination ? (
+      <Link destination={destination} modifiers={[buttonStyle("plain")]}>
+        {renderCompactRowContent(row)}
+      </Link>
+    ) : (
+      renderCompactRowContent(row)
+    );
+  };
 
   // Image views only honor `resizable` directly (frame/foregroundStyle are
   // dropped), so we size it via a container frame the resizable image fills and

@@ -1,3 +1,6 @@
+import { chooseSeparateModel } from "@t3tools/client-runtime/provider-instance-settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
@@ -5,12 +8,18 @@ import {
   targetsLackingModel,
   usesTextGeneration,
   type ScopedModelKey,
+  type ScopedModelSource,
 } from "@t3tools/client-runtime/scoped-model-selection";
 import { useGT } from "gt-react";
 
-import { useClientSettings } from "../../hooks/useSettings";
-import { offersScopedModel } from "../../modelSelection";
-import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
+import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { offersScopedModel, resolveAppModelSelectionState } from "../../modelSelection";
+import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
+import {
+  readEnvironmentProviders,
+  useEnvironmentProvidersIgnoringCheckedAt,
+} from "../../state/environments";
+import type { ScopedSettingsTarget } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function useScopedModelMixed(key: ScopedModelKey): boolean {
@@ -24,6 +33,44 @@ export function useScopedModelMixed(key: ScopedModelKey): boolean {
     (target) => target.settings[key],
     usesTextGeneration(key),
   );
+}
+
+export function readScopedModelSource(target: ScopedSettingsTarget): ScopedModelSource {
+  return {
+    projectId: target.projectId,
+    settings: target.settings,
+    providers: readEnvironmentProviders(target.environmentId) ?? [],
+    providersFor: readEnvironmentProviders,
+    offersModel: offersScopedModel(getClientSettings()),
+  };
+}
+
+/** `chooseSeparateModel` over the selected environments: `preferred`, then each ready provider's. */
+export function separateModelSeed(input: {
+  readonly key: ScopedModelKey;
+  readonly targets: readonly ScopedSettingsTarget[];
+  readonly source: ScopedSettingsTarget | null;
+  readonly settings: UnifiedSettings;
+  readonly providers: readonly ServerProvider[];
+  readonly entries: readonly ProviderInstanceEntry[];
+  readonly preferred: ModelSelection;
+}): ModelSelection {
+  const { key, targets, source, settings, providers, entries, preferred } = input;
+  if (source === null) return preferred;
+  const modelSource = readScopedModelSource(source);
+  const ready = new Set(
+    entries.filter(isProviderInstancePickerReady).map((entry) => entry.instanceId),
+  );
+  return chooseSeparateModel({
+    candidates: [
+      preferred,
+      ...providers
+        .filter((provider) => ready.has(provider.instanceId))
+        .map((provider) => resolveAppModelSelectionState(settings, [provider])),
+    ],
+    shownTarget: source,
+    targetsLacking: (selection) => targetsLackingModel(targets, modelSource, { [key]: selection }),
+  });
 }
 
 /** Why no selected environment can run a model. Saving skips the ones that lack it. */
