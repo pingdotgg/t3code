@@ -18,9 +18,8 @@ const REFERENCE_DEFINITION_PATTERN =
 // A fence inside a list can also open on the marker line or past column three.
 const FENCE_PATTERN = /^([ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?![^`\n]*`)|~{3,})/;
 // Raw HTML that closes or scopes a paragraph in wordsHast can stay open past the next blank line.
-// So can a bare `<a>`, which wordsHast shows as text unless a later block closes it.
 const UNCLOSED_HTML_PATTERN =
-  /<(?:a(?=[ \t]*\/?>)|address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
+  /<(?:address|applet|article|aside|blockquote|button|caption|center|d[dlt]|details|dialog|dir|div|fieldset|fig(?:caption|ure)|footer|form|h[1-6]|header|hgroup|hr|li|listing|main|marquee|menu|nav|object|ol|p|plaintext|pre|search|section|summary|t[dh]|table|template|ul|xmp)(?![\w:-])/i;
 const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const LIST_ITEM_PATTERN = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
@@ -77,6 +76,8 @@ const SETEXT_UNDERLINE_PATTERN =
 const HTML_ID_PATTERN =
   /<[a-z][a-z0-9-]*[\t\n\f\r /](?:"[^"]*"|'[^']*'|[^<>"'])*(?<=[\t\n\f\r "'/])id[\t\n\f\r ]*=/i;
 const HTML_ID_ATTR = /(?:^|[\t\f\r "'/>])id[\t\n\f\r ]*=/i;
+// Quote markers can sit between the lines of a tag.
+const BARE_ANCHOR_PATTERN = /<a[\s>]*\/?>/i;
 const HTML_ID_LINE_END = /(?:^|[\t\f\r "'/>])id[\t\f\r ]*$/i;
 const HTML_EQUALS_LINE_START = /^(?:[ \t]*>)*[\t\f\r ]*=/;
 const QUOTE_MARKERS_PATTERN = /^(?:[ \t]*>)+/gm;
@@ -122,7 +123,7 @@ function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint
 }
 
 // An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
-function stripCodeSpans(line: string): string {
+function stripCodeSpans(line: string, onSpan?: (span: string) => void): string {
   const runEndByLength = new Map<number, number>();
   const spanEndByOpen = new Map<number, number>();
   for (const { 0: ticks, index } of Array.from(line.matchAll(/`+/g)).reverse()) {
@@ -138,9 +139,23 @@ function stripCodeSpans(line: string): string {
   for (const [open, spanEnd] of Array.from(spanEndByOpen).reverse()) {
     if (open < from) continue;
     kept += line.slice(from, open);
+    onSpan?.(line.slice(open, spanEnd));
     from = spanEnd;
   }
   return kept + line.slice(from);
+}
+
+// Whether an `</a>` has no opening tag before it in `source`, so it may close an earlier block's.
+// Only an opening tag that ends on its line counts: a ">" on the next one can start a quote.
+function hasStrayAnchorEnd(source: string): boolean {
+  let open = 0;
+  for (const match of stripCodeSpans(source).matchAll(
+    /<(?:a(?:[ \t/][^<>\n]*)?>|(\/)a(?=[\s>]))/gi,
+  )) {
+    open += match[1] ? -1 : 1;
+    if (open < 0) return true;
+  }
+  return false;
 }
 
 interface ScanResult {
@@ -183,15 +198,23 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   const hasHtmlId = (value: string) =>
     HTML_ID_PATTERN.test(stripCodeSpans(value).replace(QUOTE_MARKERS_PATTERN, ""));
 
+  // wordsHast shows a bare `<a>` as text unless a later block closes it.
+  const closesEarlierAnchor = (value: string) =>
+    hasStrayAnchorEnd(value) && BARE_ANCHOR_PATTERN.test(text);
+
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
-    // Code is literal text, and the slug drops backticks and stars, so neither changes it.
-    if (/[_~[\]<&\\!$]|:(?!\s|$)/.test(stripCodeSpans(headingText))) return true;
+    // Code is literal text, and the slug drops backticks and stars, so neither changes it. Only
+    // the padding a code span loses would.
+    let hasPaddedCode = false;
+    const prose = stripCodeSpans(headingText, (span) => {
+      hasPaddedCode ||= /^`+\s|\s`+$/.test(span);
+    });
+    if (hasPaddedCode || /[_~[\]<&\\!$]|:(?!\s|$)/.test(prose)) return true;
     const slug = githubHeadingSlug(headingText);
     if (!slug) return false;
-    // A code span loses its padding, so compare without the hyphens that spaces become. Markup
-    // next to a capital sigma also decides which lowercase form it gets.
-    const key = slug.replaceAll("-", "").replaceAll("ς", "σ");
+    // Markup next to a capital sigma decides which lowercase form it gets.
+    const key = slug.replaceAll("ς", "σ");
     if (headingKeys !== null ? headingKeys.has(key) : base?.headingKeys.has(key) === true) {
       return true;
     }
@@ -211,6 +234,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let paragraphStart = 0;
   let paragraphHasHtml = false;
   let paragraphHasTag = false;
+  let paragraphClosesAnchor = false;
   let paragraphHasId = false;
   let paragraphEndsWithId = false;
   let inCode = false;
@@ -236,7 +260,12 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         (fenceIndent >= 2 && (list === "fence" || (list === "item" && closer && !opener)))
       ) {
         const rest = source.slice(lineStart);
-        if (HTML_BLOCK_PATTERN.test(rest) || UNCLOSED_HTML_PATTERN.test(rest)) return null;
+        if (
+          HTML_BLOCK_PATTERN.test(rest) ||
+          UNCLOSED_HTML_PATTERN.test(rest) ||
+          (/<\/a/i.test(rest) && BARE_ANCHOR_PATTERN.test(text))
+        )
+          return null;
         mayHaveHtml ||= rest.includes("<");
         mayHaveHtmlId ||= HTML_ID_PATTERN.test(rest.replace(QUOTE_MARKERS_PATTERN, ""));
         for (const restLine of rest.split("\n")) {
@@ -303,6 +332,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       if (HTML_BLOCK_PATTERN.test(line)) return null;
       mayHaveHtml = true;
       paragraphHasTag ||= !inCode && /<[a-z]/i.test(line);
+      paragraphClosesAnchor ||= !inCode && /<\/a/i.test(line);
     }
     if (!inCode && paragraphHasTag) {
       paragraphHasId ||=
@@ -315,13 +345,17 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         UNCLOSED_HTML_PATTERN.test(stripCodeSpans(source.slice(paragraphStart, lineStart)))
       )
         return null;
+      if (paragraphClosesAnchor && closesEarlierAnchor(source.slice(paragraphStart, lineStart)))
+        return null;
       mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart, lineStart));
       paragraphHasHtml = paragraphHasTag = paragraphHasId = paragraphEndsWithId = false;
+      paragraphClosesAnchor = false;
       paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
     previousLine = line;
   }
+  if (paragraphClosesAnchor && closesEarlierAnchor(source.slice(paragraphStart))) return null;
   mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart));
   // Raw HTML can supply its own ids, which renumber the slugs the headings were given.
   if (mayHaveHtmlId && (getClonedHeadingKeys()?.size ?? base?.headingKeys.size)) return null;

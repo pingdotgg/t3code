@@ -57,7 +57,7 @@ describe("splitMarkdownBlocks", () => {
     "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
     "a ` b\nUse `<details>` x\n\nbody</details>",
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
-    "## Edit `file`\n\nUse <a>word\n\nmore</a>",
+    "## Edit `file`\n\nUse <a\n    >word\n\nmore</a>",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
     'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
     '## Foo\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
