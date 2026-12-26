@@ -306,7 +306,7 @@ it.effect.each([
 it.effect.each([
   { head: "acme/web", writable: "fork/web", mergeability: "conflicting", pushHead: false },
   { head: "fork/web", writable: "acme/web", mergeability: "conflicting", pushHead: false },
-  { head: "fork/web", writable: "acme/web", mergeability: "mergeable", pushHead: undefined },
+  { head: "fork/web", writable: "acme/web", mergeability: "mergeable", pushHead: false },
 ] as const)(
   "reports push access to $head as $pushHead on a $mergeability pull request",
   ({ head, writable, mergeability, pushHead }) =>

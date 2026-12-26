@@ -1333,6 +1333,7 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
       canPushHead:
         pr.headRepository !== null &&
         pr.headRef !== null &&
+        !("refUpdateRule" in pr.headRef && pr.headRef.refUpdateRule?.viewerCanPush === false) &&
         (toCanWrite(pr.headRepository.viewerPermission) ||
           (pr.maintainerCanModify && toCanWrite(repository.viewerPermission))),
       canTriage: toCanTriage(repository.viewerPermission),
