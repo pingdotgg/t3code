@@ -32,6 +32,8 @@ export const ServerProviderResetCreditOption = Schema.Struct({
   description: TrimmedNonEmptyString,
   availableCount: NonNegativeInt,
   expiresAt: Schema.optional(IsoDateTime),
+  /** The usage window ids this reset refills; absent when it refills every window. */
+  windowIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOption.Type;
 

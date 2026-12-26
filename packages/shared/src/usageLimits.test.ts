@@ -21,6 +21,7 @@ import {
   paceRemainingPercent,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
+  resetCreditsForWindow,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
@@ -1328,6 +1329,34 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("resetCreditsForWindow", () => {
+  const option = (creditId: string, availableCount: number, windowIds?: string[]) => ({
+    creditId,
+    label: creditId,
+    description: creditId,
+    availableCount,
+    ...(windowIds ? { windowIds } : {}),
+  });
+
+  it("counts only the resets that refill the window", () => {
+    const credits = {
+      availableCount: 3,
+      nextCreditId: "fable",
+      options: [option("session", 1, ["five_hour"]), option("fable", 2, ["five_hour", "fable"])],
+    };
+    expect(resetCreditsForWindow(credits, "five_hour")?.availableCount).toBe(3);
+    expect(resetCreditsForWindow(credits, "fable")?.options?.map((o) => o.creditId)).toEqual([
+      "fable",
+    ]);
+    expect(resetCreditsForWindow(credits, "seven_day")).toBeUndefined();
+  });
+
+  it("keeps credits that do not name their windows on every window", () => {
+    const credits = { availableCount: 2, nextCreditId: "next" };
+    expect(resetCreditsForWindow(credits, "seven_day")).toBe(credits);
   });
 });
 

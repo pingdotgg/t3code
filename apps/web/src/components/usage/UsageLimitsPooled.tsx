@@ -12,6 +12,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
+  resetCreditsForWindow,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
@@ -185,9 +186,10 @@ function SegmentPopover({
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
+  const credits = resetCreditsForWindow(account.limits.resetCredits, window.id);
   const choices =
-    redeem && account.redeem && account.limits.resetCredits?.availableCount
-      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
+    redeem && account.redeem && credits?.availableCount
+      ? resetCreditChoices(credits, account.redeem.input, now, true, m)
       : [];
   return (
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
@@ -419,7 +421,8 @@ function SegmentTriggers({
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const credits =
+    resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
   const gt = useGT();
   const name =
     account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
@@ -586,7 +589,8 @@ function LegendRow({
   const remaining = remainingPercent(window);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m, "refill");
-  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const credits =
+    resetCreditsForWindow(account.limits.resetCredits, window.id)?.availableCount ?? 0;
   const gt = useGT();
   return (
     <PopoverTrigger

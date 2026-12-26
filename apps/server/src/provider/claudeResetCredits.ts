@@ -14,6 +14,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
+
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
 const GRANT_ID = /^[a-z0-9_-]{1,40}$/;
@@ -105,14 +107,23 @@ const isFutureTimestamp = (value: string, nowMs: number) => {
 };
 
 // Claude Code's own grouping: a grant that gives back weekly usage is a Fable reset, else its
-// declared type, else what it clears.
+// declared type, else what it clears. `windowIds` keeps a banked reset off bars it does not refill.
 const RESET_KINDS = {
-  session: { label: "5-hour reset", description: "Refills your 5-hour limit." },
-  weekly: { label: "Weekly reset", description: "Refills your weekly limit." },
+  session: {
+    label: "5-hour reset",
+    description: "Refills your 5-hour limit.",
+    windowIds: ["five_hour"],
+  },
+  weekly: {
+    label: "Weekly reset",
+    description: "Refills your weekly limit.",
+    windowIds: ["seven_day"],
+  },
   fable: {
     label: "Fable reset",
     description:
-      "Refills your Fable allowance and gives back what Fable used on your weekly limit. It doesn't reset your whole week.",
+      "Refills your 5-hour limit and your Fable allowance, and gives back what Fable used on your weekly limit. It doesn't reset your whole week.",
+    windowIds: ["five_hour", claudeScopedWindowId("Fable")],
   },
   full: { label: "Full reset", description: "Refills your 5-hour and weekly limits." },
 } as const;

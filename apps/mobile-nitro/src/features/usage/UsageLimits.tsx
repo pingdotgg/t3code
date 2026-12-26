@@ -14,6 +14,7 @@ import {
   type LimitAccount,
   type LimitPool,
   type LimitPoolWindow,
+  resetCreditsForWindow,
 } from "@t3tools/shared/usageLimits";
 import {
   collectExternalUsageLinks,
@@ -175,9 +176,13 @@ function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: 
   );
 }
 
-function CreditCount(props: { readonly account: LimitAccount }) {
+function CreditCount(props: { readonly account: LimitAccount; readonly windowId?: string }) {
   const theme = useTheme();
-  const credits = props.account.limits.resetCredits?.availableCount ?? 0;
+  const credits =
+    (props.windowId === undefined
+      ? props.account.limits.resetCredits
+      : resetCreditsForWindow(props.account.limits.resetCredits, props.windowId)
+    )?.availableCount ?? 0;
   if (!credits) return null;
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -400,7 +405,7 @@ function PoolWindowRow(props: {
                   </Text>
                 </View>
               ) : null}
-              <CreditCount account={account} />
+              <CreditCount account={account} windowId={window.id} />
             </Pressable>
           );
         })}
