@@ -6,11 +6,13 @@ import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
 
 import {
+  commandExecutionFoundNoMatches,
   contextCompactionTokenCounts,
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolItemForDisplay,
+  turnItemToolLifecycleStatus,
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
@@ -301,5 +303,112 @@ describe("summarizeToolGroup follow-on clauses", () => {
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
       "1 Befehl ausgeführt and code 1-mal durchsucht",
     );
+  });
+});
+
+describe("searches that find nothing", () => {
+  const searchEntry = (
+    input: string,
+    exitCode: number,
+    status: "completed" | "failed" | "declined" = "failed",
+    extras: { output?: string; outputOmitted?: boolean } = {},
+  ): WorkLogPresentationEntry => ({
+    id: "w-search",
+    createdAt: "2026-12-20T00:00:00.000Z",
+    label: "Ran command",
+    tone: "tool",
+    itemType: "command_execution",
+    command: input,
+    toolLifecycleStatus: status,
+    structuredPayload: commandItem(
+      status === "declined"
+        ? { input, exitCode, status: "cancelled", toolNonExecutionKind: "declined", ...extras }
+        : { input, exitCode, status, ...extras },
+    ),
+  });
+
+  it.each([
+    ['rg -n "this-string-does-not-exist" src', { output: "" }],
+    ["grep -rn nope .", { output: "" }],
+    ["git -C packages grep nope", { output: "" }],
+    ["/usr/bin/rg nope", { output: "" }],
+    ["rg 'a|b' src", { output: "" }],
+    [`/bin/bash -lc 'rg -n "nope" src'`, { output: "" }],
+    ['/bin/zsh -lc "rg -n \\"a|b\\" src"', { output: "" }],
+    ["FOO=1 rg nope", { output: "" }],
+    // grep -c / count mode prints "0" on no matches and still exits 1.
+    ["grep -c nope nomatch.txt", { output: "0" }],
+  ] as const)("does not treat exit 1 from %s as a failed command", (input, extras) => {
+    expect(workEntryDisplayIndicatesToolFailure(searchEntry(input, 1, "failed", extras))).toBe(
+      false,
+    );
+    expect(workEntryIndicatesToolFailure(searchEntry(input, 1, "completed", extras))).toBe(false);
+    expect(
+      commandExecutionFoundNoMatches(
+        commandItem({ input, exitCode: 1, status: "failed", ...extras }),
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['rg -n "x" src', 2, { output: "" }],
+    ["git status", 1, { output: "" }],
+    ["rg nope && false", 1, { output: "" }],
+    ["rg nope | head", 1, { output: "" }],
+    ["rg nope\nfalse", 1, { output: "" }],
+    ["cd src && rg nope", 1, { output: "" }],
+    [
+      "grep -q root /etc/passwd # don't print matches\nfalse # don't ignore failure",
+      1,
+      { output: "" },
+    ],
+    [`bash -lc 'rg nope; false'`, 1, { output: "" }],
+    [`bash -lc 'rg "$(false)"'`, 1, { output: "" }],
+    // Bash fails before rg; must stay a real failure (maintainer-named defect).
+    [
+      'rg x "${!UNDEFINED_61593}"',
+      1,
+      { output: "bash: line 1: UNDEFINED_61593: invalid indirect expansion" },
+    ],
+    // Even with empty captured output, $ expansions are not lone no-match searches.
+    ['rg x "${!UNDEFINED_61593}"', 1, { output: "" }],
+    // zsh nomatch fails before the search runs.
+    ["/bin/zsh -lc 'rg x *.md'", 1, { output: "zsh:1: no matches found: *.md" }],
+    ["rg $((1/0)) src", 1, { output: 'bash: line 1: 1/0: division by 0 (error token is "0")' }],
+    [`bash -c "grep $REVIEW_ARGS"`, 1, { output: "" }],
+    ["rg nope src", 1, { output: "", outputOmitted: true }],
+    // Non-empty error-like output must not be muted.
+    ["rg nope src", 1, { output: "rg: src: No such file or directory" }],
+  ] as const)("still treats %j exiting %i as failed", (input, exitCode, extras) => {
+    expect(
+      workEntryDisplayIndicatesToolFailure(searchEntry(input, exitCode, "failed", extras)),
+    ).toBe(true);
+    expect(
+      commandExecutionFoundNoMatches(commandItem({ input, exitCode, status: "failed", ...extras })),
+    ).toBe(false);
+  });
+
+  it("maps a failed no-match search to completed lifecycle", () => {
+    const item = commandItem({
+      input: "rg -n nope src",
+      exitCode: 1,
+      status: "failed",
+      output: "",
+    });
+    expect(turnItemToolLifecycleStatus(item)).toBe("completed");
+    expect(
+      turnItemToolLifecycleStatus(
+        commandItem({
+          input: 'rg x "${!UNDEFINED_61593}"',
+          exitCode: 1,
+          status: "failed",
+          output: "bash: line 1: UNDEFINED_61593: invalid indirect expansion",
+        }),
+      ),
+    ).toBe("failed");
+  });
+
+  it("keeps a declined search declined", () => {
+    expect(workEntryIndicatesToolFailure(searchEntry("rg nope", 1, "declined"))).toBe(true);
   });
 });

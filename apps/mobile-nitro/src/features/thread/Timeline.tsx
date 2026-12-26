@@ -43,6 +43,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
+  commandExecutionFoundNoMatches,
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
@@ -1498,7 +1499,15 @@ function WorkRowDetail(props: {
       {shown.type === "command_execution" && shown.savedOutputPath !== undefined ? (
         <CommandOutputNotice path={shown.savedOutputPath} />
       ) : null}
-      {exitCode === null ? null : <DetailText text={`exit ${exitCode}`} tone="danger" />}
+      {output === null && shown.type === "command_execution" && shown.output?.trim() === "0" ? (
+        <DetailText text={shown.output.trim()} />
+      ) : null}
+      {exitCode === null ? null : (
+        <DetailText
+          text={`exit ${exitCode}`}
+          tone={commandExecutionFoundNoMatches(shown) ? "muted" : "danger"}
+        />
+      )}
     </View>
   );
 }

@@ -443,15 +443,143 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
+const NO_MATCH_SEARCH_PROGRAMS = new Set(["rg", "grep", "egrep", "fgrep"]);
+const SHELL_PROGRAMS = new Set(["sh", "bash", "zsh", "dash"]);
+const DOUBLE_QUOTE_ESCAPABLE = new Set(["$", "`", '"', "\\", "\n"]);
+
+/** Splits one simple command into words; null for unbalanced quotes, substitutions or any operator. */
+function simpleCommandWords(command: string): string[] | null {
+  const words: string[] = [];
+  let current = "";
+  let started = false;
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else current += ch;
+      continue;
+    }
+    if (ch === "\\") {
+      const next = command[i + 1];
+      if (next === undefined || next === "\n") return null;
+      if (quote === '"' && !DOUBLE_QUOTE_ESCAPABLE.has(next)) current += ch;
+      current += next;
+      started = true;
+      i += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      // Reject parameter expansions and substitutions; a lone search must not
+      // hide shell failures such as invalid ${!VAR} expansion before rg runs.
+      else if (ch === "`" || ch === "$") return null;
+      else current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      started = true;
+      continue;
+    }
+    // A comment can hide quotes and newlines that end this command.
+    if (ch === "#" && !started) return null;
+    // Lists, pipes, subshells, redirections, substitutions and background jobs
+    // can give the exit code a meaning other than "this search found nothing".
+    if ("|&;()<>`\n".includes(ch)) return null;
+    // Unquoted $ starts an expansion that can fail before the search runs.
+    if (ch === "$") return null;
+    if (/\s/u.test(ch)) {
+      if (started) words.push(current);
+      current = "";
+      started = false;
+      continue;
+    }
+    current += ch;
+    started = true;
+  }
+  if (quote !== null) return null;
+  if (started) words.push(current);
+  return words;
+}
+
+function programBasename(word: string): string {
+  const base = word.split(/[\\/]/u).pop() ?? word;
+  return base.replace(/\.exe$/iu, "").toLowerCase();
+}
+
+/**
+ * True when the command is a single rg, grep or git grep invocation, optionally
+ * run through one `sh -c`-style wrapper. Only then does exit code 1 mean "no matches".
+ */
+function commandIsLoneNoMatchSearch(command: string, insideWrapper = false): boolean {
+  const words = simpleCommandWords(command);
+  if (words === null) return false;
+  let index = 0;
+  while (index < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[index]!)) index += 1;
+  const program = words[index];
+  if (program === undefined) return false;
+  const name = programBasename(program);
+  if (NO_MATCH_SEARCH_PROGRAMS.has(name)) return true;
+  if (SHELL_PROGRAMS.has(name) && !insideWrapper) {
+    const isShortFlags = (word: string | undefined) => /^-[a-zA-Z]+$/u.test(word ?? "");
+    let flag = index + 1;
+    while (isShortFlags(words[flag]) && !words[flag]!.includes("c")) flag += 1;
+    const script = isShortFlags(words[flag]) ? words[flag + 1] : undefined;
+    return script !== undefined && commandIsLoneNoMatchSearch(script, true);
+  }
+  if (name !== "git") return false;
+  let next = index + 1;
+  while (next < words.length && words[next]!.startsWith("-")) {
+    // Options that take a separate value, e.g. `git -C dir grep`.
+    if (["-C", "-c", "--git-dir", "--work-tree"].includes(words[next]!)) next += 1;
+    next += 1;
+  }
+  return words[next] === "grep";
+}
+
+export function commandExecutionFoundNoMatches(item: OrchestrationV2TurnItem | undefined): boolean {
+  if (item?.type !== "command_execution" || item.exitCode !== 1) return false;
+  // Shell failures before the search runs (invalid expansion, zsh nomatch, …)
+  // also exit 1 but print an error. Real no-match searches leave stdout empty;
+  // grep -c / rg -c with zero matches print a lone "0".
+  if (item.outputOmitted) return false;
+  const output = item.output?.trim() ?? "";
+  if (output !== "" && output !== "0") return false;
+  return commandIsLoneNoMatchSearch(item.input);
+}
+
+/** A turn item's status as the work log shows it; a search that found nothing ran fine. */
+export function turnItemToolLifecycleStatus(
+  item: OrchestrationV2TurnItem,
+): WorkLogToolLifecycleStatus {
+  switch (item.status) {
+    case "pending":
+    case "running":
+    case "waiting":
+      return "inProgress";
+    case "idle":
+      return "idle";
+    case "completed":
+      return "completed";
+    case "failed":
+      return commandExecutionFoundNoMatches(item) ? "completed" : "failed";
+    case "cancelled":
+    case "interrupted":
+      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
+  }
+}
+
 function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
 ): boolean {
-  if (
-    entry.tone === "error" ||
-    entry.toolLifecycleStatus === "failed" ||
-    entry.toolLifecycleStatus === "declined"
-  ) {
+  if (entry.toolLifecycleStatus === "declined") return true;
+  // rg, grep and git grep exit 1 when nothing matches; providers still report that as failed.
+  if (entry.tone !== "error" && commandExecutionFoundNoMatches(entry.structuredPayload)) {
+    return false;
+  }
+  if (entry.tone === "error" || entry.toolLifecycleStatus === "failed") {
     return true;
   }
   // Reasoning detail is the model's own prose (often tens of KB), not tool

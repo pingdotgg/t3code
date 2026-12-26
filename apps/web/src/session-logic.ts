@@ -32,6 +32,7 @@ import {
 import {
   contextCompactionLabel,
   providerErrorPresentation,
+  turnItemToolLifecycleStatus,
   workEntryIndicatesToolFailure,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -328,26 +329,6 @@ function projectedItemCreatedAt(row: OrchestrationV2ProjectedTurnItem): string {
   return DateTime.formatIso(row.item.startedAt ?? row.item.updatedAt);
 }
 
-function projectedWorkEntryStatus(
-  item: OrchestrationV2TurnItem,
-): NonNullable<WorkLogEntry["toolLifecycleStatus"]> {
-  switch (item.status) {
-    case "pending":
-    case "running":
-    case "waiting":
-      return "inProgress";
-    case "completed":
-      return "completed";
-    case "idle":
-      return "idle";
-    case "failed":
-      return "failed";
-    case "cancelled":
-    case "interrupted":
-      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
-  }
-}
-
 function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["tone"] {
   if (item.type === "error") return "info";
   if (item.type === "reasoning") return "thinking";
@@ -380,7 +361,7 @@ function projectedWorkEntry(
     runId: item.runId,
     tone: projectedWorkEntryTone(item),
     itemType: item.type,
-    toolLifecycleStatus: projectedWorkEntryStatus(item),
+    toolLifecycleStatus: turnItemToolLifecycleStatus(item),
     structuredPayload: item,
     projectedItem: row,
     ...extractToolActivityPresentation(item),

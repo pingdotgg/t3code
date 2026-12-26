@@ -18,6 +18,7 @@ import {
   turnItemOutputImages,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
+import { commandExecutionFoundNoMatches } from "@t3tools/client-runtime/work-log/presentation";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ExternalLinkIcon } from "lucide-react";
 import { memo, type ReactNode, Suspense, use } from "react";
@@ -424,7 +425,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           command={item.input}
           status={
             item.exitCode !== undefined && item.exitCode !== 0 ? (
-              <span className="shrink-0 font-mono text-destructive">
+              <span
+                className={cn(
+                  "shrink-0 font-mono",
+                  commandExecutionFoundNoMatches(item)
+                    ? "text-muted-foreground"
+                    : "text-destructive",
+                )}
+              >
                 <T>
                   exit <Var>{item.exitCode}</Var>
                 </T>
