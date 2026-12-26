@@ -1,6 +1,6 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 import type {
   SourceControlCliDiscoverySpec,
@@ -19,8 +20,11 @@ import type {
   SourceControlProviderDiscoverySpec,
 } from "@t3tools/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { driver as gitLabDriver } from "@t3tools/source-control-gitlab/server/driver";
 import { fakeSourceControlProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -185,6 +189,79 @@ it.effect("routes an unknown remote to the integration that claims its server", 
     });
     assert.deepStrictEqual(asked, ["gitlab-cli auth status --hostname self-hosted.example.test"]);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+const layerGitLab = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  FetchHttpClient.layer,
+  TestSourceControlHost.layer(),
+  SourceControlRateLimit.layer,
+  FeatureFlags.layerTest(),
+);
+
+it.effect("asks glab about the server an SSH alias connects to", () =>
+  Effect.gen(function* () {
+    const remoteUrl = "ssh://git@gitlab-work:2222/group/project.git";
+    const { discovery } = yield* gitLabDriver.make;
+    const asked: Array<string> = [];
+    let sshAnswers = false;
+    const registry = yield* makeRegistry({
+      remotes: [{ name: "origin", url: remoteUrl }],
+      discovery: [discovery],
+      run: (input) => {
+        asked.push([input.command, ...input.args].join(" "));
+        if (input.command !== "ssh") {
+          const host = input.args.at(-1);
+          return Effect.succeed(
+            TestSourceControlHost.processOutput(
+              host === "gitlab.example.com"
+                ? `${host}\n  ✓ Logged in to ${host} as user\n`
+                : `x ${host} has not been authenticated with glab\n`,
+            ),
+          );
+        }
+        return sshAnswers
+          ? Effect.succeed(
+              TestSourceControlHost.processOutput("hostname gitlab.example.com\nport 2222\n"),
+            )
+          : Effect.fail(
+              new VcsProcessTimeoutError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                timeoutMs: 5_000,
+              }),
+            );
+      },
+    });
+
+    const unanswered = yield* registry.resolveHandle({ cwd: "/repo" });
+    assert.strictEqual(unanswered.context?.provider.kind, "unknown");
+
+    // Each minute is past the few seconds a checkout's own answer is kept, as a status poll is.
+    sshAnswers = true;
+    asked.length = 0;
+    yield* TestClock.adjust("1 minute");
+    const handle = yield* registry.resolveHandle({ cwd: "/repo" });
+    yield* TestClock.adjust("1 minute");
+    yield* registry.resolveHandle({ cwd: "/repo" });
+
+    assert.deepStrictEqual(handle.context, {
+      provider: {
+        kind: kind("gitlab"),
+        name: "GitLab Self-Hosted",
+        baseUrl: "https://gitlab.example.com",
+      },
+      remoteName: "origin",
+      remoteUrl,
+    });
+    assert.deepStrictEqual(asked, [
+      "glab auth status --hostname gitlab-work",
+      "ssh -G git@gitlab-work",
+      "glab auth status --hostname gitlab.example.com",
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath), Effect.provide(layerGitLab)),
 );
 
 it.effect("asks only the host that claims a remote to place it", () =>

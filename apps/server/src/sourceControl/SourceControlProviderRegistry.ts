@@ -3,6 +3,7 @@ import {
   SourceControlProviderError,
   type SourceControlProviderDiscoveryItem,
 } from "@t3tools/contracts/sourceControl";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -12,6 +13,8 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
@@ -24,8 +27,13 @@ import {
   type UnknownRemoteVerdict,
 } from "@t3tools/source-control-core/server/discovery";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import {
+  parseGitRemoteHost,
+  unknownRemoteProvider,
+} from "@t3tools/source-control-core/shared/definition";
 
 import * as ServerConfig from "../config.ts";
+import { sshResolvedRemoteUrl } from "../project/RepositoryIdentityResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
@@ -33,6 +41,8 @@ const PROVIDER_DETECTION_CACHE_CAPACITY = 2_048;
 const PROVIDER_DETECTION_CACHE_TTL = Duration.seconds(5);
 const UNKNOWN_REMOTE_CACHE_CAPACITY = 512;
 const UNKNOWN_REMOTE_CACHE_TTL = Duration.hours(1);
+
+const isVcsProcessTimeoutError = Schema.is(VcsProcessTimeoutError);
 
 export interface SourceControlProviderRegistration {
   readonly kind: SourceControlProviderKind;
@@ -294,6 +304,52 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   let lastDiscovery: string | undefined;
 
+  const refineRemote = Effect.fnUntraced(function* (
+    cwd: string,
+    context: SourceControlProvider.SourceControlProviderContext,
+  ) {
+    const specs = yield* input.discoverySpecs(claimingKind(context.remoteUrl));
+    const asWritten = yield* refineUnknownRemoteProvider({ specs, process, cwd, context });
+    // A dotted name can be a real SSH server apart from the web host, so only a bare one is resolved.
+    if (asWritten.provider !== null || context.provider.name.includes(".")) return asWritten;
+
+    const resolvedUrl = yield* sshResolvedRemoteUrl(context.remoteUrl, (args) =>
+      process
+        .run({
+          operation: "source-control.discovery.ssh-host-name",
+          command: "ssh",
+          args,
+          cwd,
+          timeoutMs: 5_000,
+        })
+        .pipe(Effect.map((result) => result.stdout)),
+    ).pipe(Effect.result);
+    if (Result.isFailure(resolvedUrl)) {
+      // A missing ssh or a broken config answers the same every time; only a timeout is retried.
+      return isVcsProcessTimeoutError(resolvedUrl.failure)
+        ? { ...asWritten, settled: false }
+        : asWritten;
+    }
+    const remote =
+      resolvedUrl.success === context.remoteUrl ? null : parseGitRemoteHost(resolvedUrl.success);
+    if (remote === null) return asWritten;
+    // glab follows an alias in every command except `auth status --hostname`. The other
+    // integrations match a remote against saved servers and do not follow aliases.
+    const asResolved = yield* refineUnknownRemoteProvider({
+      specs: specs.filter((spec) => spec.type === "cli"),
+      process,
+      cwd,
+      context: {
+        ...context,
+        provider: unknownRemoteProvider(remote),
+        remoteUrl: resolvedUrl.success,
+      },
+    });
+    return asResolved.provider !== null
+      ? asResolved
+      : { provider: null, settled: asWritten.settled && asResolved.settled };
+  });
+
   const refineContext = (
     cwd: string,
     context: SourceControlProvider.SourceControlProviderContext | null,
@@ -302,16 +358,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
       ? Effect.succeed(context)
       : Cache.get(
           unknownRemoteCache,
-          new UnknownRemoteLookup(
-            context,
-            input
-              .discoverySpecs(claimingKind(context.remoteUrl))
-              .pipe(
-                Effect.flatMap((specs) =>
-                  refineUnknownRemoteProvider({ specs, process, cwd, context }),
-                ),
-              ),
-          ),
+          new UnknownRemoteLookup(context, refineRemote(cwd, context)),
         ).pipe(Effect.map(({ provider }) => (provider ? { ...context, provider } : context)));
 
   const detectProviderContext = Effect.fn("SourceControlProviderRegistry.detectProviderContext")(

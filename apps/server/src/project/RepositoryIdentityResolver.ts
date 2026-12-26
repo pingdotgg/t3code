@@ -212,25 +212,17 @@ const IPV4 = /^[\d.]+$/u;
 // Keys an SSH remote by the host its ssh config alias (`Host github.com-personal`) points at.
 // A dotted host may be a forge whose SSH endpoint has another name, so only a public forge
 // replaces it. `ssh -G` prints the configuration it would use and opens no connection.
-const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
-  function* (remoteUrl: string) {
+export const sshResolvedRemoteUrl = Effect.fn("RepositoryIdentityResolver.sshResolvedRemoteUrl")(
+  function* <E, R>(
+    remoteUrl: string,
+    runSsh: (args: ReadonlyArray<string>) => Effect.Effect<string, E, R>,
+  ) {
     const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
     if (!match) return remoteUrl;
     const [, scheme = "", user = "", host = "", rest = ""] = match;
     if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
-    const processRunner = yield* ProcessRunner.ProcessRunner;
-    const result = yield* processRunner
-      .run({
-        command: "ssh",
-        args: ["-G", `${user}${host}`],
-        timeout: Duration.seconds(5),
-        maxOutputBytes: 64_000,
-        outputMode: "truncate",
-        timeoutBehavior: "timedOutResult",
-      })
-      .pipe(Effect.option);
-    if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
-    const hostName = result.value.stdout
+    const config = yield* runSsh(["-G", `${user}${host}`]);
+    const hostName = config
       .split("\n")
       .find((line) => line.startsWith("hostname "))
       ?.slice("hostname ".length)
@@ -454,11 +446,27 @@ const resolveRepositoryIdentityFromCacheKey = Effect.fn(
     return new Unresolved({ stamp: stampCoversConfig ? configStamp : undefined });
   }
   const originUrl = remotes.get("origin");
-  const keyUrl = yield* sshResolvedRemoteUrl(remote.remoteUrl);
+  const resolveSshAlias = (remoteUrl: string) =>
+    sshResolvedRemoteUrl(remoteUrl, (args) =>
+      processRunner
+        .run({
+          command: "ssh",
+          args,
+          timeout: Duration.seconds(5),
+          maxOutputBytes: 64_000,
+          outputMode: "truncate",
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(
+          Effect.filterOrFail((result) => result.code === 0),
+          Effect.map((result) => result.stdout),
+        ),
+    ).pipe(Effect.orElseSucceed(() => remoteUrl));
+  const keyUrl = yield* resolveSshAlias(remote.remoteUrl);
   const originKeyUrl =
     originUrl === undefined || originUrl === remote.remoteUrl
       ? keyUrl
-      : yield* sshResolvedRemoteUrl(originUrl);
+      : yield* resolveSshAlias(originUrl);
   return buildRepositoryIdentity({
     ...remote,
     keyUrl,
