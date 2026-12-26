@@ -426,7 +426,12 @@ private constructor(
     row.setOnClickListener { anchor ->
       // A cut-off title is readable in full as the menu's header.
       val shortened = (text.layout?.getEllipsisCount(0) ?: 0) > 0
-      T3Menu.show(anchor, filterMenuSections(titleMenu.toList()), title = if (shortened) label else null) { id ->
+      T3Menu.show(
+        anchor,
+        filterMenuSections(titleMenu.toList()),
+        title = if (shortened) label else null,
+        wrapsTitle = true,
+      ) { id ->
         onTitleMenuSelected?.callAndForget(id)
       }
     }

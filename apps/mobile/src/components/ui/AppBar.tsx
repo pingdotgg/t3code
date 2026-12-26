@@ -174,15 +174,16 @@ export function AppBar(props: AppBarProps) {
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
   if (props.embedded || props.sheet) return null;
-  const { title, subtitle } =
-    props.titleMenu?.items.length && !groupTrailing
-      ? iosThreadMenuTitle(
-          props.title,
-          props.subtitle ?? "",
-          props.titleMenu.paneWidth,
-          actions.length + visibleMenus.length,
-        )
-      : props;
+  const fitted = props.titleMenu?.items.length
+    ? iosThreadMenuTitle(
+        props.title,
+        props.subtitle ?? "",
+        props.titleMenu.paneWidth,
+        groupTrailing ? 0 : actions.length + visibleMenus.length,
+      )
+    : props;
+  // The Duo's grouped buttons sit outside the title's row, and UIKit cuts the title there itself.
+  const { title, subtitle } = groupTrailing ? props : fitted;
   return (
     <>
       <NativeStackScreenOptions
@@ -202,7 +203,7 @@ export function AppBar(props: AppBarProps) {
             ? {
                 ...titleMenu(props.titleMenu.items, headerId),
                 // A shortened title is readable in full as the menu's header.
-                title: title === props.title ? undefined : props.title,
+                title: fitted.title === props.title ? undefined : props.title,
               }
             : undefined,
           unstable_headerSubtitle: subtitle || undefined,
