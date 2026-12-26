@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a rewrite must land with no turn of the event loop after a read returns
+import * as NodeFS from "node:fs";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -23,6 +26,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -878,15 +883,28 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-image-" });
         const filePath = path.join(root, "shot.png");
         const threadId = ThreadId.make("thread-1");
-        const snapshots = yield* ViewedImageSnapshots.ViewedImageSnapshots;
+        // Copies reach the disk only once the test lets them, as on a slow disk.
+        const mayWrite = yield* Deferred.make<void>();
+        const snapshots = Context.get(
+          yield* Layer.build(
+            Layer.fresh(ViewedImageSnapshots.layer).pipe(
+              Layer.provide(
+                Layer.succeed(FileSystem.FileSystem, {
+                  ...fs,
+                  writeFile: (...args) =>
+                    Effect.andThen(Deferred.await(mayWrite), fs.writeFile(...args)),
+                }),
+              ),
+            ),
+          ),
+          ViewedImageSnapshots.ViewedImageSnapshots,
+        );
         const read = Effect.fnUntraced(function* () {
           const kept = yield* snapshots.keep({
             threadId,
             viewedPath: "shot.png",
             workspaceRoot: root,
           });
-          // Waits for the background copy, as a client's request for the picture does.
-          expect(yield* snapshots.resolve(kept!.snapshotId!, filePath)).not.toBeNull();
           return kept!.snapshotId!;
         });
         const serve = Effect.fnUntraced(function* (snapshotId: string) {
@@ -900,9 +918,15 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
 
         yield* fs.writeFileString(filePath, "first");
         const first = yield* read();
-        expect(yield* read()).toBe(first);
-        yield* fs.writeFileString(filePath, "second, longer");
+        // The agent rewrites the file as soon as its read returns, before the server does more.
+        NodeFS.writeFileSync(filePath, "second, longer");
         const second = yield* read();
+        expect(yield* read()).toBe(second);
+        yield* Deferred.succeed(mayWrite, undefined);
+        // Waits for the copies, as a client's request for the picture does.
+        for (const snapshotId of [first, second]) {
+          expect(yield* snapshots.resolve(snapshotId, filePath)).not.toBeNull();
+        }
         // A read whose copy is gone shows the file, as every read did before copies were kept.
         expect(yield* serve("thread-1-3f0c2a4e-1b7d-4c58-8e19-6d5a4b3c2f1e")).toEqual([
           "shot.png",

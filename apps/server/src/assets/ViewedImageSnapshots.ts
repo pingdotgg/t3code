@@ -45,7 +45,7 @@ interface KeptViewedImage {
 export class ViewedImageSnapshots extends Context.Service<
   ViewedImageSnapshots,
   {
-    /** Returns once the file is open and its size read; the copy is made in the background. */
+    /** Returns once a new picture is read into memory; it is written to disk in the background. */
     readonly keep: (input: ViewedImageInput) => Effect.Effect<KeptViewedImage | null>;
     /** The copy's file, once a copy in progress is done. Null when there is none. */
     readonly resolve: (
@@ -108,13 +108,21 @@ const make = Effect.gen(function* () {
     }
     const copied = yield* Deferred.make<void>();
     copies.set(snapshotId, copied);
-    yield* Deferred.succeed(opened, { dimensions, snapshotId });
     yield* Effect.gen(function* () {
-      if (yield* fileSystem.exists(finalPath)) return;
+      if (yield* fileSystem.exists(finalPath)) {
+        yield* Deferred.succeed(opened, { dimensions, snapshotId });
+        return;
+      }
+      // Read before the tool's result goes on, since the agent may rewrite the file right after
+      // it. A file that already changed gets no id, so its read shows the file.
+      const bytes = yield* readUnchangedMediaFile(canonicalPath, file);
+      yield* Deferred.succeed(opened, {
+        dimensions,
+        snapshotId: bytes === null ? null : snapshotId,
+      });
+      if (bytes === null) return;
       // The live asset route refuses these files, so no copy of one is kept either.
       if (yield* (yield* makeIsServerInternalPath)(canonicalPath)) return;
-      const bytes = yield* readUnchangedMediaFile(canonicalPath, file);
-      if (bytes === null) return;
       const partPath = `${finalPath}.${yield* random.uuidV4()}.part`;
       yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
       yield* fileSystem.writeFile(partPath, bytes).pipe(
