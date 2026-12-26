@@ -1394,6 +1394,28 @@ describe("code fences around existing lines", () => {
     expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```\nafter");
   });
 
+  it("wraps them when Enter completes the opening fence above a pasted closing one", async () => {
+    await using screen = await mountEditor("\none\n");
+    const { editor } = screen;
+    await focusAt(editor, "end");
+    await paste(editor, "```");
+    await focusAt(editor, 1);
+    await userEvent.keyboard("```ts{Enter}");
+    expect(blockNames(editor)).toEqual(["codeBlock"]);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```");
+  });
+
+  it("sends a Markdown example pasted into a block inside a longer fence", async () => {
+    await using screen = await mountEditor("");
+    const { editor } = screen;
+    await focusAt(editor, "end");
+    await userEvent.keyboard("```md{Enter}");
+    await paste(editor, "# Install\n```sh\nnpm i\n```");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "````md\n# Install\n```sh\nnpm i\n```\n````",
+    );
+  });
+
   it("wraps them when the fences are pasted one at a time", async () => {
     await using screen = await mountEditor("\none\n");
     const { editor } = screen;

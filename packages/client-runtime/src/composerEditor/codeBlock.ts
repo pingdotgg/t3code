@@ -4,7 +4,7 @@ import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { isClosingFence, parseOpeningFence } from "./codeFence.ts";
-import { serializeSelection } from "./richTextDoc.ts";
+import { serializeEditorDoc, serializeSelection } from "./richTextDoc.ts";
 
 const CODE_BLOCK_INDENT = "  ";
 
@@ -192,11 +192,18 @@ interface OpenFence extends FenceLine {
 }
 
 /** The Markdown source of a top-level paragraph that starts with a fence marker, else null. */
-function fenceLineSource(doc: ProseMirrorNode, node: ProseMirrorNode, pos: number): string | null {
+function fenceLineSource(doc: ProseMirrorNode, node: ProseMirrorNode): string | null {
   if (node.type.name !== "paragraph") return null;
   const lead = node.firstChild?.text?.slice(0, 3);
   if (lead !== "```" && lead !== "~~~") return null;
-  return serializeSelection(doc, pos + 1, pos + 1 + node.content.size);
+  // Serializing the node alone avoids resolving its position, which walks the lines before it.
+  return serializeEditorDoc(doc.type.create(null, node)).value;
+}
+
+/** The fence line an empty unclosed block stands for: one pasted on its own. */
+function loneFence(node: ProseMirrorNode): { fence: string; language: string } | null {
+  if (node.type.spec.code !== true || node.content.size > 0 || node.attrs.close) return null;
+  return { fence: String(node.attrs.fence), language: String(node.attrs.language) };
 }
 
 /**
@@ -213,13 +220,11 @@ function openFenceAbove(doc: ProseMirrorNode, index: number, pos: number): OpenF
     start -= node.nodeSize;
     const end = start + node.nodeSize;
     if (node.type.spec.code === true) {
-      if (node.content.size === 0 && !node.attrs.close) {
-        const { fence, language } = node.attrs;
-        open = { pos: start, end, fence: String(fence), language: String(language) };
-      }
+      const lone = loneFence(node);
+      if (lone) open = { pos: start, end, ...lone };
       break;
     }
-    const line = fenceLineSource(doc, node, start);
+    const line = fenceLineSource(doc, node);
     if (line !== null) lines.push({ pos: start, end, line });
   }
   for (const { line, ...at } of lines.reverse()) {
@@ -233,7 +238,7 @@ function openFenceAbove(doc: ProseMirrorNode, index: number, pos: number): OpenF
   return open;
 }
 
-/** The first literal closing fence below top-level `index`, unless a code block comes first. */
+/** The first closing fence below top-level `index`, literal or pasted on its own, unless a code block comes first. */
 function closingFenceBelow(
   doc: ProseMirrorNode,
   index: number,
@@ -243,11 +248,12 @@ function closingFenceBelow(
   let start = pos;
   for (let at = index + 1; at < doc.childCount; at += 1) {
     const node = doc.child(at);
-    if (node.type.spec.code === true) return null;
-    const line = fenceLineSource(doc, node, start);
+    const lone = loneFence(node);
+    const line = lone ? `${lone.fence}${lone.language}` : fenceLineSource(doc, node);
     if (line !== null && isClosingFence(line, fence)) {
       return { pos: start, end: start + node.nodeSize, line };
     }
+    if (node.type.spec.code === true) return null;
     start += node.nodeSize;
   }
   return null;
@@ -311,11 +317,11 @@ export function pairInsertedCodeFence(
   dispatch: (transaction: Transaction) => void,
 ): boolean {
   const { $from } = state.selection;
-  const typedSoFar = $from.parent.textContent;
-  // Chips have no text, so a line holding one is longer than its text.
-  if ($from.parentOffset !== typedSoFar.length || $from.parent.content.size !== typedSoFar.length) {
-    return false;
-  }
+  const { parent } = $from;
+  // A fence line is one run of text, so a line with a chip or styled text is never one.
+  if ($from.parentOffset !== parent.content.size || parent.childCount > 1) return false;
+  if (inserted.includes("\n") || (parent.firstChild && !parent.firstChild.isText)) return false;
+  const typedSoFar = parent.firstChild?.text ?? "";
   const transaction = pairCodeFence(state, `${typedSoFar}${inserted}`, source === "paste");
   if (!transaction) return false;
   dispatch(transaction.scrollIntoView());

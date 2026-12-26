@@ -445,6 +445,17 @@ function unwrapCodeBlockAtStart(editor: Editor): boolean {
   return true;
 }
 
+/** Whether the last of `lines` closes a fence opened by an earlier one. */
+function endsInFencedExample(lines: ReadonlyArray<string>): boolean {
+  let open: string | null = null;
+  for (let index = 0; index < lines.length - 1; index += 1) {
+    const line = lines[index]!.replace(/^ {1,3}/, "");
+    if (open === null) open = parseOpeningFence(line)?.fence ?? null;
+    else if (isClosingFence(line, open)) open = null;
+  }
+  return open !== null;
+}
+
 function codeBlockSource(
   node: ProseMirrorNode,
   followed: boolean,
@@ -461,7 +472,8 @@ function codeBlockSource(
   const lines = content.split("\n");
   const closes = (line: string) => isClosingFence(line.replace(/^ {1,3}/, ""), fence);
   // A closing fence typed as the last line ends the block, as it does once Enter is pressed on it.
-  if (isClosingFence(lines.at(-1)!, fence) && lines.findIndex(closes) === lines.length - 1) {
+  // One that ends a fenced example inside the code belongs to the example.
+  if (isClosingFence(lines.at(-1)!, fence) && !endsInFencedExample(lines)) {
     return { open: `${fence}${language}\n`, content, close: "" };
   }
   // Use a longer fence when code contains a closing fence.

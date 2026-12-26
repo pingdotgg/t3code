@@ -238,6 +238,14 @@ describe("pairing code fences", () => {
     expect(markdown(editor)).toBe("~~~py\none\n~~~");
   });
 
+  it("wraps the lines down to a closing fence pasted on its own", () => {
+    const pastedCloser = { type: "codeBlock", attrs: { language: "", fence: "```", close: "" } };
+    const editor = fenceEditor([line("```ts"), line("one"), pastedCloser, line("after")], 0);
+    expect(enter(editor)).toBe(true);
+    expect(blocks(editor)).toEqual(["codeBlock:one", "paragraph:after"]);
+    expect(markdown(editor)).toBe("```ts\none\n```\nafter");
+  });
+
   it("leaves a typed opening fence literal until Enter, so it can take a language", () => {
     const editor = fenceEditor([line("``"), line("one"), line("```")], 0);
     expect(insert(editor, "`", "typing")).toBe(false);
