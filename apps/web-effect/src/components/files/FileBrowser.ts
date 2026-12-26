@@ -772,7 +772,10 @@ export const FileBrowserNoDeps = Html.component({
       ),
     PressedRow: ($, { path, kind, toggle, range }) => {
       const rows = visibleRows($.model, treeData($.queries));
-      const current = $.model.selection;
+      // Until a row is picked, the open file's row shows selected, so a modified click starts
+      // from it, as apps/web's tree holds it selected.
+      const shown = projectEntryPath($.props.selectedPath).replace(/\/+$/, "");
+      const current = $.model.selection.length > 0 || shown === "" ? $.model.selection : [shown];
       if (toggle) {
         const selection = current.includes(path)
           ? current.filter((selected) => selected !== path)
@@ -782,7 +785,7 @@ export const FileBrowserNoDeps = Html.component({
         );
       }
       if (range) {
-        const anchor = $.model.selectionAnchor || path;
+        const anchor = $.model.selectionAnchor || current[0] || path;
         const selection = rowRange(rows, anchor, path);
         return $.evolve({ selection, focusedPath: path }).emit(
           ...selectedFilesChanged($.model.selection, selection, rows),

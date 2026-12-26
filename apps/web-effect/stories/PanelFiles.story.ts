@@ -313,6 +313,33 @@ it.effect("a file tab's Save saves every file selected in its explorer, as apps/
   ),
 );
 
+it.effect(
+  "a Cmd/Ctrl-click in an opened file's explorer adds to the open file's row, as apps/web's tree",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
+      yield* play.click(HtmlLocator.role("treeitem", { name: "math.ts" }));
+      yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toExist();
+      yield* play.fire(HtmlLocator.role("treeitem", { name: "README.md" }), "click", {
+        ...pointer,
+        button: 0,
+        ...mod(),
+      });
+      for (const name of ["math.ts", "README.md"]) {
+        yield* play
+          .expect(
+            Locator.and(
+              HtmlLocator.role("treeitem", { name }),
+              Locator.attr("aria-selected", "true"),
+            ),
+          )
+          .toExist();
+      }
+    }).pipe(Effect.provide(panelApp)),
+);
+
 const copied: Array<DesktopCopyFileInput> = [];
 
 it.effect(
