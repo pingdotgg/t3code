@@ -946,7 +946,10 @@ export const make = Effect.gen(function* () {
         );
       }
       return yield* buildWindowsPrimaryConfig;
-    }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimary")),
+    }).pipe(
+      Effect.tap((config) => serverExposure.setWslPrimary(config.runningDistro ?? null)),
+      Effect.withSpan("desktop.backendConfiguration.resolvePrimary"),
+    ),
     resolvePrimaryLabel: Effect.gen(function* () {
       const { useWsl, distro } = yield* describePrimary;
       if (!useWsl) {

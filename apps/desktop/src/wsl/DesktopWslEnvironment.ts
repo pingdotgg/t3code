@@ -1103,6 +1103,34 @@ const getDistroIpImpl = (
     Effect.orElseSucceed(() => Option.none<string>()),
   );
 
+export interface DistroAddresses {
+  readonly ipv4: ReadonlyArray<string>;
+  readonly tailscaleIpv4: string | undefined;
+}
+
+/**
+ * The distro's addresses, or `None` when it cannot be asked. Its own Tailscale names the tailnet
+ * one, because other VPNs share 100.64.0.0/10. Ubuntu's snap installs Tailscale off this PATH.
+ */
+export const probeDistroAddresses = Effect.fn("DesktopWslEnvironment.probeDistroAddresses")(
+  function* (distro: string) {
+    const { exitCode, stdout } = yield* runWslShell(
+      distro,
+      "hostname -I && { tailscale ip -4 || /snap/bin/tailscale ip -4 || true; } 2>/dev/null",
+      USER_HOME_TIMEOUT,
+      { resolveNode: false },
+    );
+    const [all = "", tailscale = ""] = stdout.split("\n");
+    const ipv4 = all.split(/\s+/).filter((part) => IPV4_PATTERN.test(part));
+    return exitCode === 0 && ipv4.length > 0
+      ? Option.some<DistroAddresses>({
+          ipv4,
+          tailscaleIpv4: ipv4.find((address) => address === tailscale.trim()),
+        })
+      : Option.none<DistroAddresses>();
+  },
+);
+
 const getUserHomeImpl = (
   distro: string | null,
 ): Effect.Effect<Option.Option<string>, never, ChildProcessSpawner.ChildProcessSpawner> =>

@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -41,10 +42,13 @@ const tailnetNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces = {
   ],
 };
 
-function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: () => void) {
+function layerMockSpawner(
+  statusJson: string | ((command: ChildProcess.Command) => string) = "{}",
+  onSpawn?: () => void,
+) {
   return Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() =>
+    ChildProcessSpawner.make((command) =>
       Effect.sync(() => {
         onSpawn?.();
         return ChildProcessSpawner.makeHandle({
@@ -56,7 +60,7 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
           unref: Effect.succeed(Effect.void),
           stdin: Sink.drain,
           stdout: Stream.make(
-            encoder.encode(typeof statusJson === "string" ? statusJson : statusJson()),
+            encoder.encode(typeof statusJson === "string" ? statusJson : statusJson(command)),
           ),
           stderr: Stream.empty,
           all: Stream.empty,
@@ -389,6 +393,49 @@ describe("DesktopServerExposure", () => {
         assert.equal(persisted.tailscaleServePort, 8443);
       }),
     ),
+  );
+
+  it.effect.each([
+    {
+      networking: "NAT",
+      distroAddresses: "172.20.1.5 100.64.0.9 \n100.64.0.9\n",
+      lan: null,
+      reachable: ["http://100.64.0.9:4173/"],
+    },
+    {
+      networking: "mirrored",
+      distroAddresses: "192.168.1.20 100.90.1.2 \n",
+      lan: "http://192.168.1.20:4173",
+      reachable: ["http://192.168.1.20:4173/", "http://100.90.1.2:4173/"],
+    },
+  ])(
+    "advertises only addresses that reach a WSL primary under $networking networking",
+    ({ distroAddresses, lan, reachable }) =>
+      withHarness(
+        {
+          ...lanNetworkInterfaces,
+          Tailscale: [{ address: "100.90.1.2", family: "IPv4", internal: false }],
+        },
+        Effect.gen(function* () {
+          const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* settings.setServerExposureMode("network-accessible");
+          yield* serverExposure.configureFromSettings({ port: 4173 });
+          yield* serverExposure.setWslPrimary("Ubuntu");
+
+          assert.equal((yield* serverExposure.getState).endpointUrl, lan);
+          assert.deepEqual(
+            (yield* serverExposure.getAdvertisedEndpoints).map(({ httpBaseUrl }) => httpBaseUrl),
+            ["http://127.0.0.1:4173/", ...reachable],
+          );
+        }),
+        {},
+        layerMockSpawner((command) =>
+          command._tag === "StandardCommand" && command.command === "wsl.exe"
+            ? distroAddresses
+            : `{"Self":{"TailscaleIPs":["100.90.1.2"]}}`,
+        ),
+      ),
   );
 
   it.effect("keeps Tailscale-only hosts network-accessible", () =>

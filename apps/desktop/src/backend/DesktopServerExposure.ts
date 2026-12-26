@@ -29,9 +29,11 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopNetworkInterfaces from "./DesktopNetworkInterfaces.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
 
 const TAILSCALE_STATUS_CACHE_TTL = Duration.seconds(60);
+const WSL_ADDRESSES_CACHE_TTL = Duration.seconds(60);
 
 const DESKTOP_LOOPBACK_HOST = "127.0.0.1";
 const DESKTOP_LAN_BIND_HOST = "0.0.0.0";
@@ -293,6 +295,8 @@ export class DesktopServerExposure extends Context.Service<
       readonly port?: number;
     }) => Effect.Effect<DesktopServerExposureChange, DesktopTailscaleServePersistenceError>;
     readonly getAdvertisedEndpoints: Effect.Effect<readonly AdvertisedEndpoint[]>;
+    /** Names the distro the primary backend runs in, or `null` when it runs on this machine. */
+    readonly setWslPrimary: (distro: string | null) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/backend/DesktopServerExposure") {}
 
@@ -451,6 +455,24 @@ const tailscaleIpv4AddressKey = (
     .toSorted()
     .join(",");
 
+/**
+ * The interfaces other machines can reach a WSL backend on. A mirrored distro shares the Windows
+ * ones; a NAT distro shares none and is reachable only through its own Tailscale.
+ */
+const reachableInWsl = (
+  windowsInterfaces: DesktopNetworkInterfaces.NetworkInterfaces,
+  distro: DesktopWslEnvironment.DistroAddresses,
+): DesktopNetworkInterfaces.NetworkInterfaces => ({
+  ...Object.fromEntries(
+    Object.entries(windowsInterfaces).filter(([, addresses]) =>
+      addresses?.some(({ address }) => distro.ipv4.includes(address)),
+    ),
+  ),
+  ...(distro.tailscaleIpv4 === undefined
+    ? {}
+    : { tailscale0: [{ address: distro.tailscaleIpv4, family: "IPv4", internal: false }] }),
+});
+
 const requiresBackendRelaunch = (previous: RuntimeState, next: RuntimeState): boolean =>
   previous.port !== next.port ||
   previous.bindHost !== next.bindHost ||
@@ -481,6 +503,29 @@ export const make = Effect.gen(function* () {
 
   const readNetworkInterfaces = networkInterfaces.read;
 
+  const wslAddressesRef = yield* Ref.make<
+    Effect.Effect<Option.Option<DesktopWslEnvironment.DistroAddresses>>
+  >(Effect.succeedNone);
+  const setWslPrimary = Effect.fn("desktop.serverExposure.setWslPrimary")(function* (
+    distro: string | null,
+  ) {
+    const addresses =
+      distro === null
+        ? Effect.succeedNone
+        : yield* DesktopWslEnvironment.probeDistroAddresses(distro).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+            Effect.cachedWithTTL(WSL_ADDRESSES_CACHE_TTL),
+          );
+    yield* Ref.set(wslAddressesRef, addresses);
+  });
+  const readReachableInterfaces = Effect.gen(function* () {
+    const windowsInterfaces = yield* readNetworkInterfaces;
+    const distro = yield* yield* Ref.get(wslAddressesRef);
+    return Option.isSome(distro)
+      ? reachableInWsl(windowsInterfaces, distro.value)
+      : windowsInterfaces;
+  });
+
   // The server refuses to bind wider than the policy's clients allow, so network access or Serve
   // saved before the policy would keep the backend from starting. The backend runs without them;
   // the saved choice stays for when the policy allows it.
@@ -500,7 +545,7 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const getState = readNetworkInterfaces.pipe(
+  const getState = readReachableInterfaces.pipe(
     Effect.flatMap(readCurrentState),
     Effect.map(toContractState),
   );
@@ -603,7 +648,7 @@ export const make = Effect.gen(function* () {
   );
 
   const getAdvertisedEndpoints = Effect.gen(function* () {
-    const currentNetworkInterfaces = yield* readNetworkInterfaces;
+    const currentNetworkInterfaces = yield* readReachableInterfaces;
     const state = yield* readCurrentState(currentNetworkInterfaces);
     const coreEndpoints = resolveDesktopCoreAdvertisedEndpoints({
       port: state.port,
@@ -639,6 +684,7 @@ export const make = Effect.gen(function* () {
     setMode,
     setTailscaleServeEnabled,
     getAdvertisedEndpoints,
+    setWslPrimary,
   });
 });
 
