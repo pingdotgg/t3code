@@ -174,6 +174,7 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
 
 // Each hub read makes management calls for every account, so minute-long health checks read it less often.
 const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
+const OVERDUE_DEMAND_RECHECK_DELAY = Duration.seconds(15);
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -278,6 +279,8 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
+  // An interval elapsed with no client in the foreground, and no refresh has run since.
+  const overdueRef = yield* Ref.make(false);
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
     function* (automatic: boolean) {
       const settings = yield* settingsService.getSettings.pipe(
@@ -302,6 +305,7 @@ export const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      yield* Ref.set(overdueRef, false);
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
@@ -381,24 +385,32 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
   );
   yield* Effect.forever(
-    interval.pipe(
-      Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
-      Effect.flatMap((wait) =>
-        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
-        Effect.raceFirst(
-          Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds").pipe(Effect.as(true)),
-          Queue.take(intervalChanges).pipe(Effect.as(false)),
-        ),
-      ),
-      Effect.flatMap((elapsed) => (elapsed ? interval : Effect.succeed(Duration.zero))),
-      Effect.flatMap((current) =>
-        Duration.isPositive(current)
-          ? backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
-          : Effect.succeed(false),
-      ),
-      Effect.flatMap((shouldRun) => (shouldRun ? automaticRefresh : Effect.void)),
-      Effect.ignoreCause({ log: true }),
-    ),
+    Effect.gen(function* () {
+      const wait = yield* interval;
+      yield* Ref.set(lastInterval, Duration.toMillis(wait));
+      const enabled = Duration.isPositive(wait);
+      if (!enabled) yield* Ref.set(overdueRef, false);
+      const overdue = yield* Ref.get(overdueRef);
+      const delay = !enabled
+        ? "60 seconds"
+        : overdue
+          ? Duration.min(wait, OVERDUE_DEMAND_RECHECK_DELAY)
+          : wait;
+      // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
+      const elapsed = yield* Effect.raceFirst(
+        Effect.sleep(delay).pipe(Effect.as(true)),
+        Queue.take(intervalChanges).pipe(Effect.as(false)),
+      );
+      if (!elapsed || !Duration.isPositive(yield* interval)) return;
+      if (overdue && !(yield* Ref.get(overdueRef))) return;
+      // Untraced: while a refresh is overdue, an idle server asks this every few seconds.
+      const shouldRun = yield* backgroundPolicy
+        .shouldRunScopeWork({ type: "provider-status" })
+        .pipe(Effect.withTracerEnabled(false));
+      if (shouldRun) return yield* automaticRefresh;
+      // Without a source there is nothing to catch up on.
+      yield* Ref.set(overdueRef, (yield* Ref.get(stateRef)).length > 0);
+    }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 
   yield* refresh.pipe(Effect.forkScoped);

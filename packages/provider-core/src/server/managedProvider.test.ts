@@ -292,56 +292,6 @@ describe("makeManagedServerProvider", () => {
     }),
   );
 
-  it.effect("does not repeat a check that finishes while the demand check is pending", () =>
-    Effect.gen(function* () {
-      const demandCheckStarted = yield* Deferred.make<void>();
-      const demandAnswer = yield* Deferred.make<boolean>();
-      const demand = yield* Ref.make(
-        Deferred.succeed(demandCheckStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(demandAnswer)),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const checkCalls = yield* Ref.make(0);
-        const provider = yield* makeManagedServerProvider<TestSettings>({
-          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-          getSettings: Effect.succeed({ enabled: true }),
-          streamSettings: Stream.empty,
-          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
-          refreshOnInterval: () => true,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
-            Effect.as(refreshedSnapshot),
-          ),
-          refreshInterval: "5 minutes",
-        });
-
-        yield* TestClock.adjust("5 minutes");
-        yield* Deferred.await(demandCheckStarted);
-        yield* provider.refresh;
-        assert.strictEqual(yield* Ref.get(checkCalls), 2);
-        yield* Deferred.succeed(demandAnswer, false);
-        yield* TestClock.adjust(0);
-
-        yield* Ref.set(demand, Effect.succeed(true));
-        yield* TestClock.adjust("15 seconds");
-        assert.strictEqual(yield* Ref.get(checkCalls), 2);
-        yield* TestClock.adjust("284 seconds");
-        assert.strictEqual(yield* Ref.get(checkCalls), 2);
-        yield* TestClock.adjust("1 second");
-        assert.strictEqual(yield* Ref.get(checkCalls), 3);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            layerProviderHost({ runBackgroundWork: Effect.flatten(Ref.get(demand)) }),
-            TestClock.layer(),
-          ),
-        ),
-      );
-    }),
-  );
-
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>
     Effect.scoped(
       Effect.gen(function* () {

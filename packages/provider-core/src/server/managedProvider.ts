@@ -674,10 +674,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       return "nothingToRefresh" as const;
     }
     const instanceId = state.snapshot.instanceId;
+    // Untraced: while a refresh is overdue, an idle server asks this every few seconds.
     const [genericDemand, instanceDemand] = yield* Effect.all([
       host.shouldRunBackgroundWork({ type: "provider-status" }),
       host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
-    ]);
+    ]).pipe(Effect.withTracerEnabled(false));
     return genericDemand || instanceDemand ? ("refresh" as const) : ("noDemand" as const);
   });
 
@@ -734,13 +735,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (!elapsed || !enabled) return;
       // Another check ran during the short wait, so the next one is a full interval away.
       if (overdue && !(yield* Ref.get(overdueRef))) return;
-      // Set before the demand check, so a check that finishes during it can still clear this.
+      // Set before the demand check, so a check that finishes before the refresh starts clears it.
       yield* Ref.set(overdueRef, true);
       const decision = yield* intervalDecision;
-      if (decision !== "noDemand") yield* Ref.set(overdueRef, false);
+      if (decision === "nothingToRefresh") yield* Ref.set(overdueRef, false);
       if (decision !== "refresh") return;
-      yield* Ref.set(recheckPendingRef, false);
-      yield* refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending));
+      yield* refreshSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          if (!(yield* Ref.getAndSet(overdueRef, false))) return;
+          yield* Ref.set(recheckPendingRef, false);
+          yield* refreshOnInterval(!recheckPending);
+        }),
+      );
     }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(
     (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
