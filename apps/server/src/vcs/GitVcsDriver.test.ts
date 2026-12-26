@@ -1926,6 +1926,15 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import", "turn-st
         // The turn's own rules must not reach the ignored file it left alone.
         yield* fs.writeFileString(path.join(nested, ".gitignore"), "!fixture.json\n");
         yield* git(["-C", cwd, "add", "-f", "fixture.json", "nested/.gitignore"]);
+        // A staged import that lists more than 16 MiB of paths ahead of the ignored file.
+        const deep = Array.from({ length: 4 }, () => "a".repeat(220)).join("/");
+        const oid = (yield* git(["-C", cwd, "rev-parse", ":fixture.json"])).stdout.trim();
+        yield* driver.execute({
+          operation: "GitVcsDriver.contract.git",
+          cwd,
+          args: ["update-index", "--index-info"],
+          stdin: Array.from({ length: 20_000 }, (_, i) => `100644 ${oid}\t${deep}/${i}\n`).join(""),
+        });
       }
       assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
       yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
@@ -1949,6 +1958,46 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import", "turn-st
         assert.equal(yield* fs.readFileString(file), "[]\n");
       }
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("changes nothing when the ignored files a restore must keep cannot be listed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    let failing = false;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          failing && input.args.some((arg) => arg === "--ignored" || arg === "check-ignore")
+            ? Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 128,
+                  detail: "listing failed",
+                }),
+              )
+            : vcsProcess.run(input),
+      }),
+    );
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n");
+    yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* git(["add", "-f", ".env"]);
+    yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
+    const before = (yield* git(["status", "--porcelain"])).stdout;
+    failing = true;
+    const error = yield* driver.checkpoints
+      .restoreCheckpoint({ cwd, checkpointRef })
+      .pipe(Effect.flip);
+    assert.include(error.message, "listing failed");
+    assert.equal(yield* fs.readFileString(path.join(cwd, ".env")), "TOKEN\n");
+    assert.equal((yield* git(["status", "--porcelain"])).stdout, before);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("restores empty checkpoints without changing paths outside the workspace", () =>
