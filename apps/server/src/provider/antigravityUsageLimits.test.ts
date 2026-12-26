@@ -151,6 +151,44 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("reuses the token agy refreshed until a failed read, sign-out or a new sign-in", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* probeWith({
+          script: [
+            'token="$HOME/.gemini/antigravity-cli/antigravity-oauth-token"',
+            'printf \'%s\\n\' "$(cat "$token")" >> "$(dirname "$0")/seen"',
+            '[ ! -e "$(dirname "$0")/fail" ] || exit 1',
+            'echo refreshed-token > "$token"',
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fail = path.join(usage.profileDirectory, "..", "fail");
+        yield* usage.probe;
+        yield* fs.writeFileString(fail, "");
+        yield* usage.probe;
+        yield* fs.remove(fail);
+        yield* usage.probe;
+        yield* usage.clear;
+        yield* usage.probe;
+        yield* fs.writeFileString(
+          path.join(usage.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          "other-account-token",
+        );
+        yield* usage.probe;
+        const seen = yield* fs.readFileString(path.join(usage.profileDirectory, "..", "seen"));
+        expect(seen.trim().split("\n")).toEqual([
+          "instance-token",
+          "refreshed-token",
+          "instance-token",
+          "instance-token",
+          "other-account-token",
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("discards an in-flight reading when an email-less token is replaced", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;

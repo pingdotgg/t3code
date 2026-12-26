@@ -202,6 +202,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         email: string | undefined;
       }
     | undefined;
+  // agy saves the token it refreshes into the throwaway copy. Keep it in memory so the next read
+  // skips another refresh. Each read takes it and only a usable reading puts it back, so a bad
+  // token is never tried twice.
+  let refreshed: { token: string; fingerprint: string; text: string } | undefined;
 
   // Older builds left a copy in the persistent usage home.
   const removeOldCopy = fs
@@ -217,6 +221,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
     yield* removeOldCopy;
+    const previous = refreshed;
+    refreshed = undefined;
     const token = yield* activeToken;
     // Sessions force profile-local file token storage, so a missing profile token must not fall
     // through to the host Keychain or a terminal login.
@@ -248,6 +254,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* fs.chmod(copy, 0o600);
     if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
     const stored = yield* tokenIdentity(copy);
+    if (previous?.token === token && previous.fingerprint === stored.fingerprint) {
+      yield* fs.writeFileString(copy, previous.text);
+    }
     const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
     const args = ["--log-file", logFile, "usage", "--json"];
     const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
@@ -290,6 +299,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         log?.text.match(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
         )?.[1] ?? stored.email;
+      const text = yield* fs.readFileString(copy).pipe(Effect.orElseSucceed(() => undefined));
+      if (text) refreshed = { token, fingerprint: stored.fingerprint, text };
       lastRead = { token, fingerprint: stored.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
@@ -345,6 +356,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }).pipe(Effect.orElseSucceed(() => undefined)),
     clear: Effect.gen(function* () {
       lastRead = undefined;
+      refreshed = undefined;
       yield* removeOldCopy;
     }),
   };
