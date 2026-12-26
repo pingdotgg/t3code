@@ -96,7 +96,7 @@ describe("attachTimelineViewport", () => {
     expect(releases).toEqual([false, true]);
   });
 
-  it("reports Shift+Space as upward key navigation without firing on space-activated controls", async () => {
+  it("reports Shift+Space, Ctrl+Home, and Ctrl+End as key navigation without firing on space-activated controls", async () => {
     await using screen = await render(
       <div data-testid="timeline" style={{ height: 300, width: 400, overflowY: "auto" }}>
         <div style={{ height: 900 }} />
@@ -122,6 +122,9 @@ describe("attachTimelineViewport", () => {
     await userEvent.keyboard(" ");
     await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
     await userEvent.keyboard("{Control>}{Shift>} {/Shift}{/Control}");
+    await userEvent.keyboard("{Control>}{ArrowUp}{/Control}");
+    await userEvent.keyboard("{Control>}{Home}{/Control}");
+    await userEvent.keyboard("{Control>}{End}{/Control}");
 
     button.focus();
     await userEvent.keyboard(" ");
@@ -130,6 +133,8 @@ describe("attachTimelineViewport", () => {
     expect(navigations).toEqual([
       { source: "key", key: " ", direction: "up" },
       { source: "key", key: " ", direction: "down" },
+      { source: "key", key: "Home", direction: "up" },
+      { source: "key", key: "End", direction: "down" },
     ]);
     viewport.dispose();
   });

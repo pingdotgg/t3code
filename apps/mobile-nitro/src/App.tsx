@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -20,6 +20,7 @@ import pierrePullRequestFillIcon from "./ui/icons/pierre/pull-request-fill.svg";
 import pierrePullRequestIcon from "./ui/icons/pierre/pull-request.svg";
 import squircleDotFillIcon from "./ui/icons/pierre/squircle-dot-fill.svg";
 import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
+import { installStoreUpdateChecks } from "./features/appStore/storeUpdate.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -34,6 +35,7 @@ import { installAppIntents } from "./features/intents/intentsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
+import { WrappedScreen } from "./features/wrapped/WrappedScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
@@ -150,6 +152,11 @@ function UsageTab() {
         component={UsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
+      <UsageStack.Screen
+        name="Wrapped"
+        component={WrappedScreen}
+        options={{ title: m(msg("Wrapped 2026")) }}
+      />
     </UsageStack.Navigator>
   );
 }
@@ -178,9 +185,11 @@ export function App() {
     const stopAgentRowLayout = installAgentThreadRowLayout();
     const stopMovedThreadDrafts = installMovedThreadDrafts();
     const stopIdleThreadPages = installIdleThreadPages();
+    const stopStoreUpdateChecks = installStoreUpdateChecks();
     return () => {
       stopMovedThreadDrafts();
       stopIdleThreadPages();
+      stopStoreUpdateChecks();
       stopDraftFlush();
       stopAgentRowLayout();
       stopShortcuts();

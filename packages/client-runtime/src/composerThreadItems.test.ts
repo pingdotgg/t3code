@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -40,6 +40,22 @@ it("references projects by their host folder, leaving out other machines, archiv
   expect(matchComposerProjectItems({ projects, environmentId, query: "shared" })).toEqual(expected);
   expect(matchComposerProjectItems({ projects, environmentId, query: "" })).toEqual([]);
   expect(matchComposerProjectItems({ projects, environmentId, query: "missing" })).toEqual([]);
+
+  const crowded = [
+    ...["web-a", "web-b", "web-c", "web-d", "web-e"].map((name) => ({
+      ...project,
+      id: ProjectId.make(name),
+      title: name,
+      workspaceRoot: `/work/${name}`,
+    })),
+    { ...project, id: ProjectId.make("web"), title: "Web", workspaceRoot: "/work/site" },
+    { ...project, id: ProjectId.make("folder"), title: "Site", workspaceRoot: "/work/web" },
+  ];
+  expect(
+    matchComposerProjectItems({ projects: crowded, environmentId, query: "web" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["Web", "Site", "web-a", "web-b", "web-c"]);
 });
 
 function shell(

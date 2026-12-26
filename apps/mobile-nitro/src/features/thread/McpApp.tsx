@@ -11,7 +11,7 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import { type EnvironmentId, ThreadId, type TurnItemId } from "@t3tools/contracts";
+import { type EnvironmentId, type TurnItemId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   clampMcpAppHeight,
   mcpAppAllowAttribute,
@@ -23,7 +23,7 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { type EdgeInsets, Text, View } from "nitro-ui-renderer";
@@ -41,7 +41,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, shareFile } from "../../ui/uikit.ts";
-import { type PostToPage, WebView } from "../../ui/WebView.tsx";
+import { type PostToPage, type RunScript, WebView } from "../../ui/WebView.tsx";
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -49,6 +49,7 @@ import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
 import { openThreadLink } from "./MessageMarkdown.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
@@ -155,7 +156,7 @@ export function McpAppFrame(props: {
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
   const htmlTheme = useHtmlRenderTheme();
@@ -275,7 +276,7 @@ export function McpAppFrame(props: {
   const currentHost = useRef<{ readonly id: string; readonly host: McpAppHost } | null>(null);
 
   // Each keyed WebView owns its document host; per-render values are read through `latest`.
-  const attach = (post: PostToPage) => {
+  const attach = (_post: PostToPage, runScript: RunScript) => {
     const requireCurrentDocument = () => {
       if (currentHost.current?.host !== documentHost) {
         throw new McpAppHostRefusal({ message: "The app document was closed." });
@@ -325,7 +326,11 @@ export function McpAppFrame(props: {
     const documentHost: McpAppHost = makeMcpAppHost({
       app,
       hostVersion: hostVersion(),
-      post: (message) => post({ t3Host: message }),
+      // Android's postToPage event has no source; the relay only trusts its own window.
+      post: (message) =>
+        runScript(
+          `window.postMessage(JSON.parse(${JSON.stringify(JSON.stringify({ t3Host: message }))}),"*");`,
+        ),
       hostContext,
       callTool: async ({ name, arguments: args }) => {
         const { environmentId, input } = scope();
@@ -715,7 +720,8 @@ export function McpAppScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["McpApp"];
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const screen = useScreenSize();
   const focused = useIsFocused();
   const conversationThreadId =
@@ -766,10 +772,10 @@ export function McpAppScreen() {
   }, [awaitingUser, focused, navigation]);
 
   const width = Math.max(0, screen.width);
-  const height = Math.max(0, screen.height - insets.top - insets.bottom);
+  const height = Math.max(0, screen.height - insets.top - bottomInset);
   return (
     <View
-      layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
+      layout={{ flex: 1, paddingTop: insets.top, paddingBottom: bottomInset }}
       style={{ background: theme.screen }}
     >
       {app === undefined ? (

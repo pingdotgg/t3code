@@ -1,17 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderReplayTranscript,
-} from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -33,182 +30,142 @@ import { layerProviderReplay, layerWithRegistry } from "../testkit/ProviderRepla
 import { materializeReplayTranscriptRuntimeInstructions } from "../testkit/ReplayRuntimeInstructions.ts";
 
 describe("ACP registry replay fixtures", () => {
-  it.effect.each([{ name: "open", firstTurn: false, code: -32602 }])(
-    "preserves the ACP model-write $name failure through orchestration",
-    (testCase) =>
-      Effect.gen(function* () {
-        const name = `acp_model_write_${testCase.name}`;
-        const sessionId = "grok-replay-session-1";
-        const rejectedModel = "replay-model-b";
-        const modelSelection = {
-          instanceId: ProviderInstanceId.make("acpRegistry"),
-          model: rejectedModel,
-        };
-        const recorded = yield* readReplayFixtureTranscript(
-          new URL("../testkit/fixtures/simple/registry_transcript.ndjson", import.meta.url),
-        );
-        const sessionIndex = recorded.entries.findIndex(
-          (entry) => "label" in entry && entry.label === "session.created",
-        );
-        assert.isAtLeast(sessionIndex, 0);
-        const transcript = {
-          ...recorded,
-          scenario: name,
-          entries: [
-            ...recorded.entries.slice(0, sessionIndex),
-            {
-              type: "emit_inbound",
-              label: "session.created",
-              frame: {
-                kind: "response",
-                method: "session/new",
-                result: {
-                  sessionId,
-                  configOptions: [
-                    {
-                      id: "model",
-                      name: "Model",
-                      category: "model",
-                      type: "select",
-                      currentValue: "replay-model-a",
-                      options: [
-                        { value: "replay-model-a", name: "Model A" },
-                        { value: rejectedModel, name: "Model B" },
-                      ],
-                    },
-                  ],
-                },
+  it.effect("preserves the ACP model-write open failure through orchestration", () =>
+    Effect.gen(function* () {
+      const name = "acp_model_write_open";
+      const sessionId = "grok-replay-session-1";
+      const rejectedModel = "replay-model-b";
+      const modelSelection = {
+        instanceId: ProviderInstanceId.make("acpRegistry"),
+        model: rejectedModel,
+      };
+      const recorded = yield* readReplayFixtureTranscript(
+        new URL("../testkit/fixtures/simple/registry_transcript.ndjson", import.meta.url),
+      );
+      const sessionIndex = recorded.entries.findIndex(
+        (entry) => "label" in entry && entry.label === "session.created",
+      );
+      assert.isAtLeast(sessionIndex, 0);
+      const transcript = {
+        ...recorded,
+        scenario: name,
+        entries: [
+          ...recorded.entries.slice(0, sessionIndex),
+          {
+            type: "emit_inbound",
+            label: "session.created",
+            frame: {
+              kind: "response",
+              method: "session/new",
+              result: {
+                sessionId,
+                configOptions: [
+                  {
+                    id: "model",
+                    name: "Model",
+                    category: "model",
+                    type: "select",
+                    currentValue: "replay-model-a",
+                    options: [
+                      { value: "replay-model-a", name: "Model A" },
+                      { value: rejectedModel, name: "Model B" },
+                    ],
+                  },
+                ],
               },
             },
-            ...(testCase.firstTurn
-              ? recorded.entries
-                  .slice(sessionIndex + 1)
-                  .filter((entry) => entry.type !== "runtime_exit")
-              : []),
-            {
-              type: "expect_outbound",
-              label: "session.set_model",
-              frame: {
-                kind: "request",
-                method: "session/set_config_option",
-                params: { sessionId, configId: "model", value: rejectedModel },
-              },
-            },
-            {
-              type: "emit_inbound",
-              label: "session.set_model.rejected",
-              frame: {
-                kind: "response",
-                method: "session/set_config_option",
-                error: {
-                  code: testCase.code,
-                  message:
-                    testCase.code === -32602 ? "Invalid provider" : "Authentication required",
-                },
-              },
-            },
-          ],
-        } satisfies ProviderReplayTranscript;
-        const materialized = yield* materializeFixtureInput({
-          scenario: name,
-          fixtureInput: {
-            steps: Array.from({ length: testCase.firstTurn ? 2 : 1 }, () => ({
-              type: "message" as const,
-              text: SIMPLE_PROMPT,
-            })),
           },
-          driver: ProviderDriverKind.make("acpRegistry"),
-          modelSelection: {
-            ...modelSelection,
-            model: testCase.firstTurn ? "replay-model-a" : rejectedModel,
+          {
+            type: "expect_outbound",
+            label: "session.set_model",
+            frame: {
+              kind: "request",
+              method: "session/set_config_option",
+              params: { sessionId, configId: "model", value: rejectedModel },
+            },
           },
-        });
-        const scenario = {
-          ...materialized,
-          name,
-          transcript: yield* AcpRegistryOrchestratorReplayHarness.decodeTranscript(
-            materializeReplayTranscriptRuntimeInstructions(transcript, {
-              driver: ProviderDriverKind.make("acpRegistry"),
-              model: "replay-model-a",
-            }),
-          ),
-          runtimePolicyOverride: { cwd: yield* checkpointWorkspace(name) },
-        };
-        yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          if (testCase.firstTurn) yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
-          for (const [index, command] of materialized.commands.entries()) {
-            const isFirstTurn =
-              testCase.firstTurn && command.type === "message.dispatch" && index === 1;
-            yield* orchestrator.dispatch(
-              command.type === "message.dispatch" && !isFirstTurn
-                ? { ...command, modelSelection }
-                : command,
-            );
-            if (isFirstTurn) {
-              // Wait for the committed terminal event before switching models.
-              yield* orchestrator.streamStoredEvents.pipe(
-                Stream.filter(
-                  ({ event }) =>
-                    event.type === "run.updated" && event.payload.status === "completed",
-                ),
-                Stream.runHead,
-              );
-            }
-          }
-          if (testCase.firstTurn) {
-            yield* orchestrator.streamStoredEvents.pipe(
-              Stream.filter(
-                ({ event }) => event.type === "run.updated" && event.payload.status === "failed",
-              ),
-              Stream.runHead,
-            );
-          } else {
-            // Failed opens retry on the outbox schedule. Advance to each recorded
-            // deadline, draining effects instead of polling the projection.
-            for (let attempt = 0; attempt < 10; attempt++) {
-              yield* worker.drain();
-              const next = yield* worker.nextClaimableAt();
-              if (Option.isNone(next)) break;
-              const now = yield* DateTime.now;
-              yield* TestClock.adjust(
-                Math.max(0, DateTime.toEpochMillis(next.value) - DateTime.toEpochMillis(now)),
-              );
-            }
-          }
-          const projection = yield* orchestrator.getThreadProjection(
-            materialized.projectionThreadIds[0]!,
+          {
+            type: "emit_inbound",
+            label: "session.set_model.rejected",
+            frame: {
+              kind: "response",
+              method: "session/set_config_option",
+              error: {
+                code: -32602,
+                message: "Invalid provider",
+              },
+            },
+          },
+        ],
+      } satisfies ProviderReplayTranscript;
+      const materialized = yield* materializeFixtureInput({
+        scenario: name,
+        fixtureInput: {
+          steps: [{ type: "message" as const, text: SIMPLE_PROMPT }],
+        },
+        driver: ProviderDriverKind.make("acpRegistry"),
+        modelSelection,
+      });
+      const scenario = {
+        ...materialized,
+        name,
+        transcript: yield* AcpRegistryOrchestratorReplayHarness.decodeTranscript(
+          materializeReplayTranscriptRuntimeInstructions(transcript, {
+            driver: ProviderDriverKind.make("acpRegistry"),
+            model: "replay-model-a",
+          }),
+        ),
+        runtimePolicyOverride: { cwd: yield* checkpointWorkspace(name) },
+      };
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        for (const command of materialized.commands) {
+          yield* orchestrator.dispatch(
+            command.type === "message.dispatch" ? { ...command, modelSelection } : command,
           );
-          assert.deepEqual(
-            projection.runs.map((run) => run.status),
-            testCase.firstTurn ? ["completed", "failed"] : ["failed"],
+        }
+        // Failed opens retry on the outbox schedule. Advance to each recorded
+        // deadline, draining effects instead of polling the projection.
+        for (let attempt = 0; attempt < 10; attempt++) {
+          yield* worker.drain();
+          const next = yield* worker.nextClaimableAt();
+          if (Option.isNone(next)) break;
+          const now = yield* DateTime.now;
+          yield* TestClock.adjust(
+            Math.max(0, DateTime.toEpochMillis(next.value) - DateTime.toEpochMillis(now)),
           );
-          const errors = projection.turnItems.filter((item) => item.type === "error");
-          assert.lengthOf(errors, 1);
-          assert.equal(errors[0]?.failure.class, "provider_error");
-          assert.equal(
-            errors[0]?.failure.message,
-            testCase.code === -32602
-              ? 'The agent did not accept the model "replay-model-b". Choose another model for this provider, then retry.'
-              : "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
-          );
-        }).pipe(
-          Effect.provide(
-            layerProviderReplay(scenario, AcpRegistryOrchestratorReplayHarness, {
-              runEffectWorker: false,
-            }),
-          ),
+        }
+        const projection = yield* orchestrator.getThreadProjection(
+          materialized.projectionThreadIds[0]!,
+        );
+        assert.deepEqual(
+          projection.runs.map((run) => run.status),
+          ["failed"],
+        );
+        const errors = projection.turnItems.filter((item) => item.type === "error");
+        assert.lengthOf(errors, 1);
+        assert.equal(errors[0]?.failure.class, "provider_error");
+        assert.equal(
+          errors[0]?.failure.message,
+          'The agent did not accept the model "replay-model-b". Choose another model for this provider, then retry.',
         );
       }).pipe(
-        Effect.scoped,
-        provideDeterministicTestRuntime,
         Effect.provide(
-          IdAllocator.layer.pipe(
-            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
-          ),
+          layerProviderReplay(scenario, AcpRegistryOrchestratorReplayHarness, {
+            runEffectWorker: false,
+          }),
+        ),
+      );
+    }).pipe(
+      Effect.scoped,
+      provideDeterministicTestRuntime,
+      Effect.provide(
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerSecureRandom)),
         ),
       ),
+    ),
   );
 
   it.effect("stores an empty roster when the agent drops a listed terminal as its turn ends", () =>

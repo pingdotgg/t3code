@@ -22,6 +22,12 @@ export interface ComposerChip {
   readonly color: string;
 }
 
+/** A content size as `onContentSizeChange` reports it: `width` is 0 once the text wraps. */
+export interface ComposerContentSize {
+  readonly width: number;
+  readonly height: number;
+}
+
 /** The draft's source text and its selection, as UTF-16 offsets into that text. */
 export interface ComposerEditorState {
   readonly text: string;
@@ -33,7 +39,7 @@ export interface ComposerEditorState {
 
 /**
  * apps/mobile's T3ComposerEditor: owns its text and draws `ComposerChip`s as atomic attachments.
- * Pasted images go to `onPasteImages`; text of `textPasteThresholdBytes` or more (or past
+ * Pasted images and files go to `onPasteImages`; text of `textPasteThresholdBytes` or more (or past
  * `maxInputChars` with the draft) goes to `onPasteText`, unless pasted with Cmd-Shift-V.
  */
 @iOS({ language: "swift", implementation: { className: "HybridComposerEditorView" } })
@@ -65,6 +71,11 @@ export declare class ComposerEditorView extends View {
   textPasteThresholdBytes: number;
   maxInputChars: number;
 
+  /**
+   * What an empty draft with this placeholder and hint would report through `onContentSizeChange`
+   * at `width`, so a composer can size for a new offer before it draws.
+   */
+  measurePlaceholder(placeholder: string, hint: string, width: number): ComposerContentSize;
   readDocument(): ComposerEditorState;
   /** Replaces the draft and its chips, selecting `selectionStart`..`selectionEnd`; reports nothing. */
   setDocument(state: ComposerEditorState, chips: ComposerChip[]): void;
@@ -79,7 +90,10 @@ export declare class ComposerEditorView extends View {
   setOnFocusChange(listener: ((focused: boolean) => void) | undefined): void;
   /** Hardware keyboard submit; `alternate` for the other follow-up mode's shortcut. */
   setOnSubmit(listener: ((alternate: boolean) => void) | undefined): void;
-  /** Temporary image URLs, whether more are loading and whether this batch lost any images. */
+  /**
+   * Temporary image URLs, whether more are loading and whether this batch lost any images. On iOS
+   * a document copied in another app arrives here too, staged as `<uuid>-<name>`.
+   */
   setOnPasteImages(
     listener: ((urls: string[], loading: boolean, providerFailed: boolean) => void) | undefined,
   ): void;

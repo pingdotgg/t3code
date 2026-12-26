@@ -290,7 +290,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
         .slice(0, 50) ?? [];
     const fields = columns.map((name) => {
       const field = quote(name);
-      return `CASE WHEN typeof(${field}) = 'blob' THEN '[blob: ' || length(${field}) || CASE length(${field}) WHEN 1 THEN ' byte]' ELSE ' bytes]' END ELSE substr(CAST(${field} AS TEXT), 1, 1024) END`;
+      return `CASE WHEN typeof(${field}) = 'blob' THEN length(${field}) ELSE substr(CAST(${field} AS TEXT), 1, 1024) END`;
     });
     const result = database.exec(
       `SELECT ${fields.join(",")} FROM ${quote(input.table)} LIMIT ${SQLITE_PAGE_SIZE} OFFSET ${input.page * SQLITE_PAGE_SIZE}`,
@@ -301,8 +301,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       page: input.page,
       columns,
       rows:
-        result?.values.map((row) => row.map((cell) => (cell === null ? "NULL" : String(cell)))) ??
-        [],
+        result?.values.map((row) =>
+          row.map((cell) =>
+            cell === null ? "NULL" : typeof cell === "number" ? { blob: cell } : String(cell),
+          ),
+        ) ?? [],
     });
     return;
   }
@@ -335,13 +338,23 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
         )[0]
         ?.values.map((row) => String(row[0])) ?? [];
     if (tables.length > 100) throw new PreviewError({ code: "database-too-many-tables" });
+    const countRows = (name: string) => {
+      const table = quote(name);
+      try {
+        return database!.exec(`SELECT count(*) FROM ${table}`);
+      } catch (cause) {
+        // Only the app that wrote the file has its custom collations, so skip the indexes that need one.
+        if (cause instanceof Error && /no such collation sequence/i.test(cause.message)) {
+          return database!.exec(`SELECT count(*) FROM ${table} NOT INDEXED`);
+        }
+        throw cause;
+      }
+    };
     reply({
       type: "sqlite",
       tables: tables.map((name) => ({
         name,
-        count: Number(
-          database!.exec(`SELECT count(*) FROM ${quote(name)}`)[0]?.values[0]?.[0] ?? 0,
-        ),
+        count: Number(countRows(name)[0]?.values[0]?.[0] ?? 0),
       })),
     });
   } else {

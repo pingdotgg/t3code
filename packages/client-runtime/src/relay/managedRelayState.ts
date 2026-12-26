@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
 import { decodeRelayJwt } from "@t3tools/shared/relayJwt";
@@ -10,7 +10,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { findErrorTraceId } from "../errors/errorTrace.ts";
 import * as ManagedRelay from "./managedRelay.ts";
@@ -19,8 +21,6 @@ import { relayProtectedErrorText } from "./errorPresentation.ts";
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 const HOST_REQUESTS_POLL_MS = 10_000;
-// Allow for the host's two-minute provisioning timeout without starting a second timer.
-const HOST_LINK_FOLLOW_UP_POLLS = 120_000 / HOST_REQUESTS_POLL_MS;
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
 // Clerk retries a failed token request itself, but waits 3 s before the first
 // retry and longer before each next one. A fresh request usually answers at
@@ -437,10 +437,10 @@ export function createManagedRelayQueryManager(
       ),
   );
 
-  const rejectedRequests = new WeakSet<RelayHostRequest>();
-  const hostRequestsAtom = Atom.family((accountId: string) => {
+  const rejectedRequests = new Set<string>();
+  const hostRequestListAtom = Atom.family((accountId: string) => {
     let lastListed: ReadonlyArray<RelayHostRequest> = [];
-    const pollsLeft = new Map<EnvironmentId, number>();
+    const followUpUntil = new Map<EnvironmentId, number>();
 
     return runtime
       .atom((get) =>
@@ -455,23 +455,22 @@ export function createManagedRelayQueryManager(
             { ...base, stage: "relay-request" },
             relay.listHostRequests({ clerkToken }),
           );
+          const now = yield* Clock.currentTimeMillis;
           const ids = new Set(requests.map((request) => request.requestId));
           // A claim removes the request before provisioning finishes, sometimes between polls.
           // A cancellation on another device looks the same, so bound the extra reads.
           for (const request of lastListed) {
-            if (!ids.has(request.requestId) && !rejectedRequests.has(request)) {
-              pollsLeft.set(request.environmentId, HOST_LINK_FOLLOW_UP_POLLS + 1);
+            if (!ids.has(request.requestId) && !rejectedRequests.delete(request.requestId)) {
+              followUpUntil.set(request.environmentId, now + 120_000);
             }
           }
           lastListed = requests;
-          if (pollsLeft.size > 0) {
+          if (followUpUntil.size > 0) {
             const environments = environmentsAtom(accountId);
             const listed = AsyncResult.getOrElse(get.registry.get(environments), () => []);
-            for (const [id, remaining] of pollsLeft) {
-              if (remaining <= 1 || listed.some((env) => env.environmentId === id)) {
-                pollsLeft.delete(id);
-              } else {
-                pollsLeft.set(id, remaining - 1);
+            for (const [id, deadline] of followUpUntil) {
+              if (now >= deadline || listed.some((env) => env.environmentId === id)) {
+                followUpUntil.delete(id);
               }
             }
             get.registry.refresh(environments);
@@ -483,7 +482,6 @@ export function createManagedRelayQueryManager(
       .pipe(
         Atom.swr({ staleTime, revalidateOnMount: true }),
         Atom.setIdleTTL(idleTtl),
-        Atom.withRefresh(HOST_REQUESTS_POLL_MS),
         Atom.withLabel(`managed-relay:host-requests:${accountId}`),
       );
   });
@@ -510,12 +508,12 @@ export function createManagedRelayQueryManager(
         return;
       }
       yield* relay.rejectHostRequest({ clerkToken, requestId });
-      rejectedRequests.add(input.request);
+      rejectedRequests.add(requestId);
     },
     (effect, registry, input) =>
       Effect.ensuring(
         effect,
-        Effect.sync(() => registry.refresh(hostRequestsAtom(input.accountId))),
+        Effect.sync(() => registry.refresh(hostRequestListAtom(input.accountId))),
       ),
   );
 
@@ -523,10 +521,13 @@ export function createManagedRelayQueryManager(
     environmentsAtom,
     devicesAtom,
     t3ChatLinkAtom,
-    hostRequestsAtom,
+    hostRequestListAtom,
+    hostRequestsAtom: Atom.family((accountId: string) =>
+      hostRequestListAtom(accountId).pipe(Atom.withRefresh(HOST_REQUESTS_POLL_MS)),
+    ),
     decideHostRequest,
     refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
-      registry.refresh(hostRequestsAtom(accountId));
+      registry.refresh(hostRequestListAtom(accountId));
     },
     refreshEnvironments(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(environmentsAtom(accountId));

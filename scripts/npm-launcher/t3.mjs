@@ -203,6 +203,8 @@ async function main() {
     process.on(signal, () => {
       if (!ipc && signal === "SIGINT") return;
       child.kill(signal);
+      // `t3 doctor` can only restart the service after its database rewrite, which can take an hour.
+      if (signal === "SIGHUP") return;
       force ??= setTimeout(() => killTree(child), TERMINATE_GRACE_MS).unref();
     });
   }

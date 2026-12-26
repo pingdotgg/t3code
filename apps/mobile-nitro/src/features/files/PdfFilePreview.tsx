@@ -4,6 +4,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { PdfView } from "../../ui/PdfView.tsx";
@@ -20,6 +21,14 @@ function pdfInitialPage(url: string): number {
 
 /** Native PDF viewer (PDFKit on iOS, PdfRenderer on Android) with password unlock support. */
 export function PdfFilePreview(props: { readonly url: string | null }) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <PdfDocument key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function PdfDocument(props: {
+  readonly url: string | null;
+  readonly onLoaded: (loaded: boolean) => void;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const [attempt, setAttempt] = useState(0);
@@ -86,14 +95,17 @@ export function PdfFilePreview(props: { readonly url: string | null }) {
         initialPage={pdfInitialPage(props.url)}
         layout={{ flex: 1 }}
         onLoadEnd={() => {
+          props.onLoaded(true);
           setLoading(false);
           setPasswordPrompt(null);
         }}
         onPasswordRequired={(incorrect) => {
+          props.onLoaded(true);
           setLoading(false);
           setPasswordPrompt({ incorrect });
         }}
         onError={(message) => {
+          props.onLoaded(false);
           setLoading(false);
           setError(message || m(msg("The PDF could not be loaded.")));
         }}

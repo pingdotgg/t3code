@@ -2,19 +2,6 @@ import { cutLineNoteStart } from "@t3tools/shared/diffCutLines";
 
 const HIGHLIGHT_NAME = "t3-cut-line-note";
 
-/**
- * Goes in the diff's shadow root, where the highlighted text lives. A file with cut lines cannot
- * load the unchanged lines around them, so it drops the controls that would.
- */
-export const CUT_LINES_CSS = `
-::highlight(${HIGHLIGHT_NAME}) {
-  color: var(--color-warning-foreground);
-  background-color: color-mix(in srgb, var(--color-warning) 18%, transparent);
-}
-:host([data-cut-lines]) :is([data-expand-button], [data-expand-all-button]) {
-  display: none;
-}`;
-
 let highlight: Highlight | null = null;
 
 /**

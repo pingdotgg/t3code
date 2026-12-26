@@ -1,5 +1,5 @@
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { ReviewInlineComment } from "./nativeReviewDiffAdapter.ts";
 import type { ReviewRenderableLineRow } from "./reviewModel.ts";
@@ -63,6 +63,5 @@ export function inlineReviewComment({ record }: PendingReviewComment): ReviewInl
     rangeLabel: record.rangeLabel,
     text: record.text,
     diff: record.diff,
-    ...(record.fenceLanguage === undefined ? {} : { fenceLanguage: record.fenceLanguage }),
   };
 }

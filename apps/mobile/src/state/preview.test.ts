@@ -1,12 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  type PreviewEvent,
-  type PreviewListResult,
-  type PreviewSessionSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t3tools/contracts/preview";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const ENV_ID = EnvironmentId.make("env-mobile-preview");

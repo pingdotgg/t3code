@@ -1,6 +1,6 @@
 ---
 interface Props {
-  name: "computer" | "disk" | "globe" | "bin" | "folder" | "cursor";
+  name: "computer" | "disk" | "globe" | "bin" | "folder";
   size?: number;
 }
 
@@ -49,9 +49,5 @@ const { name, size = 32 } = Astro.props;
     <path fill="#fff4a0" d="M2 6h11v2H4v18H2z" />
     <path fill="#fff4a0" d="M5 13h25v3h-2v6h-2v5H3v-8h2z" />
     <path fill="#e3ba3f" d="M6 15h23v1h-2v6h-2v4H5v-7h1z" />
-  </>}
-  {name === "cursor" && <>
-    <path fill="#000" d="M5 1h3v3h3v3h3v3h3v3h3v3h3v3h3v4H16l5 8h-7l-5-9-4 4z" />
-    <path fill="#fff" d="M7 5v16l4-4 6 12h2l-6-12h10z" />
   </>}
 </svg>

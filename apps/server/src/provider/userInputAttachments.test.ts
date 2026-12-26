@@ -7,6 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
@@ -60,17 +61,12 @@ describe("userInputAttachments", () => {
       const config = yield* ServerConfig.ServerConfig;
       const file = {
         ...attachment,
-        id: attachment.id.replace(/txt$/, "ipynb"),
-        name: "survey.ipynb",
-        mimeType: "application/x-ipynb+json",
+        id: attachment.id.replace(/txt$/, "docx"),
+        name: "survey.docx",
+        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       };
-      const path = NodePath.join(config.attachmentsDir, `${file.id}.ipynb`);
-      NodeFS.writeFileSync(
-        path,
-        JSON.stringify({
-          cells: [{ cell_type: "markdown", source: ["# Survey\n", "Vessel: Larkspur"] }],
-        }),
-      );
+      const path = NodePath.join(config.attachmentsDir, `${file.id}.docx`);
+      NodeFS.writeFileSync(path, docxFixture(docxParagraph("Vessel: Larkspur")));
       const answers = yield* appendUserInputAttachmentPaths({
         answers: { q: "Read this" },
         attachmentsDir: config.attachmentsDir,

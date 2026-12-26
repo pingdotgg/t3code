@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -45,5 +45,5 @@ export function assertTurnInterruptOutput(
     ["interrupted"],
   );
   assert.equal(projection.providerThreads[0]?.status, "idle");
-  assert.include(["interrupted", "cancelled"], projection.providerTurns[0]?.status);
+  assert.equal(projection.providerTurns[0]?.status, "interrupted");
 }

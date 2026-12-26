@@ -1,5 +1,8 @@
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
 import type { CDPSession } from "playwright-core";
+import { rawAsset } from "../rawAsset.ts";
+
+const pdfDocumentTemplate = rawAsset("preview/pdfDocument.raw.html");
 
 const escapeHtml = (value: string) =>
   value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
@@ -66,11 +69,11 @@ export async function installPdfDocumentNavigation(
           { name: "Content-Security-Policy", value: "default-src 'none'; sandbox" },
           { name: "X-Content-Type-Options", value: "nosniff" },
         ],
-        body: Buffer.from(
-          `<!doctype html><html><head><title>${name}</title></head><body><h1>${name}</h1><p>This PDF is displayed in the connected client.</p></body></html>`,
-        ).toString("base64"),
+        body: Buffer.from(pdfDocumentTemplate.replaceAll("__name__", () => name)).toString(
+          "base64",
+        ),
       });
-    })().catch(() => proceed().catch(constVoid));
+    })().catch(() => proceed().catch(Function.constVoid));
   });
   // Only document navigations pause; the client's PDF fetch gets the original bytes.
   await cdp.send("Fetch.enable", {

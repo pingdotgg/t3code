@@ -8,7 +8,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeMethod,
   PullRequestSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -26,12 +26,13 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { updatedAgo } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
   changeRequestTermKind,
@@ -43,9 +44,11 @@ import {
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
 import {
-  allowedMergeMethods,
-  allowedUpdateMethods,
+  allowedPullRequestMergeMethods,
+  allowedPullRequestUpdateMethods,
   canPerformPullRequestAction,
+} from "@t3tools/client-runtime/pull-request-actions";
+import {
   CHECK_PRIORITY,
   checkStatus,
   MERGE_METHOD_LABELS,
@@ -191,7 +194,6 @@ function StatusBadge(props: { readonly pr: PullRequestHeaderIdentity }) {
 /** apps/mobile's PullRequestIdentity, then the Overview / Activity tabs. */
 export const PullRequestHeader = memo(function PullRequestHeader(props: {
   readonly pr: PullRequestHeaderIdentity;
-  readonly nowMs: number;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -242,9 +244,14 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
           >
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-            {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
-          </Text>
+          <RelativeTimeText
+            timestamp={pr.updatedAt}
+            sentence={updatedAgo}
+            fontSize={11}
+            color={theme.secondary}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          />
         </View>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
           <BranchName name={pr.baseBranch} />
@@ -421,7 +428,7 @@ function ReviewersRow(props: {
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
               </Text>
-              {review.outdated ? (
+              {review.reviewState === "APPROVED" && review.outdated ? (
                 <Text fontSize={14} color={theme.secondary}>
                   {m(msg("Outdated"))}
                 </Text>
@@ -431,7 +438,9 @@ function ReviewersRow(props: {
           {props.pr.reviewers
             .filter(
               (reviewer) =>
-                !summary.reviews.some((review) => review.author?.login === reviewer.login),
+                !summary.reviews.some(
+                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                ),
             )
             .map((reviewer) => (
               <View
@@ -487,7 +496,7 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
   const m = useMessages();
   const { action } = useOverview();
   const { pr } = props;
-  const methods = action.available("update-branch") ? allowedUpdateMethods(pr) : [];
+  const methods = action.available("update-branch") ? allowedPullRequestUpdateMethods(pr) : [];
   const summary = action.busy ? m(msg("Updating…")) : pullRequestBranchSummary(pr, m);
   const clean = pr.mergeability === "mergeable";
   const conflicting = pr.mergeability === "conflicting";
@@ -545,7 +554,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const [selectedMethod, setSelectedMethod] = useState<PullRequestMergeMethod | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const methods = allowedMergeMethods(pr);
+  const methods = allowedPullRequestMergeMethods(pr);
   const projectDefault = serverSettings
     ? resolveProjectSettings(serverSettings, params.projectId).settings.pullRequestMergeMethod
     : null;
@@ -704,7 +713,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                     resolveMergeMethod: (fresh: PullRequestDetail) => {
                       if (
                         !canPerformPullRequestAction(fresh, "merge") ||
-                        !allowedMergeMethods(fresh).includes(method)
+                        !allowedPullRequestMergeMethods(fresh).includes(method)
                       )
                         throw new Error(
                           mNow(
@@ -1030,7 +1039,10 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
               paddingTop: 4,
               paddingBottom: 4,
             }}
-            style={{ background: color ? `${color}20` : theme.groupedCard, cornerRadius: 16 }}
+            style={{
+              background: color ? colorWithAlpha(color, 0x20 / 255) : theme.groupedCard,
+              cornerRadius: 16,
+            }}
           >
             {color ? (
               <View

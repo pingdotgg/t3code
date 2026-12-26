@@ -66,7 +66,7 @@ export function PullRequestActivityFilters({
                 other: part`Filter activity, ${{ count: hiddenCount }} hidden`,
               },
             )}`}
-            className="min-h-11 flex-row items-center gap-1.5 active:opacity-60"
+            className="min-h-[44px] min-w-[44px] flex-row items-center justify-center gap-1.5 active:opacity-60"
           >
             {hiddenCount > 0 ? (
               <Text className="text-xs text-foreground-muted">

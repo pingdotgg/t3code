@@ -1,3 +1,4 @@
+internal import ObjectiveC
 internal import NitroModules
 public import UIKit
 
@@ -12,12 +13,19 @@ public final class T3HardwareKeyboardManager {
   private var enabledCommands = Set<String>()
   private var listener: (any Callback<(String), Void>)?
   private var cachedCommands: [UIKeyCommand]?
+  private var jumpModifierMonitor: T3JumpModifierMonitor?
+  private var jumpModifierReported = false
 
   private init() {}
 
   func configure(enabledCommands: [String], onCommand: (any Callback<(String), Void>)?) {
     let next = Set(enabledCommands)
     self.listener = onCommand
+    if jumpModifierMonitor == nil {
+      jumpModifierMonitor = T3JumpModifierMonitor { held in
+        MainActor.assumeIsolated { T3HardwareKeyboardManager.shared.jumpModifierChanged(held) }
+      }
+    }
     if next != self.enabledCommands {
       self.enabledCommands = next
       self.cachedCommands = nil
@@ -84,6 +92,13 @@ public final class T3HardwareKeyboardManager {
     listener?.callAndForget(id)
   }
 
+  private func jumpModifierChanged(_ held: Bool) {
+    if held, !enabledCommands.contains("thread.jump.1") { return }
+    if held == jumpModifierReported { return }
+    jumpModifierReported = held
+    listener?.callAndForget(held ? "threadJumpHold" : "threadJumpRelease")
+  }
+
   private func activeFirstResponder() -> UIResponder? {
     let window = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
@@ -100,5 +115,82 @@ private extension UIView {
       if let responder = subview.t3FirstResponder { return responder }
     }
     return nil
+  }
+}
+
+/// Reports ⌘ held on its own. It reads every key press in `UIApplication.sendEvent`, because a
+/// focused text field takes presses before any responder of ours would see them.
+final class T3JumpModifierMonitor {
+  private static let monitors = NSHashTable<T3JumpModifierMonitor>.weakObjects()
+  private static let digitKeys: Set<UIKeyboardHIDUsage> = [
+    .keyboard1, .keyboard2, .keyboard3, .keyboard4, .keyboard5, .keyboard6, .keyboard7,
+    .keyboard8, .keyboard9,
+  ]
+  private static let installSendEventHook: Void = {
+    guard
+      let original = class_getInstanceMethod(
+        UIApplication.self, #selector(UIApplication.sendEvent(_:))),
+      let hook = class_getInstanceMethod(
+        UIApplication.self, #selector(UIApplication.t3JumpModifierSendEvent(_:)))
+    else { return }
+    method_exchangeImplementations(original, hook)
+  }()
+
+  private let onChange: (Bool) -> Void
+  private var held = false
+  private var observer: NSObjectProtocol?
+
+  init(onChange: @escaping (Bool) -> Void) {
+    self.onChange = onChange
+    _ = T3JumpModifierMonitor.installSendEventHook
+    T3JumpModifierMonitor.monitors.add(self)
+    // A release while another app is in front never arrives.
+    observer = NotificationCenter.default.addObserver(
+      forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.set(false)
+    }
+  }
+
+  deinit {
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+  }
+
+  fileprivate static func observe(_ event: UIPressesEvent) {
+    for monitor in monitors.allObjects { monitor.observe(event) }
+  }
+
+  private func observe(_ event: UIPressesEvent) {
+    for press in event.allPresses {
+      guard let key = press.key else { continue }
+      let isCommand = key.keyCode == .keyboardLeftGUI || key.keyCode == .keyboardRightGUI
+      switch press.phase {
+      case .began:
+        if isCommand {
+          set(key.modifierFlags.subtracting([.command, .alphaShift, .numericPad]).isEmpty)
+        } else if !T3JumpModifierMonitor.digitKeys.contains(key.keyCode) {
+          // Any key but a digit makes this another shortcut; a digit keeps the hints up.
+          set(false)
+        }
+      case .ended, .cancelled:
+        if isCommand { set(false) }
+      default:
+        break
+      }
+    }
+  }
+
+  private func set(_ next: Bool) {
+    guard held != next else { return }
+    held = next
+    onChange(next)
+  }
+}
+
+extension UIApplication {
+  /// Swapped with `sendEvent(_:)`, so this call runs the original.
+  @objc fileprivate func t3JumpModifierSendEvent(_ event: UIEvent) {
+    t3JumpModifierSendEvent(event)
+    if let presses = event as? UIPressesEvent { T3JumpModifierMonitor.observe(presses) }
   }
 }

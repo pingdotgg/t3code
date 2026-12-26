@@ -120,13 +120,13 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
     }
   } else {
     remove(plan.system.filter((dropIn) => dropIn.shared !== true));
-    const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
-    lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
-    remove(
-      plan.system.filter((dropIn) => dropIn.shared === true),
-      "  ",
-    );
-    lines.push("fi");
+    const shared = plan.system.filter((dropIn) => dropIn.shared === true);
+    if (shared.length > 0) {
+      const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
+      lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
+      remove(shared, "  ");
+      lines.push("fi");
+    }
   }
   lines.push(
     "systemctl daemon-reload",
@@ -293,13 +293,22 @@ export const installedProtection = Effect.fn("ServiceProtection.installed")(func
   plan: ProtectionPlan,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const exists = (dropIn: DropIn) => fs.exists(dropIn.path).pipe(Effect.orElseSucceed(() => false));
+  const pathExists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
+  const exists = (dropIn: DropIn) => pathExists(dropIn.path);
   const system = yield* Effect.filter(plan.system, exists);
   const user = yield* Effect.filter(plan.user, exists);
   const managerDefaults = yield* exists(plan.managerDefaults);
-  return system.length + user.length === 0 && !managerDefaults
-    ? undefined
-    : { ...plan, system, user };
+  if (system.length + user.length === 0 && !managerDefaults) return undefined;
+  if (user.length === 0 && !managerDefaults && system.every((dropIn) => dropIn.shared === true)) {
+    const entries = yield* fs
+      .readDirectory(plan.systemUnitDir)
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const entry of entries) {
+      if (!entry.startsWith("user@") || !entry.endsWith(".service.d")) continue;
+      if (yield* pathExists(`${plan.systemUnitDir}/${entry}/${PROTECT_DROP_IN}`)) return undefined;
+    }
+  }
+  return { ...plan, system, user };
 });
 
 /**

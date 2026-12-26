@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import * as EnvironmentCredentials from "../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../src/environments/HostRequests.ts";
@@ -393,7 +394,7 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
       const cancelBox = Story.Host.ref("env-cancel");
       const raceBox = Story.Host.ref("env-race");
       const retryBox = Story.Host.ref("env-retry");
-      const capHosts = Array.from({ length: 10 }, (_, idx) => Story.Host.ref(`env-cap-${idx}`));
+      const capHosts = Array.from({ length: 4 }, (_, idx) => Story.Host.ref(`env-cap-${idx}`));
       let firstRetryId = "";
       let changedRetryId = "";
 
@@ -452,11 +453,14 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
           expect(changedRetryId).not.toBe(firstRetryId);
         }),
 
-        // Filling 10 pending requests caps an 11th at 429 without cancelling retryBox's pending request.
+        // The replaced request counts too. A retry is free, and a refused replacement
+        // must leave the request for the other address intact.
         ...capHosts.flatMap((host) => [
           Story.Host.requestEnrollment(host, { address: "cap@example.test" }),
           Story.ok(),
         ]),
+        Story.Host.requestEnrollment(capHosts[0]!, { address: "cap@example.test" }),
+        Story.ok(),
         Story.Host.requestEnrollment(retryBox, { address: "cap@example.test" }),
         Story.status(429),
         Story.expect("existing request on other@example.test remains pending", ({ ctx }) =>
@@ -479,4 +483,97 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
       );
     },
   );
+
+  it.effect("bounds rejections and cancellations per recipient and network for 24 hours", () => {
+    const owner = Story.User.ref("user_budget", { email: "owner@example.test" });
+    const box = Story.Host.ref("env-budget");
+    const ip = "203.0.113.70";
+    return Story.make({ name: "host-request-budget", recordSpans: true })(
+      Story.User.exists(owner),
+      ...Array.from({ length: 5 }, (_, i) => [
+        Story.Host.requestEnrollment(box, { ip }),
+        Story.ok(),
+        i % 2 === 0 ? Story.User.rejectHostRequest(owner, box) : Story.Host.cancelEnrollment(box),
+        Story.ok(),
+      ]).flat(),
+      Story.Host.requestEnrollment(box, { ip: "::ffff:203.0.113.70" }),
+      Story.status(429),
+      Story.Host.requestEnrollment(box, { ip, address: "other@example.test" }),
+      Story.ok(),
+      Story.expect("network digests are recipient-specific and the IP stays private", ({ ctx }) =>
+        Effect.gen(function* () {
+          const rows = yield* Effect.promise(() =>
+            ctx.db.select().from(RelaySchema.relayHostRequests),
+          );
+          expect(new Set(rows.map((row) => row.networkDigest)).size).toBe(2);
+          const spans = ctx.spans.map((span) => [span.name, ...span.attributes]);
+          expect(spans.length).toBeGreaterThan(0);
+          const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+          expect(yield* encode({ rows, spans })).not.toContain(ip);
+        }),
+      ),
+      Story.advance("24 hours"),
+      Story.Host.requestEnrollment(box, { ip }),
+      Story.ok(),
+    );
+  });
+
+  it.effect(
+    "displaces the oldest request in the largest network, preferring the sender on ties",
+    () => {
+      const hosts = Array.from({ length: 10 }, (_, i) => Story.Host.ref(`env-full-${i}`));
+      const small = Story.Host.ref("env-small");
+      const owner = Story.Host.ref("env-owner");
+      return story(
+        Story.Host.requestEnrollment(small, { ip: "192.0.2.1" }),
+        Story.ok(),
+        ...hosts.flatMap((host, i) => [
+          Story.advance("1 second"),
+          Story.Host.requestEnrollment(host, { ip: i < 5 ? `2001:db8::${i}` : "192.0.2.2" }),
+          Story.ok(),
+        ]),
+        // The incoming fifth request displaced its own oldest, not the other five.
+        Story.Host.pollEnrollment(hosts[5]!),
+        Story.ok({ status: "expired", challenge: null }),
+        Story.Host.pollEnrollment(hosts[0]!),
+        Story.ok({ status: "pending" }),
+        Story.Host.requestEnrollment(Story.Host.ref("env-over"), { ip: "2001:db8::ffff" }),
+        Story.status(429),
+        Story.Host.requestEnrollment(owner, { ip: "192.0.2.3" }),
+        Story.ok({ status: "pending" }),
+        Story.Host.pollEnrollment(hosts[0]!),
+        Story.ok({ status: "expired" }),
+        Story.Host.pollEnrollment(small),
+        Story.ok({ status: "pending" }),
+      );
+    },
+  );
+
+  it.effect("shares list lookups but rechecks verified addresses before decisions", () => {
+    const owner = Story.User.ref("user_list", { email: "owner@example.test" });
+    const box = Story.Host.ref("env-list");
+    return story(
+      Story.User.exists(owner),
+      Story.Host.requestEnrollment(box, { hostName: "机 / box:\u202e_1.example" }),
+      Story.ok(),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [{ reported: { hostName: "机box_1.example" } }] }),
+      Story.User.listHostRequests(owner),
+      Story.ok(),
+      Story.expect("two polls share one lookup", ({ ctx }) => {
+        expect(ctx.identity.emailLookups).toEqual([owner.userId]);
+        ctx.identity.users.set(owner.userId, { primaryEmail: null, verifiedEmails: [] });
+      }),
+      Story.User.approveHostRequest(owner, box),
+      Story.status(404),
+      Story.User.rejectHostRequest(owner, box),
+      Story.status(404),
+      Story.advance("10 minutes"),
+      Story.User.listHostRequests(owner),
+      Story.ok({ requests: [] }),
+      Story.expect("both decisions and the next poll use live addresses", ({ ctx }) => {
+        expect(ctx.identity.emailLookups).toHaveLength(4);
+      }),
+    );
+  });
 });

@@ -66,6 +66,9 @@ export async function httpByteSource(
       headers: { Range: range },
       cache: "no-store",
       signal: requestSignal ?? null,
+    }).catch(() => {
+      requestSignal?.throwIfAborted();
+      throw new PreviewError({ code: "document-unavailable" });
     });
     if (response.status === 413) throw new PreviewError({ code: "document-too-large" });
     if (!response.ok) throw new PreviewError({ code: "document-unavailable" });

@@ -24,6 +24,32 @@ Style with Tailwind classes in the component that renders the element.
   runtime are fine.
 - Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
 
+## Text direction
+
+Names, titles and comments can be right to left in any interface language. `truncate`,
+`line-clamp-*`, tooltips, `Input` and `Textarea` already follow the first letter of their text, so a
+call site is readable without a `dir`. Code and monospace text stay left to right.
+
+- Set `dir="ltr"` on a path, file name, command or branch that is not monospace, in a field (a
+  search over them too) or cut off on screen. Otherwise a right-to-left folder name moves the file
+  name in front of it.
+- Set `dir="auto"` on cut-off text that people or agents write. The default is only a fallback
+  there: on right-to-left text Safari draws its ellipsis over the first letters. A file name alone in
+  a narrow spot, such as a tab, also uses `auto`, or its first word is what gets cut. A wrapped
+  tooltip has no ellipsis and needs nothing, nor do `Input` and `Textarea`.
+
+Set `dir={textDirection(text)}` where the first letter is a poor guide or the default does not reach:
+
+- Thread, issue and pull request titles, which often open with an English term. `textDirection` goes
+  by most of the words.
+- A name inside a longer line, as in "project · machine". Wrap it in `<bdi>` so it cannot reorder
+  the text around it.
+- Prose that wraps without a clamp.
+
+A `dir` on the element or an ancestor below `<body>` turns the default off; `Input`, `Textarea` and
+`TooltipPopup` only look at their own. A field's own side padding flips with its text, so space
+reserved for an icon beside it uses `pl`/`pr`, not `ps`/`pe`.
+
 ## Composition
 
 The composer banners are the reference.
@@ -94,6 +120,8 @@ The code runs in one window and the nodes live in another, so:
   methods, so nodes that React or a library makes stay instances of the main window's `Element`, and
   `instanceof` checks keep working. Markup parsed from `innerHTML` and events do not: a key pressed
   in a pop-out is a `KeyboardEvent` of that window. Key routing uses `isElementOfAnyWindow()`.
+  A shadow root can lose its class too: Chromium may collect its JavaScript object and recreate it
+  as the pop-out's `ShadowRoot`. Check roots with `isShadowRootOfAnyWindow()`.
 - The globals `window` and `document` are the main window's. Code a pop-out can show reads sizes,
   selection, focus and listeners from `useOwnerWindow()` or from an element's `ownerDocument`.
   A shortcut scope a pop-out registers passes its window as `view`.

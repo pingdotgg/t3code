@@ -1,7 +1,8 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -237,6 +238,42 @@ describe("readOpenCodeUsage", () => {
           "deepseek-v4.1-flash": null,
         });
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps reported spend on messages that recorded no tokens", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-cost-only-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe("CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)");
+      for (const [id, cost] of [
+        ["msg-paid", 0.4],
+        ["msg-empty", 0],
+      ] as const) {
+        yield* db.unsafe("INSERT INTO message VALUES (?, ?, ?)", [
+          id,
+          "session-1",
+          JSON.stringify({
+            id,
+            sessionID: "session-1",
+            role: "assistant",
+            modelID: "claude-sonnet-4-5",
+            time: { created: 1780000000000 },
+            cost,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      }
+      const result = yield* readOpenCodeUsage(dir, 0);
+      assert.isFalse(result.error);
+      assert.deepStrictEqual(
+        result.files
+          .flatMap((file) => file.records)
+          .map((record) => [record.dedupeKey, record.reportedCostUsd]),
+        [["opencode:msg-paid", 0.4]],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("counts an OpenCode reply once across the sessions forked from it", () =>

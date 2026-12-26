@@ -1,0 +1,4 @@
+/* Show the preview immediately, like the editable view. */
+[data-file] {
+  transition: none;
+}

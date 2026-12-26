@@ -6,23 +6,29 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import {
-  AuthSessionId,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
-  CloudSpeechError,
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
+import {
   EnvironmentInternalError,
-  SpeechSynthesisError,
-  EMPTY_SPEECH_SYNTHESIS_CATALOG,
-  type SpeechSynthesisCatalog,
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  SPEECH_SYNTHESIS_MAX_TEXT,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
-  type EnvironmentSpeechModel,
   EnvironmentVoiceHttpApi,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import {
+  SpeechSynthesisError,
+  EMPTY_SPEECH_SYNTHESIS_CATALOG,
+  SPEECH_SYNTHESIS_MAX_TEXT,
+  type SpeechSynthesisCatalog,
+} from "@t3tools/contracts/readAloud";
+import {
+  CloudSpeechError,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  type EnvironmentSpeechModel,
+} from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
@@ -412,8 +418,8 @@ effectIt.effect(
                   Redacted.isRedacted(key) &&
                   Redacted.value(key) === "fixture";
               }),
-            transcribe: (provider, _pcm, _options, model) => {
-              transcribe(provider, model);
+            transcribe: (provider, bytes, _options, model, encoding) => {
+              transcribe(provider, model, encoding, bytes);
               return Effect.fail(
                 new CloudSpeechError({
                   provider,
@@ -502,7 +508,27 @@ effectIt.effect(
         provider: "openai",
         reason: "rejected-key",
       });
-      expect(transcribe).toHaveBeenLastCalledWith("openai", undefined);
+      expect(transcribe).toHaveBeenLastCalledWith(
+        "openai",
+        undefined,
+        "float32",
+        new Uint8Array(4),
+      );
+      const recording = new TextEncoder().encode("....ftypM4A ...");
+      const compressed = encodeSpeechPcmRequest(recording, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      const header = new DataView(compressed.buffer);
+      header.setUint32(0, header.getUint32(0, true) + 0x4000_0000, true);
+      const sendRecording = () =>
+        call("openai/transcribe", {
+          method: "POST",
+          headers: { "content-type": "application/octet-stream" },
+          body: compressed,
+        });
+      expect((yield* sendRecording()).status).toBe(422);
+      expect(transcribe).toHaveBeenLastCalledWith("openai", undefined, "m4a", recording);
+      compressed.fill(0, -recording.length);
+      expect((yield* sendRecording()).status).toBe(400);
+      expect(transcribe).toHaveBeenCalledTimes(2);
       const catalog = yield* call("openrouter/models");
       expect(yield* Effect.promise(() => catalog.json())).toEqual({
         models: [{ id: "acme/transcribe-1", name: "Acme Transcribe" }],
@@ -518,7 +544,12 @@ effectIt.effect(
       expect((yield* call("openrouter/transcribe?model=acme%2Ftranscribe-1", audio)).status).toBe(
         422,
       );
-      expect(transcribe).toHaveBeenLastCalledWith("openrouter", "acme/transcribe-1");
+      expect(transcribe).toHaveBeenLastCalledWith(
+        "openrouter",
+        "acme/transcribe-1",
+        "float32",
+        new Uint8Array(4),
+      );
       // Naming a path on the environment needs filesystem access, not only settings access.
       const linkSynthesisModel = yield* Effect.promise(() =>
         handler(
@@ -578,6 +609,10 @@ effectIt.effect.each([
   {
     error: new SpeechService.SpeechBusyError({ operation: "transcription" }),
     reason: "speech_busy",
+  },
+  {
+    error: new SpeechService.SpeechModelUnmatchedError({ source: "/models/other.gguf" }),
+    reason: "speech_model_unmatched",
   },
 ])("returns a typed client error for $reason instead of HTTP 500", ({ error, reason }) =>
   Effect.gen(function* () {

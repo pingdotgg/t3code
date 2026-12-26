@@ -15,7 +15,7 @@ import type {
   PreviewAnnotationStrokeTarget,
   PreviewAnnotationStyleChange,
   PreviewAnnotationSubmission,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
@@ -1865,7 +1865,16 @@ function startAnnotation(
     event.stopImmediatePropagation();
     sendVoice("key", event);
   };
+  let composingIn: EventTarget | null = null;
+  shadowRoot.addEventListener("compositionstart", (event) => {
+    composingIn = event.target;
+  });
+  shadowRoot.addEventListener("compositionend", () => {
+    composingIn = null;
+  });
   const onKeyDown = (event: KeyboardEvent): void => {
+    // Some browsers drop isComposing on an Escape the input method still owns.
+    if (event.key === "Escape" && composingIn && composingIn === shadowRoot.activeElement) return;
     // Only the keyboard drives dictation; a page cannot synthesize the chord or Escape.
     if (voice && event.isTrusted && !event.isComposing && event.keyCode !== 229) {
       if (event.key === "Escape" && voiceBusy) {

@@ -1,77 +1,21 @@
-import type { ProviderOptionSelection } from "@t3tools/contracts";
-import { appAtomRegistry } from "./atom-registry";
 import {
-  modelOptionMemoryAtom,
-  schedulePersistComposerState,
-  type ModelOptionMemoryState,
-} from "./use-composer-drafts";
+  rememberModelOptions as rememberInMemory,
+  withRememberedModelOptions as withOptionsFromMemory,
+} from "@t3tools/client-runtime/model-option-memory";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
-function recordModelOptionsInState(
-  state: ModelOptionMemoryState,
-  instanceId: string,
-  model: string,
-  options: ReadonlyArray<ProviderOptionSelection>,
-): ModelOptionMemoryState {
-  if (options.length === 0) {
-    return state;
-  }
-  return {
-    ...state,
-    [instanceId]: {
-      ...state[instanceId],
-      [model]: options,
-    },
-  };
-}
+import { appAtomRegistry } from "./atom-registry";
+import { modelOptionMemoryAtom, schedulePersistComposerState } from "./use-composer-drafts";
 
-function lookupModelOptionsInState(
-  state: ModelOptionMemoryState,
-  instanceId: string,
-  model: string,
-): ReadonlyArray<ProviderOptionSelection> | undefined {
-  return state[instanceId]?.[model];
-}
-
-export function rememberModelOptions(
-  instanceId: string,
-  model: string,
-  options: ReadonlyArray<ProviderOptionSelection>,
-): void {
-  if (options.length === 0) {
-    return;
-  }
+export function rememberModelOptions(selection: ModelSelection): void {
   const current = appAtomRegistry.get(modelOptionMemoryAtom);
-  const next = recordModelOptionsInState(current, String(instanceId), model, options);
+  const next = rememberInMemory(current, selection);
   if (next !== current) {
     appAtomRegistry.set(modelOptionMemoryAtom, next);
     schedulePersistComposerState();
   }
 }
 
-function rememberedModelOptions(
-  instanceId: string,
-  model: string,
-): ReadonlyArray<ProviderOptionSelection> | undefined {
-  return lookupModelOptionsInState(
-    appAtomRegistry.get(modelOptionMemoryAtom),
-    String(instanceId),
-    model,
-  );
-}
-
-export function withRememberedModelOptions<
-  T extends {
-    readonly instanceId: string;
-    readonly model: string;
-    readonly options?: ReadonlyArray<ProviderOptionSelection>;
-  },
->(selection: T): T {
-  const remembered = rememberedModelOptions(selection.instanceId, selection.model);
-  if (
-    remembered === undefined ||
-    JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
-  ) {
-    return selection;
-  }
-  return { ...selection, options: remembered };
+export function withRememberedModelOptions<T extends ModelSelection>(selection: T): T {
+  return withOptionsFromMemory(appAtomRegistry.get(modelOptionMemoryAtom), selection);
 }

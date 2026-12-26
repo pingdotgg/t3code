@@ -1,12 +1,10 @@
-import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts";
+import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  type HttpClientResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 /** Where a text generator is reached, with its key already read from wherever settings keep it. */
 export interface TextGeneratorConnection {
@@ -130,7 +128,7 @@ const withTimeout =
 const sortModels = (models: Iterable<TextGeneratorModel>) =>
   [...models].sort((left, right) => left.id.localeCompare(right.id));
 
-const readModel = (entry: { readonly id: string; readonly name?: string | undefined }) => {
+const readModel = (entry: { readonly id: string; readonly name?: string | null | undefined }) => {
   const id = entry.id.trim();
   return id ? { id, name: entry.name?.trim() || id } : undefined;
 };
@@ -144,7 +142,9 @@ const ChatCompletion = Schema.Struct({
   ),
 });
 const OpenAIModelList = Schema.Struct({
-  data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
+  data: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.NullOr(Schema.String)) }),
+  ),
 });
 
 const openAICompatible: TextGeneratorDriver = {
@@ -186,12 +186,15 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const AnthropicMessage = Schema.Struct({
   stop_reason: Schema.optional(Schema.NullOr(Schema.String)),
   content: Schema.Array(
-    Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+    Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.NullOr(Schema.String)) }),
   ),
 });
 const AnthropicModelPage = Schema.Struct({
   data: Schema.Array(
-    Schema.Struct({ id: Schema.String, display_name: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      id: Schema.String,
+      display_name: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
   ),
   has_more: Schema.optional(Schema.Boolean),
   last_id: Schema.optional(Schema.NullOr(Schema.String)),

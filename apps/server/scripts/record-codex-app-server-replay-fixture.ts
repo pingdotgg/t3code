@@ -19,7 +19,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Config from "effect/Config";
 import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
@@ -44,12 +45,6 @@ import {
   THREAD_ROLLBACK_AFTER_PROMPT,
   THREAD_ROLLBACK_FIRST_PROMPT,
   THREAD_ROLLBACK_SECOND_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
   TODO_LIST_PROMPT,
   TOOL_CALL_WRITE_PROMPT,
   TURN_INTERRUPT_MID_TOOL_PROMPT,
@@ -97,12 +92,11 @@ const SCENARIO_NAMES = [
   "thread_rollback",
   "thread_rollback_after_restart",
   "thread_rollback_to_stopped_turn",
-  "thread_merge_back_siblings",
 ] as const;
 
 type ScenarioName = (typeof SCENARIO_NAMES)[number];
 type TurnStartParams = CodexSchema.ClientRequestParamsByMethod["turn/start"] & {
-  readonly collaborationMode?: CodexSchema.V2TurnStartParams__CollaborationMode;
+  readonly collaborationMode?: CodexSchema.V2CollaborationMode;
 };
 type TurnStartInput = TurnStartParams["input"];
 type TurnStartResponse = CodexSchema.ClientRequestResponsesByMethod["turn/start"];
@@ -125,7 +119,6 @@ type ReplayStep =
       readonly type: "turn";
       readonly label: string;
       readonly prompt: string;
-      readonly thread?: string;
       readonly turnOverrides?: Omit<TurnStartParams, "input" | "threadId">;
     }
   | {
@@ -147,17 +140,8 @@ type ReplayStep =
       readonly type: "rollback";
       readonly label: string;
       readonly numTurns: number;
-    }
-  | {
-      readonly type: "fork";
-      readonly label: string;
-      readonly from?: string;
-      readonly as?: string;
     };
-type TurnReplayStep = Exclude<
-  ReplayStep,
-  { readonly type: "rollback" } | { readonly type: "fork" }
->;
+type TurnReplayStep = Exclude<ReplayStep, { readonly type: "rollback" }>;
 
 interface ReplayScenario {
   readonly name: ScenarioName;
@@ -329,7 +313,7 @@ function scenarioModel(scenario: ReplayScenario): string {
   return CODEX_REPLAY_MODEL_OVERRIDE ?? scenario.model ?? CODEX_REPLAY_DEFAULT_MODEL;
 }
 
-function planCollaborationMode(model: string): CodexSchema.V2TurnStartParams__CollaborationMode {
+function planCollaborationMode(model: string): CodexSchema.V2CollaborationMode {
   return {
     mode: "plan",
     settings: {
@@ -890,71 +874,6 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
         },
       ],
     },
-    {
-      name: "thread_merge_back_siblings",
-      fileName: "thread_merge_back_siblings.ndjson",
-      description:
-        "Two sibling fork deltas are merged sequentially into one source provider thread and recalled together.",
-      // gpt-6-luna often recalls acknowledgements; gpt-6-sol recalls the markers.
-      model: "gpt-6-sol",
-      runs: [
-        {
-          name: "merge-native-sibling-forks",
-          description:
-            "Proves repeated merge-back handoffs accumulate on the source while native sibling forks remain independent.",
-          steps: [
-            {
-              type: "turn",
-              label: "source",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "fork",
-              label: "fork-first",
-              from: "source",
-              as: "first",
-            },
-            {
-              type: "turn",
-              label: "first-fork-delta",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-              thread: "first",
-            },
-            {
-              type: "fork",
-              label: "fork-second",
-              from: "source",
-              as: "second",
-            },
-            {
-              type: "turn",
-              label: "second-fork-delta",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-              thread: "second",
-            },
-            {
-              type: "turn",
-              label: "merge-first",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "turn",
-              label: "merge-second",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-              thread: "source",
-            },
-            {
-              type: "turn",
-              label: "source-recall",
-              prompt: THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-              thread: "source",
-            },
-          ],
-        },
-      ],
-    },
   ];
 }
 
@@ -1222,7 +1141,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
       approvalGate ? Deferred.await(approvalGate) : Effect.void;
     const model = scenarioModel(scenario);
     const threadRuntimeParams = { cwd: process.cwd(), model, config: CODEX_THREAD_CONFIG };
-    const turnIdsByThread = new Map<string, Array<string>>();
+    let turnIds: ReadonlyArray<string> = [];
     const runningCommandProcessIds = new Map<string, Map<string, string>>();
 
     const initializeClient = Effect.gen(function* () {
@@ -1311,7 +1230,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
 
       const completed = yield* getCompletion(turnId);
       yield* Deferred.await(completed);
-      turnIdsByThread.set(threadId, [...(turnIdsByThread.get(threadId) ?? []), turnId]);
+      turnIds = [...turnIds, turnId];
     });
 
     const revertTurns = Effect.fn("record-codex-app-server-replay-fixture.revertTurns")(function* (
@@ -1319,12 +1238,11 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
       threadId: string,
       numTurns: number,
     ) {
-      const turnIds = turnIdsByThread.get(threadId) ?? [];
       const keptTurnId = turnIds.at(-1 - numTurns);
       yield* keptTurnId === undefined
         ? revertCodexThread(client, threadId, numTurns)
         : revertCodexThreadAfterTurn(client, threadId, keptTurnId, numTurns);
-      turnIdsByThread.set(threadId, turnIds.slice(0, Math.max(turnIds.length - numTurns, 0)));
+      turnIds = turnIds.slice(0, Math.max(turnIds.length - numTurns, 0));
     });
 
     if (scenario.name === "provider_thread_resume") {
@@ -1334,9 +1252,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
         !firstStep ||
         !secondStep ||
         firstStep.type === "rollback" ||
-        firstStep.type === "fork" ||
-        secondStep.type === "rollback" ||
-        secondStep.type === "fork"
+        secondStep.type === "rollback"
       ) {
         throw new Error("provider_thread_resume replay recording requires two turn steps.");
       }
@@ -1385,11 +1301,8 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
         rollback?.type !== "rollback" ||
         after === undefined ||
         first.type === "rollback" ||
-        first.type === "fork" ||
         second.type === "rollback" ||
-        second.type === "fork" ||
-        after.type === "rollback" ||
-        after.type === "fork"
+        after.type === "rollback"
       ) {
         throw new Error(
           "thread_rollback_after_restart replay recording requires turn, turn, rollback, turn.",
@@ -1428,42 +1341,15 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
         ...threadRuntimeParams,
         config: { ...threadRuntimeParams.config, ...run.threadConfig },
       });
-      let activeThreadId = thread.thread.id;
-      const threadIds = new Map<string, string>([["source", thread.thread.id]]);
+      const threadId = thread.thread.id;
 
-      for (const [stepIndex, step] of run.steps.entries()) {
+      for (const step of run.steps) {
         if (step.type === "rollback") {
-          yield* client.request("thread/read", { threadId: activeThreadId, includeTurns: false });
-          yield* revertTurns(client, activeThreadId, step.numTurns);
+          yield* client.request("thread/read", { threadId, includeTurns: false });
+          yield* revertTurns(client, threadId, step.numTurns);
           continue;
         }
-        if (step.type === "fork") {
-          const sourceThreadId =
-            step.from === undefined ? activeThreadId : threadIds.get(step.from);
-          if (sourceThreadId === undefined) {
-            throw new Error(`Unknown replay thread alias '${step.from}'.`);
-          }
-          const lastTurnId = turnIdsByThread.get(sourceThreadId)?.at(-1);
-          const forked = yield* client.request("thread/fork", {
-            threadId: sourceThreadId,
-            ...(lastTurnId === undefined ? {} : { lastTurnId }),
-            ...threadRuntimeParams,
-          });
-          activeThreadId = forked.thread.id;
-          if (step.as !== undefined) {
-            threadIds.set(step.as, forked.thread.id);
-          }
-          continue;
-        }
-
-        const threadAlias = "thread" in step ? step.thread : undefined;
-        const turnThreadId =
-          threadAlias === undefined ? activeThreadId : threadIds.get(threadAlias);
-        if (turnThreadId === undefined) {
-          throw new Error(`Unknown replay thread alias '${threadAlias}'.`);
-        }
-        yield* runTurnStep(client, turnThreadId, step);
-        void stepIndex;
+        yield* runTurnStep(client, threadId, step);
       }
     }).pipe(
       Effect.provide(

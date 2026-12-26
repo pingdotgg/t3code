@@ -44,13 +44,6 @@ export class ElectronSafeStorageDecryptError extends Schema.TaggedError<Electron
   }
 }
 
-export const ElectronSafeStorageError = Schema.Union([
-  ElectronSafeStorageAvailabilityError,
-  ElectronSafeStorageEncryptError,
-  ElectronSafeStorageDecryptError,
-]);
-export type ElectronSafeStorageError = typeof ElectronSafeStorageError.Type;
-
 export class ElectronSafeStorage extends Context.Service<
   ElectronSafeStorage,
   {

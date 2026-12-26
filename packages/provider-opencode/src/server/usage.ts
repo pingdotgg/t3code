@@ -88,9 +88,10 @@ function parseOpenCodeMessage(
     outputTokens: tokens(usage.output) + reasoningTokens,
     reasoningTokens,
   };
-  if (totalTokens(totals) === 0) return null;
   const id = fallback.id || text(message.id);
   const cost = message.cost;
+  const paid = typeof cost === "number" && Number.isFinite(cost) && cost > 0;
+  if (totalTokens(totals) === 0 && !paid) return null;
   const prefix = LITELLM_PREFIXES.get(providerId);
   const rateModel =
     prefix !== undefined && !model.includes("/")
@@ -110,10 +111,7 @@ function parseOpenCodeMessage(
     totals,
     // OpenCode records zero for unknown rates and paid subscriptions alike, so only its own
     // gateways' free models report zero; shared pricing estimates every other zero.
-    reportedCostUsd:
-      typeof cost === "number" && Number.isFinite(cost) && (cost > 0 || (free && cost === 0))
-        ? cost
-        : null,
+    reportedCostUsd: paid || (free && cost === 0) ? cost : null,
     speed: "standard",
     dedupeKey: id ? `opencode:${id}` : null,
   };
@@ -149,7 +147,7 @@ interface CachedRootScan {
 }
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 3 as const;
+const OPENCODE_CACHE_VERSION = 4 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 

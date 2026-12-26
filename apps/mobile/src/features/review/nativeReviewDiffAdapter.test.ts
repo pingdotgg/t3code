@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { EnvironmentId, ProjectId, type PullRequestDiffResult } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
 
 import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPages";
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
@@ -317,5 +318,66 @@ describe("buildNativeReviewDiffData word comparison bound", () => {
     });
     expect(data.commentTargetsByRowId.size).toBe(40_000);
     expect(data.commentTargetsByRowId.get(lines.at(-1)!.id)?.lineIndex).toBe(39_999);
+  });
+});
+
+describe("buildNativeReviewDiffData rewritten line pairs", () => {
+  function pairsPatch(pairs: ReadonlyArray<readonly [string, string]>) {
+    return [
+      "diff --git a/pairs.ts b/pairs.ts",
+      "--- a/pairs.ts",
+      "+++ b/pairs.ts",
+      `@@ -1,${pairs.length} +1,${pairs.length} @@`,
+      ...pairs.map(([deletion]) => `-${deletion}`),
+      ...pairs.map(([, addition]) => `+${addition}`),
+    ].join("\n");
+  }
+
+  function highlights(pairs: ReadonlyArray<readonly [string, string]>) {
+    const data = buildNativeReviewDiffData(buildReviewParsedDiff(pairsPatch(pairs), "pairs"));
+    return data.rows
+      .filter((row) => row.kind === "line")
+      .map((row) => row.wordDiffRanges?.map((range) => row.content!.slice(range.start, range.end)));
+  }
+
+  it("skips word matching for pairs no highlight can fit, still charging the pair budget", () => {
+    const rewritten = Array.from(
+      { length: 1_000 },
+      (_, index) =>
+        [`return legacyValue${index} ?? fallback;`, `throw new Error("x${index}");`] as const,
+    );
+    const similar = ['const label = "before";', 'const label = "after";'] as const;
+    const comparisons = vi.mocked(diffWordsWithSpace).mockClear();
+    const lines = highlights([...rewritten, similar]);
+
+    expect(comparisons.mock.calls.length, "rewritten pairs reached jsdiff").toBe(0);
+    expect(lines.every((ranges) => ranges === undefined)).toBe(true);
+  });
+
+  it("keeps highlights at the coverage and range limits and on one side of an uneven edit", () => {
+    const pairs = [
+      // 9 of 20 non-space characters change on each side: exactly 45%, then 50%.
+      ["bbbbbbbbb aaaaaaaaaaa", "aaaaaaaaaaa ccccccccc"],
+      ["aaaaaaaaaa bbbbbbbbbb", "aaaaaaaaaa cccccccccc"],
+      ["aa, bb, cc, dd, ee", "aa; bb; cc; dd; ee"],
+      ["aa, bb, cc, dd, ee, ff", "aa; bb; cc; dd; ee; ff"],
+      ["value = old;", "value = completelyDifferentName();"],
+    ] as const;
+    const lines = highlights(pairs);
+
+    expect(lines.slice(0, pairs.length), "deletion highlights").toEqual([
+      ["bbbbbbbbb"],
+      undefined,
+      [",", ",", ",", ","],
+      undefined,
+      ["old"],
+    ]);
+    expect(lines.slice(pairs.length), "addition highlights").toEqual([
+      ["ccccccccc"],
+      undefined,
+      [";", ";", ";", ";"],
+      undefined,
+      undefined,
+    ]);
   });
 });

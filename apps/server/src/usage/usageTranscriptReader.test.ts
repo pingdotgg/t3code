@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- resume coverage writes, appends
 // to, and truncates real transcript files byte-exactly, mirroring the reader's
 // own deliberate node:fs usage.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -165,7 +166,17 @@ describe("compressed transcripts", () => {
         codexUsageLine(13, 6).replace('"output_tokens":13', '"output_tokens":"invalid"') +
         codexUsageLine(21, 8).trimEnd();
       await NodeFSP.writeFile(plain, content);
-      await NodeFSP.writeFile(compressed, NodeZlib.zstdCompressSync(content));
+      // Two data frames around a skippable one, as an appending writer leaves them.
+      const split = content.indexOf(large) + 1024;
+      const skippable = Buffer.from([0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 1, 2, 3]);
+      await NodeFSP.writeFile(
+        compressed,
+        Buffer.concat([
+          NodeZlib.zstdCompressSync(content.slice(0, split)),
+          skippable,
+          NodeZlib.zstdCompressSync(content.slice(split)),
+        ]),
+      );
 
       const options =
         streamingThresholdBytes === undefined ? undefined : { streamingThresholdBytes };
@@ -189,6 +200,44 @@ describe("compressed transcripts", () => {
       assert.strictEqual(actual.position.resumeOffset, 0);
     },
   );
+});
+
+describe("incomplete compressed transcripts", () => {
+  const first = NodeZlib.zstdCompressSync(claudeLine(1, 5));
+  // Random padding keeps the frame large enough to decode output before a late cut.
+  const second = NodeZlib.zstdCompressSync(
+    JSON.stringify({ padding: NodeCrypto.randomBytes(256 * 1024).toString("base64") }) +
+      "\n" +
+      claudeLine(2, 7),
+  );
+  const archive = Buffer.concat([first, second]);
+
+  it.each([
+    { name: "an empty file", bytes: Buffer.alloc(0) },
+    { name: "a cut frame header", bytes: archive.subarray(0, 5) },
+    { name: "a cut first block", bytes: archive.subarray(0, first.length - 6) },
+    { name: "a cut later frame magic", bytes: archive.subarray(0, first.length + 2) },
+    {
+      name: "a cut later block",
+      bytes: archive.subarray(0, archive.length - (second.length >> 1)),
+    },
+    { name: "a cut last byte", bytes: archive.subarray(0, archive.length - 1) },
+    { name: "bytes after the last frame", bytes: Buffer.concat([archive, Buffer.from("tail")]) },
+  ])("reports a failed read for $name", async ({ bytes }) => {
+    const filePath = NodePath.join(dir, "archived.jsonl.zst");
+    await NodeFSP.writeFile(filePath, bytes);
+
+    assert.isNull(await readTranscriptRecords(filePath, TEST_FORMATS.claude));
+  });
+
+  it("reads a complete frame of empty content as no usage", async () => {
+    const filePath = NodePath.join(dir, "archived.jsonl.zst");
+    await NodeFSP.writeFile(filePath, NodeZlib.zstdCompressSync(Buffer.alloc(0)));
+
+    const result = await readTranscriptRecords(filePath, TEST_FORMATS.claude);
+    assert.deepStrictEqual(result?.records, []);
+    assert.deepStrictEqual(result?.tailRecords, []);
+  });
 });
 
 describe("usage marker gate", () => {

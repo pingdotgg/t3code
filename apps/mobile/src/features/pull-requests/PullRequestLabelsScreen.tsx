@@ -12,8 +12,9 @@ import {
   selectionChanges,
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
-import type { PullRequestLabelCandidate } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { PullRequestLabelCandidate } from "@t3tools/contracts/pullRequest";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, T, useGT } from "gt-react-native";
 import { useEffectEvent, useEffect, useState } from "react";
 import { Platform, View } from "react-native";
@@ -138,7 +139,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           renderItem={({ item, index }) => (
             <SelectionRow
               title={item.name}
-              {...(item.description ? { subtitle: item.description } : {})}
+              {...(item.description ? { subtitle: withTextDirectionMark(item.description) } : {})}
               role="checkbox"
               // Sent when the sheet closes; a failure puts the host's answer back.
               selected={isSelected(draft, item.name, item.isApplied)}

@@ -119,6 +119,7 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
   )
     throw new PreviewError({ code: "office-too-large-expanded" });
   const utf8 = new TextEncoder().encode(password);
+  const subtle = globalThis.crypto?.subtle;
   for (const part of parts) {
     const encrypted = await archive.file(part.path)?.async("uint8array");
     if (
@@ -128,10 +129,16 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
       part.salt.length > 64
     )
       invalid();
-    const key = pbkdf2(sha1, part.startHash(utf8), part.salt, {
-      c: part.iterations,
-      dkLen: part.keyBytes,
-    });
+    const startKey = new Uint8Array(part.startHash(utf8));
+    const key = subtle
+      ? new Uint8Array(
+          await subtle.deriveBits(
+            { name: "PBKDF2", hash: "SHA-1", salt: part.salt, iterations: part.iterations },
+            await subtle.importKey("raw", startKey, "PBKDF2", false, ["deriveBits"]),
+            part.keyBytes * 8,
+          ),
+        )
+      : pbkdf2(sha1, startKey, part.salt, { c: part.iterations, dkLen: part.keyBytes });
     const padded = new Uint8Array(encrypted.length);
     cbc(key, part.iv, { disablePadding: true }).decrypt(encrypted, padded);
     const padding = padded.at(-1)!;

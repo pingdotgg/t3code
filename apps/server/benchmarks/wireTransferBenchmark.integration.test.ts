@@ -4,65 +4,74 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
   AuthSessionId,
   CheckpointId,
   CheckpointScopeId,
   CommandId,
-  EnvironmentAuthenticatedAuth,
-  EnvironmentAuthenticatedPrincipal,
-  EnvironmentHttpApi,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
+  ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type IsoDateTime,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import {
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  EnvironmentHttpApi,
+  type EnvironmentOrchestrationShellSnapshotQuery,
+  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
+  type EnvironmentOrchestrationThreadHistoryQuery,
+} from "@t3tools/contracts/environmentHttp";
+import type {
+  VcsStatusLocalResult,
+  VcsStatusRemoteResult,
+  VcsStatusStreamEvent,
+} from "@t3tools/contracts/git";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadHistoryPage,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  PullRequestDiffResult,
-  RunId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  SourceControlProviderKind,
-  ThreadId,
-  TurnItemId,
-  WS_METHODS,
-  expandCompactServerConfig,
-  serverConfigSnapshotDigest,
-  type EnvironmentOrchestrationShellSnapshotQuery,
-  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
-  type EnvironmentOrchestrationThreadHistoryQuery,
-  type IsoDateTime,
-  type ModelCapabilities,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2SubscribeShellInput,
   type OrchestrationV2SubscribeThreadInput,
   type OrchestrationV2ThreadStreamItem,
-  type ProjectEntry,
-  type PullRequestDiffInput,
-  type ResourceMonitorProcessSample,
-  type ResourceMonitorSnapshotEvent,
-  type ReviewDiffPreviewResult,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectEntry } from "@t3tools/contracts/project";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PullRequestDiffResult, type PullRequestDiffInput } from "@t3tools/contracts/pullRequest";
+import type {
+  ResourceMonitorProcessSample,
+  ResourceMonitorSnapshotEvent,
+} from "@t3tools/contracts/resourceTelemetry";
+import type { ReviewDiffPreviewResult } from "@t3tools/contracts/review";
+import { WS_METHODS, type WsSubscribeServerConfigRpc } from "@t3tools/contracts/rpc";
+import {
+  expandCompactServerConfig,
+  serverConfigSnapshotDigest,
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent,
   type ServerProvider,
-  type TerminalAttachStreamEvent,
-  type VcsStatusLocalResult,
-  type VcsStatusRemoteResult,
-  type VcsStatusStreamEvent,
-  type WsSubscribeServerConfigRpc,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { SERVER_SETTINGS_DEFAULTS_DIGEST } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { TerminalAttachStreamEvent } from "@t3tools/contracts/terminal";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -83,7 +92,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as RpcServer from "effect/rpc/RpcServer";
-import { HttpRouter, HttpServer } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
@@ -93,6 +103,7 @@ import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
+import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import * as PullRequestHttp from "../src/pullRequest/http.ts";
@@ -157,7 +168,9 @@ const CLIENT_SHELL_OPT_INS = {
   omitOlderSettled: "1",
   compactShell: "1",
   compactIds: "1",
-} satisfies Required<Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom">>;
+} satisfies Required<
+  Omit<typeof EnvironmentOrchestrationShellSnapshotQuery.Type, "resumeFrom" | "eventLogId">
+>;
 const CLIENT_THREAD_SUBSCRIPTION = {
   requestCompletionMarker: true,
   acceptBoundedSnapshot: true,
@@ -170,7 +183,9 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-} satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
+} satisfies Required<
+  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
+>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
@@ -181,7 +196,7 @@ const CLIENT_SHELL_SUBSCRIPTION = {
 } satisfies Required<
   Omit<
     OrchestrationV2SubscribeShellInput,
-    "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities"
+    "afterSequence" | "eventLogId" | "httpSnapshotFallback" | "knownProjectIdentities"
   >
 >;
 const CLIENT_SERVER_CONFIG_OPT_INS = {
@@ -2029,11 +2044,16 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       yield* wsConfigReconnect.close;
 
+      const { eventLogId } = Context.get(
+        serviceContext,
+        OrchestrationEventStore.OrchestrationEventStore,
+      );
       const wsIdleResume = yield* openWs();
       const idleItems = yield* wsIdleResume.client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
         ...CLIENT_THREAD_SUBSCRIPTION,
         threadId: FOLDED_THREAD_ID,
         afterSequence: foldedSnapshot.snapshotSequence,
+        eventLogId,
       }).pipe(
         Stream.takeUntil((item) => item.kind === "synchronized"),
         Stream.runCollect,
@@ -2075,6 +2095,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         ...CLIENT_THREAD_SUBSCRIPTION,
         threadId: STREAM_THREAD_ID,
         afterSequence: latestBeforeShortTurn,
+        eventLogId,
       }).pipe(
         Stream.takeUntil((item) => item.kind === "synchronized"),
         Stream.runCollect,

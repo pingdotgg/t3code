@@ -14,15 +14,15 @@ describe("custom snooze", () => {
     },
   );
 
-  it.each([["hours", "1.5", 90 * 60_000]] as const)(
-    "resolves %s from the confirmation time",
-    (unit, amount, elapsed) => {
-      const confirmedAt = new Date(now.getTime() + 5 * 60_000);
-      expect(resolveCustomSnooze({ mode: "duration", amount, unit }, confirmedAt)).toBe(
-        new Date(confirmedAt.getTime() + elapsed).toISOString(),
-      );
-    },
-  );
+  it.each([
+    ["hours", "1.5", 90 * 60_000],
+    ["hours", "1,5", 90 * 60_000],
+  ] as const)("resolves %s from the confirmation time", (unit, amount, elapsed) => {
+    const confirmedAt = new Date(now.getTime() + 5 * 60_000);
+    expect(resolveCustomSnooze({ mode: "duration", amount, unit }, confirmedAt)).toBe(
+      new Date(confirmedAt.getTime() + elapsed).toISOString(),
+    );
+  });
 
   it.each(["0"])("rejects invalid duration %s", (amount) => {
     expect(resolveCustomSnooze({ mode: "duration", amount, unit: "hours" }, now)).toBeNull();

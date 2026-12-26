@@ -111,7 +111,11 @@ function IssueRowImpl({
                 </span>
               ) : null}
               {showScope ? <span className="truncate">{entry.scope}</span> : null}
-              {environmentLabel ? <span className="truncate">{environmentLabel}</span> : null}
+              {environmentLabel ? (
+                <span dir="auto" className="truncate">
+                  {environmentLabel}
+                </span>
+              ) : null}
               {entry.labels.length > 0 ? (
                 <span className="hidden min-w-0 items-center gap-1 @xl/issue-row-meta:flex">
                   {entry.labels.slice(0, 3).map((label, index) => (

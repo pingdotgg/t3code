@@ -1,11 +1,10 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 import type { ReviewCommentTarget } from "@t3tools/shared/reviewCommentFormat";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 const storage = vi.hoisted(() => {
@@ -204,4 +203,41 @@ it("restores saved comments after restart and merges edits made before load fini
   const mergedJson = await write;
   expect(mergedJson).toContain("Saved before restart");
   expect(mergedJson).toContain("Added before load");
+});
+
+it("moves pending comments to another thread, updates its draft keys, and saves the move", async () => {
+  const {
+    addReviewComment,
+    appAtomRegistry,
+    moveReviewComments,
+    pendingReviewCommentsAtom,
+    reviewCommentThreadKeysAtom,
+    waitForReviewCommentsLoaded,
+  } = await launch();
+  await waitForReviewCommentsLoaded();
+  const from = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("source") };
+  const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
+
+  let write = storage.nextWrite();
+  expect(addReviewComment(from, target, "Move with thread")).toBe(true);
+  await write;
+  expect(appAtomRegistry.get(reviewCommentThreadKeysAtom)).toEqual(["env:source"]);
+
+  write = storage.nextWrite();
+  moveReviewComments(from, to);
+  expect(appAtomRegistry.get(pendingReviewCommentsAtom(from))).toEqual([]);
+  expect(
+    appAtomRegistry.get(pendingReviewCommentsAtom(to)).map((item) => item.record.text),
+  ).toEqual(["Move with thread"]);
+  expect(appAtomRegistry.get(reviewCommentThreadKeysAtom)).toEqual(["destination:moved"]);
+  const persistedJson = await write;
+
+  const reloaded = await launch(persistedJson);
+  await reloaded.waitForReviewCommentsLoaded();
+  expect(reloaded.appAtomRegistry.get(reloaded.pendingReviewCommentsAtom(from))).toEqual([]);
+  expect(
+    reloaded.appAtomRegistry
+      .get(reloaded.pendingReviewCommentsAtom(to))
+      .map((item) => item.record.text),
+  ).toEqual(["Move with thread"]);
 });

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import {
-  relativeTime,
   changeThreadSwipe,
   hasDefaultThreadSwipes,
   DEFAULT_THREAD_SWIPES,
@@ -32,7 +32,8 @@ import {
   previewThreads,
   seededPreviewRandom,
 } from "@t3tools/client-runtime/thread-row-preview-threads";
-import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { msg } from "gt-i18n";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -430,13 +431,14 @@ export function ThreadRowsScreen() {
                     wokeAt: sample.wokeAt,
                     pinned: sample.pinned,
                     hasQueuedMessages: false,
-                    timeLabel: relativeTime(
+                    timeLabel: formatCompactRelativeTime(
                       resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
-                      previewNow,
                       m,
+                      previewNow,
                     ),
                     context: {
                       project: sample.project,
+                      projectDisplayName: sample.project.title,
                       projectIconFallbacks: undefined,
                       environmentLabel: showsEnvironments
                         ? sample.remote

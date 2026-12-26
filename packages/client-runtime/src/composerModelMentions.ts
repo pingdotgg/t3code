@@ -1,3 +1,6 @@
+import { excludeOverlappingRanges } from "@t3tools/shared/composerInlineTokens";
+import { foldSearchText } from "@t3tools/shared/path";
+import { composerCodeBlockRanges } from "./composerEditor/codeFence.ts";
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -6,7 +9,7 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\
 
 /** Mentions can't contain spaces, so `:`, `/` and `-` split words, as in `@gpt:traex`. */
 function mentionSearchQueries(query: string): ReadonlyArray<string> {
-  const spaced = query.toLowerCase().normalize("NFC").replace(/[:/]+/gu, " ").trim();
+  const spaced = foldSearchText(query).replace(/[:/]+/gu, " ").trim();
   const unhyphenated = spaced.replace(/-+/gu, " ").trim();
   // One letter would fill the menu with models and push files out of it.
   if (unhyphenated.replace(/\s+/gu, "").length < 2) return [];
@@ -26,17 +29,16 @@ export function rankComposerModelMentions<T>(
       .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
     const literal = candidates.filter((candidate) => {
       const model = toSearchable(candidate);
-      const haystack = [
-        model.name,
-        model.shortName,
-        model.slug,
-        model.subProvider,
-        model.driverKind,
-        model.providerDisplayName,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .normalize("NFC");
+      const haystack = foldSearchText(
+        [
+          model.name,
+          model.shortName,
+          model.slug,
+          model.subProvider,
+          model.driverKind,
+          model.providerDisplayName,
+        ].join(" "),
+      );
       return tokens.every((token) => token.test(haystack));
     });
     const ranked = rankModelPickerSearch(literal, words, toSearchable);
@@ -92,4 +94,29 @@ export function collectComposerModelMentions(
     occurrences.push({ instanceId, model, source: text.slice(start, end), start, end });
   }
   return occurrences;
+}
+
+/** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */
+export function collectModelMentionsOutsideCodeBlocks(
+  text: string,
+): ReadonlyArray<ComposerModelMentionOccurrence> {
+  const mentions = collectComposerModelMentions(text);
+  if (mentions.length === 0) return mentions;
+  return excludeOverlappingRanges(mentions, composerCodeBlockRanges(text));
+}
+
+/** Writes each model mention as its label, for one-line plain text; an unknown model stays raw. */
+export function composerModelMentionsToPlainText(
+  text: string,
+  labelFor: (source: string, mention: ComposerModelMentionOccurrence) => string | undefined,
+): string {
+  let result = "";
+  let cursor = 0;
+  for (const mention of collectModelMentionsOutsideCodeBlocks(text)) {
+    const label = labelFor(mention.source, mention);
+    if (label === undefined) continue;
+    result += text.slice(cursor, mention.start) + label;
+    cursor = mention.end;
+  }
+  return result + text.slice(cursor);
 }

@@ -1,15 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  VcsUnsupportedOperationError,
-  type ProjectTrackedFolder,
-} from "@t3tools/contracts";
+import { EventId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -550,6 +544,75 @@ describe("assertCheckoutIdle", () => {
           }),
         ),
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each(["direct", "symlink"])(
+    "refuses a switch when a running project tracks the checkout via %s path",
+    (spelling) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const repo = path.join(root, "api");
+        const alias = path.join(root, "link");
+        const workspaceRoot = path.join(root, "app");
+        yield* fs.makeDirectory(workspaceRoot);
+        yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+        yield* fs.symlink(repo, alias);
+        const trackedFolders = [{ path: spelling === "direct" ? repo : alias, name: "api" }];
+        const refusal = yield* assertCheckoutIdle("GitWorkflowService.switchRef", repo).pipe(
+          Effect.match({ onFailure: (error) => error.detail, onSuccess: () => "allowed" }),
+          Effect.provide(
+            guardLayer({
+              repositoryRoot: repo,
+              projects: [
+                { id: projectId, workspaceRoot, trackedFolders },
+                { id: otherProjectId, workspaceRoot: repo },
+              ],
+              threads: [thread("editing api")],
+            }),
+          ),
+        );
+        expect(refusal).toContain("'editing api' is still working");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("refuses a switch while a thread works in a subfolder or symlink of the checkout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-shared-guard-sub-" });
+      const repo = path.join(root, "repo");
+      const repoSub = path.join(repo, "apps", "web");
+      const nestedRepo = path.join(repo, "child");
+      const otherRepo = path.join(root, "other");
+      const aliasSub = path.join(root, "alias-sub");
+      for (const dir of [repoSub, path.join(nestedRepo, ".git"), path.join(otherRepo, ".git")]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+      }
+      yield* fs.symlink(repoSub, aliasSub);
+
+      const check = (worktreePath: string) =>
+        assertCheckoutIdle("GitWorkflowService.switchRef", repo).pipe(
+          Effect.match({ onFailure: (error) => error.detail, onSuccess: () => "allowed" }),
+          Effect.provide(
+            guardLayer({
+              repositoryRoot: (cwd) =>
+                cwd === nestedRepo || cwd === otherRepo
+                  ? cwd
+                  : cwd === repo || cwd === repoSub
+                    ? repo
+                    : null,
+              threads: [thread("running", { worktreePath })],
+            }),
+          ),
+        );
+
+      expect(yield* check(repoSub)).toContain("'running' is still working");
+      expect(yield* check(aliasSub)).toContain("'running' is still working");
+      expect(yield* check(nestedRepo)).toBe("allowed");
+      expect(yield* check(otherRepo)).toBe("allowed");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

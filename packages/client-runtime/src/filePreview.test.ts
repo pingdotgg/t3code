@@ -27,6 +27,13 @@ describe("readFilePreviewResponse", () => {
     expect(result.truncated).toBe(true);
     expect(cancelled).toBe(true);
   });
+
+  it("rejects a file that ends before its known size", async () => {
+    const signal = new AbortController().signal;
+    await expect(readFilePreviewResponse(new Response("half"), signal, 8)).rejects.toThrow(
+      "could not be loaded",
+    );
+  });
 });
 
 describe("readFullFileTextResponse", () => {
@@ -38,9 +45,14 @@ describe("readFullFileTextResponse", () => {
         controller.close();
       },
     });
-    await expect(readFullFileTextResponse(new Response(body), bytes.length)).resolves.toBe(
+    const size = { sizeBytes: bytes.length, maxBytes: bytes.length };
+    await expect(readFullFileTextResponse(new Response(body), size)).resolves.toBe(
       "# Título\n😀 body\n",
     );
+    // A dropped connection ends the body early without an error.
+    await expect(
+      readFullFileTextResponse(new Response(bytes.slice(0, 10)), size),
+    ).resolves.toBeNull();
   });
 
   it("returns nothing and cancels the download once the body passes the cap", async () => {
@@ -53,7 +65,9 @@ describe("readFullFileTextResponse", () => {
         cancelled = true;
       },
     });
-    await expect(readFullFileTextResponse(new Response(body), 10)).resolves.toBeNull();
+    await expect(
+      readFullFileTextResponse(new Response(body), { sizeBytes: 6, maxBytes: 10 }),
+    ).resolves.toBeNull();
     expect(cancelled).toBe(true);
   });
 });

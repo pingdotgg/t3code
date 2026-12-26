@@ -1,4 +1,4 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
@@ -13,10 +13,10 @@ export function parsePullRequestReference(input: string): string | null {
     return null;
   }
 
-  const normalizedInput =
-    sourceControlClients.definitions
-      .map((definition) => definition.checkoutCommandArgument(trimmed))
-      .find((argument) => argument !== null) ?? trimmed;
+  const argument = sourceControlClients.definitions
+    .map((definition) => definition.checkoutCommandArgument(trimmed))
+    .find((value) => value !== null);
+  const normalizedInput = argument?.replace(/^(["'])((?:(?!\1)\S)+)\1$/u, "$2") ?? trimmed;
   if (normalizedInput.length === 0) {
     return null;
   }

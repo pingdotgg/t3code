@@ -1,7 +1,5 @@
-import {
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
-} from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
   expandAssistantCitationsForProvider,
   splitsSurrogatePair,

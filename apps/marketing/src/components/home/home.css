@@ -1,0 +1,87 @@
+.home section {
+  --gutter: max(32px, calc((100vw - 1240px) / 2));
+  position: relative;
+  padding-inline: var(--gutter);
+}
+
+@media (max-width: 900px) {
+  .home section {
+    --gutter: 20px;
+  }
+}
+
+.home :is(h1, h2) {
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  /* Lines of about the same length, so no headline leaves one word alone on a line. */
+  text-wrap: balance;
+}
+
+/* Break Korean between words and Japanese between phrases, not in the middle of them. */
+.home:lang(ko) {
+  word-break: keep-all;
+}
+
+.home:lang(ja) {
+  word-break: auto-phrase;
+}
+
+.home p {
+  text-wrap: pretty;
+}
+
+.home strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* Everything lies where it was dropped, and stays there. */
+.home .tilt {
+  rotate: var(--r, 0deg);
+}
+
+/* Big type scrolls under the header, and any transparency makes the links hard to read. */
+.page.home > .nav {
+  background: #000;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/*
+ * The copies of the hero logos that fall down the page. See lib/logoPhysics.ts.
+ * `body >` makes these win over the scoped styles in FloatingLogos.astro.
+ */
+.logo-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 45;
+  width: 100%;
+  height: 0;
+  /* A logo can lean over the edge of the screen. It must not make the page wider. */
+  overflow-x: clip;
+  pointer-events: none;
+}
+
+body > .logo-layer .hero-float-mark {
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  cursor: grab;
+  will-change: transform;
+  user-select: none;
+}
+
+.logo-layer .hero-float-mark:active {
+  cursor: grabbing;
+}
+
+body > .logo-layer .hero-float-card {
+  animation: none;
+  rotate: none;
+}
+
+.logo-layer img {
+  -webkit-user-drag: none;
+}

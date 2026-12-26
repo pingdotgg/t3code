@@ -18,3 +18,15 @@ it("corrects each streaming partial the same as a fresh corrector would", () => 
   }
   expect(reused("git hub's kubernetis")).toBe("GitHub's Kubernetes");
 });
+
+it("prefers the longest exact match while keeping shorter fuzzy ties", () => {
+  const correct = (terms: readonly string[], text: string) =>
+    makeSpeechTextCorrector(
+      terms,
+      terms.map((term) => ({ term, aliases: [] })),
+    )(text);
+
+  expect(correct(["GitHub", "GitHub Actions"], "git hub actions")).toBe("GitHub Actions");
+  expect(correct(["T3", "T3 Code"], "t 3 codex")).toBe("T3 codex");
+  expect(correct(["PostgreSQL"], "postgres is fast")).toBe("PostgreSQL is fast");
+});

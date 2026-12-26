@@ -9,6 +9,7 @@ const isThreadResumeResponse = Schema.is(CodexSchema.V2ThreadResumeResponse);
 const isThreadForkResponse = Schema.is(CodexSchema.V2ThreadForkResponse);
 const isTurnCompletedNotification = Schema.is(CodexSchema.V2TurnCompletedNotification);
 const decodeThreadResumeResponse = Schema.decodeUnknownSync(CodexSchema.V2ThreadResumeResponse);
+const decodeThreadItem = Schema.decodeUnknownSync(CodexSchema.V2ThreadItem);
 
 it("accepts generated images identified by fileId without inline result", () => {
   const item = {
@@ -19,17 +20,7 @@ it("accepts generated images identified by fileId without inline result", () => 
     savedPath: "/tmp/generated.png",
     revisedPrompt: null,
   } as const;
-  for (const schema of [
-    CodexSchema.ServerNotification__ThreadItem,
-    CodexSchema.V2ItemStartedNotification__ThreadItem,
-    CodexSchema.V2ItemCompletedNotification__ThreadItem,
-    CodexSchema.V2ThreadReadResponse__ThreadItem,
-    CodexSchema.V2ThreadResumeResponse__ThreadItem,
-    CodexSchema.V2ThreadForkResponse__ThreadItem,
-    CodexSchema.V2TurnCompletedNotification__ThreadItem,
-  ]) {
-    assert.deepEqual(Schema.decodeSync(schema)(item), item);
-  }
+  assert.deepEqual(decodeThreadItem(item), item);
 });
 
 it("keeps partial answers in notifications and persisted thread histories", () => {
@@ -39,17 +30,7 @@ it("keeps partial answers in notifications and persisted thread histories", () =
     text: "A stable answer before more tool work.",
     phase: "partial_answer",
   } as const;
-  for (const schema of [
-    CodexSchema.ServerNotification__ThreadItem,
-    CodexSchema.V2ItemStartedNotification__ThreadItem,
-    CodexSchema.V2ItemCompletedNotification__ThreadItem,
-    CodexSchema.V2ThreadReadResponse__ThreadItem,
-    CodexSchema.V2ThreadResumeResponse__ThreadItem,
-    CodexSchema.V2ThreadForkResponse__ThreadItem,
-    CodexSchema.V2TurnCompletedNotification__ThreadItem,
-  ]) {
-    assert.deepEqual(Schema.decodeSync(schema)(item), item);
-  }
+  assert.deepEqual(decodeThreadItem(item), item);
   const response = {
     approvalPolicy: "never",
     approvalsReviewer: "user",

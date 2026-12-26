@@ -1,12 +1,14 @@
-import {
-  type OrchestrationV2TurnItem,
-  type UserInputAttachmentAnswerPayload,
-} from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
 import { questionAnswerEntries } from "@t3tools/shared/questionAnswers";
 import { mSource, msg, type M } from "gt-i18n";
 
 export function userInputRequestQuestions(item: OrchestrationV2TurnItem | undefined) {
   return item?.type === "user_input_request" ? item.questions : undefined;
+}
+
+export function noneSelectedLabel(resolve: M = mSource) {
+  return resolve(msg("None selected"));
 }
 
 export function getQuestionAnswerHistory(
@@ -16,7 +18,7 @@ export function getQuestionAnswerHistory(
 ) {
   const entries = questionAnswerEntries(answer, questions).map(({ noneSelected, ...entry }) => ({
     ...entry,
-    text: noneSelected ? resolve(msg("None selected")) : entry.text,
+    text: noneSelected ? noneSelectedLabel(resolve) : entry.text,
   }));
   const preview =
     entries
