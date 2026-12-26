@@ -136,6 +136,8 @@ const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
 const REQUIREMENTS_PATH = /(^|\/)requirements\/[^/]+\.txt$/i;
+// Tapioca writes these Ruby type files. People write the ones in `sorbet/rbi/shims`.
+const TAPIOCA_RBI_PATH = /(^|\/)sorbet\/rbi\/(?:gems|dsl|annotations)\/.+\.rbi$/;
 
 /**
  * Sorts a changed file by its path alone, using common naming conventions. Lockfiles and build
@@ -169,6 +171,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(GENERATED_DIRS)
   )
     return "generated";
+  if (TAPIOCA_RBI_PATH.test(path)) return "generated";
   if (
     MOCK_NAME.test(name) ||
     DOTNET_SNAPSHOT_NAME.test(name) ||
