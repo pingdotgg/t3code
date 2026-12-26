@@ -185,8 +185,9 @@ export function prompt(input: {
 }
 
 /**
- * See T3UIKit.promptSecrets: masked fields kept out of autofill and password saving. Resolves the
- * values in field order, or undefined when cancelled. Send them on and drop them; never store them.
+ * See T3UIKit.promptSecrets: masked fields kept out of password autofill and saving (iOS may still
+ * suggest a one-time code). Resolves the values in field order, or undefined when cancelled. Send
+ * them on and drop them; never store them.
  */
 export async function promptSecrets(input: {
   readonly title: string;

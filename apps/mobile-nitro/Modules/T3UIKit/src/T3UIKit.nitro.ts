@@ -201,9 +201,10 @@ export declare class T3UIKit extends HybridObject {
   ): Promise<string | undefined>;
 
   /**
-   * An alert of secret fields that stay out of autofill, suggestions and password saving; its
-   * action is enabled once every field has a value. Resolves the values in field order, or
-   * undefined when cancelled. The fields are emptied before the alert closes.
+   * An alert of secret fields kept out of password autofill and saving (iOS uses `.oneTimeCode`
+   * on masked fields, so it may still suggest a one-time code); its action is enabled once every
+   * field has a value. Resolves the values in field order, or undefined when cancelled. The fields
+   * are emptied before the alert closes.
    */
   promptSecrets(
     title: string,
