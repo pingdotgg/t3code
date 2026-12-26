@@ -53,7 +53,10 @@ import {
   registerMistralVibeAcpExtensions,
 } from "@t3tools/provider-acp-registry/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  t3AcpInstructions,
+  t3AcpPromptWithInstructions,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -3394,6 +3397,20 @@ describe("AcpAdapter", () => {
       const quoted = `${"z".repeat(65_536 - block.length)}${block} Why?`;
       assert.deepEqual(yield* replayed([quoted]), [quoted.slice(0, 65_536)]);
 
+      // Conversations from before the request went first still replay instructions-first.
+      const instructionsFirst = `<t3_code_instructions>\n${t3AcpInstructions(state)}\n</t3_code_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
+      assert.deepEqual(yield* replayed([instructionsFirst, runtimeBlock]), [
+        prompt.slice(0, 65_536),
+      ]);
+
+      // Two cut chunks leave a hole between them: the unbroken start is shown instead.
+      const long = `${"a".repeat(100_000)}${"b".repeat(100_000)}`;
+      const longEnvelope = t3AcpPromptWithInstructions({ prompt: long, state });
+      assert.deepEqual(
+        yield* replayed([longEnvelope.slice(0, 100_000), longEnvelope.slice(100_000)]),
+        [long.slice(0, 65_536)],
+      );
+
       // The cut only removes trailing runtime instructions: the whole request stays.
       const tailSplit = envelope.length - 65_000;
       assert.deepEqual(
@@ -5073,6 +5090,57 @@ describe("AcpAdapter", () => {
           assert.equal(acp.spawnCount(), 2);
           assert.equal(resumeCalls, 1);
         }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "[#65641] runs a grouped command the session advertises as typed, and holds context back only then",
+    () =>
+      Effect.gen(function* () {
+        const prompts: Array<string> = [];
+        const open = Effect.fnUntraced(function* (advertised: string) {
+          const acp = yield* openAcpHarness({
+            runtime: () => ({
+              onPrompt: (payload) =>
+                Effect.sync(() => {
+                  prompts.push(promptText(payload));
+                  return END_TURN;
+                }),
+            }),
+          });
+          yield* acp.controller().emitSessionUpdate({
+            sessionUpdate: "available_commands_update",
+            availableCommands: [{ name: advertised, description: "A command" }],
+          });
+          return acp;
+        });
+        const withContext = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        const send = Effect.fnUntraced(function* (advertised: string) {
+          const steps: Array<string> = [];
+          const acp = yield* open(advertised);
+          yield* acp.thread.turn(withContext, {
+            onPromptOffer: Effect.sync(() => void steps.push("context")),
+            bareCommand: {
+              text: "/git/hello WORLD",
+              onSend: Effect.sync(() => void steps.push("bare")),
+            },
+          });
+          return {
+            steps,
+            deferred: acp.harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn
+              .contextDeferred,
+          };
+        });
+
+        assert.deepEqual(yield* send("git/hello"), { steps: ["bare"], deferred: true });
+        assert.equal(prompts.at(-1), "/git/hello WORLD");
+
+        assert.deepEqual(yield* send("git/other"), { steps: ["context"], deferred: undefined });
+        assert.include(prompts.at(-1), `<user_request>\n${withContext}\n</user_request>`);
+
+        // With nothing pending, the first prompt of a session is not wrapped in instructions either.
+        yield* (yield* open("git/hello")).thread.turn("/git/hello ALONE");
+        assert.equal(prompts.at(-1), "/git/hello ALONE");
       }).pipe(Effect.provide(layerTest)),
   );
 
