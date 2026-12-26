@@ -1,3 +1,4 @@
+import type { ComposerIssueMenuItem } from "@t3tools/client-runtime/composer-issue-matches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -12,6 +13,7 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import {
   BlocksIcon,
+  CircleDotIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -33,6 +35,7 @@ import {
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -43,6 +46,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
+  | ComposerIssueMenuItem
   | {
       id: string;
       type: "path";
@@ -284,7 +288,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                 ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
                   ? gt`Searching workspace skills...`
                   : props.triggerKind === "pull-request"
-                    ? gt`Finding pull request...`
+                    ? gt`Finding issues and pull requests...`
                     : gt`Searching workspace files...`
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
@@ -318,6 +322,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
+  const descriptionDirection =
+    props.item.type === "path"
+      ? "ltr"
+      : props.item.type === "issue"
+        ? (textDirection(props.item.issue.title) ?? "auto")
+        : "auto";
   const descriptionRef = useRef<HTMLSpanElement>(null);
   const [descriptionTruncated, setDescriptionTruncated] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
@@ -383,6 +393,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           iconClassName="size-4"
         />
       ) : null}
+      {props.item.type === "issue" ? (
+        <CircleDotIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {pullRequestPresentation ? (
         <pullRequestPresentation.Icon
           role="img"
@@ -407,14 +420,14 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
-                dir={props.item.type === "path" ? "ltr" : "auto"}
+                dir={descriptionDirection}
                 className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
               />
             }
           >
             {props.item.description}
           </TooltipTrigger>
-          <TooltipPopup dir={props.item.type === "path" ? "ltr" : undefined}>
+          <TooltipPopup dir={descriptionDirection === "auto" ? undefined : descriptionDirection}>
             {props.item.description}
           </TooltipPopup>
         </Tooltip>
@@ -436,7 +449,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   path: msg("Files and folders"),
-  "pull-request": msg("Pull requests"),
+  "pull-request": msg("Issues and pull requests"),
   "slash-command": msg("Commands"),
   skill: msg("Skills"),
 };

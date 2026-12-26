@@ -2851,6 +2851,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "issue") {
+      if (
+        trigger.kind !== "pull-request" ||
+        !composerMenuItemsRef.current.some((candidate) => candidate.id === item.id)
+      )
+        return;
+      const replacement = `${item.issue.url} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      if (
+        applyPromptReplacement(trigger.rangeStart, replacementRangeEnd, replacement, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd),
+        })
+      )
+        setComposerHighlightedItemId(null);
+      return;
+    }
     if (item.type === "pull-request") {
       if (
         trigger.kind !== "pull-request" ||
@@ -5318,7 +5338,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {composerSuggestionsVisible && composerMenuItems.length === 0
                   ? isComposerMenuLoading
                     ? composerTriggerKind === "pull-request"
-                      ? gt`Finding pull request...`
+                      ? gt`Finding issues and pull requests...`
                       : composerTriggerKind === "skill" || composerTriggerKind === "slash-command"
                         ? gt`Searching workspace skills...`
                         : gt`Searching workspace files...`

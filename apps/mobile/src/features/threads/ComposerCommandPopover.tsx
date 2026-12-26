@@ -1,3 +1,4 @@
+import type { ComposerIssueMenuItem } from "@t3tools/client-runtime/composer-issue-matches";
 import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
@@ -24,6 +25,7 @@ import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 export type ComposerCommandItem =
+  | ComposerIssueMenuItem
   | {
       readonly id: string;
       readonly type: "pull-request";
@@ -121,6 +123,8 @@ const SKILL_SOURCE_SYMBOL_BY_KIND: Record<ProviderSkillSourceKind, AppSymbolName
 
 function itemIcon(item: ComposerCommandItem, m: M): AppSymbolName | null {
   switch (item.type) {
+    case "issue":
+      return "git.issue";
     case "pull-request":
       return pullRequestStatus(item.pullRequest, m).icon;
     case "slash-command":
@@ -145,7 +149,7 @@ function groupLabel(
 ): string | null {
   switch (triggerKind) {
     case "pull-request":
-      return resolve(msg("Pull requests"));
+      return resolve(msg("Issues and pull requests"));
     case "slash-command":
       return resolve(msg("Commands"));
     case "skill":
@@ -169,7 +173,7 @@ function emptyText(
   }
   switch (triggerKind) {
     case "pull-request":
-      return resolve(msg("No matching pull requests."));
+      return resolve(msg("No matching issues or pull requests."));
     case "path":
       return resolve(msg("No matching mentions."));
     case "skill":

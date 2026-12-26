@@ -1,4 +1,13 @@
 import {
+  composerExactIssueRef,
+  composerIssueItems,
+  composerIssueListInput,
+  isComposerIssueNotFound,
+  mergeComposerForgeItems,
+  type ComposerIssueMenuItem,
+} from "@t3tools/client-runtime/composer-issue-matches";
+import type { IssueDetail, IssueListResult } from "@t3tools/contracts/issue";
+import {
   composerSearchQuery,
   settleComposerSearch,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
@@ -72,6 +81,7 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -97,7 +107,7 @@ import {
   setFreshSessionPending,
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { formatQueryError, pullRequests } from "../../state/forge.ts";
+import { formatQueryError, issues, pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
@@ -121,6 +131,7 @@ const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const MAX_LIST_HEIGHT = 180;
 
 type CommandItem =
+  | ComposerIssueMenuItem
   | {
       readonly id: string;
       readonly type: "model-picker";
@@ -201,6 +212,8 @@ export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) 
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
+const NO_ISSUES = Atom.make(AsyncResult.initial<IssueListResult, never>(false));
+const NO_EXACT_ISSUE = Atom.make(AsyncResult.initial<IssueDetail, never>(false));
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
 const NO_PROJECTS = Atom.make([]);
@@ -490,6 +503,8 @@ function replacementFor(item: CommandItem): string {
     case "environment":
     case "pull-request":
       return "";
+    case "issue":
+      return `${item.issue.url} `;
     case "path":
       return `${serializeComposerFileLink(item.path)} `;
     case "skill":
@@ -646,6 +661,70 @@ function usePullRequestSearch(input: {
   };
 }
 
+function useIssueSearch(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+  readonly repository: string | null;
+  readonly query: string | null;
+  readonly resolve: MessageResolver;
+}) {
+  const supportsIssues = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) => configs.get(input.environmentId)?.environment.capabilities.issues === true,
+  );
+  const [settled, setSettled] = useState(input.query);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(input.query), PULL_REQUEST_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [input.query]);
+  const ready =
+    supportsIssues &&
+    settled === input.query &&
+    settled !== null &&
+    input.projectId !== null &&
+    input.repository !== null;
+  const result = useAtomValue(
+    ready
+      ? issues.list({
+          environmentId: input.environmentId,
+          input: composerIssueListInput(input.projectId!, settled!),
+        })
+      : NO_ISSUES,
+  );
+  const list = ready ? AsyncResult.getOrElse(result, () => null) : null;
+  const ref = ready
+    ? composerExactIssueRef(list, input.projectId!, input.repository!, settled!)
+    : null;
+  const exact = useAtomValue(
+    ref ? issues.detail({ environmentId: input.environmentId, input: ref }) : NO_EXACT_ISSUE,
+  );
+  return {
+    items: ready
+      ? composerIssueItems({
+          entries: list?.entries ?? [],
+          exact: AsyncResult.getOrElse(exact, () => null),
+          projectId: input.projectId!,
+          repository: input.repository!,
+          query: settled!,
+          issueLabel: input.resolve(msg("Issue")),
+        })
+      : [],
+    pending:
+      supportsIssues &&
+      input.query !== null &&
+      (settled !== input.query || result.waiting || exact.waiting),
+    error:
+      ready && AsyncResult.isFailure(result)
+        ? formatQueryError(result.cause, input.resolve)
+        : (list?.errors[0]?.message ??
+          (ref &&
+          AsyncResult.isFailure(exact) &&
+          !isComposerIssueNotFound(Cause.squash(exact.cause))
+            ? formatQueryError(exact.cause, input.resolve)
+            : null)),
+  };
+}
+
 const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
   app: "square.grid.2x2",
   repo: "folder",
@@ -666,6 +745,7 @@ function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) 
     const status = pullRequestStatus(item.pullRequest);
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
   }
+  if (item.type === "issue") return <Icon name="git.issue" size={14} color={theme.iconSubtle} />;
   if (item.type === "thread") return <Icon name="text.bubble" size={14} color={theme.iconSubtle} />;
   if (item.type === "environment") {
     return <Icon name={MACHINE_SYMBOLS[item.machine]} size={14} color={theme.iconSubtle} />;
@@ -696,7 +776,7 @@ function groupLabel(
         ? resolve(msg("Files"))
         : resolve(msg("Mentions"));
     case "pull-request":
-      return resolve(msg("Pull requests"));
+      return resolve(msg("Issues and pull requests"));
   }
 }
 
@@ -814,6 +894,13 @@ function MenuPopover(props: {
     query: trigger.kind === "pull-request" ? trigger.query : null,
     resolve: m,
   });
+  const issueSearch = useIssueSearch({
+    environmentId,
+    projectId: props.projectId,
+    repository: props.repository,
+    query: trigger.kind === "pull-request" ? trigger.query : null,
+    resolve: m,
+  });
   // Thread mentions rank by recency as of when the menu opened.
   const [now] = useState(() => Date.now());
   const shells = useAtomValue(
@@ -864,25 +951,29 @@ function MenuPopover(props: {
       : trigger.kind === "skill"
         ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
         : trigger.kind === "pull-request"
-          ? pullRequestSearch.entries.map((entry): CommandItem => ({
-              id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
-              type: "pull-request",
-              pullRequest: {
-                number: entry.number,
-                title: entry.title,
-                url: entry.url,
-                headBranch: entry.headBranch,
-                baseBranch: entry.baseBranch,
-                state: entry.state,
-                isDraft: entry.isDraft,
-              },
-              label: `#${entry.number}`,
-              description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
-                entry.repository.toLowerCase() === props.repository?.toLowerCase()
-                  ? ""
-                  : `${entry.repository} · `
-              }${entry.title}`,
-            }))
+          ? mergeComposerForgeItems(
+              pullRequestSearch.entries.map((entry): CommandItem => ({
+                id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
+                type: "pull-request",
+                pullRequest: {
+                  number: entry.number,
+                  title: entry.title,
+                  url: entry.url,
+                  headBranch: entry.headBranch,
+                  baseBranch: entry.baseBranch,
+                  state: entry.state,
+                  isDraft: entry.isDraft,
+                },
+                label: `#${entry.number}`,
+                description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
+                  entry.repository.toLowerCase() === props.repository?.toLowerCase()
+                    ? ""
+                    : `${entry.repository} · `
+                }${entry.title}`,
+              })),
+              issueSearch.items,
+              trigger.query,
+            )
           : [
               ...matchComposerThreadItems(
                 {
@@ -937,10 +1028,12 @@ function MenuPopover(props: {
     trigger.kind !== "pull-request" || items.length > 0
       ? null
       : props.projectId === null || props.repository === null
-        ? m(msg("Pull requests are unavailable for this project."))
-        : pullRequestSearch.pending
+        ? m(msg("Issues and pull requests are unavailable for this project."))
+        : pullRequestSearch.pending || issueSearch.pending
           ? m(msg("Loading…"))
-          : (pullRequestSearch.error ?? m(msg("No matching pull requests.")));
+          : (pullRequestSearch.error ??
+            issueSearch.error ??
+            m(msg("No matching issues or pull requests.")));
   if (items.length === 0 && pullRequestNotice === null) return null;
   const label = groupLabel(trigger.kind, items, m)?.toUpperCase() ?? null;
   // Mentions put their chip in the text and the record it names in the draft's context.

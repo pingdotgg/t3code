@@ -26,6 +26,27 @@ vi.mock("../../state/queries", () => ({
     isPending: false,
   }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
+  useComposerIssueSearch: ({ query }: { query: string | null }) => ({
+    items:
+      query === "60"
+        ? [
+            {
+              id: "issue:media-player:60",
+              type: "issue",
+              label: "#60",
+              description: "Issue · Retry playback",
+              issue: {
+                key: "60",
+                displayKey: "#60",
+                title: "Retry playback",
+                url: "https://github.com/example/media-player/issues/60",
+              },
+            },
+          ]
+        : [],
+    isPending: false,
+    error: null,
+  }),
   useThreadSearch: () => ({ query: "", isPending: false, isSettled: false }),
 }));
 vi.mock("../../state/use-composer-drafts", async () => {
@@ -396,4 +417,35 @@ it.each([
   await act(async () => menu?.onSelect(fork));
   expect(consumed).toBe(false);
   act(() => root.unmount());
+});
+
+it("replaces a selected issue number with the issue URL without changing surrounding text", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const onChangeDraftMessage = vi.fn();
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe() {
+    menu = useComposerCommandMenu({
+      draftMessage: "Implement #60",
+      ownerKey: "draft",
+      environmentId: null,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage,
+      onOpenModelPicker: vi.fn(),
+      pullRequestProjectId: ProjectId.make("media-player"),
+      pullRequestRepository: "example/media-player",
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe />));
+  const issue = menu?.items.find((item) => item.type === "issue");
+  if (!issue) throw new Error("Expected #60 in the picker");
+  await act(async () => menu?.onSelect(issue));
+  expect(onChangeDraftMessage).toHaveBeenCalledWith(
+    "Implement https://github.com/example/media-player/issues/60 ",
+  );
+  await act(async () => root.unmount());
 });
