@@ -111,6 +111,7 @@ import {
 import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   internPullRequestReference,
@@ -172,10 +173,13 @@ import {
   resolvePullRequestMergeMethod,
   pullRequestTabUsesActivity,
   type PullRequestChatSubject,
+  type PullRequestCodeReveal,
   type PullRequestFinding,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
+  PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+  PullRequestCommentOrderSchema,
 } from "./pullRequestDetail.logic";
 import {
   allowedPullRequestMergeMethods,
@@ -396,6 +400,8 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
     case "checks":
     case "summary":
       return "summary";
+    case "artifacts":
+      return "artifacts";
     default:
       return null;
   }
@@ -504,7 +510,7 @@ export function PullRequestDetailPanel({
   const view = useOwnerWindow();
   const revealAnchor = parsePullRequestAnchor(revealUrl);
   const [selectedTab, setTab] = useState<PullRequestDetailTab>(
-    () => linkedTab(revealAnchor) ?? initialTab,
+    () => linkedTab(parsePullRequestAnchor(revealUrl, false)) ?? initialTab,
   );
   const reviewGuidesEnabled = useEnvironmentSettings(
     environmentId,
@@ -556,12 +562,18 @@ export function PullRequestDetailPanel({
     detail === null || isTabAvailable(effectiveTabBeforeDetail)
       ? effectiveTabBeforeDetail
       : "summary";
+  // Only the loaded details say whether there is an Artifacts tab to open.
+  const artifactsLinkPending = revealAnchor?.kind === "artifacts" && detail === null;
   const selectTab = (next: PullRequestDetailTab) => {
     if (tabOnPage) useGuideRunStore.getState().showPageDetailTab(guideKey, next);
     else setTab(next);
     onTabChange?.(next);
   };
-  const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
+  const [timelineOrder, setTimelineOrder] = useLocalStorage(
+    PULL_REQUEST_COMMENT_ORDER_STORAGE_KEY,
+    "newest",
+    PullRequestCommentOrderSchema,
+  );
   const [codeCommitScope, setCodeCommitScope] = useState<{
     readonly pullRequestKey: string;
     readonly oid: string | null;
@@ -575,13 +587,10 @@ export function PullRequestDetailPanel({
     selectCodeCommit(oid);
     selectTab("code");
   };
-  const [codeRevealRequest, setCodeRevealRequest] = useState<{
-    readonly path: string;
-    readonly nonce: number;
-  } | null>(null);
-  const openFileInCode = (path: string) => {
+  const [codeRevealRequest, setCodeRevealRequest] = useState<PullRequestCodeReveal | null>(null);
+  const openFileInCode = (path: string, at?: PullRequestCodeReveal["at"]) => {
     selectCodeCommit(null);
-    setCodeRevealRequest((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
+    setCodeRevealRequest((previous) => ({ path, at, nonce: (previous?.nonce ?? 0) + 1 }));
     void loadCodeTab();
     selectTab("code");
   };
@@ -595,8 +604,9 @@ export function PullRequestDetailPanel({
     onRevealSettled?.(url);
   };
   const followLink = useEffectEvent(() => {
-    if (revealUrl === undefined) return;
-    const next = linkedTab(revealAnchor);
+    if (revealUrl === undefined || artifactsLinkPending) return;
+    const target = parsePullRequestAnchor(revealUrl, !!artifactsUrl);
+    const next = linkedTab(target);
     if (next === null) return settleReveal(revealUrl);
     if (next === "code") {
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
@@ -604,14 +614,15 @@ export function PullRequestDetailPanel({
     }
     selectTab(next);
     // These name a tab, not a place in it.
-    if (revealAnchor?.kind === "code" || revealAnchor?.kind === "commits") settleReveal(revealUrl);
+    if (target?.kind === "code" || target?.kind === "commits" || target?.kind === "artifacts")
+      settleReveal(revealUrl);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a clicked link lives in the panel store and selects its tab even when the panel is already mounted
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- link navigation selects the PR tab and commit scope
     followLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each clicked link is a navigation request
-  }, [revealUrl]);
+  }, [revealUrl, artifactsLinkPending]);
   // Hidden Code tabs must not fetch later pull requests' diffs.
   const mountedTabs =
     tabMountState.key === tabScopeKey ? tabMountState.tabs : new Set<PullRequestDetailTab>([tab]);
@@ -1669,6 +1680,7 @@ export function PullRequestDetailPanel({
     !queue &&
     canMergeSinglePullRequest &&
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
+    !detail?.unresolvedThreadsBlockMerge &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
   const statePresentation = detail
@@ -1753,6 +1765,7 @@ export function PullRequestDetailPanel({
   const startFixFindingStable = useStableCallback(startFixFinding);
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
+  const openFileInCodeStable = useStableCallback(openFileInCode);
 
   if (detailQuery.isPending && !detail) {
     return (
@@ -1877,7 +1890,12 @@ export function PullRequestDetailPanel({
                 />
               ) : null}
               <PullRequestPrimaryAction
-                mergeBlockedReason={mergeBlockedReason}
+                mergeBlockedReason={
+                  mergeBlockedReason ??
+                  (primaryAction === "merge" && detail.unresolvedThreadsBlockMerge
+                    ? gt`Resolve all threads before merging`
+                    : null)
+                }
                 pullRequestKey={pullRequestKey}
                 primaryAction={primaryAction}
                 autoMergeArmed={autoMergeArmed}
@@ -2441,6 +2459,7 @@ export function PullRequestDetailPanel({
                   fixCheckLabel={handoffLabels.fixCheck}
                   {...(canFixFindings ? { onFixFinding: startFixFindingStable } : {})}
                   {...(attachTarget === null ? {} : { onAddToChat: addCommentToChatStable })}
+                  {...(codeTabAvailable ? { onOpenFile: openFileInCodeStable } : {})}
                   onRefresh={refreshDetail}
                   onRefreshChecks={refreshFromHostStable}
                 />

@@ -88,6 +88,11 @@ export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
   | { readonly name: "Environment"; readonly environmentId: string }
+  | {
+      readonly name: "AccessClient";
+      readonly clientKey: string;
+      readonly everywhere?: boolean;
+    }
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
@@ -100,13 +105,33 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
+        | "AccessPermissions"
+        | "AccessClient"
         | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
+        | "ProviderEnvironments"
         | "Provider"
+        | "ProviderModels"
+        | "CustomModel"
+        | "CustomModelOption"
+        | "CustomModelChoice"
+        | "CustomModelCopy"
         | "ProviderSecret"
+        | "ProviderSessions"
         | "ProviderVariable"
-        | "ClaudeAccount"
+        | "UsageSource"
+        | "UsageSourceForm"
+        | "TextGenerator"
+        | "TextGeneratorForm"
+        | "TextGeneratorModels"
+        | "AddProvider"
+        | "AddProviderEnvironments"
+        | "AddProviderAgent"
+        | "AddProviderDetails"
+        | "AddProviderSecret"
+        | "AddProviderVariable"
+        | "AddProviderSignIn"
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"

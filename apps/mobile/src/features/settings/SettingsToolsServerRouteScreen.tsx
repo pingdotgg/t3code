@@ -16,14 +16,16 @@ import {
   type ToolAction,
   type ToolCell,
   toolCellActions,
-  toolCellLock,
+  toolCellEdit,
   toolCellNote,
   toolAgents,
   toolAgentsCopy,
   toolAgentWhere,
   toolCopySource,
+  toolDefinitionEdit,
   toolDefinitions,
   toolRemoval,
+  toolRemovalClearsRow,
   toolRemovalCopy,
   type ToolRow,
   type ToolsEnvironment,
@@ -95,7 +97,7 @@ export function SettingsToolsServerRouteScreen({
         {row === undefined ? (
           <Text className="px-2 text-base text-foreground-muted">
             {tools.online.length === 0
-              ? gt`Use the filter above to select a connected environment.`
+              ? gt`Connect an environment to change its settings.`
               : gt`This MCP server no longer exists.`}
           </Text>
         ) : (
@@ -177,7 +179,13 @@ function ServerSections(props: {
     const session = cell.failures.find((failure) => failure.signIn);
     if (isToolWriteAction(action)) {
       const write = () =>
-        run([environment], () => writeToolAction(action, row, [cell], toolCommands));
+        run(
+          [environment],
+          () => writeToolAction(action, row, [cell], toolCommands),
+          () => {
+            if (action === "remove" && toolRemovalClearsRow(row, [cell])) props.onRemoved();
+          },
+        );
       if (action === "remove") confirmRemoval([cell], [], write);
       else write();
       return;
@@ -217,13 +225,10 @@ function ServerSections(props: {
         if (source !== null) props.onForm({ mode: source, environmentIds: [environmentId] });
         return;
       }
-      case "edit":
-        if (cell.config) {
-          props.onForm({
-            mode: { kind: "edit", name: row.name, config: cell.config },
-            environmentIds: [environmentId],
-          });
-        }
+      case "edit": {
+        const mode = toolCellEdit(cell, row.name);
+        if (mode !== null) props.onForm({ mode, environmentIds: [environmentId] });
+      }
     }
   };
   const confirmRemoval = (
@@ -274,14 +279,9 @@ function ServerSections(props: {
               ? { footer: gt`Only agents working in this project get it.` }
               : {})}
         >
-          {definitions.map(({ summary, transport, cells }) => {
-            const editable = cells.filter(
-              (cell) =>
-                cell.config !== undefined &&
-                cell.project === undefined &&
-                toolCellLock(cell, row.name, projectSelected) === null,
-            );
-            const config = editable[0]?.config;
+          {definitions.map((definition) => {
+            const { summary, transport, cells } = definition;
+            const edit = toolDefinitionEdit(definition, row.name, projectSelected);
             return (
               <MatrixListRow
                 key={summary + cells[0]!.environment.environmentId}
@@ -294,16 +294,8 @@ function ServerSections(props: {
                       : gt({ context: "an MCP server's URL" })`Address`
                 }
                 note={{ tone: "muted", text: summary }}
-                chevron={config !== undefined}
-                onPress={
-                  config === undefined
-                    ? undefined
-                    : () =>
-                        props.onForm({
-                          mode: { kind: "edit", name: row.name, config },
-                          environmentIds: editable.map((cell) => cell.environment.environmentId),
-                        })
-                }
+                chevron={edit !== null}
+                onPress={edit === null ? undefined : () => props.onForm(edit)}
               />
             );
           })}
@@ -431,7 +423,7 @@ function ServerSections(props: {
                         toolCommands,
                       ),
                     () => {
-                      if (removal.clearsRow) props.onRemoved();
+                      if (toolRemovalClearsRow(row, removal.cells)) props.onRemoved();
                     },
                   ),
               );

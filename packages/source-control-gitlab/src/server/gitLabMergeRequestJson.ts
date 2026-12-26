@@ -251,6 +251,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly viewerCanMerge: boolean;
   /** GitLab is still working out whether this conflicts, so a later read can answer it. */
   readonly mergeabilityPending?: boolean;
+  readonly unresolvedThreadsBlockMerge?: boolean;
   /** Read only for a closed or merged merge request; absent on an open one. */
   readonly viewerCanDeleteBranch?: boolean;
   /** Set by the detail read, which asks GraphQL; REST carries no label permission. */
@@ -612,6 +613,9 @@ function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDet
     PENDING_MERGE_STATUSES.has(raw.merge_status?.trim().toLowerCase() ?? "")
       ? { mergeabilityPending: true }
       : {}),
+    ...(raw.detailed_merge_status?.trim().toLowerCase() === "discussions_not_resolved"
+      ? { unresolvedThreadsBlockMerge: true }
+      : {}),
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) =>
       reviewer.id === undefined ? [] : [reviewer.id],
     ),
@@ -700,6 +704,36 @@ export function decodeMergeRequestDetailJson(
   return Result.isSuccess(decoded)
     ? Result.succeed(toDetail(decoded.success))
     : Result.fail(decoded.failure);
+}
+
+/** `detailed_merge_status` values that name a rule the merge request has yet to meet. */
+const MERGE_BLOCKERS: ReadonlyMap<string, string> = new Map([
+  ["ci_must_pass", "the pipeline must succeed first"],
+  ["ci_still_running", "the pipeline is still running"],
+  ["conflict", "it has merge conflicts"],
+  ["discussions_not_resolved", "all threads must be resolved first"],
+  ["draft_status", "it is still a draft"],
+  ["jira_association_missing", "the title or description must mention a Jira issue"],
+  ["locked_lfs_files", "it changes LFS files that someone else locked"],
+  ["locked_paths", "it changes paths that someone else locked"],
+  ["merge_request_blocked", "another merge request must be merged first"],
+  ["merge_time", "it is scheduled to merge later"],
+  ["need_rebase", "it must be rebased first"],
+  ["not_approved", "it still needs approval"],
+  ["requested_changes", "a reviewer requested changes"],
+  ["security_policy_pipeline_check", "the pipelines a security policy requires must succeed first"],
+  ["security_policy_violations", "it violates a security policy"],
+  ["status_checks_must_pass", "the external status checks must pass first"],
+  ["title_regex", "the title does not match the project's required format"],
+]);
+
+/** Why GitLab won't merge it, or null when it names no rule we know. */
+export function decodeMergeBlockerJson(raw: string): Result.Result<string | null, DecodeFailure> {
+  return Result.map(
+    decodeMergeRequest(raw),
+    (mergeRequest) =>
+      MERGE_BLOCKERS.get(mergeRequest.detailed_merge_status?.trim().toLowerCase() ?? "") ?? null,
+  );
 }
 
 export interface GitLabTriggerJobChecks {
@@ -1813,7 +1847,16 @@ export interface GitLabMergeRequestListState {
   /** Absent when the approval state can't be judged. */
   readonly reviewDecision?: PullRequestReviewDecision | null;
   readonly checksState: PullRequestChecksState | null;
+  /** Reviewers whose review is in. GitLab keeps them in `reviewers`. Absent when there are none. */
+  readonly reviewedLogins?: ReadonlyArray<string>;
 }
+
+// A new review request resets the reviewer to `UNREVIEWED`.
+const ANSWERED_REVIEW_STATES: ReadonlySet<string> = new Set([
+  "APPROVED",
+  "REQUESTED_CHANGES",
+  "REVIEWED",
+]);
 
 function toChecksState(pipelineStatus: string | null | undefined): PullRequestChecksState | null {
   if (pipelineStatus == null) return null;
@@ -1840,13 +1883,21 @@ function toListState(
   node: typeof RawListStateNodeSchema.Type,
   enterprise: boolean | null | undefined,
 ): GitLabMergeRequestListState {
-  const checksState = toChecksState(node.headPipeline?.status);
+  const reviewedLogins = (node.reviewers?.nodes ?? []).flatMap((reviewer) => {
+    const login = trimmed(reviewer?.username);
+    const state = reviewer?.mergeRequestInteraction?.reviewState ?? "";
+    return login !== null && ANSWERED_REVIEW_STATES.has(state) ? [login] : [];
+  });
+  const shared = {
+    checksState: toChecksState(node.headPipeline?.status),
+    ...(reviewedLogins.length === 0 ? {} : { reviewedLogins }),
+  };
   if (
     node.reviewers?.nodes?.some(
       (reviewer) => reviewer?.mergeRequestInteraction?.reviewState === "REQUESTED_CHANGES",
     )
   ) {
-    return { reviewDecision: "changes-requested", checksState };
+    return { reviewDecision: "changes-requested", ...shared };
   }
   const approvals = node.approvedBy?.nodes?.length;
   if (
@@ -1854,7 +1905,7 @@ function toListState(
     approvals === undefined ||
     (node.approved === false && approvals === 0 && enterprise == null)
   ) {
-    return { checksState };
+    return shared;
   }
   return {
     reviewDecision:
@@ -1863,7 +1914,7 @@ function toListState(
         : approvals > 0
           ? "approved"
           : null,
-    checksState,
+    ...shared,
   };
 }
 
@@ -2350,6 +2401,7 @@ export const MERGE_REQUEST_WATCH_FINGERPRINT_GRAPHQL_QUERY = `query($fullPath: I
         }
       }
       userNotesCount
+      approvedBy(first: 100) { nodes { username } }
       notes(filter: ONLY_COMMENTS, last: 100) {
         nodes { lastEditedAt lastEditedBy { username } resolved }
       }
@@ -2398,6 +2450,15 @@ const decodeMergeRequestWatchFingerprint = decodeJsonResult(
                 }),
               ),
               userNotesCount: Schema.NullOr(Schema.Int),
+              approvedBy: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({
+                    nodes: Schema.NullOr(
+                      Schema.Array(Schema.NullOr(Schema.Struct({ username: Schema.String }))),
+                    ),
+                  }),
+                ),
+              ),
               notes: Schema.Struct({
                 nodes: Schema.Array(
                   Schema.NullOr(
@@ -2433,6 +2494,10 @@ export function decodeMergeRequestWatchFingerprintJson(
     const editedAt = textEditedAt(note);
     return editedAt !== null && editedAt > newest ? editedAt : newest;
   }, "");
+  // GitLab counts approvals and withdrawals as system notes, which the comment fields leave out.
+  const approvers = (mr.approvedBy?.nodes ?? [])
+    .flatMap((user) => (user === null ? [] : [user.username]))
+    .toSorted();
   const pipeline = mr.headPipeline;
   const jobCounts = [pipeline?.succeeded, pipeline?.failed, pipeline?.stopped].map(
     (jobs) => jobs?.count ?? null,
@@ -2465,7 +2530,7 @@ export function decodeMergeRequestWatchFingerprintJson(
       jobCounts.map((count) => count ?? "").join("/"),
       bridges,
     ].join(" "),
-    remarks: [mr.userNotesCount ?? "", newestEdit].join(" "),
+    remarks: [mr.userNotesCount ?? "", newestEdit, ...approvers].join(" "),
     // GraphQL never asks GitLab to recheck mergeability. The REST detail read does, but only for
     // viewers who can update the merge request, so only they keep detail reads going until it settles.
     coversDetail:
