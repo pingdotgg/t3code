@@ -4,6 +4,6 @@ import * as Struct from "effect/Struct";
 
 // Keep screenshot provenance in app metadata; its recursive tree breaks model tool schemas.
 export const McpAttachmentInput = Schema.Union([
-  ChatImageAttachment.mapFields(Struct.omit(["source"])),
+  ChatImageAttachment.mapFields(Struct.omit(["source", "imageDimensions"])),
   AgentChatFileAttachment,
 ]);

@@ -1107,7 +1107,13 @@ function UserMessageMedia(props: {
               uploaded={
                 attachment.uploadedAttachmentId === undefined
                   ? null
-                  : { ...attachment, type: "file", id: attachment.uploadedAttachmentId }
+                  : {
+                      type: "file",
+                      id: attachment.uploadedAttachmentId,
+                      name: attachment.name,
+                      mimeType: attachment.mimeType,
+                      sizeBytes: attachment.sizeBytes,
+                    }
               }
               onPlaybackStart={props.onPlaybackStart}
               {...loneVideoProps}
