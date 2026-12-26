@@ -524,7 +524,7 @@ describe("AgentScope service", () => {
   it.effect("asks systemd to stop only this server's remaining agents on shutdown", () =>
     Effect.gen(function* () {
       const { calls, first, second } = yield* withFakeSystemd(
-        ({ scope, calls, units, cgroupRoot }) =>
+        ({ scope, calls, units, cgroupRoot, failingVerbs }) =>
           Effect.gen(function* () {
             const launch = Effect.fnUntraced(function* (
               threadId: string,
@@ -545,7 +545,12 @@ describe("AgentScope service", () => {
             units.set(first, { activeState: "active", result: "success" });
             yield* launch("shared", { shared: true });
             yield* launch("terminal", { survivesRestart: true });
-            const second = yield* launch("b");
+            // A thread can start its next session before a failed stop gets retried.
+            failingVerbs.add("show");
+            yield* scope.stop(first);
+            failingVerbs.delete("show");
+            yield* scope.clear("a");
+            const second = yield* launch("a");
             units.set(second, { activeState: "active", result: "success" });
             const stopped = yield* launch("exited");
             exitedAgent(units, cgroupRoot, stopped, { populated: true, oomKills: 0 });

@@ -366,7 +366,7 @@ export const make = Effect.gen(function* () {
   interface TrackedScope {
     readonly unit: string;
     readonly shared: boolean;
-    stopOnShutdown: boolean;
+    readonly stopOnShutdown: boolean;
     oomKilled: boolean;
     /** The agent itself, as opposed to its tools and the holder. */
     pid?: number;
@@ -377,16 +377,15 @@ export const make = Effect.gen(function* () {
     diagnosed: boolean;
   }
   const scopeByThread = new Map<string, TrackedScope>();
+  // A stop retry can outlive the session a thread uses for OOM diagnosis.
+  const heldUnits = new Set<string>();
   if (found !== undefined) {
     // Start systemd's stop timeout at shutdown for agents their providers missed.
     // Another server may share the slice, so name only the units we launched.
     yield* Effect.addFinalizer(() => {
-      const units = [...scopeByThread.values()].flatMap((tracked) =>
-        tracked.stopOnShutdown && tracked.pid !== undefined ? [tracked.unit] : [],
-      );
-      return units.length === 0
+      return heldUnits.size === 0
         ? Effect.void
-        : run(found.systemctl, ["--user", "stop", "--no-block", ...units]).pipe(Effect.asVoid);
+        : run(found.systemctl, ["--user", "stop", "--no-block", ...heldUnits]).pipe(Effect.asVoid);
     });
   }
   const findByUnit = (unit: string) =>
@@ -559,7 +558,7 @@ export const make = Effect.gen(function* () {
     if (state === undefined) return false;
     const owner = findByUnit(unit);
     const done = () => {
-      if (owner !== undefined) owner[1].stopOnShutdown = false;
+      heldUnits.delete(unit);
       return true;
     };
     if (owner !== undefined && scope.supportsOomPolicy && !owner[1].diagnosed) {
@@ -747,7 +746,9 @@ export const make = Effect.gen(function* () {
     hold: (unit, pid) =>
       Effect.sync(() => {
         const owner = findByUnit(unit);
-        if (owner !== undefined) owner[1].pid = pid;
+        if (owner === undefined) return;
+        owner[1].pid = pid;
+        if (owner[1].stopOnShutdown) heldUnits.add(unit);
       }),
     kill,
     controlGroups,
