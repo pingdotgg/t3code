@@ -109,6 +109,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   applyAcpAgentTerminalUpdate,
+  decodeAcpAgentTerminalChunk,
   MAX_AGENT_TERMINAL_OUTPUT_CHARS,
   acpContentBlockDisplayText,
   boundedContentText,
@@ -161,9 +162,8 @@ import {
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   mayContainT3PromptInstructions,
-  startsWithT3PromptInstructions,
   stripT3PromptInstructions,
-  t3RuntimeSuffixStart,
+  t3UserTextRange,
   t3AcpInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
@@ -201,6 +201,8 @@ const ACP_OPEN_REPLY_QUIET_LIMIT: Duration.Input = "2 minutes";
 // An agent shutting down can answer its prompt `cancelled` just before its process exits.
 const ACP_UNREQUESTED_CANCEL_EXIT_GRACE: Duration.Input = "3 seconds";
 const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
+// About 15 minutes of retries. Counting them, not clock time, leaves out host sleep.
+const ACP_BUSY_PROMPT_QUIET_RETRY_LIMIT = 900;
 // Agents such as omp advertise a loaded session's commands shortly after answering session/load.
 const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
 const ACP_PROMPT_INACTIVITY_SLICE_MILLIS = 60_000;
@@ -243,27 +245,30 @@ function mergeAcpAppContext(
   return merged;
 }
 
-function sendPromptWhenIdle<A>(
-  turn: { readonly interrupted: boolean; readonly finalized: boolean },
+const sendPromptWhenIdle = Effect.fnUntraced(function* <A>(
+  turn: Pick<ActiveAcpTurn, "interrupted" | "finalized" | "lastProgressAt">,
   prompt: () => Effect.Effect<A, EffectAcpErrors.AcpError>,
-  superseded: () => boolean = () => false,
-): Effect.Effect<A, EffectAcpErrors.AcpError> {
+  retryLimitPaused: Effect.Effect<boolean>,
+  superseded: () => boolean,
+): Effect.fn.Return<A, EffectAcpErrors.AcpError> {
   // A Stop or a prompt-steer can land during the wait, so both are rechecked before each resend.
   const stopped = () => turn.interrupted || turn.finalized || superseded();
-  return prompt().pipe(
-    Effect.catchIf(
-      (error) => isAgentBusyPromptError(error) && !stopped(),
-      (error) =>
-        Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL).pipe(
-          Effect.andThen(
-            Effect.suspend(() =>
-              stopped() ? Effect.fail(error) : sendPromptWhenIdle(turn, prompt, superseded),
-            ),
-          ),
-        ),
-    ),
-  );
-}
+  let quietRetries = 0;
+  let progressAt = turn.lastProgressAt;
+  while (true) {
+    const sent = yield* Effect.result(prompt());
+    if (Result.isSuccess(sent)) return sent.success;
+    if (!isAgentBusyPromptError(sent.failure) || stopped()) return yield* sent.failure;
+    if (turn.lastProgressAt !== progressAt || (yield* retryLimitPaused)) {
+      quietRetries = 0;
+      progressAt = turn.lastProgressAt;
+    } else if (++quietRetries > ACP_BUSY_PROMPT_QUIET_RETRY_LIMIT) {
+      return yield* sent.failure;
+    }
+    yield* Effect.sleep(ACP_BUSY_PROMPT_RETRY_INTERVAL);
+    if (stopped()) return yield* sent.failure;
+  }
+});
 
 /**
  * Emit first chunks and segment-close events immediately; coalesce later chunks into full-text snapshots.
@@ -2100,6 +2105,10 @@ interface ActiveAcpTurn {
   readonly stoppedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  /** Running command rows. `streaming` ones hold output the stored row does not have yet. */
+  readonly liveCommandRows: Map<string, "stored" | "streaming">;
+  /** Characters of tool output that arrived since the tool's row was stored; see `holdsOutput`. */
+  readonly heldOutput: Map<string, number>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
@@ -2152,7 +2161,7 @@ interface ActiveAcpTurn {
   replyOpen: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
-  /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
+  /** Clock millis of the prompt's last progress. */
   lastProgressAt: number;
   lastBackgroundProgressTokens: ReadonlyArray<string> | undefined;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
@@ -2303,7 +2312,10 @@ interface ActiveAcpSubagent {
   readonly childItemOrdinals: Map<string, number>;
   nextChildOrdinal: number;
   terminalStatusProjected: boolean;
-  readonly toolState: Pick<ActiveAcpTurn, "tools" | "toolUpdatesSkipped" | "toolStartedAt">;
+  readonly toolState: Pick<
+    ActiveAcpTurn,
+    "tools" | "toolUpdatesSkipped" | "toolStartedAt" | "heldOutput"
+  >;
   // ACP has no interrupted tool status; keep forced interruption across late updates.
   readonly interruptedToolIds: Set<string>;
   readonly toolSessionIds: Map<string, string>;
@@ -2627,17 +2639,20 @@ interface SnapshotMessageState {
   readonly messages: Map<string, OrchestrationV2ConversationMessage>;
   /** Messages loaded from thought chunks; `messages` stores them as assistant text. */
   readonly reasoningIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>;
-  /** Uncut text of user messages whose display cut may have split T3's instructions. */
+  /** Full text and boundaries for replayed user messages with clipped text or attachments. */
   readonly uncutUserText: Map<string, UncutUserText>;
   loadingRole: "user" | "assistant" | "thought" | null;
   loadingMessageId: string | null;
   loadingIndex: number;
 }
 
-/** Each part's shown text is a prefix of its uncut text; `parts` holds both lengths. */
+/**
+ * Each part's shown text is a prefix of its uncut text; `parts` holds both lengths.
+ * A newline joining an attachment to its neighbour counts as part of the attachment.
+ */
 interface UncutUserText {
   readonly text: string;
-  readonly parts: ReadonlyArray<readonly [shown: number, uncut: number]>;
+  readonly parts: ReadonlyArray<readonly [shown: number, uncut: number, attachment?: boolean]>;
 }
 
 const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number => {
@@ -2652,18 +2667,57 @@ const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number
   return shown;
 };
 
-/** Keep the display text's own unwrap when the cut left the envelope intact. */
-const unwrapLoadedUserText = (text: string, uncut: UncutUserText | undefined): string => {
+const unwrapLoadedUserText = (
+  text: string,
+  uncut: UncutUserText,
+  atMessageEnd: boolean,
+): string => {
+  // The cut can clip a quoted block or split a real one, so only the uncut text can be judged.
+  const [start, end] = t3UserTextRange(uncut.text);
+  // No envelope: at most a runtime block follows the user's text.
+  if (start === 0) return atMessageEnd ? text.slice(0, shownOffset(uncut.parts, end)) : text;
+  const recovered = boundedContentText(uncut.text.slice(start, end));
+  if (recovered.length === end - start) return recovered;
+  // Chunks are cut one by one, so together they can show more, unless a cut left a hole.
+  const shown = text.slice(shownOffset(uncut.parts, start), shownOffset(uncut.parts, end));
+  return shown.length > recovered.length && uncut.text.startsWith(shown, start) ? shown : recovered;
+};
+
+/** Attachments split the user's text into runs; T3's envelope and runtime block each sit in one. */
+const unwrapLoadedUserMessage = (text: string, uncut: UncutUserText | undefined): string => {
   if (uncut === undefined) return stripT3PromptInstructions(text);
-  if (!startsWithT3PromptInstructions(uncut.text)) {
-    // The cut can clip a quoted block or split a real one: judge on the uncut text, cut only the block.
-    const end = t3RuntimeSuffixStart(uncut.text);
-    return end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
+  const { parts } = uncut;
+  let result = "";
+  let shownStart = 0;
+  let uncutStart = 0;
+  let emptiedFirst = false;
+  for (let start = 0, end = 0; start < parts.length; start = end) {
+    const attachment = parts[start]?.[2] === true;
+    let shownEnd = shownStart;
+    let uncutEnd = uncutStart;
+    for (; end < parts.length; end += 1) {
+      const [shownLength, uncutLength, isAttachment = false] = parts[end]!;
+      if (isAttachment !== attachment) break;
+      shownEnd += shownLength;
+      uncutEnd += uncutLength;
+    }
+    const shown = text.slice(shownStart, shownEnd);
+    const kept = attachment
+      ? shown
+      : unwrapLoadedUserText(
+          shown,
+          { text: uncut.text.slice(uncutStart, uncutEnd), parts: parts.slice(start, end) },
+          end === parts.length,
+        );
+    if (kept === "" && shown !== "") {
+      if (start === 0) emptiedFirst = true;
+      if (end === parts.length) result = result.replace(/\r?\n$/, "");
+    }
+    result += kept;
+    shownStart = shownEnd;
+    uncutStart = uncutEnd;
   }
-  const shown = stripT3PromptInstructions(text);
-  if (shown !== text) return shown;
-  const recovered = stripT3PromptInstructions(uncut.text);
-  return recovered === uncut.text ? shown : boundedContentText(recovered);
+  return emptiedFirst ? result.replace(/^\r?\n/, "") : result;
 };
 
 const emptySnapshotState = (): SnapshotMessageState => ({
@@ -2679,6 +2733,32 @@ const emptySnapshotState = (): SnapshotMessageState => ({
 /** How long a Stop waits for the agent to confirm before the user is offered Force stop. */
 const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
+
+const OUTPUT_STORED_PER_CHUNK_CHARS = 16 * 1024;
+const OUTPUT_GROWTH_PER_STORE = 1 / 8;
+
+/**
+ * Whether a chunk can wait for the row's next stored update. Each update repeats the whole
+ * output, so once that is long, only growth by a share of it is stored. The tool's completion and
+ * the end of the turn store the rest.
+ */
+function holdsOutput(
+  context: Pick<ActiveAcpTurn, "heldOutput" | "toolStartedAt">,
+  key: string,
+  chunkLength: number,
+  outputLength: number,
+): boolean {
+  const held = (context.heldOutput.get(key) ?? 0) + chunkLength;
+  const holds =
+    context.toolStartedAt.has(key) &&
+    outputLength > OUTPUT_STORED_PER_CHUNK_CHARS &&
+    held < outputLength * OUTPUT_GROWTH_PER_STORE;
+  if (holds) context.heldOutput.set(key, held);
+  return holds;
+}
+
+const toolOutputLength = (toolCall: AcpToolCallState): number =>
+  textFromUnknown(toolCall.data.rawOutput ?? toolCall.data.content)?.length ?? 0;
 
 // Agents can resend whole calls while streaming arguments.
 function shouldPersistToolUpdate(
@@ -3016,7 +3096,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Agents read client capabilities once at initialize, so the setting reaches new sessions.
         const advertisePromptSuggestions =
           input.initialTurnAllowsPromptSuggestions === true && (yield* promptSuggestionsEnabled);
-        const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
+        // Late prompt suggestions need the input. Force stop can still need a failed or interrupted turn.
+        const lastPromptedTurn = yield* Ref.make<
+          | ActiveAcpTurn
+          | (Pick<ActiveAcpTurn, "input" | "nativeThreadId"> & {
+              readonly finalizedStatus: "completed";
+            })
+          | null
+        >(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Map<object, ActiveAcpTurn>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -3940,12 +4027,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
-            if (
-              promptInactivityTimeoutMillis === undefined &&
-              flavor.postSettleCommandHold === undefined
-            ) {
-              return;
-            }
             if (
               notification !== undefined &&
               !ACP_PROMPT_ACTIVITY_UPDATES.has(notification.update.sessionUpdate)
@@ -4918,10 +4999,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const rootSessionId = yield* Ref.get(activeSessionId);
           subagent.toolSessionIds.set(key, sessionId);
           const previous = context.tools.get(key);
+          let chunkLength = 0;
           if ("sessionUpdate" in toolCall) {
             if (toolCall.content.type !== "content") return;
             const text = acpContentBlockDisplayText(toolCall.content.content);
             if (text === undefined || text.length === 0) return;
+            chunkLength = text.length;
             toolCall = {
               toolCallId: toolCall.toolCallId,
               data: { content: appendToolContentText(previous?.data.content, text) },
@@ -4936,9 +5019,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.tools.set(key, merged);
           if (
             projectedStatus === undefined &&
-            !shouldPersistToolUpdate(context, key, previous, merged, merged.status)
+            ((chunkLength > 0 &&
+              !owner?.finalized &&
+              !acpSubagentStatusIsTerminal(subagent.task.status) &&
+              holdsOutput(context, key, chunkLength, toolOutputLength(merged))) ||
+              !shouldPersistToolUpdate(context, key, previous, merged, merged.status))
           )
             return;
+          context.heldOutput.delete(key);
           const mcpIdentity = extractMcpToolCallIdentity(merged, {
             embeddedTerminalCommands: [
               ...embeddedTerminalCommands(sessionId, toolCall.toolCallId),
@@ -4991,6 +5079,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               output: merged.data.rawOutput ?? merged.data.content ?? null,
             },
           });
+        });
+
+        const flushSubagentTools = Effect.fnUntraced(function* (subagent: ActiveAcpSubagent) {
+          for (const key of subagent.toolState.heldOutput.keys()) {
+            const tool = subagent.toolState.tools.get(key);
+            const sessionId = subagent.toolSessionIds.get(key);
+            if (tool !== undefined && sessionId !== undefined)
+              yield* projectSubagentTool(subagent, sessionId, tool, toolStatus(tool.status));
+          }
         });
 
         const terminalizeSubagentTools = Effect.fnUntraced(function* (subagent: ActiveAcpSubagent) {
@@ -5625,6 +5722,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               tools: new Map(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
+              heldOutput: new Map(),
             },
             interruptedToolIds: new Set(),
             toolSessionIds: new Map(),
@@ -5736,6 +5834,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* stopSubagentTranscriptFollower(subagent);
             yield* drainSubagentTranscript(subagent, true);
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
+            yield* flushSubagentTools(subagent);
           }
 
           yield* flushSubagentAssistant(subagent);
@@ -6285,6 +6384,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return setToolOutputText(toolCall, `${toolOutputText(toolCall)}${appendOutput}`);
         };
 
+        const boundStreamedOutput = (
+          toolCall: AcpToolCallState,
+          threshold: number,
+        ): AcpToolCallState => {
+          const output = unknownRecord(toolCall.data.rawOutput);
+          if (output?.type === "Text" && typeof output.text === "string") {
+            return output.text.length > threshold
+              ? setToolOutputText(toolCall, output.text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS))
+              : toolCall;
+          }
+          // Content chunks extend only the last text block. Keep terminal links and other blocks.
+          const content = toolCall.data.content;
+          if (!Array.isArray(content)) return toolCall;
+          const last = unknownRecord(content.at(-1));
+          const block = unknownRecord(last?.content);
+          if (
+            last?.type !== "content" ||
+            block?.type !== "text" ||
+            typeof block.text !== "string" ||
+            block.text.length <= threshold
+          )
+            return toolCall;
+          const tail = {
+            ...last,
+            content: { ...block, text: block.text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS) },
+          };
+          return {
+            ...toolCall,
+            data: { ...toolCall.data, content: [...content.slice(0, -1), tail] },
+          };
+        };
+
         const hasDeferredBackgroundWork = (
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
@@ -6705,7 +6836,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rawPayload?: unknown,
         ) {
           const previous = context.tools.get(incoming.toolCallId);
-          const merged = mergeToolCallState(previous, incoming);
+          const next = mergeToolCallState(previous, incoming);
+          const merged =
+            context.liveCommandRows.get(incoming.toolCallId) === "streaming"
+              ? boundStreamedOutput(next, MAX_AGENT_TERMINAL_OUTPUT_CHARS)
+              : next;
           const toolCall = flavor.normalizeToolCall?.(merged) ?? merged;
           context.tools.set(toolCall.toolCallId, toolCall);
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
@@ -6773,6 +6908,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* rearmDeferredFinalize(context);
             return;
           }
+          context.heldOutput.delete(toolCall.toolCallId);
           const status =
             stoppedStatus ??
             (flavor.isCancelledToolCall === undefined
@@ -7042,6 +7178,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
           if (
+            turnItem.type === "command_execution" &&
+            (turnItem.status === "running" || turnItem.status === "pending")
+          ) {
+            if (
+              context.liveCommandRows.has(toolCall.toolCallId) &&
+              (previous?.data.rawOutput !== toolCall.data.rawOutput ||
+                previous?.data.content !== toolCall.data.content)
+            ) {
+              yield* emitProviderEvent({
+                type: "command_output.delta",
+                driver,
+                threadId: turnItem.threadId,
+                itemId: turnItem.id,
+                chunk: (turnItem.output ?? "").slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                replace: true,
+              });
+            }
+            context.liveCommandRows.set(toolCall.toolCallId, "stored");
+          } else {
+            context.liveCommandRows.delete(toolCall.toolCallId);
+          }
+          if (
             projectedStatus === undefined &&
             flavor.subagentsOutlivingPrompt !== undefined &&
             flavor.toolMayChangeOutlivingSubagents?.(toolCall) === true &&
@@ -7051,6 +7209,38 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* reconcileOutlivingSubagents(context);
           }
           yield* rearmDeferredFinalize(context);
+        });
+
+        /**
+         * Sends a chunk to viewers of a running command row without storing the row again. Every
+         * stored update repeats the whole output, so storing each chunk grows with its square.
+         * `toolCall` holds the output so far; the row's next full update stores it.
+         */
+        const streamCommandOutput = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          toolCall: AcpToolCallState,
+          chunk: string,
+        ) {
+          const row = context.liveCommandRows.get(toolCall.toolCallId);
+          if (row === undefined) return false;
+          const snapshot = () =>
+            (
+              textFromUnknown(toolCall.data.rawOutput) ||
+              textFromUnknown(toolCall.data.content) ||
+              ""
+            ).slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+          context.tools.set(toolCall.toolCallId, toolCall);
+          context.liveCommandRows.set(toolCall.toolCallId, "streaming");
+          yield* emitProviderEvent({
+            type: "command_output.delta",
+            driver,
+            threadId: context.input.threadId,
+            itemId: providerTurnItemId(`${context.nativeThreadId}:tool:${toolCall.toolCallId}`),
+            // The first chunk after a stored update carries what the row already showed.
+            ...(row === "streaming" ? { chunk, snapshot } : { chunk: snapshot(), replace: true }),
+          });
+          yield* rearmDeferredFinalize(context);
+          return true;
         });
 
         /**
@@ -7300,12 +7490,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           Effect.fnUntraced(function* (
             notification: EffectAcpSchema.SessionNotification,
             role: "user" | "assistant" | "thought",
-            blocks: ReadonlyArray<{ readonly display: string; readonly uncut: string }>,
+            content: ReadonlyArray<EffectAcpSchema.ContentBlock>,
             replace = false,
           ) {
+            const blocks = content.flatMap((block) => {
+              const display = acpContentBlockDisplayText(block);
+              return display === undefined
+                ? []
+                : [
+                    {
+                      display,
+                      uncut: block.type === "text" ? block.text : display,
+                      attachment: block.type !== "text",
+                    },
+                  ];
+            });
             const text = blocks.map((block) => block.display).join("\n");
-            const uncutText = blocks.map((block) => block.uncut).join("\n");
-            if (text.length === 0 && !replace) return;
+            if (!replace && (text.length === 0 || acpIsMonitorChatter(text))) return;
             const now = yield* DateTime.now;
             yield* Ref.update(snapshot, (current) => {
               const update = notification.update;
@@ -7334,23 +7535,40 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (role === "user") {
                 const uncutBefore = replace ? undefined : current.uncutUserText.get(key);
                 const shownBefore = replace ? "" : (previous?.text ?? "");
-                const parts = blocks.flatMap((block, index) => [
-                  ...(index === 0 ? [] : [[1, 1] as const]),
-                  [block.display.length, block.uncut.length] as const,
-                ]);
-                const uncut: UncutUserText | undefined =
-                  uncutBefore !== undefined || uncutText.length > text.length
-                    ? {
-                        text: `${uncutBefore?.text ?? shownBefore}${uncutText}`,
-                        parts: [
-                          ...(uncutBefore?.parts ?? [[shownBefore.length, shownBefore.length]]),
-                          ...parts,
-                        ],
-                      }
+                const hasAttachment = blocks.some((block) => block.attachment);
+                const clipped = blocks.some((block) => block.uncut.length > block.display.length);
+                const uncutText = clipped ? blocks.map((block) => block.uncut).join("\n") : text;
+                const fullText =
+                  uncutBefore !== undefined || hasAttachment || clipped
+                    ? `${uncutBefore?.text ?? shownBefore}${uncutText}`
                     : undefined;
-                if (uncut !== undefined && mayContainT3PromptInstructions(uncut.text)) {
-                  current.uncutUserText.set(key, uncut);
-                } else {
+                if (
+                  fullText !== undefined &&
+                  (uncutBefore !== undefined ||
+                    hasAttachment ||
+                    mayContainT3PromptInstructions(fullText))
+                ) {
+                  const parts = blocks.flatMap((block, index): UncutUserText["parts"] => [
+                    ...(index === 0
+                      ? []
+                      : [
+                          [
+                            1,
+                            1,
+                            block.attachment || blocks[index - 1]?.attachment === true,
+                          ] as const,
+                        ]),
+                    [block.display.length, block.uncut.length, block.attachment],
+                  ]);
+                  current.uncutUserText.set(key, {
+                    text: fullText,
+                    parts: [
+                      ...(uncutBefore?.parts ??
+                        (shownBefore ? [[shownBefore.length, shownBefore.length]] : [])),
+                      ...parts,
+                    ],
+                  });
+                } else if (replace) {
                   current.uncutUserText.delete(key);
                 }
               }
@@ -7620,6 +7838,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           notification: EffectAcpSchema.SessionNotification,
         ) => Effect.Effect<boolean> = () => Effect.succeed(false);
 
+        // Later readers need only the command and exit status of an ended terminal.
+        const releaseAgentTerminalOutput = (terminalKey: string) => {
+          const terminal = agentTerminalsById.get(terminalKey);
+          if (terminal === undefined || terminal.outputBytes === 0) return;
+          agentTerminalsById.set(terminalKey, { ...terminal, output: "", outputBytes: 0 });
+        };
+
         const projectAgentTerminalUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
           context: ActiveAcpTurn | null,
@@ -7632,12 +7857,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return false;
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const next = applyAcpAgentTerminalUpdate(agentTerminalsById.get(terminalKey), update);
+          const before = agentTerminalsById.get(terminalKey);
+          const next = applyAcpAgentTerminalUpdate(before, update);
           agentTerminalsById.set(terminalKey, next);
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
           }
-          if (context === null || notification.sessionId !== context.nativeThreadId) return true;
+          if (context === null || notification.sessionId !== context.nativeThreadId) {
+            if (next.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
+            return true;
+          }
           const status =
             next.exitStatus === undefined
               ? ("inProgress" as const)
@@ -7649,9 +7878,36 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const projectedToolCallIds = linked
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
-          const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+          const chunk =
+            update.sessionUpdate === "terminal_output_chunk" && next.exitStatus === undefined
+              ? decodeAcpAgentTerminalChunk(before, update)
+              : undefined;
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
+            // It ended in an earlier turn, which has its row; its output is no longer held.
+            if (existing === undefined && before?.exitStatus !== undefined) continue;
+            if (
+              !context.finalized &&
+              chunk !== undefined &&
+              existing !== undefined &&
+              (yield* streamCommandOutput(context, setToolOutputText(existing, next.output), chunk))
+            ) {
+              continue;
+            }
+            // A tool can end while the terminal it started keeps printing.
+            if (
+              !context.finalized &&
+              chunk !== undefined &&
+              existing !== undefined &&
+              holdsOutput(context, toolCallId, chunk.length, next.output.length)
+            ) {
+              context.tools.set(
+                toolCallId,
+                setToolOutputText(existing, next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS)),
+              );
+              yield* rearmDeferredFinalize(context);
+              continue;
+            }
             const seeded: AcpToolCallState =
               existing ??
               ({
@@ -7671,8 +7927,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: (linked ? existing?.status : undefined) ?? status,
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
-                output,
+                next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
               ),
+              // A deferred finalize can have closed the row while the terminal still prints.
+              context.finalized &&
+                (linked || next.exitStatus === undefined) &&
+                existing !== undefined &&
+                !context.liveCommandRows.has(toolCallId) &&
+                acpCompletedTurnShouldTerminalizeTool(existing, { extractSubagentUpdate })
+                ? context.finalizedStatus === "completed"
+                  ? "completed"
+                  : context.finalizedStatus === "failed"
+                    ? "failed"
+                    : "interrupted"
+                : undefined,
             );
           }
           return true;
@@ -7817,8 +8085,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "agent_message_chunk" ||
             update.sessionUpdate === "agent_thought_chunk"
           ) {
-            const text = acpContentBlockDisplayText(update.content);
-            if (text === undefined || acpIsMonitorChatter(text)) return;
             yield* appendLoadedHistory(
               notification,
               update.sessionUpdate === "user_message_chunk"
@@ -7826,12 +8092,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : update.sessionUpdate === "agent_thought_chunk"
                   ? "thought"
                   : "assistant",
-              [
-                {
-                  display: text,
-                  uncut: update.content.type === "text" ? update.content.text : text,
-                },
-              ],
+              [update.content],
             );
           } else if (
             update.sessionUpdate === "user_message" ||
@@ -7839,12 +8100,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             update.sessionUpdate === "agent_thought"
           ) {
             if (update.content === undefined) return;
-            const blocks = (update.content ?? []).flatMap((content) => {
-              const display = acpContentBlockDisplayText(content);
-              return display === undefined
-                ? []
-                : [{ display, uncut: content.type === "text" ? content.text : display }];
-            });
             yield* appendLoadedHistory(
               notification,
               update.sessionUpdate === "user_message"
@@ -7852,7 +8107,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : update.sessionUpdate === "agent_thought"
                   ? "thought"
                   : "assistant",
-              blocks,
+              update.content ?? [],
               true,
             );
           } else if (
@@ -8251,8 +8506,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     }
                   : stored;
                 // Text chunks extend the content list so a later content replacement still shows.
-                yield* emitTool(
-                  context,
+                const next =
                   text === undefined
                     ? previous
                     : update.content.type === "content" && previous.data.rawOutput === undefined
@@ -8268,8 +8522,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             previous,
                             `${textFromUnknown(previous.data.content) ?? ""}${text}`,
                           )
-                        : appendToolOutputText(previous, text),
-                );
+                        : appendToolOutputText(previous, text);
+                if (text === undefined || namesPaths) {
+                  yield* emitTool(context, next);
+                } else if (context.liveCommandRows.has(next.toolCallId)) {
+                  // Unlike terminal chunks, content chunks have no upstream buffer limit.
+                  // Leave space between trims to avoid copying the tail on every append.
+                  yield* streamCommandOutput(
+                    context,
+                    boundStreamedOutput(next, 2 * MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                    text,
+                  );
+                } else {
+                  if (holdsOutput(context, next.toolCallId, text.length, toolOutputLength(next))) {
+                    context.tools.set(next.toolCallId, next);
+                    yield* rearmDeferredFinalize(context);
+                  } else {
+                    yield* emitTool(context, next);
+                  }
+                }
               }
               break;
             }
@@ -10809,6 +11080,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               discard: true,
             });
           }
+          for (const subagent of context.subagents.values()) yield* flushSubagentTools(subagent);
+          // A failed turn's commands, and ones that outlive the turn, get no later update here.
+          const streaming = [...context.liveCommandRows].flatMap(([toolCallId, row]) =>
+            row === "streaming" ? [toolCallId] : [],
+          );
+          for (const toolCallId of new Set([...streaming, ...context.heldOutput.keys()])) {
+            const tool = context.tools.get(toolCallId);
+            if (tool === undefined) continue;
+            context.toolUpdatesSkipped.set(toolCallId, TOOL_UPDATE_PERSIST_EVERY);
+            yield* emitTool(context, tool);
+          }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);
@@ -10997,7 +11279,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
           }
+          if (settledStatus === "completed") {
+            yield* Ref.update(lastPromptedTurn, (last) =>
+              last === context
+                ? {
+                    input: context.input,
+                    nativeThreadId: context.nativeThreadId,
+                    finalizedStatus: "completed" as const,
+                  }
+                : last,
+            );
+          }
           yield* Ref.set(activeTurn, null);
+          // Until now, a late chunk or repeated update could still rewrite the turn's row.
+          for (const [terminalKey, terminal] of agentTerminalsById) {
+            if (terminal.exitStatus !== undefined) releaseAgentTerminalOutput(terminalKey);
+          }
           yield* reportRuntimeGone;
           if ((settledStatus === "completed" || keepsHeldWork) && !directStopQuarantine) {
             yield* detachUnawaitedTools(context);
@@ -11399,6 +11696,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           return false;
         });
+
+        // The inactivity watchdog, where a flavor has one, also replaces the agent, so it decides.
+        const busyRetryLimitPaused = (context: ActiveAcpTurn) =>
+          promptInactivityTimeoutMillis === undefined
+            ? promptInactivityPaused(context)
+            : Effect.succeed(true);
 
         /**
          * Holds the transition permit from the deadline check through process teardown,
@@ -12422,6 +12725,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
+              liveCommandRows: new Map(),
+              heldOutput: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),
@@ -12696,6 +13001,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ? sendPromptWhenIdle(
                       context,
                       () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      busyRetryLimitPaused(context),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
@@ -12968,6 +13274,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                                 : Effect.void,
                             ),
                           ),
+                        busyRetryLimitPaused(context),
                         superseded,
                       ).pipe(
                         Effect.tapError(() =>
@@ -13879,7 +14186,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       message.role === "user"
                         ? {
                             ...message,
-                            text: unwrapLoadedUserText(message.text, state.uncutUserText.get(key)),
+                            text: unwrapLoadedUserMessage(
+                              message.text,
+                              state.uncutUserText.get(key),
+                            ),
                           }
                         : message;
                     return normalized.text.trim().length === 0 &&

@@ -8396,7 +8396,7 @@
   "359dba03e38fe003": "Zażądał zmian we wcześniejszych zmianach",
   "bc9204b56ac17f2f": "Odrzucił przegląd wcześniejszych zmian",
   "b7699bf8ae4569c3": [["count", "plural", { "few": [["count"], " nieudane"], "many": [["count"], " nieudanych"], "one": [["count"], " nieudane"], "other": [["count"], " nieudanych"] }]],
-  "46c60b6d49263467": [["count", "plural", { "one": [["count"], " oczekuje na działanie"], "other": [["count"], " oczekuje na działanie"] }]],
+  "46c60b6d49263467": [["count", "plural", { "few": [["count"], " oczekują na działanie"], "many": [["count"], " oczekuje na działanie"], "one": [["count"], " oczekuje na działanie"], "other": [["count"], " oczekuje na działanie"] }]],
   "7a101aceb8045610": [["count", "plural", { "few": [["count"], " działające"], "many": [["count"], " działających"], "one": [["count"], " działający"], "other": [["count"], " działających"] }]],
   "343cc712edff0d9a": [
     ["workflows", "plural", { "few": [["workflows"], " przepływy pracy"], "many": [["workflows"], " przepływów pracy"], "one": [["workflows"], " przepływ pracy"], "other": [["workflows"], " przepływów pracy"] }],
@@ -9678,6 +9678,7 @@
   "123d5a1dc0423a93": ["Konflikt z ", ["commands"], "."],
   "365ff741c462662c": "Warunek",
   "8650e93d25b476e7": ["Zaneguj ", ["condition"]],
+  "1cd8d919f66783f2": "Zaneguj warunek",
   "62a378947588af40": "Nie",
   "2a9aff63222e38ba": "Zaneguj grupę",
   "245bb766fc1a769f": "i",
