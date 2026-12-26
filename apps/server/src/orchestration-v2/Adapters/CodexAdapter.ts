@@ -248,6 +248,9 @@ import {
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
 
 const CODEX_CAPACITY_MAX_RETRIES = 5;
+// Codex can sleep silently past ten minutes. Settle the retry in the adapter
+// before the session manager interrupts it after 15 minutes of silence.
+const CODEX_CAPACITY_RETRY_BUDGET_MS = 14 * 60_000;
 const CODEX_LATE_INTERRUPT_MAX_RETRIES = 2;
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
 const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
@@ -1650,16 +1653,17 @@ interface ActiveCodexProviderRetry {
   readonly errorInfo?: CodexErrorInfo | null;
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
-  readonly watchdogStartedAt: DateTime.Utc | null;
+  readonly ordinaryRetryStartedAt: DateTime.Utc | null;
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinal: number;
   readonly id: TurnItemId | undefined;
 }
 
 function retryRemainingMs(state: ActiveCodexProviderRetry, now: DateTime.Utc) {
+  if (state.ordinaryRetryStartedAt === null) return CODEX_CAPACITY_RETRY_BUDGET_MS;
   return Math.max(
     0,
-    DateTime.toEpochMillis(state.watchdogStartedAt ?? now) +
+    DateTime.toEpochMillis(state.ordinaryRetryStartedAt) +
       PROVIDER_RETRY_BUDGET_MS -
       DateTime.toEpochMillis(now),
   );
@@ -6826,8 +6830,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const itemOrdinal =
               previous?.itemOrdinal ??
               (yield* resolveItemOrdinal(context, codexFailureItemKey(context)));
-            // Codex sleeps until Retry-After but omits the deadline from reconnect notices.
-            const watchdogStartedAt = previous?.watchdogStartedAt ?? updatedAt;
+            const ordinaryRetryStartedAt = previous?.ordinaryRetryStartedAt ?? updatedAt;
             const waitingForCapacity =
               code === "serverOverloaded" ||
               (code === "responseStreamDisconnected" &&
@@ -6846,7 +6849,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               retry,
               failure,
               startedAt: previous?.startedAt ?? updatedAt,
-              watchdogStartedAt: waitingForCapacity ? null : watchdogStartedAt,
+              ordinaryRetryStartedAt: waitingForCapacity ? null : ordinaryRetryStartedAt,
               itemOrdinal,
             };
             yield* Ref.update(providerRetries, (current) => {
@@ -6854,10 +6857,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updated.set(context.providerTurnId, state);
               return updated;
             });
-            // The session manager interrupts silent retries. A child must fail to wake its idle parent.
-            if (!waitingForCapacity || context.subagent !== null) {
-              yield* watchProviderRetry(context, state);
-            }
+            yield* watchProviderRetry(context, state);
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
@@ -9045,7 +9045,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   (yield* resolveItemOrdinal(context, codexFailureItemKey(context))),
                 id: previous === undefined ? codexFailureItemId(context) : previous.id,
                 startedAt: previous?.startedAt ?? now,
-                watchdogStartedAt: previous?.watchdogStartedAt ?? now,
+                ordinaryRetryStartedAt: previous?.ordinaryRetryStartedAt ?? now,
               };
               yield* Ref.update(providerRetries, (current) =>
                 new Map(current).set(context.providerTurnId, state),

@@ -4265,7 +4265,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["during-backoff", "during-retried-turn"] as const)(
+  it.effect.each(["during-backoff", "during-retried-turn", "stalled-replacement"] as const)(
     "stops a capacity retry cleanly (%s)",
     (phase) =>
       Effect.gen(function* () {
@@ -4290,6 +4290,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     error: capacityError,
                   });
                 } else {
+                  if (phase === "stalled-replacement") {
+                    yield* controller.emitError({
+                      threadId,
+                      turnId,
+                      willRetry: true,
+                      message: "Reconnecting... 1/5",
+                      additionalDetails: capacityError.message,
+                      codexErrorInfo: "serverOverloaded",
+                    });
+                  }
                   yield* Deferred.succeed(retriedStarted, undefined);
                 }
               }),
@@ -4309,6 +4319,15 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         } else {
           yield* TestClock.adjust("2 seconds");
           yield* Deferred.await(retriedStarted);
+          if (phase === "stalled-replacement") {
+            yield* TestClock.adjust("13 minutes");
+            assert.isEmpty(harness.terminals());
+            yield* TestClock.adjust("1 minute");
+            const terminal = harness.terminals().at(-1);
+            assert.equal(terminal?.status, "failed");
+            assert.equal(terminal?.failure?.message, capacityError.message);
+            return;
+          }
           yield* turn.interrupt({ providerTurnId });
         }
         assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
@@ -4405,19 +4424,22 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("gives a disconnect after native capacity waits a fresh retry budget", () =>
+  it.effect.each(["single", "repeated"] as const)("recovers from %s capacity waits", (mode) =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: "codex-native-capacity-retry",
+        scenario: `codex-native-capacity-retry-${mode}`,
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
-              const notices = [
-                capacityError.message,
-                "Selected model is at capacity",
-                "Selected model is at capacity",
-                "The response stream disconnected.",
-              ];
+              const notices =
+                mode === "single"
+                  ? [capacityError.message]
+                  : [
+                      capacityError.message,
+                      "Selected model is at capacity",
+                      "Selected model is at capacity",
+                      "The response stream disconnected.",
+                    ];
               for (const [index, additionalDetails] of notices.entries()) {
                 yield* controller.emitError({
                   threadId,
@@ -4427,7 +4449,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   additionalDetails,
                   codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
                 });
-                yield* Effect.sleep(index < 3 ? "6 minutes" : "1 minute");
+                const minutes = mode === "single" ? 11 : index < 3 ? 6 : 1;
+                yield* Effect.sleep(minutes * 60_000);
               }
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
@@ -4435,7 +4458,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       });
       const turn = yield* thread.startTurn("Continue.");
       yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
-      yield* TestClock.adjust("19 minutes");
+      yield* TestClock.adjust(mode === "single" ? "11 minutes" : "19 minutes");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.isFalse(controller.requests().some((r) => r.method === "turn/interrupt"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -6503,7 +6526,9 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         codexErrorInfo: "serverOverloaded",
       });
       yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
-      yield* TestClock.adjust("10 minutes");
+      yield* TestClock.adjust("13 minutes");
+      assert.equal(harness.subagents().at(-1)?.status, "running");
+      yield* TestClock.adjust("1 minute");
       assert.equal(harness.subagents().at(-1)?.status, "failed");
       assert.lengthOf(continuationRequests, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
