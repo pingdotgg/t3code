@@ -7381,6 +7381,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["config", `branch.${initialBranch}.remote`, "origin"]);
         yield* git(cwd, ["config", `branch.${initialBranch}.merge`, `refs/heads/${initialBranch}`]);
         assert.equal((yield* driver.statusDetailsLocal(cwd)).hasUpstream, true);
+        const tracked = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+        assert.equal(tracked.upstreamRef, `origin/${initialBranch}`);
       }),
     );
 
