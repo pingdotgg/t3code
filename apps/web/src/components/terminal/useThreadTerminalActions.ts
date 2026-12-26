@@ -141,7 +141,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     const { environmentId, threadId } = threadRef;
     const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
     await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
-      data,
+      { script: data },
       async (chunk, framing) => {
         const result = await writeTerminal({
           environmentId,

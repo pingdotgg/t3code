@@ -10,6 +10,7 @@ import { ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+  isTerminalInterrupt,
   retainTerminalSnapshotHistory,
   TERMINAL_SEQUENCE_GROUND,
   TERMINAL_BRACKETED_PASTE_END,
@@ -96,6 +97,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
+import { lineEditorReading, waitForShellQuiet } from "./shellReadiness.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
@@ -344,6 +346,12 @@ interface TerminalOutputDeltaEntry {
   readonly pendingAfter: boolean;
 }
 
+type ShellStartupResult = "ready" | "cancelled" | "closed";
+const newShellStartup = () => ({
+  ready: Deferred.makeUnsafe<ShellStartupResult>(),
+  waiting: 0,
+});
+
 interface TerminalSessionState {
   threadId: string;
   terminalId: string;
@@ -375,6 +383,7 @@ interface TerminalSessionState {
   rows: number;
   process: PtyAdapter.PtyProcess | null;
   shell: string | null;
+  shellStartup: ReturnType<typeof newShellStartup> | null;
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
@@ -711,7 +720,14 @@ interface QuietTerminalSession {
   readonly idleSnapshots: number;
 }
 
+function finishShellStartup(session: TerminalSessionState, result: ShellStartupResult): void {
+  const startup = session.shellStartup;
+  session.shellStartup = result === "cancelled" ? newShellStartup() : null;
+  if (startup) Deferred.doneUnsafe(startup.ready, Effect.succeed(result));
+}
+
 function cleanupProcessHandles(session: TerminalSessionState): void {
+  finishShellStartup(session, "closed");
   session.unsubscribeData?.();
   session.unsubscribeData = null;
   session.unsubscribeExit?.();
@@ -1094,6 +1110,13 @@ function deriveSubprocessInspectResult(
     childCommand: normalized ? truncateTerminalWireLabel(normalized) : null,
     processIds: [...processIds],
   };
+}
+
+/** A process's stdin and process group, and its terminal's foreground group; null when unknown. */
+export interface ProcessStdin {
+  readonly stdin: string | null;
+  readonly group: number | null;
+  readonly foregroundGroup: number | null;
 }
 
 // Field 8 of /proc/<pid>/stat is the tty's foreground process group; comm (field 2) may hold spaces or parens.
@@ -2241,6 +2264,7 @@ interface TerminalManagerOptions {
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  processStdin?: (processIds: ReadonlyArray<number>) => Effect.Effect<ReadonlyArray<ProcessStdin>>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2566,6 +2590,86 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             queryElapsedMs,
           }),
         );
+  const processStdin =
+    options.processStdin ??
+    ((processIds: ReadonlyArray<number>) =>
+      platform === "linux"
+        ? Effect.forEach(processIds, (pid) =>
+            Effect.all([
+              fileSystem.readLink(`/proc/${pid}/fd/0`),
+              fileSystem.readFileString(`/proc/${pid}/stat`),
+            ]).pipe(
+              Effect.map(([stdin, stat]): ProcessStdin => {
+                const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+                return { stdin, group: Number(fields[2]), foregroundGroup: Number(fields[5]) };
+              }),
+              // A process that exited since the snapshot reads nothing.
+              Effect.orElseSucceed(() => null),
+            ),
+          ).pipe(Effect.map((entries) => entries.filter((entry) => entry !== null)))
+        : Effect.all([
+            processRunner.run({
+              command: posixPsCommand ?? "ps",
+              args: ["-o", "pid=,pgid=,tpgid=", "-p", processIds.join(",")],
+              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+              timeoutBehavior: "timedOutResult",
+            }),
+            processRunner.run({
+              command: "lsof",
+              args: ["-a", "-d", "0", "-Fn", "-p", processIds.join(",")],
+              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+              timeoutBehavior: "timedOutResult",
+            }),
+          ]).pipe(
+            Effect.map(([ps, lsof]) => {
+              const groups = new Map<number, [number, number]>();
+              for (const line of ps.timedOut ? [] : ps.stdout.split("\n")) {
+                const [pid, group, foregroundGroup] = line.trim().split(/\s+/).map(Number);
+                if (pid !== undefined && group !== undefined && foregroundGroup !== undefined) {
+                  groups.set(pid, [group, foregroundGroup]);
+                }
+              }
+              const stdins = new Map<number, string>();
+              let pid = 0;
+              for (const line of lsof.timedOut ? [] : lsof.stdout.split("\n")) {
+                if (line.startsWith("p")) pid = Number(line.slice(1));
+                else if (line.startsWith("n")) stdins.set(pid, line.slice(1));
+              }
+              return processIds.map((id): ProcessStdin => ({
+                stdin: stdins.get(id) ?? null,
+                group: groups.get(id)?.[0] ?? null,
+                foregroundGroup: groups.get(id)?.[1] ?? null,
+              }));
+            }),
+            Effect.orElseSucceed(() =>
+              processIds.map(() => ({ stdin: null, group: null, foregroundGroup: null })),
+            ),
+          ));
+  // Only a foreground program reading the terminal holds a script. Without job control, as in a
+  // bash rc file, a background job's stdin is /dev/null; with it, the job has its own group.
+  const readsTerminal = (processIds: ReadonlyArray<number>, device: string) =>
+    Effect.map(processStdin(processIds), (entries) =>
+      entries.some(
+        ({ stdin, group, foregroundGroup }) =>
+          (stdin === null || stdin === device) &&
+          (group === null || foregroundGroup === null || group === foregroundGroup),
+      ),
+    );
+  // A silent startup child can appear between polls. Only a fresh, successful check rules it out.
+  const startupShellBusy = (process: PtyAdapter.PtyProcess, shell: string | null) =>
+    acquireSubprocessInspector(PROCESS_TABLE_QUERY_TIMEOUT).pipe(
+      Effect.flatMap(({ inspector }) => Effect.fromResult(inspector)),
+      Effect.flatMap((inspect) => inspect(process.pid, shell)),
+      Effect.flatMap((result) => {
+        const device = process.device;
+        if (!result.hasRunningSubprocess || platform === "win32" || device === undefined) {
+          return Effect.succeed(result.hasRunningSubprocess);
+        }
+        const children = result.processIds.filter((pid) => pid !== process.pid);
+        return children.length === 0 ? Effect.succeed(true) : readsTerminal(children, device);
+      }),
+      Effect.orElseSucceed(() => true),
+    );
   const subprocessPollIntervalMs =
     options.subprocessPollIntervalMs ?? DEFAULT_SUBPROCESS_POLL_INTERVAL_MS;
   const processKillGraceMs = options.processKillGraceMs ?? DEFAULT_PROCESS_KILL_GRACE_MS;
@@ -3468,6 +3572,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             omitted,
           );
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
+          // The sanitizer joins split control sequences and excludes restored history.
+          if (session.shellStartup && lineEditorReading(sanitized.visibleText, false)) {
+            finishShellStartup(session, "ready");
+          }
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
           }
@@ -3810,6 +3918,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
               session.shell = spawnResult.shell;
+              const name = basenameForPlatform(spawnResult.shell, platform);
+              session.shellStartup = /^(bash|zsh|fish|nu)(?:\.exe)?$/i.test(name)
+                ? newShellStartup()
+                : null;
               session.pid = processPid;
               session.status = "running";
               liveHistories.set(session.history, Deferred.makeUnsafe<void>());
@@ -4231,6 +4343,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         rows,
         process: null,
         shell: null,
+        shellStartup: null,
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
@@ -4931,6 +5044,50 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return releasePaste(process);
     }
 
+    // A startup program such as fastfetch can enter raw mode and flush unread input.
+    const startup = session.shellStartup;
+    if (startup && input.afterShellStartup) {
+      // Share one quiet period so a later script cannot overtake the first.
+      const ready = Deferred.await(startup.ready);
+      const watch =
+        startup.waiting++ === 0
+          ? waitForShellQuiet(
+              () => terminalActivityMark(session),
+              startupShellBusy(process, session.shell),
+            ).pipe(
+              Effect.raceFirst(ready),
+              Effect.map((result) => {
+                if (result === "quiet" && session.shellStartup === startup) {
+                  finishShellStartup(session, "ready");
+                }
+              }),
+              Effect.forkIn(workerScope, { startImmediately: true }),
+            )
+          : Effect.void;
+      const result = yield* watch.pipe(
+        Effect.andThen(ready),
+        Effect.timeoutOrElse({
+          duration: rawInputWait,
+          orElse: () => Effect.fail(writeError("Shell startup timed out")),
+        }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (--startup.waiting === 0 && session.shellStartup === startup) {
+              finishShellStartup(session, "cancelled");
+            }
+          }),
+        ),
+      );
+      if (result === "cancelled") {
+        return yield* writeError("Input cancelled before the shell was ready");
+      }
+      if (result === "closed" || session.process !== process || session.status !== "running") {
+        return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+      }
+    } else if (startup?.waiting && !input.reply && isTerminalInterrupt(input.data)) {
+      finishShellStartup(session, "cancelled");
+    }
+
     // A command can reach a new shell before its line editor reads raw. Only a line the kernel
     // would cut waits for that, so a startup prompt can still be answered.
     let heldLine:
@@ -4944,7 +5101,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
-      if (held && /[\x03\x04]/.test(input.data)) {
+      if (held && isTerminalInterrupt(input.data)) {
         if (heldLines.get(process) === held) heldLines.delete(process);
         held.cancelled = true;
         Deferred.doneUnsafe(held.written, Effect.succeed(false));
@@ -5230,6 +5387,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             inspector(session.pid, session.shell).pipe(
               Effect.flatMap((result) =>
                 result.hasRunningSubprocess ||
+                session.shellStartup?.waiting ||
                 terminalActivityMark(session) !== marks.get(session.terminalId)
                   ? Effect.void
                   : closeSession(input.threadId, session.terminalId, false),

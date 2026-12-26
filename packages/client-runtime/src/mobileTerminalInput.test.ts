@@ -109,7 +109,7 @@ describe("terminal paste session", () => {
     expect(writes).toEqual([a, "1", b, "2", "k"]);
   });
 
-  it.each(["\x03"])(
+  it.each(["\x03", "\x1b[100;5u"])(
     "sends %j past a held split write and drops the input queued before it",
     async (control) => {
       const session = createTerminalPasteSession();

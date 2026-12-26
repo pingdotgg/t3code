@@ -304,6 +304,8 @@ export const TERMINAL_BRACKETED_PASTE_END = "\x1b[201~";
 export const TerminalWriteInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   data: Schema.String.check(Schema.isMaxLength(TERMINAL_WRITE_MAX_LENGTH)),
+  // Script input can wait for the shell. Keystrokes must still reach startup prompts.
+  afterShellStartup: Schema.optionalKey(Schema.Boolean),
   // Older servers ignore the phase and still receive the bracket markers in data.
   bracketedPaste: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
   plainWrite: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
@@ -338,6 +340,16 @@ export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
 export function terminalWritePhase(index: number, count: number) {
   if (count <= 1) return undefined;
   return index === 0 ? "start" : index === count - 1 ? "end" : "continue";
+}
+
+const KITTY_INTERRUPT = /\x1b\[(?:99|100)(?::[\d:]*)?;(\d+)(?::1)?(?:;[\d:]*)?u/g;
+/** Ctrl+C or Ctrl+D, as raw control bytes or as Kitty keyboard protocol presses (lock keys ignored). */
+export function isTerminalInterrupt(data: string) {
+  if (/[\x03\x04]/.test(data)) return true;
+  for (const [, modifiers] of data.matchAll(KITTY_INTERRUPT)) {
+    if (((Number(modifiers) - 1) & ~(64 | 128)) === 4) return true;
+  }
+  return false;
 }
 
 export const TerminalResizeInput = Schema.Struct({

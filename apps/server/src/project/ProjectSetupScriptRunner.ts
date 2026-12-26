@@ -24,6 +24,11 @@ import * as Schema from "effect/Schema";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import {
+  BRACKETED_PASTE_ON,
+  lineEditorReading,
+  waitForShellQuiet,
+} from "../terminal/shellReadiness.ts";
 import * as ProjectService from "./ProjectService.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
@@ -164,18 +169,6 @@ function stripTerminalControl(text: string): string {
       "",
     )
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-}
-
-// Line editors (zsh, fish, nu, bash 5.1+) enable bracketed paste when they start reading a command.
-const BRACKETED_PASTE_ON = "\x1b[?2004h";
-const BRACKETED_PASTE_OFF = "\x1b[?2004l";
-// Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
-const SHELL_QUIET_FALLBACK = "3 seconds";
-
-function lineEditorReading(text: string, previous: boolean): boolean {
-  const on = text.lastIndexOf(BRACKETED_PASTE_ON);
-  const off = text.lastIndexOf(BRACKETED_PASTE_OFF);
-  return on === off ? previous : on > off;
 }
 
 type CompletionShell = "posix" | "fish" | "nushell" | "powershell";
@@ -447,16 +440,11 @@ export const make = Effect.gen(function* () {
         }
         return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
       });
-      // A startup prompt runs as a child process, so a busy shell keeps waiting for the user.
-      const quiet = Effect.gen(function* () {
-        while (true) {
-          const seen = activity;
-          yield* Effect.sleep(SHELL_QUIET_FALLBACK);
-          if (activity !== seen) continue;
-          if (!busy) return "quiet" as const;
-          yield* input.onStartupPrompt;
-        }
-      });
+      const quiet = waitForShellQuiet(
+        () => activity,
+        Effect.sync(() => busy),
+        input.onStartupPrompt,
+      );
       // Restored history can hold a previous shell's line editor state, so only live output counts.
       const wait = Deferred.await(outcome).pipe(Effect.raceFirst(quiet));
       return { wait, unsubscribe };

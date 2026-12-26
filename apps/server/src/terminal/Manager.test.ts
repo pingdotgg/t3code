@@ -91,6 +91,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   readonly resizeCalls: Array<{ cols: number; rows: number }> = [];
   readonly killSignals: Array<string | undefined> = [];
   readonly pid: number;
+  device: string | undefined = undefined;
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: PtyAdapter.PtyExitEvent) => void>();
   killed = false;
@@ -244,6 +245,9 @@ interface CreateManagerOptions {
   > | null;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  processStdin?: (
+    processIds: ReadonlyArray<number>,
+  ) => Effect.Effect<ReadonlyArray<TerminalManager.ProcessStdin>>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -299,6 +303,7 @@ const createManager = (
         // Fixture pids are not real processes; default to a shell idle at its prompt.
         foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
         ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
+        ...(options.processStdin !== undefined ? { processStdin: options.processStdin } : {}),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -1006,6 +1011,100 @@ it.layer(
       expect(yield* manager.writeAuthorized({ ...target, data: "guarded" }, canWrite)).toBe(true);
       expect(process.writes).toEqual(["first", "last", "guarded"]);
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  const startupCases = [
+    "prompt",
+    "quiet",
+    "background",
+    "job-control background",
+    "busy",
+    "close",
+    { interrupt: "\x03" },
+    { interrupt: "\x1b[99;5u" },
+    { interrupt: "\x1b[100;5u" },
+  ] as const;
+  it.effect.each(startupCases)(
+    "holds scripts during startup but passes through user input (%j)",
+    (outcome) =>
+      Effect.gen(function* () {
+        let busy = false;
+        // Without a bracketed paste signal, these release after a quiet period.
+        const released =
+          outcome === "quiet" || outcome === "background" || outcome === "job-control background";
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => (released ? "/bin/bash" : "/bin/fish"),
+          canonicalInput: () => Effect.succeed(true),
+          subprocessPollIntervalMs: 60_000,
+          processTable: Effect.sync(() =>
+            busy
+              ? [{ pid: 9001, ppid: 9000, name: "fastfetch" }]
+              : outcome === "background" || outcome === "job-control background"
+                ? [{ pid: 9002, ppid: 9000, name: "sleep" }]
+                : [],
+          ),
+          // A background job reads /dev/null without job control, and has its own group with it.
+          processStdin: () =>
+            Effect.sync(() => [
+              busy
+                ? { stdin: "/dev/pts/7", group: 9000, foregroundGroup: 9000 }
+                : outcome === "job-control background"
+                  ? { stdin: "/dev/pts/7", group: 9002, foregroundGroup: 9000 }
+                  : { stdin: "/dev/null", group: 9000, foregroundGroup: 9000 },
+            ]),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const shell = ptyAdapter.processes[0]!;
+        shell.device = "/dev/pts/7";
+        shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+        const script = manager.write({ ...target, data: "dev\r", afterShellStartup: true });
+        const pending = yield* script.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* manager.write({ ...target, data: "y\r" });
+        expect(shell.writes).toEqual(["y\r"]);
+        if (outcome === "close" || typeof outcome === "object") {
+          if (outcome === "close") yield* manager.close(target);
+          else {
+            yield* manager.write({ ...target, data: outcome.interrupt });
+            shell.emitData("\x1b[?2004h");
+          }
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe(
+            outcome === "close" ? "TerminalNotRunningError" : "TerminalWriteError",
+          );
+          expect(shell.writes).toEqual(outcome === "close" ? ["y\r"] : ["y\r", outcome.interrupt]);
+          return;
+        }
+        yield* manager.closeIdle(target);
+        const next = yield* manager
+          .write({ ...target, data: "test\r", afterShellStartup: true })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        if (outcome === "busy") {
+          // A startup child appears after the initial idle snapshot, before the next poll.
+          yield* TestClock.adjust("1 second");
+          busy = true;
+          yield* TestClock.adjust("6 seconds");
+          expect(shell.writes).toEqual(["y\r"]);
+          busy = false;
+          shell.emitData("ready> ");
+          yield* TestClock.adjust("6 seconds");
+          expect(shell.writes).toEqual(["y\r", "dev\r", "test\r"]);
+        } else if (released) {
+          yield* TestClock.adjust("2 seconds");
+          shell.emitData("custom> ");
+          yield* TestClock.adjust("2 seconds");
+          expect(shell.writes).toEqual(["y\r"]);
+          yield* TestClock.adjust("2 seconds");
+          expect(shell.writes).toEqual(["y\r", "dev\r", "test\r"]);
+        } else {
+          shell.emitData("prompt\x1b[?20");
+          shell.emitData("04h");
+        }
+        yield* Fiber.join(pending);
+        yield* Fiber.join(next);
+        yield* script;
+        expect(shell.writes).toEqual(["y\r", "dev\r", "test\r", "dev\r"]);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
   it.effect.each(["raw", "close", "deadline"] as const)(
