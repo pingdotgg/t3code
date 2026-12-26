@@ -1,4 +1,7 @@
+import { makeTargetedProviderUpdateAction } from "@t3tools/provider-core/server/maintenanceResolver";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -48,24 +51,30 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     )
       continue;
     // Accounts sharing one CLI share its record; separate CLIs of one provider each have their own.
+    const capabilities = yield* registry.getProviderMaintenanceCapabilitiesForInstance(
+      instanceId,
+      next.driver,
+    );
     const installation =
-      ProviderMaintenanceRunner.installationTargetKey(
-        next.driver,
-        yield* registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, next.driver),
-      ) ?? instanceId;
+      ProviderMaintenanceRunner.installationTargetKey(next.driver, capabilities) ?? instanceId;
     if (compatibility === "broken" || compatibility === "unsupported") {
       yield* sql`DELETE FROM provider_auto_update_releases WHERE installation = ${installation}`;
       continue;
     }
     if (skippedInstallations.has(installation)) continue;
-    // Compatibility ranges are open-ended, so a release must stay the latest for a day before it
-    // is installed: one pulled or marked broken in that time never is. Whenever the latest release
-    // changes, or comes back, its day starts again. A failed install is retried once, a day later.
+    // A release waits a day, so one pulled or marked broken in that time is never installed. A newer
+    // one does not restart the wait, or a CLI released daily would never update; a rollback, or an
+    // installer that cannot install a given version, does. A failed install is retried a day later.
     // Stored, because a server that is closed every day never runs for a whole day.
     let [release] = yield* sql<{ version: string; installAt: number; attempts: number }>`
       SELECT version, install_at AS "installAt", attempts
       FROM provider_auto_update_releases WHERE installation = ${installation}`;
-    if (release?.version !== latest) {
+    const finishesWait =
+      release?.attempts === 0 &&
+      makeTargetedProviderUpdateAction(capabilities, release.version) !== null &&
+      compareSemverVersions(release.version, latest) < 0 &&
+      compareSemverVersions(release.version, next.versionAdvisory.currentVersion ?? latest) > 0;
+    if (!release || (release.version !== latest && !finishesWait)) {
       release = { version: latest, installAt: now + DAY_MS, attempts: 0 };
       yield* sql`
         INSERT OR REPLACE INTO provider_auto_update_releases
@@ -74,17 +83,32 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
     }
     if (now < release.installAt || release.attempts >= 2) continue;
     if (!(yield* isEligible)) return;
+    const { version: waited } = release;
+    const canInstall = Effect.gen(function* () {
+      if (!(yield* isEligible)) return false;
+      if (waited === latest) return true;
+      // A newer version can be installed by hand or by another server while the update waits its
+      // turn. A failed refresh returns the last snapshot, which cannot rule that out.
+      const startedAt = DateTime.formatIso(yield* DateTime.now);
+      const providers = yield* registry.refreshInstance(instanceId);
+      const current = providers.find((p) => p.instanceId === instanceId);
+      if (!current || current.checkedAt < startedAt) return false;
+      const version =
+        current.installedVersion !== undefined ? current.installedVersion : current.version;
+      return version !== null && compareSemverVersions(version, waited) < 0;
+    });
     const finishedAt = next.updateState?.finishedAt;
     yield* runner
       .updateProvider({
         provider: next.driver,
         instanceId,
         dropIfBusy: true,
+        targetVersion: waited === latest ? undefined : waited,
         // Only the release that waited out its day. An installer that names no version before
         // installing is trusted with the one checked here.
         canStart: (version) =>
-          version === null || version.replace(/^v/, "") === latest.replace(/^v/, "")
-            ? isEligible
+          version === null || version.replace(/^v/, "") === waited.replace(/^v/, "")
+            ? canInstall
             : Effect.succeed(false),
       })
       .pipe(Effect.ignore);

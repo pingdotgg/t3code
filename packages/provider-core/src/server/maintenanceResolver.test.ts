@@ -1615,5 +1615,20 @@ it("pins only owned package-manager installs and preserves their execution conte
       ),
     ).toBeNull();
   }
+  expect(
+    makeTargetedProviderUpdateAction(
+      makeProviderMaintenanceCapabilities({
+        provider: driver("claudeAgent"),
+        packageName: "@anthropic-ai/claude-code",
+        updateExecutable: "/home/me/.local/bin/claude",
+        updateArgs: ["update"],
+        updateLockKey: "claudeAgent-native",
+      }),
+      "2.0.0",
+    ),
+  ).toMatchObject({
+    args: ["install", "2.0.0"],
+    command: "/home/me/.local/bin/claude install 2.0.0",
+  });
   expect(makeTargetedProviderUpdateAction(capabilities, "2.0.0; rm -rf /")).toBeNull();
 });

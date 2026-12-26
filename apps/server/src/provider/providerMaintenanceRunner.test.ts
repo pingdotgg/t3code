@@ -494,29 +494,67 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
-  it.effect("a release's one-day wait survives a server restart", () => {
+  it.effect("a release's one-day wait survives a server restart and newer releases", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {
-      const { registry } = yield* makeRegistry({
-        ...baseNativeCliProvider,
-        versionAdvisory: createProviderVersionAdvisory({
-          driver: NATIVE_CLI_DRIVER,
-          currentVersion: baseNativeCliProvider.version,
-          latestVersion: "1.0.0",
-          maintenanceCapabilities: lifecycleFor(NATIVE_CLI_DRIVER),
-        }),
+      const capabilities = makeProviderMaintenanceCapabilities({
+        provider: CODEX_DRIVER,
+        packageName: "@openai/codex",
+        updateExecutable: "npm",
+        updateArgs: ["install", "-g", "@openai/codex@latest"],
+        updateLockKey: "npm-global:/opt/node",
       });
+      const { registry: baseRegistry, providersRef } = yield* makeRegistry();
+      const registry = {
+        ...baseRegistry,
+        getProviderMaintenanceCapabilitiesForInstance: () => Effect.succeed(capabilities),
+      };
       const runner = yield* makeTestRunner(registry);
       // A sweep keeps nothing in memory, so each one stands for a newly started server's first.
-      const firstSweepAfterStart = ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
-        Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
-        Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
-      );
-      yield* firstSweepAfterStart;
+      const firstSweepAfterStart = Effect.fnUntraced(function* (
+        currentVersion: string,
+        latestVersion: string,
+        checkedAt = baseProvider.checkedAt,
+      ) {
+        yield* Ref.update(providersRef, (providers) =>
+          providers.map((provider) => ({
+            ...provider,
+            checkedAt,
+            version: currentVersion,
+            versionAdvisory: createProviderVersionAdvisory({
+              driver: CODEX_DRIVER,
+              currentVersion,
+              latestVersion,
+              maintenanceCapabilities: capabilities,
+            }),
+          })),
+        );
+        yield* ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
+          Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
+          Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+        );
+      });
+      yield* firstSweepAfterStart("0.0.0", "1.0.0");
+      yield* TestClock.adjust("12 hours");
+      yield* firstSweepAfterStart("0.0.0", "1.1.0");
       assert.deepStrictEqual(installed, []);
-      yield* TestClock.adjust("1 day");
-      yield* firstSweepAfterStart;
-      assert.deepStrictEqual(installed, ["native-agent"]);
+      yield* TestClock.adjust("12 hours");
+      // A failed check returns an old snapshot, which could hide a newer version installed by hand.
+      yield* firstSweepAfterStart("0.0.0", "1.2.0", "1970-01-01T00:00:00.000Z");
+      assert.deepStrictEqual(installed, []);
+      yield* firstSweepAfterStart("0.0.0", "1.2.0");
+      assert.deepStrictEqual(installed, ["npm install -g @openai/codex@1.0.0"]);
+
+      // 1.2.0 starts its own day and is pulled within it, so 1.1.0 waits a whole one.
+      yield* firstSweepAfterStart("1.0.0", "1.2.0");
+      yield* TestClock.adjust("12 hours");
+      yield* firstSweepAfterStart("1.0.0", "1.1.0");
+      yield* TestClock.adjust("12 hours");
+      yield* firstSweepAfterStart("1.0.0", "1.1.0");
+      assert.strictEqual(installed.length, 1);
+      yield* TestClock.adjust("12 hours");
+      yield* firstSweepAfterStart("1.0.0", "1.1.0");
+      assert.deepStrictEqual(installed.slice(1), ["npm install -g @openai/codex@latest"]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -524,9 +562,9 @@ describe("providerMaintenanceRunner", () => {
           Settings.ServerSettingsService.layerTest({ autoUpdateProviders: true }),
           ProviderInstallationGate.layer,
           layerNonWindowsPlatform,
-          layerLatestVersionHttpClient("1.0.0"),
-          layerMockSpawner((command) => {
-            installed.push(command);
+          layerLatestVersionHttpClient("1.1.0"),
+          layerMockSpawner((command, args) => {
+            installed.push([command, ...args].join(" "));
             return { stdout: "updated" };
           }),
         ),

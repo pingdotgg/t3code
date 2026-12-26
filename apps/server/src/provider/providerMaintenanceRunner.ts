@@ -519,6 +519,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
         : (target.instanceId ?? defaultInstanceIdForDriver(provider));
     const targetVersion = typeof target === "string" ? undefined : target.targetVersion;
     const canStart = typeof target === "string" ? undefined : target.canStart;
+    // An automatic update pins the release that waited, which need not be the recommended one.
+    const recommendedVersion = canStart ? undefined : targetVersion;
     const dropIfBusy = typeof target === "string" ? false : target.dropIfBusy === true;
     const capabilities = yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
       instanceId,
@@ -556,7 +558,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             instanceIds,
             action: "update",
             state,
-            targetVersion,
+            targetVersion: recommendedVersion,
           }),
         ),
       );
@@ -658,9 +660,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 : resolveLatestProviderUpdateAction(fresh, candidateVersion);
             const managedUpdate = targetVersion === undefined ? fresh.managedUpdate : undefined;
             const rejected =
-              targetVersion !== undefined
+              recommendedVersion !== undefined
                 ? !command ||
-                  advisory?.recommendedVersion !== targetVersion ||
+                  advisory?.recommendedVersion !== recommendedVersion ||
                   advisory.status !== "supported"
                 : unverifiedLatest ||
                   advisory?.status === "broken" ||
@@ -672,11 +674,11 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   startedAt,
                   finishedAt: yield* nowIso,
                   message:
-                    targetVersion !== undefined
+                    recommendedVersion !== undefined || (targetVersion !== undefined && !command)
                       ? "This version is no longer recommended or this installer cannot install a specific version. Refresh provider settings."
                       : unverifiedLatest
                         ? "Could not verify the latest provider version. Check the network connection and try again."
-                        : "The latest provider version is incompatible with this T3 Code release. Review provider settings.",
+                        : `${targetVersion === undefined ? "The latest provider version" : `Version ${targetVersion}`} is incompatible with this T3 Code release. Review provider settings.`,
                 }),
               );
             }
