@@ -150,8 +150,6 @@ const VIEWER_OUTPUT_LIMIT = 64;
 const RECORDING_SCREENCAST = { format: "jpeg", quality: 90, everyNthFrame: 1 } as const;
 const RECORDING_BINARY_EXPORT_MIN_BYTES = 8 * 1024 * 1024;
 const RECORDING_DOWNLOAD_TIMEOUT_MS = 5_000;
-/** Parallel tool calls can overtake each other before they get here, usually by milliseconds. */
-const RECORDING_START_ARRIVAL_MS = 250;
 const decodeViewportSetting = Schema.decodeUnknownSync(PreviewViewportSettingSchema);
 const AGENT_CURSOR_MOVE_MS = 160;
 const AGENT_CURSOR_CLICK_LEAD_MS = 40;
@@ -654,6 +652,12 @@ const make = Effect.gen(function* () {
     string,
     { readonly agentId: string | null; promise?: Promise<ServerTab> }
   >();
+
+  /** Recording starts still finding their tab, which takes a while when its page is reopening. */
+  const startsFindingTab = new Set<{
+    readonly request: PreviewAutomationRequest;
+    readonly found: Promise<ServerTab>;
+  }>();
 
   const closedPendingTabs = new Set<string>();
   const adoptedPages = new Map<
@@ -3167,24 +3171,24 @@ const make = Effect.gen(function* () {
               "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
             reason: "tabRequired",
           });
-        const findRecordingTab = () => {
-          const recordings = [...tabs.values()].filter(
-            (candidate) =>
-              candidate.threadId === request.threadId &&
-              candidate.control.agentMayAct(request.agentSessionId ?? "") &&
-              (candidate.recording || candidate.pendingRecordingStarts > 0),
-          );
-          const targetTabId =
-            request.tabId ?? latestThreadTab(request.threadId, request.agentSessionId)?.tabId;
-          return (
-            recordings.find((candidate) => candidate.tabId === targetTabId) ??
-            (!request.tabIdExplicit && recordings.length === 1 ? recordings[0] : undefined)
-          );
-        };
-        // Refusing a stop that overtook its start would leave that start recording.
+        // A start that came first joins its tab's queue before this stop looks for it.
+        const earlierStarts = [...startsFindingTab].filter(
+          (start) =>
+            start.request.agentSessionId === request.agentSessionId &&
+            (!request.tabIdExplicit || start.request.tabId === request.tabId),
+        );
+        for (const start of earlierStarts) await start.found.catch(Function.constVoid);
+        const recordings = [...tabs.values()].filter(
+          (candidate) =>
+            candidate.threadId === request.threadId &&
+            candidate.control.agentMayAct(request.agentSessionId ?? "") &&
+            (candidate.recording || candidate.pendingRecordingStarts > 0),
+        );
+        const targetTabId =
+          request.tabId ?? latestThreadTab(request.threadId, request.agentSessionId)?.tabId;
         const tab =
-          findRecordingTab() ??
-          (await sleepUntil(Date.now() + RECORDING_START_ARRIVAL_MS).then(findRecordingTab));
+          recordings.find((candidate) => candidate.tabId === targetTabId) ??
+          (!request.tabIdExplicit && recordings.length === 1 ? recordings[0] : undefined);
         if (!tab) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationRecordingNotActiveError",
@@ -3196,7 +3200,15 @@ const make = Effect.gen(function* () {
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
-    const tab = await requireTab(request);
+    const found = requireTab(request);
+    const start = { request, found };
+    if (request.operation === "recordingStart") startsFindingTab.add(start);
+    let tab: ServerTab;
+    try {
+      tab = await found;
+    } finally {
+      startsFindingTab.delete(start);
+    }
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)

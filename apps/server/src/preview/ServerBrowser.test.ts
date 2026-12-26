@@ -1034,13 +1034,7 @@ it.effect("a recording start that times out does not silently leave the tab reco
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect.each([
-  {
-    name: "sent while the recording start is still queued",
-    order: ["recordingStart", "recordingStop"],
-  },
-  { name: "that overtakes its recording start", order: ["recordingStop", "recordingStart"] },
-] as const)("a stop $name stops that recording", ({ order }) =>
+it.effect("a stop sent while the recording start is still queued stops that recording", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
@@ -1064,18 +1058,52 @@ it.effect.each([
           .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
       const evaluate = yield* invoke("evaluate", { expression: "busy()" });
       yield* Effect.promise(() => busy.promise);
-      const sent = yield* Effect.forEach(order, (operation) =>
-        invoke(operation).pipe(
-          // Status is answered outside the queue, once the request sent before it has arrived.
-          Effect.tap(broker.invoke({ scope, tabId, operation: "status", input: {} })),
-        ),
-      );
+      const start = yield* invoke("recordingStart");
+      const stop = yield* invoke("recordingStop");
+      // Status is answered outside the queue, once the requests sent before it have arrived.
+      yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
       finish.resolve();
       yield* Fiber.join(evaluate);
-      const answers = yield* Effect.forEach(sent, Fiber.join);
-      expect(answers.map(Exit.isSuccess)).toEqual([true, true]);
+      expect(Exit.isSuccess(yield* Fiber.join(start))).toBe(true);
+      expect(Exit.isSuccess(yield* Fiber.join(stop))).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  { order: ["recordingStart", "recordingStop"], succeeds: [true, true], recording: false },
+  { order: ["recordingStop", "recordingStart"], succeeds: [false, true], recording: true },
+] as const)(
+  "$order sent while the page reopens take effect in that order",
+  ({ order, succeeds, recording }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const reopened = makeContext();
+        const newSession = reopened.newCDPSession;
+        const reopening = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        reopened.newCDPSession = async (target) => {
+          reopening.resolve();
+          await finish.promise;
+          return newSession(target);
+        };
+        realContextOverride = reopened as unknown as BrowserContext;
+        contexts[0]!.page.emit("crash");
+        yield* Effect.promise(() => reopening.promise);
+        const send = (operation: "recordingStart" | "recordingStop") =>
+          broker
+            .invoke({ scope, tabId, operation, input: {} })
+            .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+        const sent = yield* Effect.forEach(order, send);
+        // Status does not wait for the page, so both requests have arrived once it answers.
+        yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+        finish.resolve();
+        const answers = yield* Effect.forEach(sent, Fiber.join);
+        expect(answers.map(Exit.isSuccess)).toEqual(succeeds);
+        expect(Exit.isSuccess(yield* Fiber.join(yield* send("recordingStop")))).toBe(recording);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
@@ -2484,11 +2512,8 @@ it.effect.each([
               operation: "recordingStop",
               input: {},
             })
-            .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
-          // The stop first waits for a start it may have overtaken.
-          yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
-          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
-          expect(yield* Fiber.join(retry)).toMatchObject({
+            .pipe(Effect.flip);
+          expect(retry).toMatchObject({
             _tag: "PreviewAutomationExecutionError",
             cause: { _tag: "PreviewAutomationRecordingNotActiveError" },
           });
