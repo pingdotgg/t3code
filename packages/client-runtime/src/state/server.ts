@@ -1873,6 +1873,7 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input, _emit, saved) =>
         Option.isSome(saved) &&
         saved.value.fromThreads !== 1 &&
+        saved.value.namesRetired === 1 &&
         saved.value.spend?.byDay !== undefined &&
         saved.value.spend.items.every(({ d }) => d !== undefined)
           ? Effect.succeed(saved.value)
@@ -1880,7 +1881,7 @@ export function createServerEnvironmentAtoms<R, E>(
               Effect.catchCauseIf(
                 (cause) => isUnknownRequestTag(cause),
                 (cause) =>
-                  Option.isSome(saved)
+                  Option.isSome(saved) && saved.value.namesRetired === 1
                     ? Effect.succeed(saved.value)
                     : readWrappedThreadHistory().pipe(
                         Effect.mapError((error) =>

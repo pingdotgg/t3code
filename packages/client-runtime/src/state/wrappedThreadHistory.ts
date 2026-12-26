@@ -11,6 +11,7 @@ import {
   WRAPPED_UNTIL,
 } from "@t3tools/shared/wrappedEveryone";
 import {
+  retiredVendorName,
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
@@ -90,14 +91,16 @@ function makeModels(providers: ServerConfig["providers"]) {
   const indexes = new Map<string, number>();
   return {
     models,
-    driverOf: (instanceId: string) => drivers.get(instanceId) ?? null,
-    indexOf: (driver: string | null, id: string) => {
-      const name = names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
+    // A retired provider is only listed while its settings are, and by default its id is its driver.
+    driverOf: (instanceId: string) => drivers.get(instanceId) ?? instanceId,
+    indexOf: (driver: string, id: string) => {
+      const listed = names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
+      const name = listed ?? retiredVendorName(driver);
       if (name === undefined) return undefined;
       const known = indexes.get(name);
       if (known !== undefined) return known;
       indexes.set(name, models.length);
-      return models.push({ name, family: wrappedFamilyOf(driver, id) }) - 1;
+      return models.push({ name, family: wrappedFamilyOf(driver, listed ? id : "") }) - 1;
     },
   };
 }
@@ -156,7 +159,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: wrappedFamilyOf(driver, run.modelSelection.model),
+        f: m === undefined ? wrappedFamilyOf(driver, run.modelSelection.model) : models[m]!.family,
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -187,5 +190,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
+    namesRetired: 1,
   } satisfies WrappedHistory;
 });

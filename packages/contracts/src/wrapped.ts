@@ -88,6 +88,8 @@ export const WrappedHistory = Schema.Struct({
   ),
   /** Set by a client that read an older server's threads. The server's own answer replaces it. */
   fromThreads: Schema.optionalKey(Schema.Literal(1)),
+  /** Set since retired providers' models have a name. A saved year without it is read again. */
+  namesRetired: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 
