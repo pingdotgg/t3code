@@ -4,6 +4,7 @@ import {
   TelemetryLockedError,
 } from "@t3tools/contracts/server";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -39,7 +40,14 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   // Writes held from `holdWrites` on, each until its own release.
   const held: Array<Deferred.Deferred<void>> = [];
   let holding = false;
+  let failing = 0;
   const settingsWrites = answer(host, WS_METHODS.serverUpdateSettings, (input) => {
+    if (failing > 0) {
+      failing -= 1;
+      return Effect.fail(
+        new ServerSettingsError({ settingsPath: "settings.json", operation: "write-file" }),
+      );
+    }
     const save = Effect.sync(() => {
       const patched = applyServerSettingsPatch(host.serverConfig.settings, input.patch);
       const settings =
@@ -155,6 +163,10 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
     providerUpdates,
     runtimeModeLimitReads,
     keybindingWrites,
+    /** The next `count` settings writes fail, as a server that can't write its settings file. */
+    failWrites: (count: number) => {
+      failing = count;
+    },
     /** Later settings writes wait, each until `releaseWrite` lets the oldest one through. */
     holdWrites: () => {
       holding = true;

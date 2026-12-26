@@ -412,6 +412,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedReplaceLinkedDraft: { threadKey: Schema.String },
   /** apps/web's "Open link" on a commit-not-in-workspace toast. */
   PressedToastLink: { toastId: Schema.String },
+  /** A failed Sharing & access save's Try again. */
+  PressedAccessSettingRetry: { toastId: Schema.String },
   /** A device-approval toast's Approve or Deny, for the pending request's pairing link. */
   PressedConnectDeviceDecision: {
     decision: Schema.Literals(["approve", "deny"]),
