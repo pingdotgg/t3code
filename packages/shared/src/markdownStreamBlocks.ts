@@ -187,12 +187,11 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   const keysSinceCheckpoint: Array<string> = [];
 
   const getClonedHeadingKeys = (): Set<string> | null => headingKeys;
-  const hasHtmlId = (value: string) =>
-    HTML_ID_PATTERN.test(stripCodeSpans(value).replace(QUOTE_MARKERS_PATTERN, ""));
-
   // A line's own code spans are stripped too: a stray backtick can pair up with another list item.
   const outsideCode = (value: string) =>
     [value, ...value.split("\n")].map((part) => stripCodeSpans(part)).join("\n");
+  const hasHtmlId = (value: string) =>
+    HTML_ID_PATTERN.test(outsideCode(value).replace(QUOTE_MARKERS_PATTERN, ""));
   // wordsHast shows a bare `<a>` as text unless a later `</a>` closes it, also in another block.
   // An anchor with attributes left open in an earlier block changes which one that is.
   const closesAcrossBlocks = (prose: string) => {
