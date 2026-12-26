@@ -127,9 +127,9 @@ ${yield* fs.readFileString(cmake)}`,
   const files = new Set((yield* inspect("aapt", ["list", unsigned])).split("\n"));
   if (
     !badging.includes(
-      `name='com.t3tools.nitrotrial' versionCode='${versionCode}' versionName='${version}'`,
+      `name='com.akcode.nitro' versionCode='${versionCode}' versionName='${version}'`,
     ) ||
-    !badging.includes("application-label:'T3 Code'") ||
+    !badging.includes("application-label:'AK Code'") ||
     badging.includes("application-debuggable") ||
     !badging.includes("native-code: 'arm64-v8a' 'x86_64'") ||
     !files.has("assets/main.js") ||
@@ -142,5 +142,5 @@ ${yield* fs.readFileString(cmake)}`,
       message: "Nitro APK identity, version, architectures or embedded app check failed.",
     });
   }
-  return yield* sign(unsigned, path.resolve(output, `T3-Code-Nitro-${version}-android.apk`));
+  return yield* sign(unsigned, path.resolve(output, `AK-Code-Nitro-${version}-android.apk`));
 }, Effect.scoped);

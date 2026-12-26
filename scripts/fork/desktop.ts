@@ -152,7 +152,7 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
     const found = (yield* fs.readDirectory(packaged)).filter((name) => name.endsWith(".AppImage"));
     if (found.length !== 1)
       return yield* new ReleaseError({ message: "Expected exactly one Linux AppImage." });
-    const target = path.join(output, `T3-Code-${version}-x86_64.AppImage`);
+    const target = path.join(output, `AK-Code-${version}-x86_64.AppImage`);
     yield* fs.copyFile(path.join(packaged, found[0]!), target);
     yield* fs.chmod(target, 0o755);
     return target;
@@ -174,7 +174,7 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
     yield* fs.stat(path.join(contents, "_CodeSignature/CodeResources"));
     return yield* packageMac({ ...input, app: path.join(cwd, app), resources });
   }
-  const file = path.join(output, `T3-Code-${version}-${platformName}-${arch}.zip`);
+  const file = path.join(output, `AK-Code-${version}-${platformName}-${arch}.zip`);
   yield* fs.stat(path.join(cwd, `${product}.exe`));
   yield* run("zip", ["-q", "-r", file, "."], { cwd, log });
   yield* run("unzip", ["-tq", file], { cwd, log });

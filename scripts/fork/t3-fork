@@ -31,12 +31,19 @@ if [ "$1" = desktop ] && [ "${2:-}" = --in-place ]; then
   app="${3:-$HOME/.t3-fork/Fork.AppImage}"
   case "$app" in
     *.app|*.app/)
-      app="${app%/}/Contents/MacOS/T3 Code"
-      if [ -x "$app (Beta)" ]; then app="$app (Beta)"; fi ;;
+      if [ -x "${app%/}/Contents/MacOS/AK Code (Beta)" ]; then
+        app="${app%/}/Contents/MacOS/AK Code (Beta)"
+      elif [ -x "${app%/}/Contents/MacOS/AK Code" ]; then
+        app="${app%/}/Contents/MacOS/AK Code"
+      elif [ -x "${app%/}/Contents/MacOS/T3 Code (Beta)" ]; then
+        app="${app%/}/Contents/MacOS/T3 Code (Beta)"
+      else
+        app="${app%/}/Contents/MacOS/T3 Code"
+      fi ;;
     */*) ;;
     *) app="./$app" ;;
   esac
-  [ -f "$app" ] && [ -x "$app" ] || fail 'Pass an executable AppImage or T3 Code.app.'
+  [ -f "$app" ] && [ -x "$app" ] || fail 'Pass an executable AppImage or AK Code.app.'
   export T3CODE_DESKTOP_IN_PLACE=true
   exec "$app"
 fi

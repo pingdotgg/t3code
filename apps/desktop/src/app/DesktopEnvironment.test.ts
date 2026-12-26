@@ -66,7 +66,7 @@ describe("DesktopEnvironment", () => {
           Effect.provide(layerEnvironment(input, {}, pathLayer)),
         );
         assert.isTrue(desktop.inPlaceDesktop);
-        assert.equal(desktop.displayName, "T3 Code (Beta)");
+        assert.equal(desktop.displayName, "AK Code (Beta)");
         assert.equal(
           desktop.desktopSettingsPath,
           desktop.path.join(home, ".t3", "userdata", "desktop-settings.json"),

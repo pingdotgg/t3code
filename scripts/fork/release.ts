@@ -117,7 +117,7 @@ export const release = Effect.fn("release.personal")(function* (config: {
     spawner.string(ChildProcess.make("git", args, { cwd: root })).pipe(Effect.map((s) => s.trim()));
   const commit = yield* git(["rev-parse", "HEAD"]);
   yield* Console.log(
-    `T3 Code ${version} (${commit.slice(0, 10)}) · up to ${jobs} jobs\n${selected.join(", ")}\n${output}`,
+    `AK Code ${version} (${commit.slice(0, 10)}) · up to ${jobs} jobs\n${selected.join(", ")}\n${output}`,
   );
   if (dryRun) return;
   if ((yield* HostProcess.Platform) !== "linux" || (yield* HostProcess.Architecture) !== "x64") {
@@ -203,7 +203,7 @@ export const release = Effect.fn("release.personal")(function* (config: {
     if (target === "nitro-android") return yield* buildNitro(input);
     if (target === "web") {
       yield* shared;
-      const archive = path.join(staging, `T3-Code-${version}-web.tar.gz`);
+      const archive = path.join(staging, `AK-Code-${version}-web.tar.gz`);
       yield* run("tar", ["-czf", archive, "-C", "apps/server/dist/client", "."], {
         cwd: root,
         log: input.log,

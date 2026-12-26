@@ -233,11 +233,11 @@ extensions.getByType(com.facebook.react.ReactExtension).extraPackagerArgs.addAll
   const entries = yield* inspect("aapt", ["list", unsigned]);
   if (
     !badging.includes(
-      `name='com.t3tools.t3code.preview' versionCode='${versionCode}' versionName='${version}'`,
+      `name='com.akcode.preview' versionCode='${versionCode}' versionName='${version}'`,
     ) ||
     badging.includes("application-debuggable") ||
     !badging.includes("native-code: 'arm64-v8a' 'armeabi-v7a'") ||
-    !manifest.includes('"t3code-preview"') ||
+    !manifest.includes('"akcode-preview"') ||
     manifest.includes("expo.modules.updates.EXPO_UPDATE_URL") ||
     !/expo\.modules\.updates\.ENABLED[^\n]*\n[^\n]*\b0x0\b/.test(manifest) ||
     !/^assets\/index\.android\.bundle$/m.test(entries)
@@ -247,6 +247,6 @@ extensions.getByType(com.facebook.react.ReactExtension).extraPackagerArgs.addAll
         "Android Preview package, version, architectures, offline updates or embedded bundle check failed.",
     });
   }
-  const apk = path.join(output, `T3-Code-Preview-${version}-android.apk`);
+  const apk = path.join(output, `AK-Code-Preview-${version}-android.apk`);
   return yield* sign(unsigned, apk);
 }, Effect.scoped);
