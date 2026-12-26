@@ -523,6 +523,18 @@ describe("document preview contents", () => {
                     "text/plain": "cut-off SVG label",
                   },
                 },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "cut-off PNG label",
+                  },
+                },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "a".repeat(256_001),
+                  },
+                },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
                 {
@@ -589,6 +601,16 @@ describe("document preview contents", () => {
               fallback: "<graphviz.graphs.Digraph>",
             },
             { kind: "text", text: "cut-off SVG label" },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "cut-off PNG label",
+            },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "",
+            },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
             { kind: "text", text: "**saved markdown**" },

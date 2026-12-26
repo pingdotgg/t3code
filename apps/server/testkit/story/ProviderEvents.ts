@@ -80,6 +80,7 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(turn.contextDeferred === true ? { contextDeferred: true } : {}),
     ...(usedTokens === undefined
       ? {}
       : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
