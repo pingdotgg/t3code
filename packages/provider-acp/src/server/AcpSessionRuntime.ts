@@ -29,7 +29,7 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { appendAcpStderrTail, EMPTY_ACP_STDERR_TAIL, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 import {
   collectSessionConfigOptionValues,
   extractModelConfigId,
@@ -367,7 +367,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const stoppingRef = yield* Ref.make(false);
   const terminationRecorded = yield* Deferred.make<void>();
   const stderrFailure = yield* Deferred.make<never, EffectAcpErrors.AcpError>();
-  const stderrTailRef = yield* Ref.make("");
+  const stderrTailRef = yield* Ref.make(EMPTY_ACP_STDERR_TAIL);
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const stderrDrained = yield* Deferred.make<void>();
   const runtimeClosed = yield* Deferred.make<void>();

@@ -1,17 +1,30 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { appendAcpStderrTail, EMPTY_ACP_STDERR_TAIL, sanitizeAcpStderrExcerpt } from "./stderr.ts";
+
+const excerptOf = (
+  chunks: ReadonlyArray<string>,
+  homeDirectory = "/Users/ada",
+  environment: NodeJS.ProcessEnv = {},
+) =>
+  sanitizeAcpStderrExcerpt(
+    chunks.reduce(appendAcpStderrTail, EMPTY_ACP_STDERR_TAIL),
+    homeDirectory,
+    environment,
+  );
 
 describe("AcpStderr", () => {
   it("redacts home paths, pairing URLs, and tokens from stderr excerpts", () => {
-    const excerpt = sanitizeAcpStderrExcerpt(
+    const excerpt = excerptOf(
       [
-        "Invalid project config at /Users/ada/.cursor/cli.json",
-        "Authorization: Bearer secret-token-value",
-        "Sign in: https://accounts.google.com/o/oauth2/v2/auth?state=oauth-state-value",
-        "Visit http://localhost:5733/pair#token=ABCDEF for pairing",
-        "key=sk-abcdefghijklmnopqrstuv",
-      ].join("\n"),
+        [
+          "Invalid project config at /Users/ada/.cursor/cli.json",
+          "Authorization: Bearer secret-token-value",
+          "Sign in: https://accounts.google.com/o/oauth2/v2/auth?state=oauth-state-value",
+          "Visit http://localhost:5733/pair#token=ABCDEF for pairing",
+          "key=sk-abcdefghijklmnopqrstuv",
+        ].join("\n"),
+      ],
       "/home/server",
       { HOME: "/Users/ada" },
     );
@@ -28,14 +41,19 @@ describe("AcpStderr", () => {
   });
 
   it("redacts hyphenated OpenAI project keys and header credentials", () => {
-    const excerpt = sanitizeAcpStderrExcerpt(
+    const excerpt = excerptOf(
       [
-        "openai=sk-proj-abcdefghijklmnopqrstuvwxyz012345",
-        "svc=sk-svcacct-abcdefghijklmnopqrstuvwxyz012345",
-        "anthropic=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345",
-        "Authorization: Basic dXNlcjpwYXNz",
-        "x-api-key: ant-api-key-value",
-      ].join("\n"),
+        [
+          "openai=sk-proj-abcdefghijklmnopqrstuvwxyz012345",
+          "svc=sk-svcacct-abcdefghijklmnopqrstuvwxyz012345",
+          "anthropic=sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345",
+          "Authorization: Basic dXNlcjpwYXNz",
+          "Authorization: Token plain-auth-value",
+          "Authorization:",
+          "Authorization: Basic",
+          "x-api-key: ant-api-key-value",
+        ].join("\n"),
+      ],
       "/Users/ada",
       {},
     );
@@ -48,19 +66,99 @@ describe("AcpStderr", () => {
     expect(excerpt).not.toContain("sk-ant-api03-");
     expect(excerpt).not.toContain("abcdefghijklmnopqrstuvwxyz012345");
     expect(excerpt).not.toContain("dXNlcjpwYXNz");
+    expect(excerpt).not.toContain("plain-auth-value");
     expect(excerpt).not.toContain("ant-api-key-value");
   });
 
   it("redacts the whole key when its body contains underscores", () => {
-    const excerpt = sanitizeAcpStderrExcerpt(
+    const excerpt = excerptOf(
       [
-        "anthropic=sk-ant-api03-AbCdEf_GhIjKlMnOpQr-StUvWx_yz0123456789-AA",
-        "openai=sk-proj-AbCdEfGhIj_KlMnOpQrStUv-WxYz_0123456789",
-      ].join("\n"),
+        [
+          "anthropic=sk-ant-api03-AbCdEf_GhIjKlMnOpQr-StUvWx_yz0123456789-AA",
+          "openai=sk-proj-AbCdEfGhIj_KlMnOpQrStUv-WxYz_0123456789",
+        ].join("\n"),
+      ],
       "/Users/ada",
       {},
     );
 
     expect(excerpt).toBe("anthropic=[redacted]\nopenai=[redacted]");
+  });
+
+  it.each([
+    `x-api-key: made"',up-key-value`,
+    `["x-api-key: made-up","Authorization: Token key-value"]`,
+    `["Authorization: Token made-up","x-api-key: key-value"]`,
+    `Authorization: Bearer "key-value"`,
+    `Authorization: key-value`,
+    `Authorization: AWS4-HMAC-SHA256 Credential=made-up, SignedHeaders=host, Signature=key-value`,
+    `Authorization: Digest username="made up", realm="a b", response="key-value"`,
+  ])("redacts the whole credential in %s", (line) => {
+    const excerpt = excerptOf([`${line}\nError: could not start`]);
+
+    expect(excerpt).not.toContain("key-value");
+    expect(excerpt).toContain("\nError: could not start");
+  });
+
+  it.each([
+    ["x-api-key: made-up-", "key-value\nError: could not start\n"],
+    ["x-api-key:\n", "key-value\nError: could not start\n"],
+  ])("redacts a credential when the excerpt starts after %j", (before, after) => {
+    const excerpt = excerptOf([before, after.padEnd(4_096, "!")]);
+
+    expect(excerpt.length).toBeLessThanOrEqual(4_096);
+    expect(excerpt).not.toContain("key-value");
+    expect(excerpt).toContain("Error: could not start");
+  });
+
+  it("drops a credential that is longer than the output held", () => {
+    const value = Array.from({ length: 200 }, () => "k".repeat(100));
+
+    expect(excerptOf(["x-api-key: ", ...value, "\nError: could not start"])).toBe(
+      "Error: could not start",
+    );
+  });
+
+  it.each([
+    ["", "x-api-key: key-value"],
+    ["x-", "api-key: key-value"],
+    ["x-api-key: ", "key-value"],
+    ["x-api-key:", "\n\nkey-value"],
+    ["x-api-key:\n", "\nkey-value"],
+  ])("hides a credential when output is discarded between %j and %j", (discarded, kept) => {
+    const signInUrl = `https://accounts.google.com/?state=${"a".repeat(200)}\n`;
+    const end = "\nError: could not start";
+    const excerpt = excerptOf([
+      `${"starting\n".repeat(1_000)}${discarded}`,
+      `${kept}\n${signInUrl.repeat(33)}`.padEnd(8_192 - end.length, "\n") + end,
+    ]);
+
+    expect(excerpt).not.toContain("key-value");
+    expect(excerpt).toContain("Error: could not start");
+  });
+
+  it.each([
+    ["nothing is discarded", 16_384],
+    ["only blank lines are discarded", 16_385],
+    ["blank lines are discarded twice", 40_000],
+  ])("keeps an error behind blank lines when %s", (_, length) => {
+    const error = "Error: could not start\n";
+    const blank = "\n".repeat(length - error.length);
+
+    expect(excerptOf([...blank.match(/\n{1,9000}/g)!, error])).toBe("Error: could not start");
+  });
+
+  it("keeps an error behind blank lines when output is discarded at the end of a line", () => {
+    const end = "Error: could not start\n";
+
+    expect(excerptOf(["starting".repeat(2_000), "\n".repeat(8_192 - end.length) + end])).toBe(
+      "Error: could not start",
+    );
+  });
+
+  it("keeps the end of a long line without blanks", () => {
+    const line = `{${'"a":"b",'.repeat(3_000)}"error":"could-not-start"}`;
+
+    expect(excerptOf([line])).toContain('"error":"could-not-start"}');
   });
 });
