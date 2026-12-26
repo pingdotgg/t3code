@@ -128,6 +128,102 @@ const fromTimer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 const silentParentWatcher = (_path: string, ready: Deferred.Deferred<void>) =>
   Stream.unwrap(Deferred.succeed(ready, undefined).pipe(Effect.as(Stream.never)));
 
+interface CodexRequestParams {
+  readonly cwds?: ReadonlyArray<string>;
+  readonly forceReload?: boolean;
+  readonly creditId?: string;
+  readonly idempotencyKey?: string;
+}
+
+const noReply = Symbol("noReply");
+
+/** A fake `codex app-server`; `open` runs per process and answers what the handshake does not. */
+const codexAppServerSpawner = (
+  codexHome: string,
+  open: () => {
+    readonly onClose?: () => void;
+    readonly respond: (method: string, params: CodexRequestParams) => unknown;
+  },
+) => {
+  let processes = 0;
+  return ChildProcessSpawner.make((command) =>
+    Effect.gen(function* () {
+      const args = ChildProcess.isStandardCommand(command) ? command.args : [];
+      if (!args.includes("app-server")) {
+        const isVersion = args.includes("--version");
+        const code = ChildProcessSpawner.ExitCode(isVersion ? 0 : 1);
+        return ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.succeed(code),
+          exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: isVersion
+            ? Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n"))
+            : Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        });
+      }
+      const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      const { onClose, respond } = open();
+      const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
+        Effect.andThen(Queue.end(output)),
+        Effect.andThen(Effect.sync(() => onClose?.())),
+        Effect.asVoid,
+      );
+      yield* Effect.addFinalizer(() => close);
+      const reply = (id: unknown, result: unknown) =>
+        Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(900_000 + ++processes),
+        exitCode: Deferred.await(exited),
+        exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
+        isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
+        kill: () => close,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.forEach((chunk: string | Uint8Array) =>
+          Effect.forEach(
+            (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
+              .split("\n")
+              .filter(Boolean),
+            (line) => {
+              const frame = JSON.parse(line) as {
+                readonly id?: number;
+                readonly method: string;
+                readonly params?: CodexRequestParams;
+              };
+              if (frame.id === undefined) return Effect.void;
+              if (frame.method === "initialize") {
+                return reply(frame.id, {
+                  codexHome,
+                  platformFamily: "unix",
+                  platformOs: "linux",
+                  userAgent: "codex/test",
+                });
+              }
+              const fallback = frame.method === "model/list" ? { data: [] } : {};
+              const result = respond(frame.method, frame.params ?? {});
+              return result === noReply ? Effect.void : reply(frame.id, result ?? fallback);
+            },
+            { discard: true },
+          ),
+        ),
+        stdout: Stream.fromQueue(output),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      });
+    }),
+  );
+};
+
 it.layer(layerTest)("CodexDriver", (it) => {
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
@@ -935,98 +1031,21 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-helper-update-" });
       const skillHelpers: Array<{ closed: boolean }> = [];
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.gen(function* () {
-          if (ChildProcess.isStandardCommand(command) && command.args.includes("--version")) {
-            const code = ChildProcessSpawner.ExitCode(0);
-            return ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: Effect.succeed(code),
-              exitStatus: Effect.succeed({ _tag: "Exited", code } as const),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.drain,
-              stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-            });
-          }
-          const output = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-          const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
-          const helper = { closed: false };
-          const close = Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)).pipe(
-            Effect.andThen(Queue.end(output)),
-            Effect.andThen(Effect.sync(() => (helper.closed = true))),
-            Effect.asVoid,
-          );
-          yield* Effect.addFinalizer(() => close);
-          const respond = (id: unknown, result: unknown) =>
-            Queue.offer(output, new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`));
-          return ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(900_000 + skillHelpers.length + 1),
-            exitCode: Deferred.await(exited),
-            exitStatus: Effect.map(Deferred.await(exited), (code) => ({ _tag: "Exited", code })),
-            isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
-            kill: () => close,
-            unref: Effect.succeed(Effect.void),
-            stdin: Sink.forEach((chunk: string | Uint8Array) =>
-              Effect.forEach(
-                (typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk))
-                  .split("\n")
-                  .filter(Boolean),
-                (line) => {
-                  const frame = JSON.parse(line) as {
-                    readonly id?: number;
-                    readonly method: string;
-                    readonly params?: {
-                      readonly cwds?: ReadonlyArray<string>;
-                      readonly forceReload?: boolean;
-                    };
-                  };
-                  if (frame.id === undefined) return Effect.void;
-                  if (frame.method === "initialize") {
-                    return respond(frame.id, {
-                      codexHome,
-                      platformFamily: "unix",
-                      platformOs: "linux",
-                      userAgent: "codex/test",
-                    });
-                  }
-                  if (frame.method === "account/read") {
-                    return respond(frame.id, { account: null, requiresOpenaiAuth: false });
-                  }
-                  if (frame.method === "model/list") {
-                    return respond(frame.id, { data: [] });
-                  }
-                  if (frame.method === "skills/list") {
-                    // Only the warm helper forces a reload; the provider check spawns its own.
-                    if (frame.params?.forceReload && !skillHelpers.includes(helper)) {
-                      skillHelpers.push(helper);
-                    }
-                    return respond(frame.id, {
-                      data: (frame.params?.cwds ?? []).map((cwd) => ({
-                        cwd,
-                        errors: [],
-                        skills: [],
-                      })),
-                    });
-                  }
-                  return respond(frame.id, {});
-                },
-                { discard: true },
-              ),
-            ),
-            stdout: Stream.fromQueue(output),
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-          });
-        }),
-      );
+      const spawner = codexAppServerSpawner(codexHome, () => {
+        const helper = { closed: false };
+        return {
+          onClose: () => (helper.closed = true),
+          respond: (method, params) => {
+            if (method === "account/read") return { account: null, requiresOpenaiAuth: false };
+            if (method !== "skills/list") return undefined;
+            // Only the warm helper forces a reload; the provider check spawns its own.
+            if (params.forceReload && !skillHelpers.includes(helper)) skillHelpers.push(helper);
+            return {
+              data: (params.cwds ?? []).map((cwd) => ({ cwd, errors: [], skills: [] })),
+            };
+          },
+        };
+      });
       yield* Effect.gen(function* () {
         const instance = yield* CodexDriver.create({
           instanceId: ProviderInstanceId.make("codex-helper-update"),
@@ -1051,6 +1070,85 @@ it.layer(layerTest)("CodexDriver", (it) => {
         expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, false]);
         yield* instance.invalidateCaches ?? Effect.void;
         expect(skillHelpers.map((helper) => helper.closed)).toEqual([true, true]);
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    }),
+  );
+
+  it.effect("spends the named or displayed reset credit, and repeats it after a lost answer", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-reset-credit-" });
+      yield* fs.writeFileString(
+        `${codexHome}/models_cache.json`,
+        '{"fetched_at":"2099-01-01T00:00:00.000Z"}',
+      );
+      const credit = (id: string, expiresAt: number) => ({
+        id,
+        expiresAt,
+        grantedAt: 1_796_000_000,
+        resetType: "codexRateLimits",
+        status: "available",
+      });
+      let credits = [credit("later", 1_796_864_000), credit("soonest", 1_796_014_400)];
+      const spent = yield* Queue.unbounded<CodexRequestParams>();
+      let answers = true;
+      const spawner = codexAppServerSpawner(codexHome, () => ({
+        respond: (method, params) => {
+          switch (method) {
+            case "account/read":
+              return {
+                account: { type: "chatgpt", email: "user@example.com", planType: "plus" },
+                requiresOpenaiAuth: true,
+              };
+            case "config/read":
+              return { config: {}, origins: {} };
+            case "skills/list":
+              return { data: [] };
+            case "account/rateLimits/read":
+              return {
+                rateLimits: { limitId: "codex", planType: "plus" },
+                rateLimitResetCredits: {
+                  availableCount: credits.length,
+                  credits,
+                },
+              };
+            case "account/rateLimitResetCredit/consume":
+              Queue.offerUnsafe(spent, params);
+              return answers ? { outcome: "nothingToReset" } : noReply;
+          }
+        },
+      }));
+      yield* Effect.gen(function* () {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-reset-credit"),
+          displayName: "Codex reset credit",
+          enabled: true,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+        }).pipe(
+          Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+          Effect.provideService(FileSystem.FileSystem, { ...fs, watch: () => Stream.never }),
+        );
+        yield* instance.snapshot.refresh;
+        yield* instance.consumeResetCredit!("later");
+        expect((yield* Queue.take(spent)).creditId).toBe("later");
+
+        answers = false;
+        const lost = yield* instance.consumeResetCredit!(undefined).pipe(
+          Effect.exit,
+          Effect.forkChild,
+        );
+        const first = yield* Queue.take(spent);
+        expect(first.creditId).toBe("soonest");
+        yield* TestClock.adjust("20 seconds");
+        expect(Exit.isFailure(yield* Fiber.join(lost))).toBe(true);
+
+        answers = true;
+        credits = [credit("later", 1_796_864_000)];
+        const refreshed = yield* instance.snapshot.refresh;
+        expect(refreshed.usageLimits?.resetCredits?.nextCreditId).toBe("later");
+        yield* instance.consumeResetCredit!(undefined);
+        expect(yield* Queue.take(spent)).toEqual(first);
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     }),
   );

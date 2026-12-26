@@ -23,6 +23,8 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import "./testing/i18n.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1363,5 +1365,17 @@ describe("external usage links", () => {
     const presentations = managed({ status });
     expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
     expect(collectLimitNotices(presentations)).toHaveLength(notices);
+  });
+});
+
+describe("resetCreditChoices", () => {
+  it("redeems the native credit whose expiry it shows", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const [choice] = resetCreditChoices(
+      { availableCount: 2, nextExpiresAt: "2026-09-03T16:00:00.000Z", nextCreditId: "soonest" },
+      { instanceId },
+      now,
+    );
+    expect(choice?.input).toEqual({ instanceId, creditId: "soonest" });
   });
 });
