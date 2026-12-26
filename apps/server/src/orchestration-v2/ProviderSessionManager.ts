@@ -420,6 +420,7 @@ interface LiveSessionEntry {
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly superseded: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
+  readonly releaseAfterFailure: boolean;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
@@ -774,7 +775,7 @@ export const layerWithOptions = (
         return loaded !== undefined && isLoadKeyFor(loaded, pending.providerThread);
       };
       const checkWhenIdle = Effect.fnUntraced(function* (
-        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+        { runtime, releaseAfterFailure }: LiveSessionEntry,
         check: Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
         requestIdleRelease?: Deferred.Deferred<void>,
@@ -783,9 +784,11 @@ export const layerWithOptions = (
         const canResume =
           runtime.canResumeAfterRestart ??
           runtime.providerSession.capabilities.turns.supportsNativeResume === true;
+        const normalTimeout =
+          override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS);
         const timeout = Math.max(
           1,
-          override ?? (canResume ? DEFAULT_IDLE_TIMEOUT_MS : NO_RESUME_IDLE_TIMEOUT_MS),
+          releaseAfterFailure ? Math.min(normalTimeout, DEFAULT_IDLE_TIMEOUT_MS) : normalTimeout,
         );
         const startedAt =
           override === undefined && canResume ? yield* Clock.currentTimeMillis : undefined;
@@ -2381,7 +2384,7 @@ export const layerWithOptions = (
           if (previous === undefined) return;
           yield* cancelIdleFiber(previous);
           yield* checkWhenIdle(
-            entry.runtime,
+            entry,
             releaseIfStillIdle({ providerSessionId, idleFiber }),
             undefined,
             entry.requestIdleRelease,
@@ -2638,6 +2641,7 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
+                releaseAfterFailure: false,
                 idleFiber: null,
                 pinnedSinceMs: null,
               });
@@ -2654,11 +2658,22 @@ export const layerWithOptions = (
         providerThreadId: ProviderThreadId,
         runOrdinal: number,
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+        terminal?: Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>,
       ) =>
         withActivityError(
           providerSessionId,
           Effect.gen(function* () {
             const key = sessionKey(providerSessionId);
+            // A failed workflow can leave a process per item. Keep the longer
+            // warm window for transient errors and quotas about to reset.
+            const blocked =
+              terminal?.status === "failed" &&
+              terminal.childTurnsContinue !== true &&
+              (terminal.threadDisposition === "broken" ||
+                (terminal.failure.class === "usage_limit" &&
+                  (terminal.failure.resetAt == null ||
+                    Date.parse(terminal.failure.resetAt) >
+                      (yield* Clock.currentTimeMillis) + DEFAULT_IDLE_TIMEOUT_MS)));
             const matched = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined || entry.runtime !== runtime) {
@@ -2670,6 +2685,9 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns,
+                releaseAfterFailure:
+                  entry.releaseAfterFailure ||
+                  (blocked && !entry.supportsMultipleProviderThreads && busyTurns.size === 0),
               });
               return [true, updated] as const;
             });
@@ -2751,7 +2769,7 @@ export const layerWithOptions = (
           if (pending === undefined) return;
           const generation = ++unloadGeneration;
           const fiber = yield* checkWhenIdle(
-            entry.runtime,
+            entry,
             unloadIdleThread({
               providerSessionId,
               threadId: pending.threadId,
@@ -3925,6 +3943,7 @@ export const layerWithOptions = (
                         event.providerThreadId,
                         event.runOrdinal,
                         entry.runtime,
+                        event,
                       )
                     : metadataOnly
                       ? Effect.void
@@ -4332,6 +4351,7 @@ export const layerWithOptions = (
                 requestIdleRelease,
                 superseded,
                 busyTurns: new Set(),
+                releaseAfterFailure: false,
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
