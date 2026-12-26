@@ -8,6 +8,7 @@ import {
   searchableThreadGroups,
   threadGroupName,
   threadGroupSearch,
+  threadGroups,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -23,7 +24,6 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
 import {
@@ -35,9 +35,8 @@ import {
   DialogPanel,
   DialogFooter,
 } from "./ui/dialog";
-import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
-import { ThreadGroupIcon } from "./ProjectFavicon";
+import { ThreadGroupPicker } from "./ThreadGroupPicker";
 
 // The full Lucide set loads only when a group is edited.
 const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
@@ -144,6 +143,9 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
   ),
 );
 
+const visibleGroupMembersAtom = Atom.make((get) => threadGroups(get(visibleThreadsAtom)));
+const EMPTY_GROUP_MEMBERS_ATOM = Atom.make<Atom.Type<typeof visibleGroupMembersAtom>>(new Map());
+
 // The server's row. The shown one already has the group a save in flight asks for.
 function serverThread(get: <A>(atom: Atom.Atom<A>) => A, { environmentId, id }: Thread) {
   return get(threadFamilies.snapshotAtom(environmentId))?.threads.find((t) => t.id === id);
@@ -197,6 +199,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     request.kind === "rename"
       ? visibleGroupMemberCountAtom(request.group.id)
       : ZERO_MEMBER_COUNT_ATOM,
+  );
+  const membersByGroup = useAtomValue(
+    request.kind === "add" ? visibleGroupMembersAtom : EMPTY_GROUP_MEMBERS_ATOM,
   );
   const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
   // The heading may miss the icon when a filter hides the member that holds it.
@@ -278,17 +283,33 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     setBusy(false);
   };
 
-  const title =
-    request.kind === "rename" ? gt`Edit group` : removing ? gt`Ungroup threads` : gt`Add to group`;
+  if (request.kind === "add") {
+    return (
+      <ThreadGroupPicker
+        threads={pendingThreads}
+        groups={groups
+          .filter((g) => pendingThreads.some((t) => t.group?.id !== g.group.id) && matchesSearch(g))
+          .map((g) => g.group)}
+        membersByGroup={membersByGroup}
+        name={name}
+        onNameChange={setName}
+        newName={groups.some((g) => g.group === namedGroup) ? null : groupName}
+        busy={busy}
+        onJoin={(group) => void apply(group)}
+        onCreate={() => {
+          if (groupName !== null) void apply(namedGroup ?? { id: randomUUID(), name: groupName });
+        }}
+        onClose={close}
+      />
+    );
+  }
+
+  const title = removing ? gt`Ungroup threads` : gt`Edit group`;
   const submit = () => {
     if (busy) return;
     if (removing) return void apply(null);
     if (groupName === null || icon === null) return;
-    void apply(
-      request.kind === "rename"
-        ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
-        : (namedGroup ?? { id: randomUUID(), name: groupName }),
-    );
+    void apply({ id: request.group.id, name: groupName, ...(icon ? { icon } : {}) });
   };
   return (
     <Dialog
@@ -297,7 +318,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         if (!open && !busy) close();
       }}
     >
-      <DialogPopup className={request.kind === "rename" ? "sm:w-[34rem]" : "sm:max-w-md"}>
+      <DialogPopup className={removing ? "sm:max-w-md" : "sm:w-[34rem]"}>
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -316,14 +337,14 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               <DialogDescription>
                 <T>Threads stay in their current lists.</T>
               </DialogDescription>
-            ) : request.kind === "rename" ? (
+            ) : (
               <DialogDescription>
                 <T>Change the group's name, icon, and color.</T>
               </DialogDescription>
-            ) : null}
+            )}
           </DialogHeader>
           <DialogPanel>
-            {request.kind === "rename" ? (
+            {removing ? null : (
               <Suspense fallback={<div className="h-[34rem]" />}>
                 <GroupIconEditor
                   name={name}
@@ -334,42 +355,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                   count={memberCount}
                 />
               </Suspense>
-            ) : removing ? null : (
-              <Input
-                aria-label={gt`Group name`}
-                autoFocus
-                placeholder={gt`Group name`}
-                value={name}
-                maxLength={80}
-                onChange={(event) => setName(event.target.value)}
-              />
             )}
-            {request.kind === "add" && groups.length > 0 ? (
-              <div className="mt-3 flex flex-col">
-                {groups
-                  .filter(
-                    (g) =>
-                      pendingThreads.some((t) => t.group?.id !== g.group.id) && matchesSearch(g),
-                  )
-                  .map(({ group: g }) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void apply(g)}
-                      className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
-                    >
-                      <ThreadGroupIcon
-                        icon={g.icon}
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate" dir={textDirection(g.name)}>
-                        {g.name}
-                      </span>
-                    </button>
-                  ))}
-              </div>
-            ) : null}
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
@@ -379,13 +365,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               type="submit"
               disabled={busy || (!removing && (groupName === null || icon === null))}
             >
-              {removing
-                ? title
-                : request.kind === "rename"
-                  ? gt`Save`
-                  : namedGroup
-                    ? gt`Add to group`
-                    : gt`Create group`}
+              {removing ? title : gt`Save`}
             </Button>
           </DialogFooter>
         </form>
