@@ -40,7 +40,12 @@ import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/share
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
+import {
+  type IgnoreDecision,
+  type IgnoreFile,
+  globBytes,
+  parseIgnoreFile,
+} from "./IgnorePatterns.ts";
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
@@ -1105,9 +1110,18 @@ function minTokenLength(tokens: ReadonlyArray<GlobToken>): number {
   return total;
 }
 
-// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
-// typed glob costs its length times the path length, however many wildcards or braces it has.
+// fff's `*` and `?` cross folders, and `?` consumes one UTF-8 byte. Matching tracks every
+// reachable path offset at once, so a typed glob costs its length times the path length,
+// however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
+  if (glob.includes("?")) {
+    const match = compileGlobMatcher(globBytes(glob));
+    return (path) => match(globBytes(path));
+  }
+  return compileGlobMatcher(glob);
+}
+
+function compileGlobMatcher(glob: string): (path: string) => boolean {
   const tokens = parseGlob(glob, 0, glob.length, 0);
   if (tokens.length === 0) return (path) => path.length === 0;
   const firstToken = tokens[0]!;
