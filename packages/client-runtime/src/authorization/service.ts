@@ -808,6 +808,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       socketUrl: string,
       descriptor: ExecutionEnvironmentDescriptor,
     ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
+    const request = {
+      expectedEnvironmentId: input.expectedEnvironmentId,
+      ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
+    };
     // Only on a direct address. On a tunnel, the ticket request is what finds a retired
     // tunnel or a refused token before a socket opens, without waiting on the descriptor.
     if (
@@ -816,10 +820,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       dpopSocketHeaders &&
       input.socketTicket !== true
     ) {
-      const { token, identity } = yield* getDpopToken(input);
+      const { token, identity, descriptor } = yield* getDpopToken(request);
       const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, token.accessToken);
       yield* assertSession(identity);
-      return { ...authorized(token, socket.socketUrl, directDescriptor), ...socket };
+      return {
+        ...authorized(token, socket.socketUrl, descriptor ?? directDescriptor),
+        ...socket,
+      };
     }
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
@@ -859,10 +866,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
-    const request = {
-      expectedEnvironmentId: input.expectedEnvironmentId,
-      ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
-    };
     let selected = yield* getDpopToken(request);
     if (selected.fromCache) {
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
