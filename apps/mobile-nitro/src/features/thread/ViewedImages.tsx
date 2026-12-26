@@ -179,7 +179,7 @@ export function ViewedImages(props: {
                       environmentId,
                       threadId,
                       attachment: {
-                        id: snapshotId,
+                        resource: asset.resource,
                         name: fileBasename(path),
                         mimeType: "image/svg+xml",
                         sizeBytes: 0,
