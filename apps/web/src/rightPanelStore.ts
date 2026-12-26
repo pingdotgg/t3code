@@ -132,6 +132,7 @@ export type RightPanelSurface =
       kind: "html-render";
       htmlRender: HtmlRenderReference;
       messageId?: string;
+      sourceThreadRef?: ScopedThreadRef;
     };
 
 export type HtmlRenderSurface = Extract<RightPanelSurface, { kind: "html-render" }>;
@@ -139,14 +140,30 @@ export type HtmlRenderSurface = Extract<RightPanelSurface, { kind: "html-render"
 export function htmlRenderSurface(
   htmlRender: HtmlRenderReference,
   messageId?: string,
+  sourceThreadRef?: ScopedThreadRef,
 ): HtmlRenderSurface {
   return {
     id: `html-render:${htmlRender.attachmentId}`,
     kind: "html-render",
     htmlRender,
     ...(typeof messageId === "string" && messageId.length > 0 ? { messageId } : {}),
+    ...(sourceThreadRef !== undefined ? { sourceThreadRef } : {}),
   };
 }
+
+const decodeScopedThreadRef = (value: unknown): ScopedThreadRef | undefined => {
+  if (!value || typeof value !== "object") return undefined;
+  const { environmentId, threadId } = value as Record<string, unknown>;
+  if (
+    typeof environmentId !== "string" ||
+    environmentId.length === 0 ||
+    typeof threadId !== "string" ||
+    threadId.length === 0
+  ) {
+    return undefined;
+  }
+  return scopeThreadRef(EnvironmentId.make(environmentId), ThreadId.make(threadId));
+};
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -251,6 +268,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     htmlRender: HtmlRenderReference,
     messageId?: string,
+    sourceThreadRef?: ScopedThreadRef,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -970,7 +988,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         typeof surface.messageId === "string" && surface.messageId.length > 0
                           ? surface.messageId
                           : undefined;
-                      const migrated = htmlRenderSurface(htmlRender, messageId);
+                      const sourceThreadRef = decodeScopedThreadRef(
+                        "sourceThreadRef" in surface ? surface.sourceThreadRef : undefined,
+                      );
+                      const migrated = htmlRenderSurface(htmlRender, messageId, sourceThreadRef);
                       if (migrated.id !== surface.id)
                         renamedSurfaceIds.set(surface.id, migrated.id);
                       savedIdOf.set(migrated, surface.id);
@@ -1235,18 +1256,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
-      openHtmlRender: (ref, htmlRender, messageId) =>
+      openHtmlRender: (ref, htmlRender, messageId, sourceThreadRef) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = htmlRenderSurface(htmlRender, messageId);
+            const hostRef = rightPanelHostRef(ref);
+            const origin = sourceThreadRef ?? ref;
+            const resolvedSourceRef =
+              scopedThreadKey(origin) !== scopedThreadKey(hostRef) ? origin : undefined;
+            const surface = htmlRenderSurface(htmlRender, messageId, resolvedSourceRef);
             const next = upsertSurface(current, surface);
             return {
               ...next,
-              surfaces: next.surfaces.map((entry) =>
-                entry.id === surface.id && entry.kind === "html-render"
-                  ? htmlRenderSurface(htmlRender, surface.messageId ?? entry.messageId)
-                  : entry,
-              ),
+              surfaces: next.surfaces.map((entry) => {
+                if (entry.id !== surface.id || entry.kind !== "html-render") return entry;
+                const nextMessageId = surface.messageId ?? entry.messageId;
+                const nextSourceThreadRef =
+                  surface.messageId !== undefined
+                    ? surface.sourceThreadRef
+                    : (surface.sourceThreadRef ?? entry.sourceThreadRef);
+                return htmlRenderSurface(htmlRender, nextMessageId, nextSourceThreadRef);
+              }),
             };
           }),
         ),
