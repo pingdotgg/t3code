@@ -2,7 +2,7 @@ import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference"
 import type { PullRequestBodySegment } from "@t3tools/client-runtime/pull-request-markdown";
 import { videoMimeType } from "@t3tools/shared/video";
 import { mSource, msg } from "gt-react-native";
-import type { MarkdownNode } from "../../lib/markdownDocument";
+import { type MarkdownNode } from "@t3tools/client-runtime/markdown-html";
 import type { MessageResolver } from "../../i18n/messages";
 
 function isWebUrl(url: string): boolean {

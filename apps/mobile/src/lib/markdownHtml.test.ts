@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import {
-  markdownForNativeParsing,
-  markdownForNativeRendering,
   markdownHtmlContent,
   markdownWithHtml,
+  type MarkdownNode,
+} from "@t3tools/client-runtime/markdown-html";
+import {
+  markdownForNativeParsing,
+  markdownForNativeRendering,
   markdownWithFileEmbeds,
   parseMarkdownDocument,
-  type MarkdownNode,
 } from "./markdownDocument";
 import { markdownImageSources } from "./markdownImageSources";
 import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownMedia";
@@ -135,8 +137,30 @@ describe("HTML in native Markdown", () => {
     }
   });
 
+  it("keeps headings, list items and table cells apart", () => {
+    const words = (html: string) => markdownWithHtml(html).trim().split(/\s+/);
+    expect(words("<h1>A</h1><h2>B</h2><ul><li>c</li><li>d</li></ul>")).toEqual([..."ABcd"]);
+    // Indented source must not turn the cells into a code block.
+    const table = "<table>\n  <tr>\n    <td>Tea</td><td>1.50</td>\n  </tr>\n</table>";
+    expect(parseMarkdownDocument(table).children).toMatchObject([
+      { type: "paragraph", children: [{ value: "Tea\n1.50" }] },
+    ]);
+  });
+
+  it.each([
+    ["> <h2>A</h2><ul><li>b</li></ul>", "blockquote"],
+    ["- <h2>A</h2><p>b</p>", "list"],
+  ])("keeps the HTML blocks of %j inside it", (markdown, type) => {
+    expect(parseMarkdownDocument(markdownWithHtml(markdown)).children).toMatchObject([{ type }]);
+  });
+
+  it("leaves no empty line after the checkbox of a task that opens with a block tag", () => {
+    expect(markdownWithHtml("- [x] <h2>A</h2>").trimEnd()).toBe("- [x] A");
+  });
+
   it("keeps anchor text unlinked for unsafe hrefs", () => {
     expect(markdownWithHtml('Run <a href="javascript:alert(1)">this</a> now')).toBe("Run this now");
+    expect(markdownWithHtml('Run <a href="https:x.dev">this</a> now')).toBe("Run this now");
   });
 });
 

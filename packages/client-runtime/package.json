@@ -119,6 +119,7 @@
     "./app-store": "./src/appStore.ts",
     "./github-star-prompt": "./src/githubStarPrompt.ts",
     "./environment": "./src/environment/index.ts",
+    "./markdown-html": "./src/markdownHtml.ts",
     "./markdown-images": "./src/markdownImages.ts",
     "./media-reference": "./src/mediaReference.ts",
     "./media-source": "./src/mediaSource.ts",
@@ -346,16 +347,16 @@
     "gt-i18n": "12.0.0",
     "jszip": "3.10.1",
     "lucide": "0.564.0",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
     "three": "0.180.0",
-    "unbash": "^5.0.0"
+    "unbash": "^5.0.0",
+    "unified": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
-    "remark-gfm": "catalog:",
-    "remark-parse": "catalog:",
-    "unified": "catalog:",
     "vite-plus": "catalog:"
   }
 }
