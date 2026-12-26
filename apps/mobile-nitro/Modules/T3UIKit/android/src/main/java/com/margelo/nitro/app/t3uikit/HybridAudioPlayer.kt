@@ -11,6 +11,9 @@ import kotlin.math.max
 class HybridAudioPlayer : HybridAudioPlayerSpec() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var player: MediaPlayer? = null
+  // Before first playback, NuPlayer can skip a seek to zero on audio-only files and keep
+  // the previous offset. Send only the final position to MediaPlayer. Null means playback has begun.
+  private var initialPositionMs: Int? = 0
   private var isLoaded = false
   private var didJustFinish = false
   private var errorMessage = ""
@@ -70,7 +73,9 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
       val mp = player ?: return@post
       if (!isLoaded) return@post
       didJustFinish = false
-      runCatching { mp.start() }
+      val start = initialPositionMs ?: 0
+      if (start > 0) runCatching { mp.seekTo(start) }
+      runCatching { mp.start() }.onSuccess { initialPositionMs = null }
       mainHandler.removeCallbacks(ticker)
       mainHandler.postDelayed(ticker, 250L)
       emitStatus()
@@ -93,7 +98,12 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
       val mp = player ?: return@post
       if (!isLoaded) return@post
       didJustFinish = false
-      runCatching { mp.seekTo(max(0, (seconds * 1000.0).toInt())) }
+      val target = max(0, (seconds * 1000.0).toInt())
+      if (initialPositionMs != null) {
+        initialPositionMs = target
+      } else {
+        runCatching { mp.seekTo(target) }
+      }
       emitStatus()
     }
   }
@@ -113,7 +123,9 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
     val active = listener ?: return
     val mp = player
     val playing = if (isLoaded && mp != null) runCatching { mp.isPlaying }.getOrDefault(false) else false
-    val current = if (isLoaded && mp != null) runCatching { mp.currentPosition / 1000.0 }.getOrDefault(0.0) else 0.0
+    val current = if (isLoaded && mp != null) {
+      runCatching { (initialPositionMs ?: mp.currentPosition) / 1000.0 }.getOrDefault(0.0)
+    } else 0.0
     val duration = if (isLoaded && mp != null) runCatching { max(0, mp.duration) / 1000.0 }.getOrDefault(0.0) else 0.0
     active.callAndForget(
       AudioPlayerStatus(
@@ -132,6 +144,7 @@ class HybridAudioPlayer : HybridAudioPlayerSpec() {
     runCatching { player?.stop() }
     runCatching { player?.release() }
     player = null
+    initialPositionMs = 0
     isLoaded = false
     didJustFinish = false
     errorMessage = ""
