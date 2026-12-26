@@ -789,7 +789,7 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-probe-home-" });
       const project = path.join(home, "project");
       const cacheDirectory = path.join(home, "caches");
-      yield* fileSystem.writeFileString(path.join(home, "agent.js"), "");
+      yield* fileSystem.makeDirectory(path.join(home, "acp"));
       const links = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-probe-links-" });
       const homeLink = path.join(links, "home");
       yield* fileSystem.symlink(home, homeLink);
@@ -806,9 +806,12 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         });
 
       expect(yield* probeFrom(project, ["./agent.js"])).toBe(project);
-      expect(yield* probeFrom(home, ["./agent.js"])).toBe(home);
+      for (const argument of ["./agent", "agent.js", "dist/agent", "--import=./agent"]) {
+        expect(yield* probeFrom(home, [argument])).toBe(home);
+      }
       const probeDirectory = path.join(cacheDirectory, "acp-registry-status-probe");
       expect(yield* probeFrom(home, ["acp"])).toBe(probeDirectory);
+      expect(yield* probeFrom(home, ["-y", "@scope/agent@1.2.0", "--acp"])).toBe(probeDirectory);
       expect(yield* probeFrom(yield* fileSystem.realPath(home), ["acp"], homeLink)).toBe(
         probeDirectory,
       );

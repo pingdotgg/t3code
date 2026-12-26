@@ -656,6 +656,14 @@ export type AcpRegistryDriverEnv =
   | Digest.Digest
   | ProviderHost.ProviderHost;
 
+// A saved `node ./agent` or `node agent.js` only finds its script from the server's directory. Judged
+// by spelling, not on disk: Node also resolves `./agent` to `agent.js`, and `acp` can be a folder too.
+// Package names (`@scope/agent`) and URLs are not paths.
+const isRelativePathArgument = (argument: string) =>
+  /^(?:\.{1,2}(?:[\\/]|$)|[^@\\/:][^:]*(?:[\\/]|\.[a-z][a-z0-9]*$))/iu.test(
+    argument.replace(/^-[^=]*=?/u, ""),
+  );
+
 /**
  * Agents may index the directory they start in, so probes and sign-in must not start in $HOME, the
  * server's directory on packaged desktop and services. Elsewhere they start in the server's own.
@@ -668,6 +676,12 @@ export const acpRegistryProbeDirectory = Effect.fn("acpRegistryProbeDirectory")(
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  if (
+    input.settings.source === "local" &&
+    input.settings.commandArgs.some(isRelativePathArgument)
+  ) {
+    return input.serverDirectory;
+  }
   const holdsHome = (serverDirectory: string, homeDirectory: string) => {
     const homeFromServer = path.relative(serverDirectory, homeDirectory);
     return !path.isAbsolute(homeFromServer) && homeFromServer.split(path.sep)[0] !== "..";
@@ -680,17 +694,6 @@ export const acpRegistryProbeDirectory = Effect.fn("acpRegistryProbeDirectory")(
       { concurrency: "unbounded" },
     );
     if (!holdsHome(serverDirectory!, homeDirectory!)) return input.serverDirectory;
-  }
-  if (input.settings.source === "local") {
-    // A saved `node ./agent.js` only finds its script from the server's directory.
-    for (const argument of input.settings.commandArgs) {
-      const value = argument.replace(/^-[^=]*=?/u, "");
-      if (value === "" || path.isAbsolute(value)) continue;
-      const exists = yield* fileSystem
-        .exists(path.join(input.serverDirectory, value))
-        .pipe(Effect.orElseSucceed(() => false));
-      if (exists) return input.serverDirectory;
-    }
   }
   const directory = path.join(input.cacheDirectory, "acp-registry-status-probe");
   // Before each launch: the cache can be cleared while the server runs.
