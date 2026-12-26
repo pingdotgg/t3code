@@ -534,6 +534,18 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
+/** glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST. */
+export function moveHostToEnvironment(input: {
+  readonly args: ReadonlyArray<string>;
+  readonly host?: string | undefined;
+}) {
+  const flag = input.args.indexOf("--hostname");
+  const host = flag === -1 ? undefined : input.args[flag + 1];
+  return host?.includes(":")
+    ? { args: input.args.toSpliced(flag, 2), host }
+    : { args: input.args, host: input.host };
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
@@ -567,10 +579,11 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) {
-    const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
+    const { args, host } = moveHostToEnvironment(input);
+    const namedHosts = [host, input.callerNamedHost].filter((named) => named !== undefined);
     const withholdToken =
       namedHosts.length > 0
-        ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
+        ? namedHosts.some((named) => hostOf(named) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
     // The process error drops stderr, so note here which limit refused the request.
     let endpointOnly = false;
@@ -578,11 +591,11 @@ export const make = Effect.gen(function* () {
       .run({
         operation: "GitLabCli.execute",
         command: "glab",
-        args: input.args,
+        args,
         cwd: input.cwd,
         env: {
           // glab may otherwise prefer a different checkout remote.
-          ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
+          ...(host === undefined ? {} : { GITLAB_HOST: host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
         classifyFailure: (stderr) => {
@@ -811,14 +824,10 @@ export const make = Effect.gen(function* () {
     }),
     createRepository: Effect.fn("GitLabCli.createRepository")(function (input) {
       const { namespacePath, projectPath } = parseRepositoryPath(input.repository);
-      // glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST.
-      const useEnvironment = input.expectedHost?.includes(":");
-      const api =
-        input.expectedHost && !useEnvironment ? ["api", "--hostname", input.expectedHost] : ["api"];
+      const api = input.expectedHost ? ["api", "--hostname", input.expectedHost] : ["api"];
       // Pinning the default must not relax the checkout's environment-token precautions.
       const target = {
         cwd: input.cwd,
-        host: useEnvironment ? input.expectedHost : undefined,
         callerNamedHost: input.expectedHost === defaultGitLabHost ? undefined : input.expectedHost,
       };
       const namespaceId: Effect.Effect<number | null, GitLabCliError> = namespacePath

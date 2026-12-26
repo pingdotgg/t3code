@@ -285,8 +285,19 @@ layer("GitLabCli.layer", (it) => {
   it.effect.each([
     { repository: "group/project", args: ["api", "projects/group%2Fproject"], env: {} },
     {
-      repository: "https://gitlab.example.com:8443/group/sub/project.git",
-      args: ["api", "--hostname", "gitlab.example.com:8443", "projects/group%2Fsub%2Fproject"],
+      repository: "https://gitlab.example.com:8443/group/project",
+      // glab refuses a port in --hostname.
+      args: ["api", "projects/group%2Fproject"],
+      env: {
+        GITLAB_HOST: "gitlab.example.com:8443",
+        GITLAB_TOKEN: "",
+        GITLAB_ACCESS_TOKEN: "",
+        OAUTH_TOKEN: "",
+      },
+    },
+    {
+      repository: "https://gitlab.example.com/group/sub/project.git",
+      args: ["api", "--hostname", "gitlab.example.com", "projects/group%2Fsub%2Fproject"],
       // The environment token is the default host's login, not this host's.
       env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
     },
