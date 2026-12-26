@@ -649,6 +649,7 @@ export const make = Effect.gen(function* () {
   // Every fork names the repository its network started from as `source`.
   const readForkNetwork = Effect.fn("GitHubSourceControlProvider.readForkNetwork")(function* (
     repository: string,
+    allowReserve: boolean,
   ) {
     const [host = "", owner = "", name = ""] = repository.split("/");
     const response = yield* api.withRepositoryAccount(
@@ -657,7 +658,7 @@ export const make = Effect.gen(function* () {
         host,
         operation: "getRepository",
         path: `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
-        allowReserve: true,
+        allowReserve,
       }),
     );
     const decoded = decodeForkNetwork(response.body);
@@ -669,11 +670,17 @@ export const make = Effect.gen(function* () {
 
   // GitHub is asked once per checkout: the answer is kept in git config, which every later
   // lookup already reads. A failed read leaves gh's pick standing until the entry expires.
+  // Background reads keep out of the reserve, and their failures are keyed apart so a paused
+  // one cannot stop a user's lookup from asking.
   const forkNetworkVerdicts = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", headRemote = "", record = ""] = key.split("\n");
+      const [cwd = "", headRemote = "", record = "", reserve] = key.split("\n");
       const [, head = "", pick = ""] = record.split(" ");
-      return Effect.all([readForkNetwork(head), readForkNetwork(pick)], { concurrency: 2 }).pipe(
+      const allowReserve = reserve === "interactive";
+      return Effect.all(
+        [readForkNetwork(head, allowReserve), readForkNetwork(pick, allowReserve)],
+        { concurrency: 2 },
+      ).pipe(
         Effect.map(([headNetwork, pickNetwork]) => headNetwork !== pickNetwork),
         Effect.tap((separate) =>
           git
@@ -702,7 +709,12 @@ export const make = Effect.gen(function* () {
       head.separate ??
       (yield* Cache.get(
         forkNetworkVerdicts,
-        [input.cwd, input.headRemote, forkNetworkRecord(true, head.locator, input.pick)].join("\n"),
+        [
+          input.cwd,
+          input.headRemote,
+          forkNetworkRecord(true, head.locator, input.pick),
+          (yield* SourceControlRateLimit.Interactive) ? "interactive" : "background",
+        ].join("\n"),
       ).pipe(Effect.orElseSucceed(() => false)));
     return separate ? head.locator : input.pick;
   });

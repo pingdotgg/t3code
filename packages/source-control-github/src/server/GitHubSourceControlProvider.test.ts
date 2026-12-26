@@ -1112,6 +1112,50 @@ describe("a head on a remote gh does not pick", () => {
     `remote.origin.t3-fork-network ${verdict} github.com/${origin} github.com/acme/template`;
   const input = { cwd: "/repo", context: { ...githubContext("github.com"), remoteName: "origin" } };
 
+  it.effect(
+    "asks in the background without the reserve, and again for a user after a pause",
+    () => {
+      const reads: Array<boolean | undefined> = [];
+      const { layer } = harness({
+        remotes: remotesOutput(
+          ["origin", "git@github.com:me/web.git"],
+          ["upstream", "git@github.com:acme/template.git"],
+        ),
+        api: {
+          rest: (request) => {
+            reads.push(request.allowReserve);
+            return request.allowReserve
+              ? Effect.succeed(restResponse({ id: request.path === "repos/me/web" ? 1 : 2 }))
+              : Effect.fail(
+                  new SourceControlRateLimit.SourceControlRateLimitPausedError({
+                    provider: SourceControlProviderKind.make("github"),
+                    host: "github.com",
+                    retryAt: 0,
+                  }),
+                );
+          },
+        },
+      });
+      return Effect.gen(function* () {
+        const provider = yield* GitHubSourceControlProvider.make;
+        const targetsOrigin = provider.createsChangeRequestsIn!({ ...input, repository: "me/web" });
+        const background = Effect.provideService(SourceControlRateLimit.Interactive, false);
+        assert.isFalse(yield* targetsOrigin.pipe(background));
+        const paused = reads.splice(0);
+        assert.isTrue(paused.length > 0 && paused.every((allowReserve) => allowReserve === false));
+        // The pause is remembered for background lookups only.
+        assert.isFalse(yield* targetsOrigin.pipe(background));
+        assert.deepStrictEqual(reads, []);
+        assert.isTrue(
+          yield* targetsOrigin.pipe(
+            Effect.provideService(SourceControlRateLimit.Interactive, true),
+          ),
+        );
+        assert.deepStrictEqual(reads, [true, true]);
+      }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
+    },
+  );
+
   it.effect.each([
     { name: "another project", asks: true, target: "me/web", writes: "separate" },
     {
