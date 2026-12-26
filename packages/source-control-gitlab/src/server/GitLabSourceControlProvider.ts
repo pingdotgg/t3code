@@ -171,6 +171,15 @@ export const discovery = {
       ? [["auth", "status", "--hostname", GitLabCli.defaultHost(environment)]]
       : []),
   ],
+  // `glab auth status` checks every login when the current host is gitlab.com, so one
+  // unreachable self-managed login can outlast the probe. The default host, asked by name,
+  // answers without waiting on the others.
+  authTimeoutArgs: (environment) => [
+    "auth",
+    "status",
+    "--hostname",
+    GitLabCli.defaultHost(environment),
+  ],
   probeEnv: (args, environment) => {
     const named = args.indexOf("--hostname");
     return named !== -1 &&

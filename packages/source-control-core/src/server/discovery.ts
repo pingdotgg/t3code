@@ -49,6 +49,12 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly authArgs: ReadonlyArray<string>;
   /** Asked in order while the answer is signed out; one counts only when it finds a sign-in. */
   readonly authRetryArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<ReadonlyArray<string>>;
+  /**
+   * Asked once when `authArgs` runs out of time; it counts only when it finds a sign-in. A probe
+   * that checks every login waits on the slowest host, so one unreachable host would otherwise
+   * hide a sign-in that a narrower probe confirms at once.
+   */
+  readonly authTimeoutArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<string>;
   /** Environment overrides for one auth or remote probe. */
   readonly probeEnv?: (
     args: ReadonlyArray<string>,
@@ -291,7 +297,7 @@ export function probeSourceControlProvider(input: {
   }
 
   const spec = input.spec;
-  const runAuth = (args: ReadonlyArray<string>, environment: NodeJS.ProcessEnv) =>
+  const probeAuth = (args: ReadonlyArray<string>, environment: NodeJS.ProcessEnv) =>
     input.process
       .run({
         operation: "source-control.discovery.auth",
@@ -304,15 +310,28 @@ export function probeSourceControlProvider(input: {
         maxOutputBytes: 8_000,
         appendTruncationMarker: true,
       })
-      .pipe(
-        Effect.map(spec.parseAuth),
-        Effect.catch((cause) =>
-          Effect.succeed(unknownAuth(Option.getOrUndefined(detailFromCause(cause)))),
-        ),
-      );
+      .pipe(Effect.map(spec.parseAuth));
+  const unknownFromCause = (cause: unknown) =>
+    unknownAuth(Option.getOrUndefined(detailFromCause(cause)));
+  const runAuth = (args: ReadonlyArray<string>, environment: NodeJS.ProcessEnv) =>
+    probeAuth(args, environment).pipe(
+      Effect.catch((cause) => Effect.succeed(unknownFromCause(cause))),
+    );
   const auth = Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
-    const first = yield* runAuth(spec.authArgs, environment);
+    const first = yield* probeAuth(spec.authArgs, environment).pipe(
+      Effect.catch((cause) => {
+        const timeoutArgs = isVcsProcessTimeoutError(cause)
+          ? spec.authTimeoutArgs?.(environment)
+          : undefined;
+        if (timeoutArgs === undefined) return Effect.succeed(unknownFromCause(cause));
+        return runAuth(timeoutArgs, environment).pipe(
+          Effect.map((scoped) =>
+            scoped.status === "authenticated" ? scoped : unknownFromCause(cause),
+          ),
+        );
+      }),
+    );
     if (first.status !== "unauthenticated") return first;
     for (const retryArgs of spec.authRetryArgs?.(environment) ?? []) {
       const retry = yield* runAuth(retryArgs, environment);
