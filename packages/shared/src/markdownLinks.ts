@@ -1230,7 +1230,8 @@ function visitLinkTails(
 }
 
 // A link label ending in `:12` or `#L12`, the only kind that can add to its destination.
-const POSITIONED_LABEL_END = /(?::\d+|#L\d+(?:C\d+)?(?:-L?\d+)?)[`*]*\]\(/i;
+const POSITIONED_LABEL_END =
+  /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)[`*]*\s*\]\(/i;
 
 /**
  * Writes a file link label's position into a destination that has none, for renderers that hand
@@ -1246,10 +1247,26 @@ export function markdownWithFileLinkLabelPositions(markdown: string): string {
       .slice(start + 1, from - 1)
       .replace(/^[`*]+|[`*]+$/g, "")
       .replace(/\\([!-/:-@[-`{-~])/g, "$1");
-    const position = resolveMarkdownFileLinkPosition(href, label);
-    if (position?.line === undefined || parseMarkdownFileLink(href)?.line !== undefined) return;
-    const suffix = formatFilePathPosition({ ...position, path: "" });
-    insertions.push({ at: from + source.slice(from, to).indexOf(href) + href.length, suffix });
+    // Unescape CommonMark backslash escapes in POSIX-style destinations, keeping Windows paths intact.
+    const resolvedHref =
+      !isWindowsAbsolutePath(href) && !isNetworkPath(href) && href.includes("/")
+        ? href.replace(/\\([!-/:-@[-`{-~])/g, "$1")
+        : href;
+    const position = resolveMarkdownFileLinkPosition(resolvedHref, label);
+    if (position?.line === undefined || parseMarkdownFileLink(resolvedHref)?.line !== undefined) {
+      return;
+    }
+    const suffix =
+      position.column !== undefined
+        ? `:${position.line}:${position.column}`
+        : position.endLine !== undefined
+          ? `:${position.line}-${position.endLine}`
+          : `:${position.line}`;
+    const trimmedHrefLength = href.replace(/[ \t\r\n]+$/, "").length;
+    insertions.push({
+      at: from + source.slice(from, to).indexOf(href) + trimmedHrefLength,
+      suffix,
+    });
   });
   let result = markdown;
   // From the end, so earlier offsets stay valid.

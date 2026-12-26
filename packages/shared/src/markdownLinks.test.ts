@@ -527,6 +527,10 @@ describe("file link label positions", () => {
       "[`example.ts#L141`](</repo/a b/example.ts:141>)",
     ],
     ["[example.ts:141:5](src/example.ts)", "[example.ts:141:5](src/example.ts:141:5)"],
+    ["[example.ts:12-15](src/example.ts)", "[example.ts:12-15](src/example.ts:12-15)"],
+    ["[example.ts#L12-L15](src/example.ts)", "[example.ts#L12-L15](src/example.ts:12-15)"],
+    ["[a(b).ts:141](/tmp/a\\(b\\).ts)", "[a(b).ts:141](/tmp/a\\(b\\).ts:141)"],
+    ["[example.ts:141](</tmp/example.ts >)", "[example.ts:141](</tmp/example.ts:141 >)"],
   ])("writes the label position into %s", (source, expected) => {
     expect(markdownWithFileLinkLabelPositions(source)).toBe(expected);
   });
