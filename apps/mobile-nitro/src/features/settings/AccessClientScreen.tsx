@@ -26,6 +26,8 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -50,7 +52,9 @@ export function AccessClientScreen() {
   const access = useAccessClients(everywhere);
   const listed = access.rows.find(({ key }) => key === clientKey);
   const [seen, setSeen] = useState(listed);
-  const row = withUnansweredPlaces(listed, seen, access.environments);
+  // An environment that stopped answering no longer lists the link this page still shows.
+  const linkMs = useSecondClock(useIsFocused() && seen?.kind === "link");
+  const row = withUnansweredPlaces(listed, seen, access.environments, linkMs || access.nowMs);
   if (accessPlacesKey(row) !== accessPlacesKey(seen)) setSeen(row);
   // Keeps the title once the client is revoked.
   const [name, setName] = useState(row?.name);

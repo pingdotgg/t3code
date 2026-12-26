@@ -235,13 +235,28 @@ describe("access clients", () => {
       environment("mac", []),
       { ...vps, online: false, read: "pending", canWrite: false, lists: null } as const,
     ];
-    const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen)!;
+    const kept = withUnansweredPlaces(rowsOf(frozen)[0], seen, frozen, NOW)!;
     expect(kept.places.map((place) => place.environment.label)).toEqual(["vps"]);
     const revocation = deviceRevocation(kept, frozen, OWN)!;
     expect([revocation.targets, revocation.locked]).toEqual([[], []]);
 
     const answered = [environment("mac", []), environment("vps", [])];
-    expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered)).toBeUndefined();
+    expect(withUnansweredPlaces(rowsOf(answered)[0], kept, answered, NOW)).toBeUndefined();
+  });
+
+  it("keeps a pairing link of an environment that stopped answering only until it expires", () => {
+    const vps = environment("vps", []);
+    const link = {
+      id: "link",
+      scopes: [],
+      subject: "client",
+      createdAt: "2026-12-01T00:00:00Z",
+      expiresAt: "2026-12-02T00:00:10Z",
+    };
+    const [seen] = rowsOf([{ ...vps, lists: { ...vps.lists!, pairingLinks: [link] } }]);
+    const frozen = [{ ...vps, online: false, read: "pending", lists: null } as const];
+    const shown = (nowMs: number) => withUnansweredPlaces(undefined, seen, frozen, nowMs)?.link?.id;
+    expect([shown(NOW + 9_999), shown(NOW + 10_000)]).toEqual(["link", undefined]);
   });
 
   it("keeps a list through a refresh, and drops it once its stream has failed", () => {

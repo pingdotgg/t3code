@@ -16,6 +16,7 @@ import {
   emptyAccessNote,
   hiddenAccessNote,
   offlineAccessNote,
+  openLinkDeadlines,
   openLinkLeft,
   otherClientsRevocationCopy,
   pairingLinksDeniedNote,
@@ -53,6 +54,7 @@ import {
 import { type CSSProperties, type ReactNode, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
+import { useNowAfterDeadlines } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -108,12 +110,14 @@ function useAccessClients(environmentId: EnvironmentId | null) {
   const { environments: known } = useEnvironments();
   const reported = useAtomValue(accessEnvironmentsAtom);
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const minuteMs = Date.parse(`${useNowMinute()}:00Z`);
   // Two machines can share a name; the picker tells them apart the same way.
   const inScope =
     environmentId === null
       ? reported
       : reported.filter((environment) => environment.environmentId === environmentId);
+  // A link leaves the list when it expires, not at the next minute.
+  const nowMs = Math.max(minuteMs, useNowAfterDeadlines(openLinkDeadlines(inScope)));
   const environments = inScope.map((environment) => {
     const presentation = known.find(
       ({ environmentId }) => environmentId === environment.environmentId,
@@ -573,7 +577,8 @@ function ClientDetails(props: {
   const { environments, deviceKey, nowMs, rows } = props.access;
   const listed = rows.find(({ key }) => key === props.clientKey);
   const [seen, setSeen] = useState(listed);
-  const row = withUnansweredPlaces(listed, seen, environments);
+  // The clock `PairingLinkListRow` hides an expired link by, so the window is never left empty.
+  const row = withUnansweredPlaces(listed, seen, environments, useNowSecond());
   if (accessPlacesKey(row) !== accessPlacesKey(seen)) setSeen(row);
   // Keeps the title once the client is revoked.
   const [name, setName] = useState(row?.name);

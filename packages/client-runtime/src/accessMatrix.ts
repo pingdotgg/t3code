@@ -368,11 +368,13 @@ export function clientPageNote(
 /**
  * A client's row for its open page. `seen` is what the page showed before: an environment that has
  * stopped answering since keeps its place there, because the client may still have access to it.
+ * A link that has expired by `nowMs` gives no access, whatever the environment would answer.
  */
 export function withUnansweredPlaces(
   row: AccessClientRow | undefined,
   seen: AccessClientRow | undefined,
   environments: ReadonlyArray<AccessEnvironment>,
+  nowMs: number,
 ): AccessClientRow | undefined {
   const unanswered = (seen?.places ?? []).flatMap((place): AccessPlace[] => {
     const environment = environments.find(
@@ -383,10 +385,25 @@ export function withUnansweredPlaces(
       : [];
   });
   const base = row ?? seen;
+  const link = base?.kind === "link" ? base.link : null;
+  if (link !== null && base?.places.some((place) => linkEndsMs(place.environment, link) <= nowMs)) {
+    return undefined;
+  }
   return base === undefined || (row === undefined && unanswered.length === 0)
     ? undefined
     : { ...base, places: [...(row?.places ?? []), ...unanswered] };
 }
+
+/** When the pairing links the environments list expire, on this device's clock. */
+export const openLinkDeadlines = (
+  environments: ReadonlyArray<AccessEnvironment>,
+): ReadonlyArray<number> =>
+  environments.flatMap((environment) =>
+    (environment.lists?.pairingLinks ?? []).map((link) => linkEndsMs(environment, link)),
+  );
+
+const linkEndsMs = (environment: AccessEnvironment, link: AccessPairingLink) =>
+  Date.parse(link.expiresAt) - toServerClock(environment.environmentId, 0);
 
 /** Changes when a client's page has other places to remember. */
 export const accessPlacesKey = (row: AccessClientRow | undefined): string =>
