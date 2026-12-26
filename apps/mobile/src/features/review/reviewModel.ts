@@ -712,6 +712,18 @@ export function resolveReviewSelectedSectionId(
     : getDefaultReviewSectionId(sections, preferred);
 }
 
+export function reviewFollowsLatestTurn(
+  sections: ReadonlyArray<ReviewSectionItem>,
+  storedSectionId: string | null,
+  preferred?: ReviewDefaultSection,
+): boolean {
+  if (storedSectionId === LATEST_TURN_SECTION_ID) return true;
+  return (
+    preferred === "latest-turn" &&
+    (storedSectionId === null || !sections.some((section) => section.id === storedSectionId))
+  );
+}
+
 export function buildReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,

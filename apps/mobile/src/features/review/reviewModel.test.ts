@@ -8,6 +8,7 @@ import {
   LATEST_TURN_SECTION_ID,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
+  reviewFollowsLatestTurn,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -51,6 +52,10 @@ describe("resolveReviewSelectedSectionId", () => {
       "turn:3",
     );
     expect(resolveReviewSelectedSectionId([newerTurn, turn, changes], "turn:2")).toBe("turn:2");
+    expect(reviewFollowsLatestTurn([turn, changes], LATEST_TURN_SECTION_ID)).toBe(true);
+    expect(reviewFollowsLatestTurn([turn, changes], null, "latest-turn")).toBe(true);
+    expect(reviewFollowsLatestTurn([turn, changes], "turn:2", "latest-turn")).toBe(false);
+    expect(reviewFollowsLatestTurn([turn, changes], null, "branch-range")).toBe(false);
   });
 });
 

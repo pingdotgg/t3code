@@ -470,7 +470,16 @@ export default function DiffPanel({
         storedDiffSelection.kind !== "tool-call"));
   const diffSelection: DiffPanelSelection =
     followsLatestTurn && latestTurn !== undefined
-      ? { kind: "turn", turnId: latestTurn.runId, filePath: null, revealRequestId: 0 }
+      ? {
+          kind: "turn",
+          turnId: latestTurn.runId,
+          filePath: null,
+          revealRequestId: 0,
+          ...(storedDiffSelection.kind === "latest-turn" &&
+          storedDiffSelection.repository !== undefined
+            ? { repository: storedDiffSelection.repository }
+            : {}),
+        }
       : storedDiffSelection.kind === "latest-turn"
         ? { kind: "branch", baseRef: rememberedBaseRef }
         : storedDiffSelection;
@@ -1313,9 +1322,12 @@ export default function DiffPanel({
         : selectedTurnValue;
   const selectRepository = (key: string) => {
     if (!threadRef || !selectedTurn) return;
-    useDiffPanelStore
-      .getState()
-      .selectTurnRepository(threadRef, selectedTurn.runId, key === ALL_REPOSITORIES ? null : key);
+    const repository = key === ALL_REPOSITORIES ? null : key;
+    if (followsLatestTurn) {
+      useDiffPanelStore.getState().selectLatestTurn(threadRef, repository);
+      return;
+    }
+    useDiffPanelStore.getState().selectTurnRepository(threadRef, selectedTurn.runId, repository);
   };
   const selectScopeValue = (value: string) => {
     if (value === "unstaged" || value === "branch") {
