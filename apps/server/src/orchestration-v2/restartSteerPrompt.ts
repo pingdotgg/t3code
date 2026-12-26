@@ -85,15 +85,16 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         !modelSelectionsEqual(
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
-        ) ||
-        // Claude expands one skill per message, so a steer naming one keeps its own turn.
-        (session.driver === "claudeAgent" && hasClaudeSkillMention(message.text))
+        )
       )
         break;
       const text = promptPartText(
         withMessageReferences(message, session, false),
         previous.createdBy,
       );
+      // Claude expands one skill per message. A skill in the request keeps its own turn,
+      // while an attached label or log is only identifiable after projection.
+      if (session.driver === "claudeAgent" && hasClaudeSkillMention(text)) break;
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
       if (

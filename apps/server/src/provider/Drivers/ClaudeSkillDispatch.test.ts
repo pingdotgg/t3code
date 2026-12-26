@@ -4,7 +4,11 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
-import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
+import {
+  hasClaudeSkillMention,
+  planClaudeSkillDispatch,
+  type ClaudeSkillTarget,
+} from "./ClaudeSkillDispatch.ts";
 
 const skillPath = (name: string) => `/home/me/.claude/skills/${name}/SKILL.md`;
 
@@ -32,6 +36,8 @@ describe("planClaudeSkillDispatch", () => {
         },
       ],
     });
+    expect(hasClaudeSkillMention(`Explain ${log}`)).toBe(false);
+    expect(hasClaudeSkillMention(`$unknown ${log}`)).toBe(true);
     expect(planClaudeSkillDispatch(`Explain ${log}`, SKILLS)).toBeUndefined();
     expect(planClaudeSkillDispatch(`Please $review ${log}`, SKILLS)).toEqual({
       leadingText: `Please /review ${log}`,
