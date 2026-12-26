@@ -1,3 +1,4 @@
+import { isModelMissingForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -279,6 +280,8 @@ export function useThreadDraftForThread(input: {
 
 export function useThreadComposerState(input: {
   readonly workspaceMissing?: boolean;
+  /** The folder the thread runs in, whose scan says which models it can use. */
+  readonly threadCwd?: string | null;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
     source: ScopedThreadRef,
@@ -578,6 +581,21 @@ export function useThreadComposerState(input: {
     removeQueuedRunEditAttachment(selectedThreadKey, attachmentId);
   };
 
+  /** Alerts and returns true when the thread's folder no longer offers the model a turn would use. */
+  const asksForListedModel = (selection: ModelSelection) => {
+    const provider = serverConfig?.providers.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    );
+    if (
+      selectedEnvironmentRuntime?.connectionState !== "connected" ||
+      !isModelMissingForCwd(provider, input.threadCwd, selection.model)
+    ) {
+      return false;
+    }
+    Dialog.alert(resolve(msg("This model is no longer available. Choose another model.")));
+    return true;
+  };
+
   const saveQueuedRunEdit = async () => {
     const thread = selectedThreadShell;
     if (!thread || savingQueuedEditRef.current) return;
@@ -611,6 +629,7 @@ export function useThreadComposerState(input: {
       );
       return;
     }
+    if (asksForListedModel(draft.modelSelection ?? thread.modelSelection)) return;
     // A queued message stays in its thread, so saving `/side` would send it to main.
     if (parseSideChatCommand(text)) {
       Dialog.alert(
@@ -701,6 +720,8 @@ export function useThreadComposerState(input: {
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
+      /** Call before a response that lets the message through as a turn. */
+      asksForListedModel: () => boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => {
@@ -797,7 +818,7 @@ export function useThreadComposerState(input: {
         );
       } else if (modelUnavailable) {
         alertModelUnavailable();
-      } else {
+      } else if (!asksForListedModel(modelSelection)) {
         startingSideChatRef.current = true;
         // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
         // holds keep the local files until the side chat has them or the draft has them back.
@@ -933,10 +954,12 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    if (beforeDispatch === undefined && asksForListedModel(modelSelection)) return null;
     if (beforeDispatch !== undefined) {
       const response = await beforeDispatch(
         text,
         attachments.length > 0 || draft.context !== undefined,
+        () => asksForListedModel(modelSelection),
       );
       if (!response) return null;
       // A context paste still landing, or any draft or settings change while approvals were
@@ -1098,6 +1121,7 @@ export function useThreadComposerState(input: {
       Dialog.alert(title, detail);
       return null;
     }
+    if (asksForListedModel(modelSelection)) return null;
     const metadata = makeQueuedMessageMetadata();
     const messageId = MessageId.make(metadata.messageId);
     await enqueueThreadOutboxMessage({

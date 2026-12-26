@@ -6,7 +6,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { isModelMissingForCwd, isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
@@ -386,17 +386,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   const currentModelSelection = props.selectedThread.modelSelection;
   const workspaceConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
-  const selectedProviderStatus =
-    workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
-    null;
   const modelUnavailable =
     props.connectionState === "connected" &&
-    (isModelSelectionUnavailable(
+    isModelSelectionUnavailable(
       workspaceConfig,
       currentModelSelection,
       props.selectedThread.projectId,
-    ) ||
-      isModelMissingForCwd(selectedProviderStatus, props.projectCwd, currentModelSelection.model));
+    );
+  const selectedProviderStatus =
+    workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
+    null;
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {

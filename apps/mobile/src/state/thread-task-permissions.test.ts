@@ -426,6 +426,54 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ freshContext: true }));
   });
 
+  it("asks for a listed model before a turn, but not before a local command", async () => {
+    state.grantedEnvironments.add("secondary");
+    const zen = "opencode/deepseek-v4.1-flash";
+    const go = "opencode-go/deepseek-v4.1-flash";
+    const pick = (model: string): ModelSelection => ({
+      instanceId: ProviderInstanceId.make("opencode"),
+      model,
+    });
+    state.serverConfig = {
+      providers: [
+        {
+          instanceId: "opencode",
+          driver: "opencode",
+          enabled: true,
+          status: "ready",
+          models: [{ slug: go, name: "DeepSeek" }],
+          workspaceSnapshots: [{ cwd: "/repo", slashCommands: [], skills: [] }],
+        },
+      ],
+      environment: { capabilities: { freshContext: true } },
+    } as unknown as ServerConfig;
+    const { onSendMessage: send } = useThreadComposerState({
+      ...NO_SIDE_CHATS,
+      threadCwd: "/repo",
+    });
+
+    state.draft = { ...state.draft, modelSelection: pick(zen) };
+    expect(await send()).toBeNull();
+    // A redirect declines its approvals only once the model can take the turn.
+    expect(await send(undefined, async (_text, _extras, asks) => !asks())).toBeNull();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+
+    expect(await send(undefined, async () => "responded")).toBeNull();
+    expect(state.clearDraft).toHaveBeenCalledTimes(1);
+
+    state.thread.latestRun = { runId: "run", status: "completed" };
+    state.draft = { ...state.draft, text: "/clear" };
+    expect(await send()).toBeNull();
+    expect(state.setFreshPending).toHaveBeenCalledTimes(1);
+
+    state.draft = { ...state.draft, text: "Try again", modelSelection: pick(go) };
+    expect(await send()).toBe("message");
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ modelSelection: pick(go) }),
+    );
+  });
+
   it("starts a side chat for /side instead of sending to the thread", async () => {
     state.grantedEnvironments.add("secondary");
     state.serverConfig = {

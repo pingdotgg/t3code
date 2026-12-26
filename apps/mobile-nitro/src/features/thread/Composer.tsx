@@ -911,15 +911,7 @@ export const Composer = memo(function Composer(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
-    connected &&
-    (isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId) ||
-      isModelMissingForCwd(
-        picks.config?.providers.find(
-          (provider) => provider.instanceId === picks.selection?.instanceId,
-        ),
-        cwd,
-        picks.selection?.model ?? "",
-      ));
+    connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
@@ -1345,6 +1337,28 @@ export const Composer = memo(function Composer(props: {
         reason: feedbackCommand,
         clearDraft,
       });
+      return;
+    }
+    // From here on the draft becomes a turn, except approval feedback, which answers the waiting one.
+    const turnSelection =
+      queuedEdit === null
+        ? picks.selection
+        : queuedEdit.followsThreadSelection
+          ? picks.stored
+          : queuedEdit.modelSelection;
+    if (
+      connected &&
+      turnSelection !== null &&
+      (sideChat !== null || approvals[0]?.supportsFeedback !== true) &&
+      isModelMissingForCwd(
+        picks.config?.providers.find(
+          (provider) => provider.instanceId === turnSelection.instanceId,
+        ),
+        cwd,
+        turnSelection.model,
+      )
+    ) {
+      void showAlert(m(msg("This model is no longer available. Choose another model.")), "");
       return;
     }
     if (queuedEdit !== null) {

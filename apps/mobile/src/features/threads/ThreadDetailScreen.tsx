@@ -371,6 +371,7 @@ export interface ThreadDetailScreenProps {
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
+      asksForListedModel: () => boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => Promise<MessageId | null>;
@@ -1605,7 +1606,11 @@ function ThreadDetailBody(
     const approvalsToDecline = props.activePendingApprovals;
     const declineBeforeDispatch =
       approvalsToDecline.length > 0 && props.activePendingUserInput === null
-        ? async (text: string, hasAttachmentsOrContext: boolean) => {
+        ? async (
+            text: string,
+            hasAttachmentsOrContext: boolean,
+            asksForListedModel: () => boolean,
+          ) => {
             if (scope.aborted || stillSendable?.() === false || props.respondingApprovalId !== null)
               return false;
             const feedbackTarget = approvalsToDecline[0];
@@ -1623,6 +1628,7 @@ function ThreadDetailBody(
             }
             return (
               props.respondingApprovalId === null &&
+              !asksForListedModel() &&
               (await declinePendingApprovals(approvalsToDecline, props.onRespondToApproval)) &&
               !scope.aborted &&
               // A draft edited or pasted into during the decline isn't what the user sent.

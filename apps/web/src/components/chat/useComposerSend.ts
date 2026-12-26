@@ -675,6 +675,19 @@ export function useComposerSend(input: ComposerSendInput) {
         upload({ environmentId, image: attachment, draftTarget: composerDraftTarget });
       }
     };
+    // Only before a turn: `/clear` and other local commands need no model.
+    const asksForListedModel = () => {
+      if (sendCtx?.modelMissing !== true) return false;
+      notifyDirectAnnotationAttached();
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("This model is no longer available. Choose another model.")),
+        }),
+      );
+      if (isCurrentRouteThread()) composerRef.current?.openModelPicker();
+      return true;
+    };
     const warnStrandedThreadContext = (
       text: string,
       records: ReadonlyArray<ThreadContextRecord>,
@@ -741,6 +754,7 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       if (warnStrandedThreadContext(prompt, sendCtx.threadContexts)) return;
+      if (hasSendableContent && asksForListedModel()) return;
       const snapshot = snapshotComposerSend({
         ...sendCtx,
         prompt,
@@ -851,17 +865,6 @@ export function useComposerSend(input: ComposerSendInput) {
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
     );
-    if (sendCtx.modelMissing && approvalFeedbackTarget === undefined) {
-      notifyDirectAnnotationAttached();
-      toastManager.add(
-        stackedThreadToast({
-          type: "warning",
-          title: m(msg("This model is no longer available. Choose another model.")),
-        }),
-      );
-      composerRef.current?.openModelPicker();
-      return;
-    }
     const multipleModelBlock =
       multipleModelSelections === null
         ? null
@@ -939,6 +942,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         return;
       }
+      if (asksForListedModel()) return;
       // Edit mode repurposes the composer: sending saves the queued message
       // in place instead of dispatching a new turn.
       await queuedRunEdit.saveEdit(
@@ -1071,6 +1075,8 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
+    // Approval feedback answers the waiting turn instead of starting one.
+    if (approvalFeedbackTarget === undefined && asksForListedModel()) return;
     if (!activeProject) {
       toastManager.add(
         stackedThreadToast({

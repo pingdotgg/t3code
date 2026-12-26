@@ -778,6 +778,7 @@ function ThreadRouteContent(
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
+    threadCwd: selectedThreadCwd,
     workspaceMissing: missingWorkspace !== null,
   });
   const gitState = useSelectedThreadGitState();
