@@ -14,6 +14,7 @@ import type {
   ProviderRequestKind,
 } from "@t3tools/contracts/providerPolicy";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   getProjectionArrayReplacementIndex,
@@ -22,6 +23,8 @@ import {
 import type { EnvironmentThreadShell } from "./models.ts";
 import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mSource, msg } from "gt-i18n";
@@ -418,9 +421,57 @@ export function pruneResolvedUserInputDrafts<T>(
     : Object.fromEntries(retained);
 }
 
+/** What the user entered for open questions: by `userInputDraftKey`, then question id. */
+export type UserInputDrafts = Record<string, Record<string, PendingUserInputDraftAnswer>>;
+
+const decodeSavedUserInputDraft = Schema.decodeUnknownOption(
+  Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      selectedOptionValues: Schema.optionalKey(Schema.Array(Schema.String)),
+      customAnswer: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+const decodeSavedRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
+
+/** Reads drafts a client saved to disk. One unreadable request does not hide the rest. */
+export function readSavedUserInputDrafts(saved: unknown): UserInputDrafts {
+  return Object.fromEntries(
+    Object.entries(Option.getOrElse(decodeSavedRecord(saved), () => ({}))).flatMap(
+      ([key, value]) => {
+        const draft = decodeSavedUserInputDraft(value);
+        return Option.isSome(draft) ? [[key, draft.value] as const] : [];
+      },
+    ),
+  );
+}
+
+/** Adds saved drafts under `current`: an answer changed before the read finished wins. */
+export function mergeSavedUserInputDrafts(
+  saved: UserInputDrafts,
+  current: UserInputDrafts,
+): UserInputDrafts {
+  const merged = Object.entries(current).map(
+    ([key, answers]) => [key, { ...saved[key], ...answers }] as const,
+  );
+  return { ...saved, ...Object.fromEntries(merged) };
+}
+
+/** Drops every draft of an environment the user removed from this device. */
+export function removeEnvironmentUserInputDrafts<T>(
+  draftsByRequestKey: Record<string, T>,
+  environmentId: string,
+): Record<string, T> {
+  const prefix = `${JSON.stringify([environmentId]).slice(0, -1)},`;
+  return Object.fromEntries(
+    Object.entries(draftsByRequestKey).filter(([key]) => !key.startsWith(prefix)),
+  );
+}
+
 /** Custom answers typed for `unansweredRequestIds`, which closed unsent. */
 export function unsentCustomAnswers(
-  draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
+  draftsByRequestKey: UserInputDrafts,
   environmentId: string,
   threadId: string,
   unansweredRequestIds: ReadonlyArray<string>,
@@ -478,24 +529,59 @@ export interface ThreadRequestsResolved {
   readonly unansweredRequestIds: ReadonlyArray<RuntimeRequestId>;
 }
 
-const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) => void>();
+/** `pendingNow` also has requests opened after the event, which are not announced. */
+type ThreadRequestsResolvedListener = (
+  event: ThreadRequestsResolved,
+  pendingNow: () => ReadonlyArray<RuntimeRequestId>,
+) => void;
+
+const threadRequestsResolvedListeners = new Set<ThreadRequestsResolvedListener>();
 
 /**
  * Clients register draft pruners once at module level. Thread state announces
  * when its synchronized projection first lands and whenever a request leaves
  * pending, wherever the resolution came from (another device, interrupt, turn end).
  */
-export function onThreadRequestsResolved(
-  listener: (event: ThreadRequestsResolved) => void,
-): () => void {
+export function onThreadRequestsResolved(listener: ThreadRequestsResolvedListener): () => void {
   threadRequestsResolvedListeners.add(listener);
   return () => threadRequestsResolvedListeners.delete(listener);
 }
 
-function notifyThreadRequestsResolved(event: ThreadRequestsResolved): void {
+/**
+ * `onThreadRequestsResolved` for a client that reads its saved drafts in the background. Each
+ * announcement lists every closed request, so until the drafts are read only a thread's latest one
+ * is kept: an earlier one would drop the answer to a question that opened and closed since.
+ */
+export function onThreadRequestsResolvedWithDrafts(options: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly draftsLoadedAtom: Atom.Atom<boolean>;
+  readonly settle: (event: ThreadRequestsResolved) => void;
+}): () => void {
+  const waiting = new Map<string, () => ThreadRequestsResolved>();
+  const settleWaiting = () => {
+    if (!options.registry.get(options.draftsLoadedAtom)) return;
+    const events = [...waiting.values()];
+    waiting.clear();
+    for (const latest of events) options.settle(latest());
+  };
+  const stopLoaded = options.registry.subscribe(options.draftsLoadedAtom, settleWaiting);
+  const stopResolved = onThreadRequestsResolved((event, pendingNow) => {
+    waiting.set(threadKey(event), () => ({ ...event, pendingRequestIds: pendingNow() }));
+    settleWaiting();
+  });
+  return () => {
+    stopLoaded();
+    stopResolved();
+  };
+}
+
+function notifyThreadRequestsResolved(
+  event: ThreadRequestsResolved,
+  pendingNow: () => ReadonlyArray<RuntimeRequestId>,
+): void {
   for (const listener of threadRequestsResolvedListeners) {
     try {
-      listener(event);
+      listener(event, pendingNow);
     } catch (error) {
       // A failing pruner must neither stop the others nor break thread sync.
       queueMicrotask(() => {
@@ -535,12 +621,10 @@ export function makeThreadRequestsResolvedAnnouncer(
     const unansweredRequestIds = runtimeRequests.flatMap((request) =>
       request.status !== "pending" && request.answers === undefined ? [request.id] : [],
     );
-    notifyThreadRequestsResolved({
-      environmentId,
-      threadId,
-      pendingRequestIds,
-      unansweredRequestIds,
-    });
+    notifyThreadRequestsResolved(
+      { environmentId, threadId, pendingRequestIds, unansweredRequestIds },
+      () => [...(announced ?? [])],
+    );
   };
 }
 

@@ -59,6 +59,7 @@ import { I18nProvider } from "./i18n/I18nProvider";
 import { appAtomRegistry } from "./state/atom-registry";
 import {
   moveComposerDraftContent,
+  saveUserInputDrafts,
   subscribeComposerDraftModelReconciliation,
   unsentComposerDraftKeysAtom,
 } from "./state/use-composer-drafts";
@@ -267,8 +268,20 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+/** Question answers are not saved while typing, so leaving the app saves them. */
+function installQuestionAnswerSave(): () => void {
+  const subscription = AppState.addEventListener("change", (state) => {
+    if (state === "active") return;
+    void saveUserInputDrafts().catch((error: unknown) => {
+      console.warn("[composer-drafts] failed to save question answers", error);
+    });
+  });
+  return () => subscription.remove();
+}
+
 const appServiceDisposers = [
   installUiRuntimeMemoryWarningGc(),
+  installQuestionAnswerSave(),
   installForegroundReturns(),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,

@@ -11,6 +11,7 @@ import {
   v2ShellSnapshot,
   v2ThreadShell,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
+import { userInputDraftKey } from "@t3tools/client-runtime/state/thread-requests";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -230,12 +231,17 @@ import {
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
+  saveUserInputDrafts,
+  setUserInputDrafts,
+  userInputDraftsAtom,
 } from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
   text: "hello",
   attachments: [],
 };
+
+const DRAFT_OPTION = { customAnswer: "", selectedOptionValues: ["Small"] };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -252,6 +258,7 @@ afterEach(() => {
   appAtomRegistry.set(composerCloudDraftsAtom, { accountId: null, signedOut: {} });
   appAtomRegistry.set(stickyComposerModelSelectionAtom, null);
   appAtomRegistry.set(modelOptionMemoryAtom, {});
+  appAtomRegistry.set(userInputDraftsAtom, {});
   appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
   composerAttachmentCleanupMocks.remove.mockClear();
   composerAttachmentCleanupMocks.releaseUploads.mockReset();
@@ -1589,6 +1596,25 @@ describe("mobile composer drafts", () => {
     });
   });
 
+  it("keeps answers typed to an open question across a relaunch, until its environment goes", async () => {
+    const key = userInputDraftKey("environment-1", "thread-1", "request-1");
+    setUserInputDrafts({ [key]: { plan: { customAnswer: "Dual write" }, size: DRAFT_OPTION } });
+    await saveUserInputDrafts();
+
+    appAtomRegistry.set(userInputDraftsAtom, {});
+    resetComposerDraftsLoadState();
+    setUserInputDrafts({ [key]: { plan: { customAnswer: "Typed while loading" } } });
+    await saveUserInputDrafts();
+    const restored = {
+      [key]: { plan: { customAnswer: "Typed while loading" }, size: DRAFT_OPTION },
+    };
+    expect(appAtomRegistry.get(userInputDraftsAtom)).toEqual(restored);
+    expect(JSON.parse(composerDraftFileMocks.getDocument()).questionAnswers).toEqual(restored);
+
+    await clearComposerDraftsEnvironment(EnvironmentId.make("environment-1"));
+    expect(composerDraftFileMocks.getDocument()).not.toContain("Typed while loading");
+  });
+
   it.each(["read", "decode"] as const)(
     "preserves saved drafts and attachment files when the draft %s fails",
     async (failure) => {
@@ -1666,9 +1692,15 @@ describe("mobile composer drafts", () => {
       signedOutDrafts: { "account-a": { drafts: {}, queuedMessages: [unreadableMessage] } },
     });
     const savedDocument = () => JSON.parse(composerDraftFileMocks.getDocument());
+    const questionAnswers = {
+      [userInputDraftKey(environmentId, "thread-1", "request-1")]: {
+        plan: { customAnswer: "Dual write" },
+      },
+    };
 
     await waitForComposerDraftsLoaded();
     setComposerDraftText(key, "Typed over it");
+    setUserInputDrafts(questionAnswers);
     await flushComposerDrafts();
     expect(savedDocument()).toMatchObject({
       drafts: { [key]: { text: "Typed over it" } },
@@ -1683,13 +1715,16 @@ describe("mobile composer drafts", () => {
     resetComposerDraftsLoadState();
     await restoreCloudComposerDrafts("account-b");
     expect(savedDocument().unreadableDrafts).toBeUndefined();
+    expect(appAtomRegistry.get(userInputDraftsAtom)).toEqual({});
     expect(savedDocument().signedOutDrafts["account-a"]).toMatchObject({
+      questionAnswers,
       unreadableDrafts: [{ key, draft: unreadable }],
       queuedMessages: [unreadableMessage],
     });
 
     await restoreCloudComposerDrafts("account-a");
     expect(savedDocument()).toMatchObject({
+      questionAnswers,
       drafts: { [key]: { text: "Typed over it" } },
       unreadableDrafts: [{ key, draft: unreadable }],
       signedOutDrafts: { "account-a": { queuedMessages: [unreadableMessage] } },

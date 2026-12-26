@@ -74,16 +74,19 @@ export function QuestionAttachments(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
   useEffect(() => () => releaseFocus(), []);
   // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
-  // iOS's pending autocorrection. The input owns its text; the only outside write is an option
-  // selection clearing the draft.
+  // iOS's pending autocorrection. The input owns its text; the only outside writes are an option
+  // selection clearing the draft, and a saved answer read before the user typed here.
   const inputRef = useRef<TextInputInstance>(null);
-  const [initialText] = useState(props.value);
+  const [initial, setInitial] = useState({ text: props.value, focused: false });
   const nativeText = useRef(props.value);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an option selection's cleared draft into the uncontrolled native input
+  const edited = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes a cleared or restored draft into the uncontrolled native input
   useEffect(() => {
-    if (props.value !== "" || nativeText.current === "") return;
-    nativeText.current = "";
-    inputRef.current?.clear();
+    if (props.value === nativeText.current) return;
+    if (props.value !== "" && edited.current) return;
+    nativeText.current = props.value;
+    if (props.value === "") inputRef.current?.clear();
+    else setInitial({ text: props.value, focused: focusedRef.current });
   }, [props.value]);
   const append = (
     key: string,
@@ -203,11 +206,14 @@ export function QuestionAttachments(props: {
       <TextInputWrapper onPaste={paste}>
         <TextInput
           ref={inputRef}
-          defaultValue={initialText}
+          key={initial.text}
+          autoFocus={initial.focused}
+          defaultValue={initial.text}
           multiline={props.question.initialAnswer !== undefined}
           submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
           editable={!props.disabled}
           onChangeText={(text) => {
+            edited.current = true;
             nativeText.current = text;
             props.onChangeText(text);
           }}

@@ -33,6 +33,7 @@ import {
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
   onThreadRequestsResolved,
+  onThreadRequestsResolvedWithDrafts,
   appendUnsentAnswers,
   displacedCustomAnswer,
   pruneResolvedUserInputDrafts,
@@ -236,6 +237,32 @@ describe("announcing resolved thread requests", () => {
       pendingRequestIds: [],
       unansweredRequestIds: [first],
     });
+  });
+
+  it("settles once with the latest state when questions open and close while drafts load", () => {
+    const registry = AtomRegistry.make();
+    const draftsLoadedAtom = Atom.make(false).pipe(Atom.keepAlive);
+    const settled: ThreadRequestsResolved[] = [];
+    const unsubscribe = onThreadRequestsResolvedWithDrafts({
+      registry,
+      draftsLoadedAtom,
+      settle: (event) => settled.push(event),
+    });
+    using _ = { [Symbol.dispose]: unsubscribe };
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+    announce([]);
+    announce([{ id: first, status: "pending" }]);
+    announce([{ id: first, status: "cancelled" }]);
+    announce([
+      { id: first, status: "cancelled" },
+      { id: second, status: "pending" },
+    ]);
+    expect(settled).toEqual([]);
+
+    registry.set(draftsLoadedAtom, true);
+    expect(settled).toEqual([
+      { environmentId, threadId, pendingRequestIds: [second], unansweredRequestIds: [first] },
+    ]);
   });
 });
 

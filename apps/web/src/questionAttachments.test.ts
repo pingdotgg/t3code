@@ -32,10 +32,12 @@ import {
   holdQuestionAttachmentPreparation,
   setQuestionAttachmentsAside,
   trackPendingUserInputRequest,
-  usePendingUserInputAnswers,
-  usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
+import {
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+} from "./questionAnswerStore";
 
 const release = vi.hoisted(() => vi.fn());
 vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release }));
@@ -362,4 +364,70 @@ it("persists question voice drafts while pending and stops writing once resolved
   expect(draft.readStoredText()).toBeNull();
   draft.commitStoredText("ignored after resolved announcement");
   expect(usePendingUserInputAnswers.getState()[requestKey]).toBeUndefined();
+});
+
+it("keeps what each window typed for one request, across a reload", async () => {
+  vi.useFakeTimers();
+  const saved = new Map<string, string>();
+  const onPageHide: Array<() => void> = [];
+  vi.stubGlobal("window", {
+    addEventListener: (type: string, listener: () => void) => {
+      if (type === "pagehide") onPageHide.push(listener);
+    },
+    localStorage: {
+      getItem: (name: string) => saved.get(name) ?? null,
+      setItem: (name: string, value: string) => void saved.set(name, value),
+      removeItem: (name: string) => void saved.delete(name),
+    },
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+  const openWindow = async () => {
+    vi.resetModules();
+    const store = await import("./questionAnswerStore");
+    return {
+      ...store,
+      answers: store.usePendingUserInputAnswers.getState,
+      type: (key: string, question: string, customAnswer: string) =>
+        store.usePendingUserInputAnswers.setState((answers) => ({
+          ...answers,
+          [key]: { ...answers[key], [question]: { customAnswer } },
+        })),
+    };
+  };
+  const asked = userInputDraftKey("kept", threadId, "asked");
+  const removed = userInputDraftKey("removed", threadId, "asked");
+  const before = await openWindow();
+  before.type(asked, "q1", "draft");
+  vi.runAllTimers();
+
+  const first = await openWindow();
+  const second = await openWindow();
+  second.usePendingUserInputQuestionIndex.setState({ [asked]: 1, [removed]: 1 });
+  second.type(asked, "q2", "second");
+  second.type(removed, "q1", "Private");
+  vi.advanceTimersByTime(100);
+  first.type(asked, "q1", "changed");
+  vi.runAllTimers();
+  expect(first.answers()).toEqual({ [asked]: { q1: { customAnswer: "changed" } } });
+  expect(second.answers()[asked]).toEqual({
+    q1: { customAnswer: "draft" },
+    q2: { customAnswer: "second" },
+  });
+
+  first.clearQuestionAnswersEnvironment(EnvironmentId.make("removed"));
+  second.type(asked, "q2", "second, edited");
+  for (const hide of onPageHide) hide();
+  const reloaded = await openWindow();
+  expect(reloaded.answers()).toEqual({
+    [asked]: { q1: { customAnswer: "changed" }, q2: { customAnswer: "second, edited" } },
+  });
+  expect(reloaded.usePendingUserInputQuestionIndex.getState()).toEqual({ [asked]: 1 });
+
+  // The request closed.
+  reloaded.usePendingUserInputAnswers.setState({}, true);
+  vi.runAllTimers();
+  expect((await openWindow()).answers()).toEqual({});
 });

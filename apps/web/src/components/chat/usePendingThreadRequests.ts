@@ -53,10 +53,12 @@ import {
   moveDraftAttachments,
   questionAttachmentDraftId,
   setQuestionAttachmentsAside,
-  usePendingUserInputAnswers,
-  usePendingUserInputQuestionIndex,
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
+import {
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+} from "../../questionAnswerStore";
 import {
   derivePendingApprovals,
   derivePendingUserInputs,
