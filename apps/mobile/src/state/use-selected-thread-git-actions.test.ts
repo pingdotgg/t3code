@@ -80,13 +80,17 @@ vi.mock("./threads", () => ({
       input,
     }: {
       environmentId: string;
-      input: { branch: string; worktreePath: string | null };
+      input: { branch: string; worktreePath?: string | null; expectedBranch?: string | null };
     }) => {
       state.metadataRequests.push({ environmentId, branch: input.branch });
       if (!state.scopes.has(AuthOrchestrationOperateScope)) {
         return AsyncResult.failure(Cause.fail(new Error("Task operation denied")));
       }
-      Object.assign(state.thread, input);
+      const { expectedBranch, ...next } = input;
+      if (expectedBranch !== undefined && expectedBranch !== state.thread.branch) {
+        return AsyncResult.failure(Cause.fail(new Error("Thread branch changed")));
+      }
+      Object.assign(state.thread, next);
       return AsyncResult.success(undefined);
     },
   },
@@ -183,6 +187,19 @@ describe("thread Git mutation permissions", () => {
     expect(state.pushes).toBe(1);
     expect(state.thread.branch).toBe("main");
     expect(state.metadataRequests).toEqual([]);
+  });
+
+  it("keeps a thread that moved while its commit on a new branch ran where it is", async () => {
+    state.scopes.add(AuthOrchestrationOperateScope);
+    state.afterGitAction = () => {
+      state.thread = { ...state.thread, branch: "later", worktreePath: "/repo-later" };
+    };
+    await useSelectedThreadGitActions().onRunSelectedThreadGitAction({
+      action: "commit",
+      featureBranch: true,
+    });
+    expect(state.thread).toMatchObject({ branch: "later", worktreePath: "/repo-later" });
+    expect(state.results.map((result) => result.type)).toEqual(["success"]);
   });
 
   it("runs a tracked repository's actions in its folder without touching the thread", async () => {
