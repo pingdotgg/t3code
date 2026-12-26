@@ -22,16 +22,27 @@ import * as ConnectorGuard from "./connectors/ConnectorGuard.ts";
 import * as DecisionQueueStore from "./policy/DecisionQueueStore.ts";
 import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
 import * as ThreadNotices from "./ThreadNotices.ts";
+import * as MachineTunnelHub from "./team/MachineTunnelHub.ts";
+import * as MultiplayerThreadsService from "./team/MultiplayerThreadsService.ts";
+import * as teamHttpRoutes from "./team/teamHttpRoutes.ts";
+import * as TeamMeshService from "./team/TeamMeshService.ts";
 import * as WebsiteAccessService from "./websiteAccess/WebsiteAccessService.ts";
 import * as WebsiteActionExecutor from "./websiteAccess/WebsiteActionExecutor.ts";
 import * as WebsiteGrantStore from "./websiteAccess/WebsiteGrantStore.ts";
 
-/** T4's HTTP routes: connector sign-ins, Muse's worker API, the page editor's frame, share links. */
+/** T4's HTTP routes: connector sign-ins, Muse's worker API, the page editor's frame, share links, team mesh. */
 export const layerRoutes = Layer.mergeAll(
   SignInCallbackRoute.layer,
   MuseRoutes.layer,
   ArtifactFrameRoute.layer,
   ArtifactShareRoutes.layer,
+  teamHttpRoutes.layer,
+);
+
+/** Multiplayer team mesh, reverse proxy tunnel hub, and live thread collaboration services. */
+export const layerTeamServices = TeamMeshService.layer.pipe(
+  Layer.provideMerge(MachineTunnelHub.layer),
+  Layer.provideMerge(MultiplayerThreadsService.layer),
 );
 
 /** Lets hosted agents read approved sites through the server's browser. */

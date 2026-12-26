@@ -90,6 +90,7 @@
     "./speech": "./src/speech.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
     "./t4Notice": "./src/t4Notice.ts",
+    "./teamMesh": "./src/teamMesh.ts",
     "./terminal": "./src/terminal.ts",
     "./threadMetadataMcp": "./src/threadMetadataMcp.ts",
     "./threadPullRequest": "./src/threadPullRequest.ts",

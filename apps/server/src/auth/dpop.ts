@@ -68,11 +68,26 @@ export const checkRequestDpopProof = Effect.fn("dpop.checkRequestDpopProof")(fun
       diagnostic: "Invalid DPoP request URL.",
     });
   }
+  const forwardedHost = input.request.headers["x-forwarded-host"];
+  const forwardedPrefix = input.request.headers["x-forwarded-prefix"];
+  const verificationUrl = new URL(url.value.href);
+  if (
+    typeof forwardedPrefix === "string" &&
+    /^\/api\/t4\/proxy\/[A-Za-z0-9._-]+$/u.test(forwardedPrefix)
+  ) {
+    if (
+      typeof forwardedHost === "string" &&
+      /^[A-Za-z0-9._-]+(?::\d{1,5})?$/u.test(forwardedHost.trim())
+    ) {
+      verificationUrl.host = forwardedHost.trim();
+    }
+    verificationUrl.pathname = `${forwardedPrefix}${verificationUrl.pathname}`;
+  }
   const now = yield* DateTime.now;
   const result = verifyDpopProof({
     proof,
     method: input.request.method,
-    url: url.value.href,
+    url: verificationUrl.href,
     nowEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
     ...(input.expectedThumbprint ? { expectedThumbprint: input.expectedThumbprint } : {}),
     ...(input.expectedAccessToken ? { expectedAccessToken: input.expectedAccessToken } : {}),

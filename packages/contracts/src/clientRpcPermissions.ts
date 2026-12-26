@@ -177,6 +177,20 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
+  // Team mesh links, approvals, and machine policies hand out or change access.
+  [WS_METHODS.teamJoinLinksCreate]: AuthAccessWriteScope,
+  [WS_METHODS.teamJoinLinksRevoke]: AuthAccessWriteScope,
+  [WS_METHODS.teamJoinRequestsResolve]: AuthAccessWriteScope,
+  [WS_METHODS.teamMachineAccessSet]: AuthAccessWriteScope,
+  [WS_METHODS.teamMachineAccessDelete]: AuthAccessWriteScope,
+  [WS_METHODS.teamMeshCreateOnboardToken]: AuthOrchestrationOperateScope,
+  // Multiplayer thread collaboration, notes, handoffs, and member BYOS credentials.
+  [WS_METHODS.teamThreadSharingSet]: AuthOrchestrationOperateScope,
+  [WS_METHODS.teamThreadNotesAdd]: AuthOrchestrationOperateScope,
+  [WS_METHODS.teamThreadSendToTeammate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.teamThreadInboxResolve]: AuthOrchestrationOperateScope,
+  [WS_METHODS.teamMemberProvidersSave]: AuthOrchestrationOperateScope,
+  [WS_METHODS.teamMemberProvidersRemove]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

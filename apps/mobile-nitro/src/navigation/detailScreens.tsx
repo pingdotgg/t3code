@@ -48,6 +48,7 @@ import { ThreadAgentsScreen } from "../features/thread/ThreadAgentsScreen.tsx";
 import { ThreadBackgroundWorkScreen } from "../features/thread/ThreadBackgroundWorkScreen.tsx";
 import { NativeChildWorkSheet } from "../features/thread/NativeChildWorkSheet.tsx";
 import { ThreadGuestShareScreen } from "../features/thread/ThreadGuestShareScreen.tsx";
+import { ThreadTeamScreen } from "../features/team/ThreadTeamScreen.tsx";
 import { ThreadHandoffSheet } from "../features/thread/ThreadHandoffSheet.tsx";
 import { ThreadPullRequestsScreen } from "../features/thread/ThreadPullRequestsScreen.tsx";
 import { ThreadScreen } from "../features/thread/ThreadScreen.tsx";
@@ -302,6 +303,11 @@ export function detailScreens(m: MessageResolver) {
         name="ThreadGuestShare"
         component={ThreadGuestShareScreen}
         options={{ title: m(msg("Share with guest")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadTeam"
+        component={ThreadTeamScreen}
+        options={{ title: m(msg("Team collaboration")) }}
       />
       <DetailStack.Screen
         name="ThreadHandoff"

@@ -233,6 +233,8 @@ export const PeerLinkClientPairingRequest = Schema.Struct({
   scopes: Schema.Array(AuthEnvironmentScope),
   /** The client's name there, shown in Connections here. */
   clientLabel: TrimmedNonEmptyString,
+  /** Optional company member id when a Hub brokers a scoped teammate session on this machine. */
+  memberId: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * Set when the pairing is for a link from another environment, not for the client itself: the
    * credential is then a link pairing code at this access, and `scopes` is not used.

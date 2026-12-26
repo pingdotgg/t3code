@@ -25,6 +25,7 @@ import {
 } from "./AboutScreens.tsx";
 import { AccessClientScreen } from "./AccessClientScreen.tsx";
 import { AccessEnvironmentScreen, AccessScreen } from "./AccessScreen.tsx";
+import { TeamMissionControlScreen } from "../team/TeamMissionControlScreen.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
 import { AppearanceScreen } from "./AppearanceScreen.tsx";
 import { ArchiveScreen } from "./ArchiveScreen.tsx";
@@ -139,6 +140,12 @@ export function SettingsTab() {
         name="Access"
         component={AccessScreen}
         options={{ title: m(msg("Sharing & access")) }}
+      />
+      <SettingsStack.Screen
+        name="Team"
+        component={TeamMissionControlScreen}
+        getId={() => "Team"}
+        options={{ title: m(msg("Team & machines")) }}
       />
       <SettingsStack.Screen
         name="AccessEnvironment"

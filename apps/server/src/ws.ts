@@ -103,6 +103,7 @@ import {
 } from "@t3tools/contracts/relayClient";
 import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { makeCompanyMemberFence } from "./t4/companyMemberFence.ts";
+import * as MultiplayerThreadsService from "./t4/team/MultiplayerThreadsService.ts";
 import * as T4WsRpc from "./t4/T4WsRpc.ts";
 import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
 import {
@@ -3279,7 +3280,14 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       >();
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const member = makeCompanyMemberFence(currentSession, threadManagement.getThreadShell);
+      const multiplayerThreads = yield* Effect.serviceOption(
+        MultiplayerThreadsService.MultiplayerThreadsService,
+      );
+      const member = makeCompanyMemberFence(
+        currentSession,
+        threadManagement.getThreadShell,
+        Option.getOrUndefined(multiplayerThreads)?.canMemberCollaborate,
+      );
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
@@ -3477,7 +3485,14 @@ const layerWsRpc = (
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-        const member = makeCompanyMemberFence(currentSession, threadManagement.getThreadShell);
+        const multiplayerThreads = yield* Effect.serviceOption(
+          MultiplayerThreadsService.MultiplayerThreadsService,
+        );
+        const member = makeCompanyMemberFence(
+          currentSession,
+          threadManagement.getThreadShell,
+          Option.getOrUndefined(multiplayerThreads)?.canMemberCollaborate,
+        );
         const intakeContext = yield* Effect.context<
           | ThreadManagementService.ThreadManagementService
           | ThreadLaunchService.ThreadLaunchService

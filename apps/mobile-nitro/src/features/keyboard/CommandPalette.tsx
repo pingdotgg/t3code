@@ -583,6 +583,13 @@ function OpenCommandPaletteContent() {
           run: () => openTabDetail("Chats", "ThreadGuestShare", activeThreadRef),
         });
       }
+      actions.push({
+        key: "teamCollaboration",
+        kind: "action",
+        title: m(msg("Team collaboration")),
+        searchTerms: ["team", "share", "notes", "presence", "handoff", "multiplayer"],
+        run: () => openTabDetail("Chats", "ThreadTeam", activeThreadRef),
+      });
       if (
         canMoveWorkspace &&
         activeThread != null &&

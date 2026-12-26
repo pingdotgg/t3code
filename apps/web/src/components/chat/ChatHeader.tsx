@@ -52,6 +52,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ThreadMultiplayerBar } from "../team/ThreadMultiplayerBar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ThreadWorkKind } from "@t3tools/contracts/threadWorkKind";
 import { resolveProjectCompanyContext } from "~/companyWorkspace";
@@ -542,7 +543,16 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {isServerThread ? (
+        <>
+          <ThreadMultiplayerBar
+            environmentId={activeThreadEnvironmentId}
+            projectId={companyContext?.company.id ?? activeProject?.id ?? null}
+            threadId={activeThreadId}
+          />
+          <GuestShareIndicator threadRef={activeThreadRef} />
+        </>
+      ) : null}
     </div>
   );
 });

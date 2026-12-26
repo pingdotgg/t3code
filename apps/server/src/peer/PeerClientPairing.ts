@@ -1,4 +1,8 @@
-import { type AuthEnvironmentScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import {
+  type AuthEnvironmentScope,
+  AuthStandardClientScopes,
+  companyMemberSubject,
+} from "@t3tools/contracts/auth";
 import type { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
@@ -73,6 +77,8 @@ export class PeerClientPairing extends Context.Service<
       client: {
         readonly sessionId: AuthSessionId;
         readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+        readonly memberId?: string;
+        readonly label?: string;
       },
     ) => Effect.Effect<PeerLinkClientPairingResult, PeerLinkError>;
     /**
@@ -142,7 +148,10 @@ const makeIssuer = Effect.gen(function* () {
         callerSessionId: caller.sessionId,
         scopes,
         ttl: CLIENT_PAIRING_TTL,
-        label: `${clientLabel} · via ${via}`,
+        label: request.memberId !== undefined ? clientLabel : `${clientLabel} · via ${via}`,
+        ...(request.memberId !== undefined
+          ? { subject: companyMemberSubject(request.memberId) }
+          : {}),
       })
       .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
     return { credential: issued.credential, expiresAt: issued.expiresAt };
@@ -243,7 +252,11 @@ const make = Effect.gen(function* () {
   });
 
   const request: PeerClientPairing["Service"]["request"] = (input, client) =>
-    ask(input, client.sessionId, (clientLabel) => ({ scopes: client.scopes, clientLabel }));
+    ask(input, client.sessionId, (clientLabel) => ({
+      scopes: client.scopes,
+      clientLabel: client.label ?? clientLabel,
+      ...(client.memberId !== undefined ? { memberId: client.memberId } : {}),
+    }));
 
   const requestForLink: PeerClientPairing["Service"]["requestForLink"] = (input, client) =>
     ask(input, client.sessionId, (clientLabel) => ({

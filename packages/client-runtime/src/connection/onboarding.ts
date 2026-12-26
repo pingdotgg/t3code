@@ -133,7 +133,9 @@ const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.reso
 );
 
 function bearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
-  return `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
+  const parsed = new URL(httpBaseUrl);
+  const prefix = parsed.pathname.replace(/\/+$/u, "");
+  return `bearer:${environmentId}:${parsed.origin}${prefix}`;
 }
 
 function differentMachineError(label: string) {

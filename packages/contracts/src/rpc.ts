@@ -599,6 +599,51 @@ import {
   WebsiteRecipesListResult,
 } from "./websiteAccess.ts";
 import {
+  MemberProviderAccount,
+  MemberProviderAccountListResult,
+  MemberProviderAccountRemoveInput,
+  MemberProviderAccountRemoveResult,
+  MemberProviderAccountSaveInput,
+  TeamJoinLinkCreateInput,
+  TeamJoinLinkCreateResult,
+  TeamJoinLinkListInput,
+  TeamJoinLinkListResult,
+  TeamJoinLinkRevokeInput,
+  TeamJoinLinkRevokeResult,
+  TeamJoinRequest,
+  TeamJoinRequestListInput,
+  TeamJoinRequestListResult,
+  TeamJoinRequestResolveInput,
+  TeamMachineAccessDeleteInput,
+  TeamMachineAccessDeleteResult,
+  TeamMachineAccessGrant,
+  TeamMachineAccessListInput,
+  TeamMachineAccessListResult,
+  TeamMachineAccessSetInput,
+  TeamMachineBrokerInput,
+  TeamMachineBrokerResult,
+  TeamMachineOnboardTokenCreateInput,
+  TeamMachineOnboardTokenResult,
+  TeamMeshError,
+  TeamMeshMachinesInput,
+  TeamMeshMachinesResult,
+  TeamPresenceSnapshot,
+  TeamProxyTicketResult,
+  ThreadInboxItem,
+  ThreadInboxListResult,
+  ThreadInboxResolveInput,
+  ThreadInboxResolveResult,
+  ThreadPresenceUpdateInput,
+  ThreadSendToTeammateInput,
+  ThreadSharingGetInput,
+  ThreadSharingSetInput,
+  ThreadSharingState,
+  ThreadTeamNote,
+  ThreadTeamNoteAddInput,
+  ThreadTeamNoteListInput,
+  ThreadTeamNoteListResult,
+} from "./teamMesh.ts";
+import {
   Connector,
   ConnectorError,
   ConnectorGoogleSignInStartInput,
@@ -850,6 +895,30 @@ export const WS_METHODS = {
   websiteAccessExitHumanSignIn: "websiteAccess.exitHumanSignIn",
   websiteAccessRevokeGrant: "websiteAccess.revokeGrant",
   websiteAccessListRecipes: "websiteAccess.listRecipes",
+  teamJoinLinksList: "team.joinLinks.list",
+  teamJoinLinksCreate: "team.joinLinks.create",
+  teamJoinLinksRevoke: "team.joinLinks.revoke",
+  teamJoinRequestsList: "team.joinRequests.list",
+  teamJoinRequestsResolve: "team.joinRequests.resolve",
+  teamMachineAccessList: "team.machineAccess.list",
+  teamMachineAccessSet: "team.machineAccess.set",
+  teamMachineAccessDelete: "team.machineAccess.delete",
+  teamMeshMachines: "team.mesh.machines",
+  teamMeshBrokerMachine: "team.mesh.brokerMachine",
+  teamMeshProxyTicket: "team.mesh.proxyTicket",
+  teamMeshCreateOnboardToken: "team.mesh.createOnboardToken",
+  teamThreadSharingGet: "team.threadSharing.get",
+  teamThreadSharingSet: "team.threadSharing.set",
+  teamPresenceUpdate: "team.presence.update",
+  teamPresenceSubscribe: "team.presence.subscribe",
+  teamThreadNotesList: "team.threadNotes.list",
+  teamThreadNotesAdd: "team.threadNotes.add",
+  teamThreadSendToTeammate: "team.threadInbox.send",
+  teamThreadInboxList: "team.threadInbox.list",
+  teamThreadInboxResolve: "team.threadInbox.resolve",
+  teamMemberProvidersList: "team.memberProviders.list",
+  teamMemberProvidersSave: "team.memberProviders.save",
+  teamMemberProvidersRemove: "team.memberProviders.remove",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -1652,6 +1721,153 @@ const WsWebsiteAccessListRecipesRpc = Rpc.make(WS_METHODS.websiteAccessListRecip
   payload: WebsiteRecipesListInput,
   success: WebsiteRecipesListResult,
   error: websiteAccessErrors,
+});
+
+const teamMeshErrors = Schema.Union([TeamMeshError, EnvironmentAuthorizationError]);
+
+const WsTeamJoinLinksListRpc = Rpc.make(WS_METHODS.teamJoinLinksList, {
+  payload: TeamJoinLinkListInput,
+  success: TeamJoinLinkListResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamJoinLinksCreateRpc = Rpc.make(WS_METHODS.teamJoinLinksCreate, {
+  payload: TeamJoinLinkCreateInput,
+  success: TeamJoinLinkCreateResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamJoinLinksRevokeRpc = Rpc.make(WS_METHODS.teamJoinLinksRevoke, {
+  payload: TeamJoinLinkRevokeInput,
+  success: TeamJoinLinkRevokeResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamJoinRequestsListRpc = Rpc.make(WS_METHODS.teamJoinRequestsList, {
+  payload: TeamJoinRequestListInput,
+  success: TeamJoinRequestListResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamJoinRequestsResolveRpc = Rpc.make(WS_METHODS.teamJoinRequestsResolve, {
+  payload: TeamJoinRequestResolveInput,
+  success: TeamJoinRequest,
+  error: teamMeshErrors,
+});
+
+const WsTeamMachineAccessListRpc = Rpc.make(WS_METHODS.teamMachineAccessList, {
+  payload: TeamMachineAccessListInput,
+  success: TeamMachineAccessListResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamMachineAccessSetRpc = Rpc.make(WS_METHODS.teamMachineAccessSet, {
+  payload: TeamMachineAccessSetInput,
+  success: TeamMachineAccessGrant,
+  error: teamMeshErrors,
+});
+
+const WsTeamMachineAccessDeleteRpc = Rpc.make(WS_METHODS.teamMachineAccessDelete, {
+  payload: TeamMachineAccessDeleteInput,
+  success: TeamMachineAccessDeleteResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamMeshMachinesRpc = Rpc.make(WS_METHODS.teamMeshMachines, {
+  payload: TeamMeshMachinesInput,
+  success: TeamMeshMachinesResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamMeshBrokerMachineRpc = Rpc.make(WS_METHODS.teamMeshBrokerMachine, {
+  payload: TeamMachineBrokerInput,
+  success: TeamMachineBrokerResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamMeshProxyTicketRpc = Rpc.make(WS_METHODS.teamMeshProxyTicket, {
+  payload: Schema.Struct({}),
+  success: TeamProxyTicketResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamMeshCreateOnboardTokenRpc = Rpc.make(WS_METHODS.teamMeshCreateOnboardToken, {
+  payload: TeamMachineOnboardTokenCreateInput,
+  success: TeamMachineOnboardTokenResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamThreadSharingGetRpc = Rpc.make(WS_METHODS.teamThreadSharingGet, {
+  payload: ThreadSharingGetInput,
+  success: ThreadSharingState,
+  error: teamMeshErrors,
+});
+
+const WsTeamThreadSharingSetRpc = Rpc.make(WS_METHODS.teamThreadSharingSet, {
+  payload: ThreadSharingSetInput,
+  success: ThreadSharingState,
+  error: teamMeshErrors,
+});
+
+const WsTeamPresenceUpdateRpc = Rpc.make(WS_METHODS.teamPresenceUpdate, {
+  payload: ThreadPresenceUpdateInput,
+  success: Schema.Struct({ ok: Schema.Literal(true) }),
+  error: teamMeshErrors,
+});
+
+const WsTeamPresenceSubscribeRpc = Rpc.make(WS_METHODS.teamPresenceSubscribe, {
+  payload: Schema.Struct({}),
+  success: TeamPresenceSnapshot,
+  error: teamMeshErrors,
+  stream: true,
+});
+
+const WsTeamThreadNotesListRpc = Rpc.make(WS_METHODS.teamThreadNotesList, {
+  payload: ThreadTeamNoteListInput,
+  success: ThreadTeamNoteListResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamThreadNotesAddRpc = Rpc.make(WS_METHODS.teamThreadNotesAdd, {
+  payload: ThreadTeamNoteAddInput,
+  success: ThreadTeamNote,
+  error: teamMeshErrors,
+});
+
+const WsTeamThreadSendToTeammateRpc = Rpc.make(WS_METHODS.teamThreadSendToTeammate, {
+  payload: ThreadSendToTeammateInput,
+  success: ThreadInboxItem,
+  error: teamMeshErrors,
+});
+
+const WsTeamThreadInboxListRpc = Rpc.make(WS_METHODS.teamThreadInboxList, {
+  payload: Schema.Struct({}),
+  success: ThreadInboxListResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamThreadInboxResolveRpc = Rpc.make(WS_METHODS.teamThreadInboxResolve, {
+  payload: ThreadInboxResolveInput,
+  success: ThreadInboxResolveResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamMemberProvidersListRpc = Rpc.make(WS_METHODS.teamMemberProvidersList, {
+  payload: Schema.Struct({}),
+  success: MemberProviderAccountListResult,
+  error: teamMeshErrors,
+});
+
+const WsTeamMemberProvidersSaveRpc = Rpc.make(WS_METHODS.teamMemberProvidersSave, {
+  payload: MemberProviderAccountSaveInput,
+  success: MemberProviderAccount,
+  error: teamMeshErrors,
+});
+
+const WsTeamMemberProvidersRemoveRpc = Rpc.make(WS_METHODS.teamMemberProvidersRemove, {
+  payload: MemberProviderAccountRemoveInput,
+  success: MemberProviderAccountRemoveResult,
+  error: teamMeshErrors,
 });
 
 const museErrors = Schema.Union([MuseBridgeError, EnvironmentAuthorizationError]);
@@ -3547,6 +3763,30 @@ export const WsRpcGroup = RpcGroup.make(
   WsWebsiteAccessExitHumanSignInRpc,
   WsWebsiteAccessRevokeGrantRpc,
   WsWebsiteAccessListRecipesRpc,
+  WsTeamJoinLinksListRpc,
+  WsTeamJoinLinksCreateRpc,
+  WsTeamJoinLinksRevokeRpc,
+  WsTeamJoinRequestsListRpc,
+  WsTeamJoinRequestsResolveRpc,
+  WsTeamMachineAccessListRpc,
+  WsTeamMachineAccessSetRpc,
+  WsTeamMachineAccessDeleteRpc,
+  WsTeamMeshMachinesRpc,
+  WsTeamMeshBrokerMachineRpc,
+  WsTeamMeshProxyTicketRpc,
+  WsTeamMeshCreateOnboardTokenRpc,
+  WsTeamThreadSharingGetRpc,
+  WsTeamThreadSharingSetRpc,
+  WsTeamPresenceUpdateRpc,
+  WsTeamPresenceSubscribeRpc,
+  WsTeamThreadNotesListRpc,
+  WsTeamThreadNotesAddRpc,
+  WsTeamThreadSendToTeammateRpc,
+  WsTeamThreadInboxListRpc,
+  WsTeamThreadInboxResolveRpc,
+  WsTeamMemberProvidersListRpc,
+  WsTeamMemberProvidersSaveRpc,
+  WsTeamMemberProvidersRemoveRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,

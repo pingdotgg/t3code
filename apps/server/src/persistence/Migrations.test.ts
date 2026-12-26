@@ -85,6 +85,7 @@ describe("runMigrations", () => {
           { migration_id: 2, name: "ProjectionProjectsCompany" },
           { migration_id: 3, name: "Artifacts" },
           { migration_id: 4, name: "ArtifactShares" },
+          { migration_id: 5, name: "TeamMesh" },
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT title, content, status, client_request_id FROM muse_threads

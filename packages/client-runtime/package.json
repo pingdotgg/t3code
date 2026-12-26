@@ -321,6 +321,10 @@
     "./state/companyMembers": {
       "types": "./src/state/companyMembers.ts",
       "default": "./src/state/companyMembers.ts"
+    },
+    "./state/teamMesh": {
+      "types": "./src/state/teamMesh.ts",
+      "default": "./src/state/teamMesh.ts"
     }
   },
   "dependencies": {

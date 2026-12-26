@@ -498,6 +498,13 @@ export function CommandPalette(props: {
           run: () => navigation.navigate("ThreadGuestShare", activeThreadRef),
         });
       }
+      actions.push({
+        key: "teamCollaboration",
+        kind: "action",
+        title: gt`Team collaboration`,
+        searchTerms: ["team", "share", "notes", "presence", "handoff", "multiplayer"],
+        run: () => navigation.navigate("ThreadTeam", activeThreadRef),
+      });
       if (
         canMoveWorkspace &&
         activeThread != null &&

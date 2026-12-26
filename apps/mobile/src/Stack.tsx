@@ -74,6 +74,8 @@ import { ThreadGroupEditSheet } from "./features/threads/ThreadGroupEditSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
+import { TeamMissionControlScreen } from "./features/team/TeamMissionControlScreen";
+import { ThreadTeamSheet } from "./features/team/ThreadTeamSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
 import { ThreadHandoffSheet } from "./features/threads/ThreadHandoffSheet";
 import { ThreadBackgroundWorkSheet } from "./features/threads/ThreadBackgroundWorkSheet";
@@ -194,6 +196,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsAccess: msg("Sharing & access"),
+  SettingsTeam: msg("Team & machines"),
   SettingsAccessClient: msg("Client"),
   SettingsAccessEnvironment: msg("Sharing & access"),
   SettingsPairingLink: msg("New pairing link"),
@@ -293,6 +296,11 @@ const SETTINGS_SCREENS = {
   SettingsAccess: createNativeStackScreen({
     screen: SettingsAccessRouteScreen,
     linking: "settings/access",
+    options: settingsPage(),
+  }),
+  SettingsTeam: createNativeStackScreen({
+    screen: TeamMissionControlScreen,
+    linking: "settings/team",
     options: settingsPage(),
   }),
   SettingsAccessClient: createNativeStackScreen({
@@ -908,6 +916,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadGuestShare: createNativeStackScreen({
       screen: ThreadGuestShareSheet,
       options: sheetRoute({ detent: 0.5 }),
+    }),
+    ThreadTeam: createNativeStackScreen({
+      screen: ThreadTeamSheet,
+      options: sheetRoute({ detent: 0.72, androidMaxDetent: 0.92 }),
     }),
     ThreadWorkspaceFolder: createNativeStackScreen({
       screen: ThreadWorkspaceFolderRoute,

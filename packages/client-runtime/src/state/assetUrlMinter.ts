@@ -15,6 +15,15 @@ const requestAssetUrl = (input: AssetCreateUrlInput) => request(WS_METHODS.asset
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
   try {
+    if (relativeUrl.startsWith("/") && !relativeUrl.startsWith("//")) {
+      const base = new URL(httpBaseUrl);
+      const prefix = base.pathname.replace(/\/+$/u, "");
+      if (prefix !== "" && !relativeUrl.startsWith(`${prefix}/`)) {
+        const joined = new URL(relativeUrl, base.origin);
+        joined.pathname = `${prefix}${joined.pathname}`;
+        return joined.toString();
+      }
+    }
     return new URL(relativeUrl, httpBaseUrl).toString();
   } catch {
     return null;

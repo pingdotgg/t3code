@@ -14,6 +14,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 export function makeCompanyMemberFence(
   session: Pick<EnvironmentAuth.AuthenticatedSession, "subject" | "clientLabel" | "scopes">,
   getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"],
+  canCollaborate?: (threadId: ThreadId, memberId: string) => Effect.Effect<boolean>,
 ) {
   const memberId = companyMemberIdFromSubject(session.subject) ?? undefined;
   // A teammate who can manage access is an admin here and may change anyone's threads.
@@ -24,7 +25,12 @@ export function makeCompanyMemberFence(
     author:
       memberId === undefined ? undefined : { memberId, name: session.clientLabel ?? memberId },
     assertMayChange: (threadIds: ReadonlyArray<ThreadId>) =>
-      ThreadManagementService.assertMemberMayChange(getThreadShell, fencedMemberId, threadIds),
+      ThreadManagementService.assertMemberMayChange(
+        getThreadShell,
+        fencedMemberId,
+        threadIds,
+        canCollaborate,
+      ),
     /** Work that runs as the owner, such as routines and imports, stays with the owner and admins. */
     assertNotFenced: (what: string) =>
       fencedMemberId === undefined

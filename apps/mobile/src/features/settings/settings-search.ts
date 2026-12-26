@@ -35,6 +35,17 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`revoke`,
     msg({ context: "settings search keyword" })`permissions`,
   ],
+  SettingsTeam: [
+    msg({ context: "settings search keyword" })`team`,
+    msg({ context: "settings search keyword" })`mission control`,
+    msg({ context: "settings search keyword" })`machines`,
+    msg({ context: "settings search keyword" })`mesh`,
+    msg({ context: "settings search keyword" })`join link`,
+    msg({ context: "settings search keyword" })`quotas`,
+    msg({ context: "settings search keyword" })`byos`,
+    msg({ context: "settings search keyword" })`inbox`,
+    "tailscale",
+  ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
     msg({ context: "settings search keyword" })`alerts`,

@@ -302,8 +302,11 @@ export const issueRemoteDpopWebSocketTicket = Effect.fn(
 
 export function rpcSocketUrl(wsBaseUrl: string): URL {
   const url = new URL(wsBaseUrl);
-  if (url.pathname === "" || url.pathname === "/") {
+  const trimmed = url.pathname.replace(/\/+$/u, "");
+  if (trimmed === "") {
     url.pathname = "/ws";
+  } else if (!trimmed.endsWith("/ws")) {
+    url.pathname = `${trimmed}/ws`;
   }
   return url;
 }

@@ -89,6 +89,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "AccessClient":
     case "PairingLink":
       return "access";
+    case "Team":
+      return "team";
     case "Notifications":
       return "notifications";
     case "General":
@@ -231,6 +233,24 @@ function settingsSections(input: {
             "tailscale",
           ],
           open: openPage("Environments"),
+        },
+        {
+          id: "team",
+          icon: "network",
+          title: m(msg("Team & machines")),
+          disabled: input.environmentCount === 0,
+          terms: [
+            msg({ context: "settings search keyword" })`team`,
+            msg({ context: "settings search keyword" })`mission control`,
+            msg({ context: "settings search keyword" })`machines`,
+            msg({ context: "settings search keyword" })`mesh`,
+            msg({ context: "settings search keyword" })`join link`,
+            msg({ context: "settings search keyword" })`quotas`,
+            msg({ context: "settings search keyword" })`byos`,
+            msg({ context: "settings search keyword" })`inbox`,
+            "tailscale",
+          ],
+          open: openPage("Team"),
         },
         {
           id: "access",

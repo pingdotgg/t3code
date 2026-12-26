@@ -253,6 +253,7 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadTeam: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadWorkspace: {
     readonly environmentId: EnvironmentId;
@@ -329,6 +330,7 @@ export type SettingsRoutes = {
   Environment: { readonly environmentId: EnvironmentId };
   /** `side` is the list it shows; the page opens without one, on Environments. */
   Access: { readonly side?: "environments" | "clients" } | undefined;
+  Team: undefined;
   AccessEnvironment: { readonly environmentId: EnvironmentId };
   /** One client, by its row's key. */
   AccessClient: { readonly clientKey: string };

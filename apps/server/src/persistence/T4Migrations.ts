@@ -6,6 +6,7 @@ import MuseBridge from "./T4Migrations/001_MuseBridge.ts";
 import ProjectionProjectsCompany from "./T4Migrations/002_ProjectionProjectsCompany.ts";
 import Artifacts from "./T4Migrations/003_Artifacts.ts";
 import ArtifactShares from "./T4Migrations/004_ArtifactShares.ts";
+import TeamMesh from "./T4Migrations/005_TeamMesh.ts";
 
 // Upstream can allocate the next server migration id at any time.
 const entries = {
@@ -13,6 +14,7 @@ const entries = {
   "2_ProjectionProjectsCompany": ProjectionProjectsCompany,
   "3_Artifacts": Artifacts,
   "4_ArtifactShares": ArtifactShares,
+  "5_TeamMesh": TeamMesh,
 };
 const keys = Object.keys(entries);
 const table = "t4_sql_migrations";

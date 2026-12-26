@@ -55,6 +55,7 @@ import {
   MEMBERS_DESCRIPTION,
 } from "./companyPeople.logic";
 import { useCompanyMachines } from "./useCompanyRecords";
+import { TeamJoinLinksCard } from "../team/TeamJoinLinksCard";
 
 /** Our own failures explain themselves; anything else is a transport problem. */
 const failureMessage = (error: unknown) =>
@@ -97,6 +98,7 @@ export function CompanyPeopleSection(props: {
           </Button>
         ) : null}
       </div>
+      <TeamJoinLinksCard environmentId={props.environmentId} projectId={props.projectId} />
       {listing._tag === "Failure" ? (
         <p role="alert" className="text-sm text-destructive">
           {brainFailure(listing.cause).message}

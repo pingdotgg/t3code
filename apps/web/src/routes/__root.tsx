@@ -60,6 +60,7 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
+import { TEAM_JOIN_PAGE_PATH } from "@t3tools/contracts/teamMesh";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
@@ -82,7 +83,7 @@ export const Route = createRootRoute({
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
-    if (location.pathname === GUEST_PAGE_PATH) {
+    if (location.pathname === GUEST_PAGE_PATH || location.pathname === TEAM_JOIN_PAGE_PATH) {
       return {
         authGateState: {
           status: "guest",

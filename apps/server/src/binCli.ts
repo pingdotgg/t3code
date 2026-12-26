@@ -35,6 +35,7 @@ import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
 import type { themeCommand } from "./cli/theme.ts";
+import type { teamCommand } from "./cli/team.ts";
 import type { threadCommand } from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
 import type { triageCommand } from "./cli/triage.ts";
@@ -147,6 +148,7 @@ type LoadedCliSubcommand =
   | typeof sshHelperCommand
   | typeof servicePreflightCommand
   | typeof themeCommand
+  | typeof teamCommand
   | typeof traceCommand
   | typeof doctorCommand
   | typeof policyCommand
@@ -214,6 +216,11 @@ function makeSubcommandEntries(
       description:
         "Name this environment, or link other T4 environments so agents here can work there.",
       load: () => import("./cli/environment.ts").then((m) => m.environmentCommand),
+    },
+    {
+      name: "team",
+      description: "Join and manage machines on a T4 multiplayer team hub.",
+      load: () => import("./cli/team.ts").then((m) => m.teamCommand),
     },
     {
       name: "mcp",

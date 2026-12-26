@@ -801,6 +801,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
+    {
+      id: "thread-team",
+      title: m(msg("Team collaboration")),
+      icon: "person.2",
+      onPress: () => navigation.push("ThreadTeam", threadRef),
+    },
     ...(canMoveWorkspace
       ? [
           {

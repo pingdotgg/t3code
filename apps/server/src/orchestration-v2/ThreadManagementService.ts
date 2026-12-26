@@ -175,6 +175,7 @@ export const assertMemberMayChange = Effect.fn("ThreadManagement.assertMemberMay
   getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"],
   memberId: string | undefined,
   threadIds: ReadonlyArray<ThreadId>,
+  canCollaborate?: (threadId: ThreadId, memberId: string) => Effect.Effect<boolean>,
 ) {
   if (memberId === undefined) return;
   for (const threadId of threadIds) {
@@ -182,8 +183,11 @@ export const assertMemberMayChange = Effect.fn("ThreadManagement.assertMemberMay
       Effect.mapError(() => memberDenied("Could not check who started this thread.")),
     );
     if (shell !== null && shell.memberId !== memberId) {
+      if (canCollaborate !== undefined && (yield* canCollaborate(threadId, memberId))) {
+        continue;
+      }
       return yield* memberDenied(
-        "Only the teammate who started this thread can change it. Fork it to continue on your own.",
+        "Only the teammate who started this thread can change it. Ask them to share it or fork it to continue on your own.",
       );
     }
   }

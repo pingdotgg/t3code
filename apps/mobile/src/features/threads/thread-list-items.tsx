@@ -1998,6 +1998,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(canShareWithGuest
         ? [{ id: "share-guest", title: gt`Share with guest`, image: "person.badge.plus" }]
         : []),
+      { id: "team-collab", title: gt`Team collaboration`, image: "person.2" },
     ];
     const copyActions: MenuAction[] = [
       { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
@@ -2152,6 +2153,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       if (nativeEvent.event === "share-guest") {
         navigation.navigate("ThreadGuestShare", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
+      if (nativeEvent.event === "team-collab") {
+        navigation.navigate("ThreadTeam", {
           environmentId: thread.environmentId,
           threadId: thread.id,
         });

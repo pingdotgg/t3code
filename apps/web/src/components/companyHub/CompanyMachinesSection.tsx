@@ -43,6 +43,8 @@ import {
 import { type Member, memberFromRecord, MEMBERS_COLLECTION } from "./companyPeople.logic";
 import { InviteLinkDialog } from "./CompanyPeopleSection";
 import { useCompanyMachines, useCompanyRecords } from "./useCompanyRecords";
+import { MachineMeshPanel } from "../team/MachineMeshPanel";
+import { MemberProvidersSection } from "../team/MemberProvidersSection";
 
 const errorToast = (title: string, description: string) =>
   toastManager.add(stackedThreadToast({ type: "error", title, description }));
@@ -164,6 +166,7 @@ export function CompanyMachinesSection(props: {
           </Menu>
         ) : null}
       </div>
+      <MachineMeshPanel hubEnvironmentId={props.environmentId} projectId={props.projectId} />
       <div className="grid gap-2 sm:grid-cols-2">
         {machines.map((machine) => (
           <MachineCard
@@ -177,6 +180,7 @@ export function CompanyMachinesSection(props: {
           />
         ))}
       </div>
+      <MemberProvidersSection environmentId={props.environmentId} />
     </section>
   );
 }

@@ -25,6 +25,8 @@ import * as ArtifactStore from "./artifacts/ArtifactStore.ts";
 import { makeCompanyMemberFence } from "./companyMemberFence.ts";
 import * as ConnectorGuard from "./connectors/ConnectorGuard.ts";
 import * as PolicyKernelService from "./policy/PolicyKernelService.ts";
+import * as MultiplayerThreadsService from "./team/MultiplayerThreadsService.ts";
+import * as TeamMeshService from "./team/TeamMeshService.ts";
 import * as WebsiteAccessService from "./websiteAccess/WebsiteAccessService.ts";
 
 /** Every WebSocket call T4 adds. `ws.ts` leaves these out of upstream's groups. */
@@ -98,6 +100,30 @@ export const T4_WS_RPC_TAGS = [
   WS_METHODS.websiteAccessExitHumanSignIn,
   WS_METHODS.websiteAccessRevokeGrant,
   WS_METHODS.websiteAccessListRecipes,
+  WS_METHODS.teamJoinLinksList,
+  WS_METHODS.teamJoinLinksCreate,
+  WS_METHODS.teamJoinLinksRevoke,
+  WS_METHODS.teamJoinRequestsList,
+  WS_METHODS.teamJoinRequestsResolve,
+  WS_METHODS.teamMachineAccessList,
+  WS_METHODS.teamMachineAccessSet,
+  WS_METHODS.teamMachineAccessDelete,
+  WS_METHODS.teamMeshMachines,
+  WS_METHODS.teamMeshBrokerMachine,
+  WS_METHODS.teamMeshProxyTicket,
+  WS_METHODS.teamMeshCreateOnboardToken,
+  WS_METHODS.teamThreadSharingGet,
+  WS_METHODS.teamThreadSharingSet,
+  WS_METHODS.teamPresenceUpdate,
+  WS_METHODS.teamPresenceSubscribe,
+  WS_METHODS.teamThreadNotesList,
+  WS_METHODS.teamThreadNotesAdd,
+  WS_METHODS.teamThreadSendToTeammate,
+  WS_METHODS.teamThreadInboxList,
+  WS_METHODS.teamThreadInboxResolve,
+  WS_METHODS.teamMemberProvidersList,
+  WS_METHODS.teamMemberProvidersSave,
+  WS_METHODS.teamMemberProvidersRemove,
 ] as const;
 
 type T4WsRpcTag = (typeof T4_WS_RPC_TAGS)[number];
@@ -146,7 +172,13 @@ export const layer = (options: {
   T4WsRpcGroup.toLayer(
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
-      const member = makeCompanyMemberFence(options.session, threads.getThreadShell);
+      const teamMesh = yield* TeamMeshService.TeamMeshService;
+      const multiplayerThreads = yield* MultiplayerThreadsService.MultiplayerThreadsService;
+      const member = makeCompanyMemberFence(
+        options.session,
+        threads.getThreadShell,
+        multiplayerThreads.canMemberCollaborate,
+      );
       const artifacts = yield* ArtifactStore.ArtifactStore;
       const artifactShares = yield* ArtifactShares.ArtifactShares;
       /** An artifact belongs to whoever started the thread that made it. */
@@ -333,6 +365,75 @@ export const layer = (options: {
             Effect.map((recipes) => ({ recipes })),
             Effect.mapError(toWebsiteAccessRpcError),
           ),
+        [WS_METHODS.teamJoinLinksList]: ({ companyProjectId }) =>
+          teamMesh.listJoinLinks(companyProjectId).pipe(Effect.map((links) => ({ links }))),
+        [WS_METHODS.teamJoinLinksCreate]: (input) => teamMesh.createJoinLink(input),
+        [WS_METHODS.teamJoinLinksRevoke]: ({ linkId }) =>
+          teamMesh.revokeJoinLink(linkId).pipe(Effect.map((revoked) => ({ revoked }))),
+        [WS_METHODS.teamJoinRequestsList]: ({ companyProjectId }) =>
+          teamMesh
+            .listJoinRequests(companyProjectId)
+            .pipe(Effect.map((requests) => ({ requests }))),
+        [WS_METHODS.teamJoinRequestsResolve]: (input) =>
+          teamMesh.resolveJoinRequest(options.session, input),
+        [WS_METHODS.teamMachineAccessList]: ({ companyProjectId, environmentId }) =>
+          teamMesh
+            .listMachineAccess(companyProjectId, environmentId)
+            .pipe(Effect.map((grants) => ({ grants }))),
+        [WS_METHODS.teamMachineAccessSet]: (input) => teamMesh.setMachineAccess(input),
+        [WS_METHODS.teamMachineAccessDelete]: (input) =>
+          teamMesh.deleteMachineAccess(input).pipe(Effect.map((removed) => ({ removed }))),
+        [WS_METHODS.teamMeshMachines]: ({ companyProjectId }) =>
+          teamMesh
+            .listMeshMachines(options.session, companyProjectId)
+            .pipe(Effect.map((machines) => ({ machines }))),
+        [WS_METHODS.teamMeshBrokerMachine]: (input) =>
+          teamMesh.brokerMachineAccess(options.session, input),
+        [WS_METHODS.teamMeshProxyTicket]: () => teamMesh.issueProxyTicket(options.session),
+        [WS_METHODS.teamMeshCreateOnboardToken]: (input) =>
+          teamMesh.createOnboardToken(options.session, input),
+        [WS_METHODS.teamThreadSharingGet]: ({ threadId }) =>
+          multiplayerThreads.getSharing(threadId),
+        [WS_METHODS.teamThreadSharingSet]: (input) =>
+          member
+            .assertMayChange([input.threadId])
+            .pipe(Effect.andThen(multiplayerThreads.setSharing(input))),
+        [WS_METHODS.teamPresenceUpdate]: (input) =>
+          multiplayerThreads
+            .updatePresence(options.session, input)
+            .pipe(Effect.as({ ok: true as const })),
+        [WS_METHODS.teamPresenceSubscribe]: () => multiplayerThreads.subscribePresence,
+        [WS_METHODS.teamThreadNotesList]: ({ threadId }) =>
+          multiplayerThreads.listNotes(threadId).pipe(Effect.map((notes) => ({ notes }))),
+        [WS_METHODS.teamThreadNotesAdd]: (input) =>
+          multiplayerThreads.addNote(options.session, input),
+        [WS_METHODS.teamThreadSendToTeammate]: (input) =>
+          threads.getThreadShell(input.threadId).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.flatMap((shell) =>
+              multiplayerThreads.sendToTeammate(
+                options.session,
+                input,
+                shell?.title ?? "Untitled thread",
+              ),
+            ),
+          ),
+        [WS_METHODS.teamThreadInboxList]: () =>
+          multiplayerThreads.listInbox(options.session).pipe(Effect.map((items) => ({ items }))),
+        [WS_METHODS.teamThreadInboxResolve]: ({ inboxId }) =>
+          multiplayerThreads
+            .resolveInboxItem(options.session, inboxId)
+            .pipe(Effect.map((resolved) => ({ resolved }))),
+        [WS_METHODS.teamMemberProvidersList]: () =>
+          teamMesh
+            .listMemberProviders(options.session)
+            .pipe(Effect.map((accounts) => ({ accounts }))),
+        [WS_METHODS.teamMemberProvidersSave]: (input) =>
+          teamMesh.saveMemberProvider(options.session, input),
+        [WS_METHODS.teamMemberProvidersRemove]: (input) =>
+          teamMesh
+            .removeMemberProvider(options.session, input)
+            .pipe(Effect.map((removed) => ({ removed }))),
       });
     }),
   );
@@ -351,6 +452,8 @@ export const shared = Effect.gen(function* () {
     | MuseBridge.MuseBridge
     | CompanyBrain.CompanyBrain
     | CompanyBrainSource.CompanyBrainSource
+    | TeamMeshService.TeamMeshService
+    | MultiplayerThreadsService.MultiplayerThreadsService
   >();
   const bridge = yield* Effect.serviceOption(AgentBridgeHub.AgentBridgeHub);
   return {
@@ -368,6 +471,8 @@ export const shared = Effect.gen(function* () {
         MuseBridge.MuseBridge,
         CompanyBrain.CompanyBrain,
         CompanyBrainSource.CompanyBrainSource,
+        TeamMeshService.TeamMeshService,
+        MultiplayerThreadsService.MultiplayerThreadsService,
       )(services),
     ),
   };

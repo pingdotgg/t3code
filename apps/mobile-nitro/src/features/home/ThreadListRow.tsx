@@ -1407,6 +1407,12 @@ function ThreadListRowView(props: ThreadRowData) {
           threadId: thread.id,
         });
         return;
+      case "team-collab":
+        navigation.push("ThreadTeam", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+        return;
       case "move-workspace":
         navigation.push("ThreadWorkspace", {
           environmentId: thread.environmentId,
@@ -2189,6 +2195,7 @@ function threadRowMenu(input: {
     ...(input.canShareWithGuest
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
       : []),
+    { id: "team-collab", title: m(msg("Team collaboration")), image: "person.2" },
   ];
   const copy: RowMenuAction[] = [
     { id: "copy-thread", title: m(msg("Copy thread")), image: "text.bubble" },

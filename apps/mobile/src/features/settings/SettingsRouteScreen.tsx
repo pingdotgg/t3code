@@ -134,6 +134,7 @@ function ConfiguredSettingsRouteScreen() {
           onPress: openAccount,
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        teamRow(gt`Team & machines`, Object.keys(savedConnectionsById).length),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
         {
           id: "SettingsNotifications",
@@ -153,6 +154,7 @@ function LocalSettingsRouteScreen() {
     <SettingsList
       connections={[
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+        teamRow(gt`Team & machines`, Object.keys(savedConnectionsById).length),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
       ]}
     />
@@ -177,6 +179,16 @@ function accessRow(label: string, environmentCount: number): SettingsListRow {
     label,
     disabled: environmentCount === 0,
     target: "SettingsAccess",
+  };
+}
+
+function teamRow(label: string, environmentCount: number): SettingsListRow {
+  return {
+    id: "SettingsTeam",
+    icon: "person.2",
+    label,
+    disabled: environmentCount === 0,
+    target: "SettingsTeam",
   };
 }
 

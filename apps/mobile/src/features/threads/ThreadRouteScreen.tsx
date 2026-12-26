@@ -1565,6 +1565,18 @@ function ThreadRouteContent(
     props.inspectorPresentation ? null : selectedThreadDetailRef,
   );
   const activityItems: AppBarMenuItem[] = [];
+  if (selectedThread) {
+    activityItems.push({
+      id: "thread-team",
+      title: gt`Team collaboration`,
+      icon: "person.2",
+      onPress: () =>
+        navigation.navigate("ThreadTeam", {
+          environmentId: selectedThread.environmentId,
+          threadId: selectedThread.id,
+        }),
+    });
+  }
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",
