@@ -33,6 +33,8 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import { makeRestartSignal } from "../relay/restartSignal.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as TokenStore from "./tokenStore.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -43,6 +45,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
@@ -224,6 +227,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly issued: Effect.Effect<IssuedDpopToken, ConnectionAttemptError>;
     }
   >();
+
+  // A request sent before a long suspension may be lost, and every later attempt would share
+  // its timeout. Another service's exchange can hold the relay token lock, so it restarts too.
+  const renewals = makeRestartSignal();
+  const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  yield* wakeups.changes.pipe(
+    Stream.filter((reason) => reason === "application-active-long"),
+    Stream.runForEach(() => renewals.restart.pipe(Effect.andThen(relay.restartTokenExchange))),
+    Effect.forkScoped,
+  );
 
   // A route or host check hands its descriptor to the connect it leads to, once,
   // so the connect skips a round trip. Only over HTTPS or loopback: any other
@@ -552,6 +565,18 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           identity,
           input.directHttpBaseUrl,
         ).pipe(
+          // Inside the restart, so a timer that came due while suspended cannot end the new try.
+          Effect.timeoutOrElse({
+            duration: DPOP_AUTHORIZATION_TIMEOUT_MS,
+            orElse: () =>
+              Effect.fail(
+                new ConnectionTransientError({
+                  reason: "timeout",
+                  ...translatableDetail(msg("Timed out renewing the environment credential.")),
+                }),
+              ),
+          }),
+          renewals.restartable,
           Effect.flatMap((issued) =>
             tokenLock.withPermits(1)(
               Effect.gen(function* () {
@@ -585,16 +610,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               }),
             ),
           ),
-          Effect.timeoutOrElse({
-            duration: DPOP_AUTHORIZATION_TIMEOUT_MS,
-            orElse: () =>
-              Effect.fail(
-                new ConnectionTransientError({
-                  reason: "timeout",
-                  ...translatableDetail(msg("Timed out renewing the environment credential.")),
-                }),
-              ),
-          }),
           Effect.ensuring(
             tokenLock.withPermits(1)(
               Effect.sync(() => {
