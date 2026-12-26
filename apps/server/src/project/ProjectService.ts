@@ -61,6 +61,8 @@ export interface ProjectCreateInput extends ProjectCreatePayload {
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
   readonly expectedMissingWorkspaceRoot?: string;
+  /** Threads working in a folder under the old root continue in the same folder under the new one. */
+  readonly moveThreadFolders?: boolean;
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   /** Added to, and removed by path from, the list the project has when the update commits. */
@@ -680,6 +682,52 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const moveThreadFolders = Effect.fn("ProjectService.moveThreadFolders")(
+    function* (projectId: ProjectId, previousRoot: string, workspaceRoot: string) {
+      const snapshot = yield* threadProjections.getShellSnapshot({ projectId });
+      yield* Effect.forEach(
+        [...snapshot.threads, ...snapshot.archivedThreads],
+        ({ id: threadId }) =>
+          threadCommands.withLock(
+            threadId,
+            Effect.gen(function* () {
+              const thread = yield* threadProjections.getThread(threadId);
+              if (
+                thread.projectId !== projectId ||
+                thread.worktreePath === null ||
+                !isWithinRoot(path, thread.worktreePath, previousRoot)
+              )
+                return;
+              yield* eventSink.write({
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId }),
+                    type: "thread.metadata-updated",
+                    threadId,
+                    occurredAt: yield* DateTime.now,
+                    payload: {
+                      ...thread,
+                      worktreePath: path.join(
+                        workspaceRoot,
+                        path.relative(previousRoot, thread.worktreePath),
+                      ),
+                    },
+                  },
+                ],
+              });
+            }),
+          ),
+        { discard: true },
+      );
+    },
+    (effect, projectId) =>
+      Effect.mapError(
+        effect,
+        (cause) =>
+          new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause }),
+      ),
+  );
+
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
       const existing = yield* readRow(input.projectId);
@@ -699,6 +747,10 @@ export const make = Effect.gen(function* () {
             });
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+        // Before the root: a move that stops halfway is still recognised by its old root and finished.
+        if (input.moveThreadFolders === true) {
+          yield* moveThreadFolders(input.projectId, previousRoot, workspaceRoot);
+        }
       }
       const command = {
         type: "project.meta.update",
@@ -729,7 +781,9 @@ export const make = Effect.gen(function* () {
             const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
               Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
               Effect.catch((error) =>
-                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
+                Effect.succeed(
+                  WorkspacePaths.isUnreachableFolder(error) ? "missing" : "unreadable",
+                ),
               ),
             );
             if (root === "unreadable") {

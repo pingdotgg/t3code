@@ -28,6 +28,7 @@ import {
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -132,7 +133,10 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
   { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
 ) {
   get detail(): string {
-    return "GitLab CLI command failed.";
+    // Use the classified failure, never the upstream text, which can include credentials.
+    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
+      ? RESOURCE_NOT_FOUND
+      : "GitLab CLI command failed.";
   }
 
   override get message(): string {
@@ -351,7 +355,7 @@ export class GitLabCli extends Context.Service<
       readonly title: string;
       readonly bodyFile: string;
       readonly draft?: boolean;
-    }) => Effect.Effect<void, GitLabCliError>;
+    }) => Effect.Effect<GitLabMergeRequestSummary | undefined, GitLabCliError>;
 
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
@@ -585,7 +589,7 @@ export const make = Effect.gen(function* () {
           endpointOnly = isEndpointLimit(stderr);
           return classifyGlabFailure(stderr);
         },
-        notFoundDetail: "Merge request not found.",
+        notFoundDetail: RESOURCE_NOT_FOUND,
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
@@ -913,7 +917,7 @@ export const make = Effect.gen(function* () {
         );
         targetProjectId = targetProject.id;
       }
-      yield* execute({
+      const { stdout } = yield* execute({
         cwd: input.cwd,
         args: [
           "api",
@@ -934,6 +938,9 @@ export const make = Effect.gen(function* () {
         ],
         stdin: description,
       });
+      // Creation already succeeded. An unreadable reply falls back to branch lookup.
+      const decoded = decodeGitLabMergeRequestJson(stdout.trim());
+      return Result.isSuccess(decoded) ? decoded.success : undefined;
     }),
     getDefaultBranch: Effect.fn("GitLabCli.getDefaultBranch")(function (input) {
       return execute({

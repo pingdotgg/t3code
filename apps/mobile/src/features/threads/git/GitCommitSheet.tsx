@@ -314,7 +314,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                 <View
                   className={cn(
                     "size-5 items-center justify-center rounded-full",
-                    included ? "bg-primary" : "border border-input-border",
+                    included ? "bg-primary" : "border border-foreground/55",
                   )}
                 >
                   {included ? (
