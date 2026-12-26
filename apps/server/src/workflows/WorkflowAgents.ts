@@ -14,12 +14,7 @@ import type { IssueAddress } from "./WorkflowForge.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
-  {
-    reason: Schema.String,
-    final: Schema.optional(Schema.Boolean),
-    /** A read that saw the turn at work before it failed: the failure continues no earlier one. */
-    reached: Schema.optional(Schema.Boolean),
-  },
+  { reason: Schema.String, final: Schema.optional(Schema.Boolean) },
 ) {
   override get message(): string {
     return this.reason;

@@ -292,24 +292,13 @@ export const make = Effect.gen(function* () {
         left = Duration.toMillis(quiet);
       }
     });
-    // A wait that found the turn at work makes a later wait's failure a new drop of the link.
-    let reached = false;
     while (true) {
       const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
         threadId: turn.threadId,
         runId: turn.turnId,
         timeoutMs: Duration.toMillis(WAIT_PIECE),
-      }).pipe(
-        Effect.mapError((error) =>
-          reached && error.final !== true
-            ? new WorkflowAgentError({ reason: error.reason, reached })
-            : error,
-        ),
-      );
-      if (waited.timedOut) {
-        reached = true;
-        continue;
-      }
+      });
+      if (waited.timedOut) continue;
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
       // The newest activity carries a turn's error, so a failed turn needs no second read.

@@ -3765,16 +3765,14 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
 it.effect("a linked agent keeps its turn when only the wait for it lost the link", () =>
   Effect.gen(function* () {
     let drops = 1;
-    let reads = 0;
     const { boot, agents } = yield* harness(undefined, ({ service }) => ({
       ...service,
       result: (turn, options) =>
-        Effect.suspend(() => {
-          reads++;
-          return drops-- > 0
+        Effect.suspend(() =>
+          drops-- > 0
             ? Effect.fail(new WorkflowAgentError({ reason: "the link is down" }))
-            : service.result(turn, options);
-        }),
+            : service.result(turn, options),
+        ),
     }));
     yield* boot(
       Effect.gen(function* () {
@@ -3799,19 +3797,23 @@ it.effect("a linked agent keeps its turn when only the wait for it lost the link
         assert.deepStrictEqual(agents.interrupted, []);
         assert.equal((yield* workflows.get(runId)).run.result, "abc");
 
-        // A link that stays down is not waited on for ever: each turn is given up after three
-        // reads, stopped, and the workflow goes on to its fallback.
-        drops = Infinity;
+        // A link that stays down pauses the run instead: the turn is neither stopped nor done
+        // again, and resuming once the link is back takes the same turn's result.
+        drops = 2;
         const down = yield* workflows.start(
           "fallback",
           { project: "p1", environment: "env-b" },
           { idempotencyKey: "down" },
         );
-        yield* agents.started(down.runId, "second/0");
+        const paused = yield* workflows.waitFor(down.runId, status("completed", "paused"));
         assert.deepStrictEqual(
-          [reads, agents.interrupted.map((stop) => stop.turnId)],
-          [8, [`${down.runId}/first/0`, `${down.runId}/first/1`]],
+          [paused.status, paused.detail],
+          ["paused", "first: the link is down"],
         );
+        yield* workflows.resume(down.runId);
+        yield* agents.end(down.runId, "first/0", { output: { head: "def" } });
+        const resumed = yield* workflows.waitFor(down.runId, status("completed", "paused"));
+        assert.deepStrictEqual([resumed.result, agents.interrupted], ["def", []]);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

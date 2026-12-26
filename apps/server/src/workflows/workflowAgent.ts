@@ -28,6 +28,7 @@ import {
   type AgentModel,
   AgentResult,
   AgentTurn,
+  type WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
@@ -40,8 +41,6 @@ export interface AgentThread {
 }
 
 const CORRECTIONS = 2;
-// Reads of a linked turn's result that may fail in a row before the turn is taken for dead.
-const LOST_READS = 3;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
@@ -127,24 +126,21 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
   const agents = yield* WorkflowAgents;
   const { turn, startedAt } = watch;
   const threadOf = { threadId: turn.threadId, environment: turn.environment };
-  // A linked machine out of reach says nothing about its turn, so a step that would take the
-  // failure as the turn's death asks again first. Only reads that fail in a row count: one that
-  // saw the turn at work first is a new drop.
-  let lostReads = 0;
+  // A linked machine out of reach says nothing about its turn, so a step that returns its
+  // failure does not take it for the turn's death: the read is asked once more, and a link still
+  // down pauses the run with the turn left as it is. Only a turn known to be gone has failed.
+  const outOfReach = (error: WorkflowAgentError) =>
+    turn.environment !== undefined && error.final !== true;
   const resultOf = (quiet: number | undefined) =>
     agents.result(turn, { quiet: quiet === undefined ? undefined : Duration.millis(quiet) }).pipe(
       watch.onFailure === "pause"
         ? Function.identity
         : Function.flow(
-            Effect.retry({
-              while: (error) => {
-                if (turn.environment === undefined || error.final === true) return false;
-                lostReads = error.reached === true ? 1 : lostReads + 1;
-                return lostReads < LOST_READS;
-              },
-            }),
-            Effect.catch((error) =>
-              Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
+            Effect.retry({ times: 1, while: outOfReach }),
+            Effect.catchIf(
+              (error) => !outOfReach(error),
+              (error) =>
+                Effect.succeed<AgentResult>({ ending: "failed", detail: text(error), reply: "" }),
             ),
           ),
     );
@@ -471,7 +467,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         agents
           .interrupt(
             { ...threadOf(lost), turnId: lost.turnId },
-            { reason: "Its workflow could not read its result" },
+            { reason: "Its workflow step gave up on this turn" },
           )
           .pipe(
             Effect.retry({ times: 2 }),
