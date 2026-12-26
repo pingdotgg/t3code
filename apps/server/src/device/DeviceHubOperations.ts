@@ -616,25 +616,24 @@ export const makeDeviceHubOperations = (options: {
       const postShutdown = (path: string, body: Record<string, string>, timeout?: Duration.Input) =>
         postJson(path, body, "shutdown").pipe(
           Effect.flatMap((request) => hubJson(request, HubActionResult, "shutdown", timeout)),
-          Effect.flatMap((result) =>
-            result.ok
-              ? Effect.void
-              : Effect.when(
-                  waitForAdbListing(device.id, false, ANDROID_SLOW_EXIT_TIMEOUT),
-                  Effect.succeed(
-                    result.errors?.some(({ message }) =>
-                      HUB_EMULATOR_EXIT_TIMED_OUT.test(message),
-                    ) ?? false,
-                  ),
-                ).pipe(
-                  Effect.andThen(
-                    new DeviceOperationError({
-                      operation: "shutdown",
-                      reason: "hub_rejected",
-                      cause: result,
-                    }),
-                  ),
-                ),
+          Effect.flatMap(
+            Effect.fnUntraced(function* (result) {
+              if (result.ok) return;
+              const timedOut = result.errors?.some(({ message }) =>
+                HUB_EMULATOR_EXIT_TIMED_OUT.test(message),
+              );
+              if (
+                timedOut &&
+                (yield* waitForAdbListing(device.id, false, ANDROID_SLOW_EXIT_TIMEOUT))
+              ) {
+                return;
+              }
+              return yield* new DeviceOperationError({
+                operation: "shutdown",
+                reason: "hub_rejected",
+                cause: result,
+              });
+            }),
           ),
         );
       // serve-sim's shutdown closes its in-process capture session before it
