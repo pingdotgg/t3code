@@ -845,14 +845,19 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect(
-    "fails the turn on an ACP v2 idle error with details, settles its open tool, and accepts the next prompt",
-    () =>
+  it.effect.each([
+    { ending: "ACP v2 idle error", rpcError: false, restarts: false },
+    { ending: "prompt RPC error", rpcError: true, restarts: false },
+    { ending: "prompt RPC error that needs a restart", rpcError: true, restarts: true },
+  ])(
+    "fails the turn on: $ending, and lets only a surviving subagent finish",
+    ({ rpcError, restarts }) =>
       Effect.gen(function* () {
         const childSessionId = "mock-child-session-idle-error";
         let promptCount = 0;
         const acp = yield* openAcpHarness({
           flavor: {
+            restartRuntimeAfterPromptError: () => restarts,
             extractSubagentUpdate: (t) =>
               t.toolCallId === "tool-call-idle-error-subagent"
                 ? {
@@ -894,6 +899,12 @@ describe("AcpAdapter", () => {
                 }),
                 childSessionId,
               );
+              if (rpcError) {
+                return yield* acpRequestError({
+                  code: -32000,
+                  message: "Missing Authentication header",
+                });
+              }
               yield* ctrl.emitSessionUpdate(
                 u.state("idle", {
                   stopReason: "error",
@@ -910,20 +921,26 @@ describe("AcpAdapter", () => {
 
         const t1 = yield* acp.thread.turn("turn 1");
         if (t1.terminal.status !== "failed") return assert.fail("expected failed terminal");
-        assert.isTrue(t1.terminal.childTurnsContinue);
-        assert.deepEqual(t1.terminal.failure, {
-          class: "provider_error",
-          message: "Missing Authentication header",
-          code: "-32000",
-          retryable: null,
-        });
+        assert.equal(t1.terminal.childTurnsContinue === true, !restarts);
+        if (restarts) return;
+        if (!rpcError) {
+          assert.deepEqual(t1.terminal.failure, {
+            class: "provider_error",
+            message: "Missing Authentication header",
+            code: "-32000",
+            retryable: null,
+          });
+        }
         const items = acp.items();
         const byNative = (id: string) => items.filter((i) => i.nativeItemRef?.nativeId === id);
         assert.include(
           byNative("tool-call-idle-error-1").map((i) => i.status),
           "running",
         );
-        assert.equal(byNative("tool-call-idle-error-1").at(-1)?.status, "failed");
+        assert.equal(
+          byNative("tool-call-idle-error-1").at(-1)?.status,
+          rpcError ? "running" : "failed",
+        );
         const childItems = byNative("task-idle-error:tool:tool-call-idle-error-child");
         assert.deepEqual(
           childItems.map((i) => i.status),

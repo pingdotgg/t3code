@@ -12419,8 +12419,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* terminalizeOpenForegroundTools(context, "failed", {
                       keepsRunningCommands,
                     });
-                    // Unlike an RPC failure, the agent survives an idle error, so its
-                    // background tools and subagents keep reporting to this run.
+                    // The agent survives an idle error, so its background tools and subagents
+                    // keep reporting to this run.
                     yield* finalizeTurn(context, "failed", failure, {
                       childTurnsContinue: hasSurvivingBackgroundWork(context),
                       keepsBackgroundWork: keepsRunningCommands,
@@ -12511,13 +12511,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       error.success.code === -32800);
                   const failure = Cause.squash(cause);
                   // A resumed prompt stands in for an outcome failure.
-                  if (
+                  const restartNeeded =
                     !interrupted &&
                     (context.outcomeResumed ||
-                      flavor.restartRuntimeAfterPromptError?.(failure) === true)
-                  ) {
-                    yield* requireRuntimeRestart;
-                  }
+                      flavor.restartRuntimeAfterPromptError?.(failure) === true);
+                  if (restartNeeded) yield* requireRuntimeRestart;
                   // An agent that answered with an error may still finish tools it started,
                   // never pending ones; any other failure means its process or pipe is gone.
                   const agentAnswered =
@@ -12539,6 +12537,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         cause: failure,
                         class: "provider_error",
                       }),
+                    // Subagents of an agent that answered keep reporting to this run, unless a
+                    // restart is about to end them.
+                    { childTurnsContinue: !restartNeeded && hasSurvivingBackgroundWork(context) },
                   ).pipe(
                     Effect.andThen(
                       Effect.logWarning("orchestration-v2.acp-prompt-failed", {
