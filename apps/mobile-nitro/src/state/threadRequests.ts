@@ -30,7 +30,7 @@ import { appAtomRegistry } from "./registry.ts";
 import {
   composerSettingsAtom,
   environmentThreadDetails,
-  reconcileAnswerModel,
+  reconcileModelPick,
   threadEnvironment,
 } from "./threads.ts";
 
@@ -203,7 +203,8 @@ export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput)
       },
     });
     if (result._tag === "Success" && selection.modelSelection) {
-      reconcileAnswerModel(ref, selection.modelSelection, result.value.sequence);
+      // The answer may have steered a running turn instead of consuming the pick.
+      reconcileModelPick(ref, selection.modelSelection);
     }
     return result;
   });
