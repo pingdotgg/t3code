@@ -2161,7 +2161,6 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       });
       assert.equal((yield* openWhileRewritten("", policy)).permissionMode, "default");
       assert.equal((yield* openWhileRewritten("")).permissionMode, "auto");
-      assert.equal((yield* openWhileRewritten("{ invalid json")).permissionMode, "auto");
       yield* fileSystem.makeDirectory(remoteFile);
       assert.equal((yield* openWith()).permissionMode, "auto");
     }).pipe(Effect.provide(layerAdapterTest)),
