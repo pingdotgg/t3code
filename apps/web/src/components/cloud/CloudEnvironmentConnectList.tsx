@@ -11,7 +11,7 @@ import {
   RelayConnectionTarget,
   orchestrationProtocolCompatibilityError,
 } from "@t3tools/client-runtime/connection";
-import { relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
+import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   settlePromise,
@@ -209,14 +209,24 @@ export function CloudEnvironmentConnectRows({
   };
 
   // Omit machines saved over other routes; onboarding selection must not add a T3 Connect route.
-  const isVisibleEnvironment = (environmentId: EnvironmentId) =>
-    (only === undefined || environmentId === only) &&
-    environmentId !== primaryEnvironmentId &&
-    !desktopLocalIds.has(environmentId) &&
-    (showSavedEnvironments || !savedById.has(environmentId)) &&
-    !(selection && savedWithoutRelay.has(environmentId));
+  const isVisibleEnvironment = (environment: RelayClientEnvironmentRecord) => {
+    const { environmentId } = environment;
+    const savedWithRelay = savedById.has(environmentId)
+      ? true
+      : savedWithoutRelay.has(environmentId)
+        ? false
+        : undefined;
+    return (
+      (only === undefined || environmentId === only) &&
+      environmentId !== primaryEnvironmentId &&
+      !desktopLocalIds.has(environmentId) &&
+      ((showSavedEnvironments && savedWithRelay === true) ||
+        Discovery.offersRelayRoute(environment, savedWithRelay)) &&
+      !(selection && savedWithRelay === false)
+    );
+  };
   const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
-    isVisibleEnvironment(environment.environmentId),
+    isVisibleEnvironment(environment),
   );
   // Discovery clears its list on refresh, so poll only until a machine appears.
   const shouldRefreshWhileEmpty =

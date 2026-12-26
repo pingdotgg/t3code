@@ -73,6 +73,19 @@ export function relayEnvironmentRegistration(
   return state.listed ? "unregistered" : "unknown";
 }
 
+/**
+ * Whether to offer adding a T3 Connect route to a discovered machine. `savedWithRelay` is
+ * undefined when this client has not saved it. The relay refuses connections to a publish-only
+ * host, so one already saved over another route has nothing to add.
+ */
+export function offersRelayRoute(
+  environment: RelayClientEnvironmentRecord,
+  savedWithRelay: boolean | undefined,
+): boolean {
+  if (savedWithRelay === undefined) return true;
+  return !savedWithRelay && environment.endpoint.providerKind === "cloudflare_tunnel";
+}
+
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
   status: RelayEnvironmentStatusResponse,

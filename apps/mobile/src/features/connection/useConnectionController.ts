@@ -9,6 +9,7 @@ import type {
   RelayEnvironmentStatusResponse,
 } from "@t3tools/contracts/relay";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { Discovery } from "@t3tools/client-runtime/relay";
 import { useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
 import { useMemo } from "react";
@@ -21,7 +22,7 @@ import {
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { relayManagedEnvironmentIds } from "./environmentSections";
+import { savedRelayRoutes } from "./environmentSections";
 
 export interface RelayEnvironmentView {
   readonly environment: RelayClientEnvironmentRecord;
@@ -54,8 +55,8 @@ export function useConnectionController() {
     "relay environment refresh",
   );
 
-  const registeredIds = useMemo(
-    () => relayManagedEnvironmentIds(connectedEnvironments),
+  const savedRoutes = useMemo(
+    () => savedRelayRoutes(connectedEnvironments),
     [connectedEnvironments],
   );
   const relayEnvironments = useMemo<ReadonlyArray<RelayEnvironmentView>>(
@@ -70,8 +71,11 @@ export function useConnectionController() {
     [discovery.environments, messages],
   );
   const availableRelayEnvironments = useMemo(
-    () => relayEnvironments.filter((entry) => !registeredIds.has(entry.environment.environmentId)),
-    [registeredIds, relayEnvironments],
+    () =>
+      relayEnvironments.filter(({ environment }) =>
+        Discovery.offersRelayRoute(environment, savedRoutes.get(environment.environmentId)),
+      ),
+    [savedRoutes, relayEnvironments],
   );
 
   const connectPairingUrl = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>

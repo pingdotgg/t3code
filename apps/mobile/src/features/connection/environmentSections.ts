@@ -1,3 +1,4 @@
+import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
@@ -13,21 +14,20 @@ export interface EnvironmentSections {
   readonly availableCloudEnvironments: ReadonlyArray<RelayClientEnvironmentRecord>;
 }
 
-export function relayManagedEnvironmentIds(
+/** Every saved environment, with whether it has a T3 Connect route. */
+export function savedRelayRoutes(
   environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly isRelayManaged: boolean;
   }>,
-): ReadonlySet<EnvironmentId> {
-  return new Set(
-    environments
-      .filter((environment) => environment.isRelayManaged)
-      .map((environment) => environment.environmentId),
+): ReadonlyMap<EnvironmentId, boolean> {
+  return new Map(
+    environments.map((environment) => [environment.environmentId, environment.isRelayManaged]),
   );
 }
 
 export function splitEnvironmentSections(input: EnvironmentSectionsInput): EnvironmentSections {
-  const savedEnvironmentIds = relayManagedEnvironmentIds(input.connectedEnvironments);
+  const savedRoutes = savedRelayRoutes(input.connectedEnvironments);
 
   return {
     localEnvironments: input.connectedEnvironments.filter(
@@ -36,8 +36,8 @@ export function splitEnvironmentSections(input: EnvironmentSectionsInput): Envir
     connectedCloudEnvironments: input.connectedEnvironments.filter(
       (environment) => environment.isRelayManaged,
     ),
-    availableCloudEnvironments: (input.cloudEnvironments ?? []).filter(
-      (environment) => !savedEnvironmentIds.has(environment.environmentId),
+    availableCloudEnvironments: (input.cloudEnvironments ?? []).filter((environment) =>
+      Discovery.offersRelayRoute(environment, savedRoutes.get(environment.environmentId)),
     ),
   };
 }

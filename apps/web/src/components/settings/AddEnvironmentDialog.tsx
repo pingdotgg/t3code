@@ -9,6 +9,7 @@ import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
+import { Discovery } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -464,11 +465,15 @@ export function AddEnvironmentDialog({
       </div>
     </div>
   );
+  const discoveredRouteTarget =
+    routeTarget === null
+      ? undefined
+      : relayDiscoveryState.environments.get(routeTarget.environmentId)?.environment;
   const relayRouteOffer =
     routeTarget !== null &&
-    !routeTarget.relayManaged &&
-    relayDiscoveryState.environments.has(routeTarget.environmentId)
-      ? relayDiscoveryState.environments.get(routeTarget.environmentId)!.environment
+    discoveredRouteTarget !== undefined &&
+    Discovery.offersRelayRoute(discoveredRouteTarget, routeTarget.relayManaged)
+      ? discoveredRouteTarget
       : null;
   const addRelayRoute = async () => {
     if (relayRouteOffer === null || routeTarget === null) return;

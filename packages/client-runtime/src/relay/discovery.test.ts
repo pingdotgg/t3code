@@ -219,6 +219,20 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
 });
 
 describe("RelayEnvironmentDiscovery", () => {
+  it("offers a saved host a T3 Connect route only when its link accepts connections", () => {
+    const managed = environments[0]!;
+    const publishOnly = {
+      ...managed,
+      endpoint: { ...managed.endpoint, providerKind: "manual" as const },
+    };
+    const { offersRelayRoute } = RelayEnvironmentDiscovery;
+
+    expect(offersRelayRoute(managed, false)).toBe(true);
+    expect(offersRelayRoute(publishOnly, false)).toBe(false);
+    expect(offersRelayRoute(managed, true)).toBe(false);
+    expect(offersRelayRoute(publishOnly, undefined)).toBe(true);
+  });
+
   it.effect("fetches a fresh list after removal while an older refresh is checking statuses", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
