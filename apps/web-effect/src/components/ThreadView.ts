@@ -773,6 +773,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   RequestedPoppedOutThread: { threadId: ThreadId, action: PoppedOutThreadAction },
   /** "Continue on another machine…" and a failed move's "Try again": App's handoff dialog. */
   RequestedThreadHandoff: {},
+  /** apps/web ChatHeader: the parent thread's menu, at the right-click, from the sidebar's. */
+  RequestedThreadMenu: { threadId: ThreadId, x: Schema.Number, y: Schema.Number },
   /** "Move to project…" and the missing-workspace recovery, for this thread. */
   RequestedMoveThreadWorkspace: {
     mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
@@ -2768,6 +2770,8 @@ const ThreadViewBase = Html.component({
       DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
       RequestedTitleMenu: ($, { open }) =>
         $.evolve({ titleMenuOpen: open, titleSubmenu: open ? $.model.titleSubmenu : null }),
+      PressedParentMenuAt: ($, { threadId, x, y }) =>
+        $.emit(ThreadViewEvents.RequestedThreadMenu({ threadId, x, y })),
       PressedTitleMenuAt: ($, { x, y }) => {
         const snapshot = snapshotOf($.queries.thread);
         const title = snapshot?.detail.title ?? "";
@@ -7060,6 +7064,19 @@ function renderHeader(
                         : m(msg("Open parent thread")),
                     )
                     .attr("title", options.parentTitle ?? undefined)
+                    // Handled here, so the breadcrumb's own right-click, the thread's menu, waits.
+                    .on(
+                      "contextmenu",
+                      ({ x, y }) =>
+                        options.parentThreadId === null
+                          ? undefined
+                          : ThreadViewMessage.PressedParentMenuAt({
+                              threadId: options.parentThreadId,
+                              x,
+                              y,
+                            }),
+                      { preventDefault: true },
+                    )
                     .class(
                       "inline-flex min-w-0 max-w-[16rem] cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground",
                     )

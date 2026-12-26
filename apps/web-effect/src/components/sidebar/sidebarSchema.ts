@@ -103,6 +103,17 @@ export const SidebarProps = Schema.Struct({
   groupRequest: Schema.optional(
     Schema.NullOr(Schema.Struct({ seq: Schema.Number, threads: Schema.Array(ScopedThreadRef) })),
   ),
+  /** App's ask to open `thread`'s menu at x/y, such as the thread header's parent link. */
+  threadMenuRequest: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        seq: Schema.Number,
+        thread: ScopedThreadRef,
+        x: Schema.Number,
+        y: Schema.Number,
+      }),
+    ),
+  ),
   advanceRequest: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -483,6 +494,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedGroupIcon: { icon: Schema.NullOr(ProjectIconOverride) },
   PressedRemoveGroupIcon: {},
   ReceivedGroupRequest: { threads: Schema.Array(ScopedThreadRef) },
+  ReceivedThreadMenuRequest: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
   /** The time on Effect's clock, which the sidebar's readers decide from. */
   /** A group heading's ⋯ button or right click; the ⋯ button gives its own corner. */
   OpenedGroupMenu: {

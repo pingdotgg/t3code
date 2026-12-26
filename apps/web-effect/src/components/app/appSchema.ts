@@ -155,6 +155,17 @@ export const AppModel = Schema.Struct({
   groupRequest: Schema.optional(
     Schema.NullOr(Schema.Struct({ seq: Schema.Number, threads: Schema.Array(ScopedThreadRef) })),
   ),
+  /** Asks the sidebar to open `thread`'s menu at x/y, once per `seq`. */
+  threadMenuRequest: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        seq: Schema.Number,
+        thread: ScopedThreadRef,
+        x: Schema.Number,
+        y: Schema.Number,
+      }),
+    ),
+  ),
   commandPaletteQuery: Schema.NullOr(
     Schema.Struct({
       query: Schema.String,
@@ -306,6 +317,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   /** The palette's "New group…": the sidebar's group dialog opens for the thread. */
   RequestedAddThreadToGroup: { thread: ScopedThreadRef },
+  /** apps/web ChatHeader's parent link: that thread's menu, from the sidebar's. */
+  RequestedThreadMenu: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
   ClosedThreadHandoffDialog: {},
   /** The dialog's Move: it closes, and the move outlasts it. */
   RequestedThreadHandoffMove: {

@@ -1068,6 +1068,11 @@ export const SidebarNoDeps = SidebarDef.make({
     DroppedOnGroupHeading: ($, { groupId, section, dragged }) =>
       $.combine(droppedOnGroupHeading(groupId, section, dragged)),
     DroppedGroup: ($, input) => $.combine(droppedGroup(input)),
+    // Only that thread's menu: the sidebar's selection is not what was right-clicked.
+    ReceivedThreadMenuRequest: ($, { thread, x, y }) => {
+      const menu = threadMenuOf([], thread, x, y);
+      return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
+    },
     ReceivedGroupRequest: ($, { threads }) =>
       $.evolve({ groupDialog: { kind: "add", threads, group: null, name: "" } }),
     ToggledThreadGroup: ($, { section, groupId }) =>
@@ -1598,7 +1603,13 @@ export const SidebarNoDeps = SidebarDef.make({
     const heldFileDrop = model.heldFileDrop;
     const advance = props.advanceRequest ?? null;
     const groupRequest = props.groupRequest ?? null;
+    const threadMenuRequest = props.threadMenuRequest ?? null;
     return [
+      threadMenuRequest !== null &&
+        Subscription.make(
+          `thread-menu-request:${threadMenuRequest.seq}`,
+          Stream.succeed(SidebarMessage.ReceivedThreadMenuRequest(threadMenuRequest)),
+        ),
       groupRequest !== null &&
         Subscription.make(
           `group-request:${groupRequest.seq}`,

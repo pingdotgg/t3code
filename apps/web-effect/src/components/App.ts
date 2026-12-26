@@ -1322,6 +1322,10 @@ export const AppNoDeps = Html.component({
               ),
             );
       },
+      RequestedThreadMenu: ($, { thread, x, y }) =>
+        $.evolve({
+          threadMenuRequest: { seq: ($.model.threadMenuRequest?.seq ?? 0) + 1, thread, x, y },
+        }),
       RequestedAddThreadToGroup: ($, { thread }) =>
         $.evolve({
           groupRequest: { seq: ($.model.groupRequest?.seq ?? 0) + 1, threads: [thread] },

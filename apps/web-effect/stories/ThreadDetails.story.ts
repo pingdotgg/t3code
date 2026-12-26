@@ -204,3 +204,57 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "right-clicking the parent in the header opens the parent's menu, and the rest of the header the thread's",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const parent = HtmlLocator.role("button", { name: "Open parent thread: Release notes" });
+      const pointer = {
+        button: 2,
+        x: 40,
+        y: 40,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+      };
+      yield* play.fire(parent, "contextmenu", pointer);
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Archive" }));
+      yield* play.expect(HtmlLocator.role("button", { name: /^Release notes/ })).toBeAbsent();
+      assert.isNotNull(server.shell.thread("parent-1")?.archivedAt ?? null);
+      assert.isNull(server.shell.thread(THREAD)?.archivedAt ?? null);
+
+      const title = HtmlLocator.role("button", { name: "Thread actions for Clamp audit" });
+      yield* play.fire(title, "contextmenu", pointer);
+      yield* play
+        .expect(HtmlLocator.role("menu", { name: "Thread actions for Clamp audit" }))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [
+                thread({ id: "parent-1", projectId: "proj-1", title: "Release notes" }),
+                thread({
+                  id: THREAD,
+                  projectId: "proj-1",
+                  title: "Clamp audit",
+                  lineage: {
+                    rootThreadId: "parent-1",
+                    parentThreadId: "parent-1",
+                    relationshipToParent: "fork",
+                  },
+                }),
+              ],
+            },
+            threads: { timelines: { [THREAD]: { projection: clampTurn } } },
+          },
+        }),
+      ),
+    ),
+);

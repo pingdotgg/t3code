@@ -743,6 +743,13 @@ export function AppView(
         });
       case "RequestedThreadHandoff":
         return AppMessage.RequestedThreadHandoff({ thread: ref });
+      // The parent is on the thread's own machine.
+      case "RequestedThreadMenu":
+        return AppMessage.RequestedThreadMenu({
+          thread: { environmentId: ref.environmentId, threadId: event.threadId },
+          x: event.x,
+          y: event.y,
+        });
       case "RequestedOpenProjectSettings":
         return AppMessage.RequestedSettingsSection({
           section: "projects",
@@ -861,6 +868,7 @@ export function AppView(
                 collapsed: !model.sidebarOpen,
                 advanceRequest: model.advanceRequest,
                 groupRequest: model.groupRequest,
+                threadMenuRequest: model.threadMenuRequest,
                 ...(model.threadPopoutsEnabled
                   ? {
                       threadPopouts: {
