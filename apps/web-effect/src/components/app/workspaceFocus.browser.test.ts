@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { vi } from "vite-plus/test";
 
+import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import { WorkspaceFocus, workspaceAreaAttrs } from "./workspaceFocus.ts";
 
 const area = (parent: HTMLElement, name: string, order: number) => {
@@ -117,4 +118,60 @@ it.effect(
         expect(focusedArea()).toBe(expected);
       }
     }),
+);
+
+it.effect(
+  "recovers focus when a focused code block parsed in a pop-out is removed, as apps/web (#65791)",
+  () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      // Markup parsed from HTML in a pop-out is made by the pop-out's window.
+      const frame = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("iframe"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(WorkspaceFocus.layer);
+      const { conversation, composer } = chat(root);
+      conversation.element.insertAdjacentHTML("beforeend", '<pre tabindex="0">const a = 1;</pre>');
+      const code = conversation.element.querySelector("pre")!;
+      const view = frame.contentWindow as Window & typeof globalThis;
+      Object.setPrototypeOf(code, view.HTMLPreElement.prototype);
+      code.focus();
+      code.remove();
+      yield* Effect.promise(() =>
+        vi.waitFor(() => expect(document.activeElement).toBe(composer.button)),
+      );
+    }),
+);
+
+it.effect("recovers focus lost inside a thread pop-out's window, as apps/web (#65791)", () =>
+  Effect.gen(function* () {
+    const frame = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("iframe"))),
+      (element) => Effect.sync(() => element.remove()),
+    );
+    const popout = frame.contentWindow!;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => registerPopoutWindow(popout, "env:thread-1")),
+      (unregister) => Effect.sync(unregister),
+    );
+    yield* Layer.build(WorkspaceFocus.layer);
+    const doc = popout.document;
+    const conversation = doc.body.appendChild(doc.createElement("div"));
+    for (const [key, value] of Object.entries(workspaceAreaAttrs("conversation", 1)))
+      conversation.setAttribute(key, value);
+    const composer = doc.body.appendChild(doc.createElement("div"));
+    for (const [key, value] of Object.entries(workspaceAreaAttrs("composer", 2)))
+      composer.setAttribute(key, value);
+    const composerButton = composer.appendChild(doc.createElement("button"));
+    composerButton.textContent = "composer";
+    const prompt = conversation.appendChild(doc.createElement("button"));
+    prompt.textContent = "Allow";
+    prompt.focus();
+    prompt.remove();
+    yield* Effect.promise(() => vi.waitFor(() => expect(doc.activeElement).toBe(composerButton)));
+  }),
 );
