@@ -677,6 +677,28 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
+it("a message sends in browsers without Promise.withResolvers, such as Safari before 17.4", async () => {
+  const thread = threadWithHistory("send-old-safari", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Hi?");
+
+  const withResolvers = Object.getOwnPropertyDescriptor(Promise, "withResolvers")!;
+  using _oldSafari = {
+    [Symbol.dispose]: () => Object.defineProperty(Promise, "withResolvers", withResolvers),
+  };
+  Reflect.deleteProperty(Promise, "withResolvers");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  await expect.element(editor).not.toHaveTextContent("Hi?");
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {
