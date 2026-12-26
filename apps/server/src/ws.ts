@@ -275,6 +275,7 @@ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
+import { withoutParentSpan } from "./serverActivation.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -343,6 +344,7 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import * as ThreadArtifactService from "./orchestration-v2/ThreadArtifactService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -1790,6 +1792,12 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     return yield* snapshotThenLive();
   },
+  (effect, ...[{ threadId }]) =>
+    Effect.tap(effect, () =>
+      Effect.flatMap(ThreadArtifactService.ThreadArtifactService, (artifacts) =>
+        withoutParentSpan(artifacts.scan(threadId)).pipe(Effect.forkDetach),
+      ),
+    ),
 );
 
 // Subscribers receive the same committed object. Share the compact identity, so

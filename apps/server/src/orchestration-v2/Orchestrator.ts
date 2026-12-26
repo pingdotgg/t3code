@@ -97,6 +97,7 @@ import {
   type PullRequestWatchUntil,
   ThreadLinkedPullRequest,
 } from "@t3tools/contracts/threadPullRequest";
+import type { ThreadArtifact } from "@t3tools/contracts/threadArtifact";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -842,6 +843,14 @@ export function threadHasUnfinishedWork(records: {
   );
 }
 
+/** The later publish names the artifact and the earlier one dates it; `known` when nothing changes. */
+function mergeThreadArtifact(known: ThreadArtifact, incoming: ThreadArtifact): ThreadArtifact {
+  const latest = incoming.updatedAt > known.updatedAt ? incoming : known;
+  const publishedAt =
+    incoming.publishedAt < known.publishedAt ? incoming.publishedAt : known.publishedAt;
+  return latest === known && publishedAt === known.publishedAt ? known : { ...latest, publishedAt };
+}
+
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
     case "thread.create":
@@ -874,6 +883,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request-link.sync":
     case "thread.issue.link":
     case "thread.issue.unlink":
+    case "thread.artifacts.record":
+    case "thread.artifact.remove":
     case "thread.pull-request.watch":
     case "thread.pull-request-watch.sync":
     case "thread.pull-request-watch.checks-reopen":
@@ -5662,6 +5673,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.pull-request-link.sync"
           | "thread.issue.link"
           | "thread.issue.unlink"
+          | "thread.artifacts.record"
+          | "thread.artifact.remove"
           | "thread.pull-request.watch"
           | "thread.pull-request-watch.sync"
           | "thread.pull-request-watch.checks-reopen"
@@ -6830,6 +6843,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.artifacts.record": {
+          const current = thread.artifacts ?? [];
+          const byUrl = new Map(current.map((artifact) => [artifact.url, artifact]));
+          for (const artifact of command.artifacts) {
+            const known = byUrl.get(artifact.url);
+            byUrl.set(
+              artifact.url,
+              known === undefined ? artifact : mergeThreadArtifact(known, artifact),
+            );
+          }
+          const artifacts = [...byUrl.values()];
+          const scans = command.scanned === true && thread.artifactsScannedAt === undefined;
+          if (
+            !scans &&
+            artifacts.length === current.length &&
+            artifacts.every((artifact, index) => artifact === current[index])
+          ) {
+            return thread;
+          }
+          return {
+            ...thread,
+            artifacts,
+            ...(scans && { artifactsScannedAt: DateTime.formatIso(now) }),
+          };
+        }
+        case "thread.artifact.remove": {
+          const current = thread.artifacts ?? [];
+          const artifacts = current.filter(({ artifactId }) => artifactId !== command.artifactId);
+          return artifacts.length === current.length ? thread : { ...thread, artifacts };
+        }
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
           const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
@@ -7106,6 +7149,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pull-request-synced" as const;
         case "thread.issue.link":
         case "thread.issue.unlink":
+        case "thread.artifacts.record":
+        case "thread.artifact.remove":
           return "thread.issue-synced" as const;
         case "thread.runtime-mode.set":
           return "thread.runtime-mode-updated" as const;
@@ -19728,6 +19773,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pull-request-link.sync":
       case "thread.issue.link":
       case "thread.issue.unlink":
+      case "thread.artifacts.record":
+      case "thread.artifact.remove":
       case "thread.pull-request.watch":
       case "thread.pull-request.sync":
       case "thread.title.regeneration.complete":

@@ -82,6 +82,7 @@ function panel(
     onAddFiles: noop,
     onAddPullRequest: noop,
     onAddPullRequests: noop,
+    onAddArtifacts: noop,
     onAddDevice: noop,
     browserAvailable: true,
     terminalAvailable: true,
@@ -89,6 +90,7 @@ function panel(
     filesAvailable: true,
     pullRequestAvailable: true,
     pullRequestsAvailable: true,
+    artifactsAvailable: true,
     deviceAvailable: true,
     children: (
       <div data-testid="surface-content">
@@ -191,6 +193,38 @@ describe("add surface launcher", () => {
       expect(onAddFiles).toHaveBeenCalledTimes(1);
     });
     await expect.element(menu).not.toBeInTheDocument();
+  });
+});
+
+describe("artifacts surface", () => {
+  it("opens with C once the thread has artifacts and says why it cannot before that", async () => {
+    const onAddArtifacts = vi.fn();
+    const launcher = (artifactsAvailable: boolean) => (
+      <RightPanelTabs
+        {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
+        open
+        surfaces={[]}
+        activeSurfaceId={null}
+        onAddArtifacts={onAddArtifacts}
+        artifactsAvailable={artifactsAvailable}
+      >
+        {null}
+      </RightPanelTabs>
+    );
+    await using screen = await render(launcher(false));
+    const surfaces = screen.getByRole("group", { name: "Open a surface" });
+    const entry = surfaces.getByRole("button", { name: /^Artifacts/ });
+    await expect.element(entry).toHaveAttribute("aria-disabled", "true");
+    await userEvent.hover(entry);
+    await expect.element(page.getByText("No artifacts in this thread yet.")).toBeVisible();
+    await act(() => (surfaces.element() as HTMLElement).focus());
+    await userEvent.keyboard("c");
+    expect(onAddArtifacts).not.toHaveBeenCalled();
+
+    await screen.rerender(launcher(true));
+    await act(() => (surfaces.element() as HTMLElement).focus());
+    await userEvent.keyboard("c");
+    expect(onAddArtifacts).toHaveBeenCalledOnce();
   });
 });
 

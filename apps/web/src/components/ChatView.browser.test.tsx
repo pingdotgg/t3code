@@ -1282,6 +1282,69 @@ it("opening the right panel keeps the chat on screen", async () => {
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 });
 
+it("lists a thread's Claude artifacts, opens one, and takes one off the list", async () => {
+  const artifact = (artifactId: string, updatedAt: string) => ({
+    url: `https://claude.ai/code/artifact/${artifactId}`,
+    artifactId,
+    title: `Report ${artifactId}`,
+    publishedAt: "2026-01-01T00:00:00.000Z",
+    updatedAt,
+  });
+  const thread = {
+    ...threadWithHistory("thread-artifacts", 1),
+    artifacts: [
+      artifact("older", "2026-01-02T00:00:00.000Z"),
+      artifact("newer", "2026-01-03T00:00:00.000Z"),
+    ],
+  };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.artifact.remove",
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await act(() => useRightPanelStore.getState().show(threadRef));
+  const launcher = page.getByRole("group", { name: "Open a surface" });
+  await expect.element(launcher).toBeVisible();
+  await act(() => (launcher.element() as HTMLElement).focus());
+  await userEvent.keyboard("c");
+  const rows = page.getByRole("link", { name: /^Report/ });
+  await expect.element(rows.nth(0)).toMatchTextContent("Report newer");
+  await expect.element(rows.nth(1)).toMatchTextContent("Report older");
+
+  const opened = document.implementation.createHTMLDocument();
+  using _open = vi
+    .spyOn(window, "open")
+    .mockReturnValue({ opener: null, document: opened } as unknown as Window);
+  await userEvent.click(rows.nth(1));
+  await vi.waitFor(() =>
+    expect(opened.querySelector("a")?.href).toBe("https://claude.ai/code/artifact/older"),
+  );
+
+  await userEvent.click(rows.nth(1), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "Remove from list" }));
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().find((command) => command.type === "thread.artifact.remove"),
+    ).toMatchObject({ threadId: thread.id, artifactId: "older" }),
+  );
+  await rejectPendingCommand("The thread is locked.");
+  await expect.element(page.getByText("Could not remove the artifact")).toBeVisible();
+
+  const loaded = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef));
+  pushThreadEvent({
+    id: EventId.make("event-artifacts-removed"),
+    type: "thread.metadata-updated",
+    threadId: thread.id,
+    occurredAt: thread.items[0]!.updatedAt,
+    payload: { ...loaded!.projection.thread, artifacts: [] },
+  } as never);
+  await expect.element(page.getByText("No artifacts in this thread yet.")).toBeVisible();
+});
+
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
   using _environment = installFakeEnvironment([deleted]);

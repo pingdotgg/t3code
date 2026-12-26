@@ -47,6 +47,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadArtifactService from "../orchestration-v2/ThreadArtifactService.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
@@ -304,6 +305,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
   RemoteDelegation.layer,
   ThreadHandoff.layer,
   HandoffImport.layer,
+  ThreadArtifactService.layer,
   ThreadIssueService.layer,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 

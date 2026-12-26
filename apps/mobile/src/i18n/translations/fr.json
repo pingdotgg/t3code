@@ -3379,6 +3379,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "one": ["Tentative d’association de ", ["count"], " ticket"], "other": ["Tentative d’association de ", ["count"], " tickets"] }]],
   "7422c8df2867398d": [["count", "plural", { "one": [["count"], " ticket dissocié"], "other": [["count"], " tickets dissociés"] }]],
   "27a4488b496300ab": [["count", "plural", { "one": ["Tentative de dissociation de ", ["count"], " ticket"], "other": ["Tentative de dissociation de ", ["count"], " tickets"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "one": [["count"], " artefact retiré"], "other": [["count"], " artefacts retirés"] }]],
+  "be8462b0553534f2": [["count", "plural", { "one": ["Tentative de retrait de ", ["count"], " artefact"], "other": ["Tentative de retrait de ", ["count"], " artefacts"] }]],
   "6ce488aca787e6c3": "Tickets associés vérifiés",
   "85bc02790a389d5b": "Tentative de vérification des tickets associés",
   "c5e8abebeb78e918": [["count", "plural", { "one": ["Tickets associés vérifiés ", ["count"], " fois"], "other": ["Tickets associés vérifiés ", ["count"], " fois"] }]],
@@ -4509,6 +4511,7 @@
       { "completed": "Tickets associés vérifiés", "declined": "Refus de vérifier les tickets associés", "failed": "Impossible de vérifier les tickets associés", "inProgress": "Vérification des tickets associés", "other": "Vérification des tickets associés", "stopped": "Arrêt de la vérification des tickets associés" }
     ]
   ],
+  "e74fc25576da5389": [["status", "select", { "completed": "Artefact retiré", "declined": "Refus de retirer un artefact", "failed": "Impossible de retirer un artefact", "inProgress": "Retrait d’un artefact", "other": "Retrait d’un artefact", "stopped": "Arrêt du retrait d’un artefact" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -5495,6 +5498,7 @@
   "565e362437d7ca22": "Associer un ticket",
   "05c2fd21900a554a": "Dissocier un ticket",
   "659c3e2a86becef7": "Vérifier les tickets associés",
+  "2634d6358342007e": "Retirer un artefact",
   "355f11d151598dc4": "Récupérer les capacités d’orchestration",
   "11cedd35683a1ec6": "Déléguer une tâche enfant",
   "0c5899baa4bdea45": "Récupérer le statut d’une tâche déléguée",

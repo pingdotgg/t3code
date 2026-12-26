@@ -3373,6 +3373,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "one": ["Tried to link ", ["count"], " issue"], "other": ["Tried to link ", ["count"], " issues"] }]],
   "7422c8df2867398d": [["count", "plural", { "one": ["Unlinked ", ["count"], " issue"], "other": ["Unlinked ", ["count"], " issues"] }]],
   "27a4488b496300ab": [["count", "plural", { "one": ["Tried to unlink ", ["count"], " issue"], "other": ["Tried to unlink ", ["count"], " issues"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "one": ["Removed ", ["count"], " artifact"], "other": ["Removed ", ["count"], " artifacts"] }]],
+  "be8462b0553534f2": [["count", "plural", { "one": ["Tried to remove ", ["count"], " artifact"], "other": ["Tried to remove ", ["count"], " artifacts"] }]],
   "6ce488aca787e6c3": "Checked linked issues",
   "85bc02790a389d5b": "Tried to check linked issues",
   "c5e8abebeb78e918": [["count", "plural", { "one": ["Checked linked issues ", ["count"], " time"], "other": ["Checked linked issues ", ["count"], " times"] }]],
@@ -4421,6 +4423,7 @@
   "347c1830c64f4364": [["status", "select", { "completed": "Linked an issue", "declined": "Declined to link an issue", "failed": "Failed to link an issue", "inProgress": "Linking an issue", "other": "Linking an issue", "stopped": "Stopped linking an issue" }]],
   "bed9563787e512f6": [["status", "select", { "completed": "Unlinked an issue", "declined": "Declined to unlink an issue", "failed": "Failed to unlink an issue", "inProgress": "Unlinking an issue", "other": "Unlinking an issue", "stopped": "Stopped unlinking an issue" }]],
   "a7e53d815b06c809": [["status", "select", { "completed": "Checked linked issues", "declined": "Declined to check linked issues", "failed": "Failed to check linked issues", "inProgress": "Checking linked issues", "other": "Checking linked issues", "stopped": "Stopped checking linked issues" }]],
+  "e74fc25576da5389": [["status", "select", { "completed": "Removed an artifact", "declined": "Declined to remove an artifact", "failed": "Failed to remove an artifact", "inProgress": "Removing an artifact", "other": "Removing an artifact", "stopped": "Stopped removing an artifact" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -4987,6 +4990,7 @@
   "565e362437d7ca22": "Link an issue",
   "05c2fd21900a554a": "Unlink an issue",
   "659c3e2a86becef7": "Check linked issues",
+  "2634d6358342007e": "Remove an artifact",
   "355f11d151598dc4": "Get orchestration capabilities",
   "11cedd35683a1ec6": "Delegate a child task",
   "0c5899baa4bdea45": "Get delegated task status",

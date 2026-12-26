@@ -66,6 +66,7 @@ import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadArtifactService from "../src/orchestration-v2/ThreadArtifactService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as OrchestrationCommandReceipts from "../src/persistence/OrchestrationCommandReceipts.ts";
@@ -768,6 +769,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   ).pipe(Layer.provideMerge(stageProjectsAndWorkspaces));
 
   return Layer.mergeAll(
+    ThreadArtifactService.layer,
     ThreadLaunchService.layer,
     layerThreadWorktreeRestore,
     VcsStatusBroadcaster.layer.pipe(

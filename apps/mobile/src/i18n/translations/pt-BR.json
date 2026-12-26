@@ -3379,6 +3379,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "one": ["Tentou vincular ", ["count"], " issue"], "other": ["Tentou vincular ", ["count"], " issues"] }]],
   "7422c8df2867398d": [["count", "plural", { "one": ["Desvinculou ", ["count"], " issue"], "other": ["Desvinculou ", ["count"], " issues"] }]],
   "27a4488b496300ab": [["count", "plural", { "one": ["Tentou desvincular ", ["count"], " issue"], "other": ["Tentou desvincular ", ["count"], " issues"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "one": ["Removeu ", ["count"], " artefato"], "other": ["Removeu ", ["count"], " artefatos"] }]],
+  "be8462b0553534f2": [["count", "plural", { "one": ["Tentou remover ", ["count"], " artefato"], "other": ["Tentou remover ", ["count"], " artefatos"] }]],
   "6ce488aca787e6c3": "Verificou as issues vinculadas",
   "85bc02790a389d5b": "Tentou verificar as issues vinculadas",
   "c5e8abebeb78e918": [["count", "plural", { "one": ["Verificou as issues vinculadas ", ["count"], " vez"], "other": ["Verificou as issues vinculadas ", ["count"], " vezes"] }]],
@@ -4510,6 +4512,7 @@
       { "completed": "Verificou as issues vinculadas", "declined": "Recusou-se a verificar as issues vinculadas", "failed": "Falha ao verificar as issues vinculadas", "inProgress": "Verificando as issues vinculadas", "other": "Verificando as issues vinculadas", "stopped": "Parou de verificar as issues vinculadas" }
     ]
   ],
+  "e74fc25576da5389": [["status", "select", { "completed": "Removeu um artefato", "declined": "Recusou-se a remover um artefato", "failed": "Falha ao remover um artefato", "inProgress": "Removendo um artefato", "other": "Removendo um artefato", "stopped": "Parou de remover um artefato" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -5433,6 +5436,7 @@
   "565e362437d7ca22": "Vincular uma issue",
   "05c2fd21900a554a": "Desvincular uma issue",
   "659c3e2a86becef7": "Verificar as issues vinculadas",
+  "2634d6358342007e": "Remover um artefato",
   "355f11d151598dc4": "Obter os recursos de orquestração",
   "11cedd35683a1ec6": "Delegar uma tarefa filha",
   "0c5899baa4bdea45": "Obter o status da tarefa delegada",

@@ -3368,6 +3368,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "other": ["이슈 ", ["count"], "개 연결 시도함"] }]],
   "7422c8df2867398d": [["count", "plural", { "other": ["이슈 ", ["count"], "개 연결 해제함"] }]],
   "27a4488b496300ab": [["count", "plural", { "other": ["이슈 ", ["count"], "개 연결 해제 시도함"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "other": ["아티팩트 ", ["count"], "개 제거함"] }]],
+  "be8462b0553534f2": [["count", "plural", { "other": ["아티팩트 ", ["count"], "개 제거 시도함"] }]],
   "6ce488aca787e6c3": "연결된 이슈 확인함",
   "85bc02790a389d5b": "연결된 이슈 확인 시도함",
   "c5e8abebeb78e918": [["count", "plural", { "other": ["연결된 이슈 ", ["count"], "회 확인함"] }]],
@@ -4370,6 +4372,7 @@
   "347c1830c64f4364": [["status", "select", { "completed": "이슈 연결 완료", "declined": "이슈 연결 거부됨", "failed": "이슈 연결 실패", "inProgress": "이슈 연결 중", "other": "이슈 연결 중", "stopped": "이슈 연결 중지됨" }]],
   "bed9563787e512f6": [["status", "select", { "completed": "이슈 연결 해제 완료", "declined": "이슈 연결 해제 거부됨", "failed": "이슈 연결 해제 실패", "inProgress": "이슈 연결 해제 중", "other": "이슈 연결 해제 중", "stopped": "이슈 연결 해제 중지됨" }]],
   "a7e53d815b06c809": [["status", "select", { "completed": "연결된 이슈 확인 완료", "declined": "연결된 이슈 확인 거부됨", "failed": "연결된 이슈 확인 실패", "inProgress": "연결된 이슈 확인 중", "other": "연결된 이슈 확인 중", "stopped": "연결된 이슈 확인 중지됨" }]],
+  "e74fc25576da5389": [["status", "select", { "completed": "아티팩트 제거 완료", "declined": "아티팩트 제거 거부됨", "failed": "아티팩트 제거 실패", "inProgress": "아티팩트 제거 중", "other": "아티팩트 제거 중", "stopped": "아티팩트 제거 중지됨" }]],
   "ecf70861f67aaf40": [
     ["status", "select", { "completed": "오케스트레이션 기능 가져오기 완료", "declined": "오케스트레이션 기능 가져오기 거부됨", "failed": "오케스트레이션 기능 가져오기 실패", "inProgress": "오케스트레이션 기능 가져오기 중", "other": "오케스트레이션 기능 가져오기 중", "stopped": "오케스트레이션 기능 가져오기 중지됨" }]
   ],
@@ -4813,6 +4816,7 @@
   "565e362437d7ca22": "이슈 연결",
   "05c2fd21900a554a": "이슈 연결 해제",
   "659c3e2a86becef7": "연결된 이슈 확인",
+  "2634d6358342007e": "아티팩트 제거",
   "355f11d151598dc4": "오케스트레이션 기능 가져오기",
   "11cedd35683a1ec6": "하위 작업 위임",
   "0c5899baa4bdea45": "위임된 작업 상태 가져오기",

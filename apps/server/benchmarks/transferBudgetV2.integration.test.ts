@@ -66,6 +66,7 @@ import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../src/orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadArtifactService from "../src/orchestration-v2/ThreadArtifactService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectService from "../src/project/ProjectService.ts";
@@ -250,6 +251,7 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
   );
   return Layer.mergeAll(
     layerManagement,
+    ThreadArtifactService.layer.pipe(Layer.provide(layerRuntime)),
     layerProjectService,
     layerEnrichment,
     layerRuntime,

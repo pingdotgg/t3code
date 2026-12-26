@@ -432,6 +432,8 @@
   "27a4488b496300ab": [
     ["count", "plural", { "few": ["Próbowano usunąć powiązanie z ", ["count"], " zgłoszeniami"], "many": ["Próbowano usunąć powiązanie z ", ["count"], " zgłoszeniami"], "one": ["Próbowano usunąć powiązanie z ", ["count"], " zgłoszeniem"], "other": ["Próbowano usunąć powiązanie z ", ["count"], " zgłoszeniami"] }]
   ],
+  "3fc4d6044e1d201e": [["count", "plural", { "few": ["Usunięto ", ["count"], " artefakty"], "many": ["Usunięto ", ["count"], " artefaktów"], "one": ["Usunięto ", ["count"], " artefakt"], "other": ["Usunięto ", ["count"], " artefaktu"] }]],
+  "be8462b0553534f2": [["count", "plural", { "few": ["Próbowano usunąć ", ["count"], " artefakty"], "many": ["Próbowano usunąć ", ["count"], " artefaktów"], "one": ["Próbowano usunąć ", ["count"], " artefakt"], "other": ["Próbowano usunąć ", ["count"], " artefaktu"] }]],
   "6ce488aca787e6c3": "Sprawdzono powiązane zgłoszenia",
   "85bc02790a389d5b": "Próbowano sprawdzić powiązane zgłoszenia",
   "c5e8abebeb78e918": [["count", "plural", { "few": ["Sprawdzono powiązane zgłoszenia ", ["count"], " razy"], "many": ["Sprawdzono powiązane zgłoszenia ", ["count"], " razy"], "one": ["Sprawdzono powiązane zgłoszenia ", ["count"], " raz"], "other": ["Sprawdzono powiązane zgłoszenia ", ["count"], " razy"] }]],
@@ -1823,6 +1825,7 @@
       }
     ]
   ],
+  "e74fc25576da5389": [["status", "select", { "completed": "Usunięto artefakt", "declined": "Odrzucono usuwanie artefaktu", "failed": "Nie udało się usunąć artefaktu", "inProgress": "Usuwanie artefaktu", "other": "Usuwanie artefaktu", "stopped": "Zatrzymano usuwanie artefaktu" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -2790,6 +2793,7 @@
   "565e362437d7ca22": "Powiąż zgłoszenie",
   "05c2fd21900a554a": "Odwiąż zgłoszenie",
   "659c3e2a86becef7": "Sprawdź powiązane zgłoszenia",
+  "2634d6358342007e": "Usuń artefakt",
   "355f11d151598dc4": "Pobierz możliwości orkiestracji",
   "11cedd35683a1ec6": "Oddeleguj zadanie podrzędne",
   "0c5899baa4bdea45": "Pobierz stan zadania oddelegowanego",
@@ -3515,6 +3519,7 @@
   "646a8bc95b317f8c": "Skopiuj wątek",
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
+  "b4704d6b7091bd90": "Pokaż artefakty",
   "ee6c5844f9bfa854": "Udostępnij gościowi",
   "2d3d7b18b952105e": "Uruchom ponownie sesję agenta",
   "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
@@ -4018,6 +4023,7 @@
   "f50dec606ae09c8d": "Diff jest dostępny tylko dla wątków serwera w repozytoriach Git.",
   "8bd90cda18ebade3": "Gałąź tego wątku nie ma jeszcze pull requesta.",
   "a6eca6c52b605d23": "Ten wątek nie ma powiązanych elementów.",
+  "df3cf0bbaa55e766": "Ten wątek nie ma jeszcze żadnych artefaktów.",
   "7c0ef22b4d86d3b2": "Urządzenia są dostępne tylko z wątku.",
   "55c60f20f43cc38d": "Dostępne tylko w aplikacji desktopowej.",
   "867cd06c54968cc5": "Dostępne, gdy projekt jest otwarty.",
@@ -4033,6 +4039,7 @@
   "e80ac53c256085a3": "Pliki",
   "40fbe6a49d8e0c2b": "Diff",
   "3b14d39c5094189f": "Powiązane elementy",
+  "bbb056dfb2f5537f": "Artefakty",
   "1764defd1d3b1deb": "Urządzenie",
   "c3117cc485d775d5": "Oglądaj symulator iOS lub emulator Android.",
   "e00d3a5841d2ccdc": "Zadaj poboczne pytanie, podczas gdy ten wątek dalej pracuje.",
@@ -4772,6 +4779,7 @@
   "516ba3b741c07f77": "Nieprawidłowe dane wejściowe uruchomienia terminala",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "78a3c5c5e2ef4710": "To połączenie nie może zmieniać wątków ani projektów.",
+  "1303b309251c314d": "Nie udało się usunąć artefaktu",
   "6299380f954608f7": "Nie udało się dotrzeć do tego środowiska. Spróbuj ponownie.",
   "697606d455431465": "Ten link logowania jest niekompletny",
   "f3232d0fa98c4014": "Zamknij tę stronę i rozpocznij logowanie ponownie ze swojego agenta.",
@@ -5327,6 +5335,7 @@
   "2281dc87b05d4a4c": "Rozpoczynanie logowania…",
   "f91296e641fed934": "Otwórz stronę logowania",
   "2d951e0612bc14d6": "Kopiuj link",
+  "24d5399708e9867d": "Usuń z listy",
   "880d3e6e7ff86899": "Adres strony, którą otworzyła przeglądarka",
   "e52585cdfcf317cf": "Dokończ logowanie",
   "64e950d19d0040cd": "Nie udało się wyrenderować diagramu.",

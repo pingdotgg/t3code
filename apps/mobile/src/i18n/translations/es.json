@@ -3379,6 +3379,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "one": ["Intentó vincular ", ["count"], " issue"], "other": ["Intentó vincular ", ["count"], " issues"] }]],
   "7422c8df2867398d": [["count", "plural", { "one": ["Desvinculó ", ["count"], " issue"], "other": ["Desvinculó ", ["count"], " issues"] }]],
   "27a4488b496300ab": [["count", "plural", { "one": ["Intentó desvincular ", ["count"], " issue"], "other": ["Intentó desvincular ", ["count"], " issues"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "one": ["Quitó ", ["count"], " artefacto"], "other": ["Quitó ", ["count"], " artefactos"] }]],
+  "be8462b0553534f2": [["count", "plural", { "one": ["Intentó quitar ", ["count"], " artefacto"], "other": ["Intentó quitar ", ["count"], " artefactos"] }]],
   "6ce488aca787e6c3": "Comprobó las issues vinculadas",
   "85bc02790a389d5b": "Intentó comprobar las issues vinculadas",
   "c5e8abebeb78e918": [["count", "plural", { "one": ["Comprobó las issues vinculadas ", ["count"], " vez"], "other": ["Comprobó las issues vinculadas ", ["count"], " veces"] }]],
@@ -4515,6 +4517,7 @@
       }
     ]
   ],
+  "e74fc25576da5389": [["status", "select", { "completed": "Quitó un artefacto", "declined": "Se rechazó quitar un artefacto", "failed": "No se pudo quitar un artefacto", "inProgress": "Quitando un artefacto", "other": "Quitando un artefacto", "stopped": "Se dejó de quitar un artefacto" }]],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -5469,6 +5472,7 @@
   "565e362437d7ca22": "Vincular una issue",
   "05c2fd21900a554a": "Desvincular una issue",
   "659c3e2a86becef7": "Comprobar las issues vinculadas",
+  "2634d6358342007e": "Quitar un artefacto",
   "355f11d151598dc4": "Obtener las capacidades de orquestación",
   "11cedd35683a1ec6": "Delegar una tarea hija",
   "0c5899baa4bdea45": "Obtener el estado de la tarea delegada",

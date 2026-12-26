@@ -58,6 +58,7 @@ import * as OrchestrationHttp from "./http.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadArtifactService from "./ThreadArtifactService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
@@ -423,6 +424,7 @@ const TestLayer = Layer.mergeAll(
   databaseLayer,
   baseRuntime,
   management,
+  ThreadArtifactService.layer.pipe(Layer.provide(baseRuntime), Layer.provide(NodeCrypto.layer)),
   Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("compact-transport")),
   }),

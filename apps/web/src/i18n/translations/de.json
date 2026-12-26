@@ -340,6 +340,8 @@
   "24ad1bebc3d6d26c": [["count", "plural", { "one": ["Versucht, ", ["count"], " Issue zu verknüpfen"], "other": ["Versucht, ", ["count"], " Issues zu verknüpfen"] }]],
   "7422c8df2867398d": [["count", "plural", { "one": ["Verknüpfung von ", ["count"], " Issue aufgehoben"], "other": ["Verknüpfung von ", ["count"], " Issues aufgehoben"] }]],
   "27a4488b496300ab": [["count", "plural", { "one": ["Versucht, die Verknüpfung von ", ["count"], " Issue aufzuheben"], "other": ["Versucht, die Verknüpfung von ", ["count"], " Issues aufzuheben"] }]],
+  "3fc4d6044e1d201e": [["count", "plural", { "one": [["count"], " Artefakt entfernt"], "other": [["count"], " Artefakte entfernt"] }]],
+  "be8462b0553534f2": [["count", "plural", { "one": ["Versucht, ", ["count"], " Artefakt zu entfernen"], "other": ["Versucht, ", ["count"], " Artefakte zu entfernen"] }]],
   "6ce488aca787e6c3": "Verknüpfte Issues geprüft",
   "85bc02790a389d5b": "Versucht, verknüpfte Issues zu prüfen",
   "c5e8abebeb78e918": [["count", "plural", { "one": ["Verknüpfte Issues ", ["count"], "-mal geprüft"], "other": ["Verknüpfte Issues ", ["count"], "-mal geprüft"] }]],
@@ -1531,6 +1533,9 @@
       { "completed": "Verknüpfte Issues geprüft", "declined": "Prüfen verknüpfter Issues abgelehnt", "failed": "Verknüpfte Issues konnten nicht geprüft werden", "inProgress": "Verknüpfte Issues werden geprüft", "other": "Verknüpfte Issues werden geprüft", "stopped": "Prüfen verknüpfter Issues abgebrochen" }
     ]
   ],
+  "e74fc25576da5389": [
+    ["status", "select", { "completed": "Ein Artefakt entfernt", "declined": "Entfernen eines Artefakts abgelehnt", "failed": "Ein Artefakt konnte nicht entfernt werden", "inProgress": "Ein Artefakt wird entfernt", "other": "Ein Artefakt wird entfernt", "stopped": "Entfernen eines Artefakts abgebrochen" }]
+  ],
   "ecf70861f67aaf40": [
     [
       "status",
@@ -2494,6 +2499,7 @@
   "565e362437d7ca22": "Ein Issue verknüpfen",
   "05c2fd21900a554a": "Verknüpfung eines Issues aufheben",
   "659c3e2a86becef7": "Verknüpfte Issues prüfen",
+  "2634d6358342007e": "Ein Artefakt entfernen",
   "355f11d151598dc4": "Orchestrierungsfunktionen abrufen",
   "11cedd35683a1ec6": "Unteraufgabe delegieren",
   "0c5899baa4bdea45": "Status einer delegierten Aufgabe abrufen",
@@ -3174,6 +3180,7 @@
   "646a8bc95b317f8c": "Thread kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
+  "b4704d6b7091bd90": "Artefakte anzeigen",
   "ee6c5844f9bfa854": "Mit Gast teilen",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
@@ -3703,6 +3710,7 @@
   "f50dec606ae09c8d": "Diffs sind nur für Server-Threads in Git-Repositorys verfügbar.",
   "8bd90cda18ebade3": "Der Branch dieses Threads hat noch keinen Pull Request.",
   "a6eca6c52b605d23": "Dieser Thread hat keine verknüpften Elemente.",
+  "df3cf0bbaa55e766": "Dieser Thread hat noch keine Artefakte.",
   "7c0ef22b4d86d3b2": "Geräte sind nur aus einem Thread verfügbar.",
   "55c60f20f43cc38d": "Nur in der Desktop-App verfügbar.",
   "867cd06c54968cc5": "Verfügbar, wenn ein Projekt geöffnet ist.",
@@ -3718,6 +3726,7 @@
   "e80ac53c256085a3": "Dateien",
   "40fbe6a49d8e0c2b": "Diff",
   "3b14d39c5094189f": "Verknüpfte Elemente",
+  "bbb056dfb2f5537f": "Artefakte",
   "1764defd1d3b1deb": "Gerät",
   "c3117cc485d775d5": "Einen iOS-Simulator oder Android-Emulator ansehen.",
   "e00d3a5841d2ccdc": "Stelle eine Nebenfrage, während dieser Thread weiterarbeitet.",
@@ -4433,6 +4442,7 @@
   "516ba3b741c07f77": "Ungültige Eingabe zum Starten des Terminals",
   "49413c094f376c9d": "Diese Umgebung konnte keine Nutzung melden.",
   "78a3c5c5e2ef4710": "Diese Verbindung kann keine Threads oder Projekte ändern.",
+  "1303b309251c314d": "Artefakt konnte nicht entfernt werden",
   "6299380f954608f7": "Diese Umgebung ist nicht erreichbar. Versuche es erneut.",
   "697606d455431465": "Dieser Anmeldelink ist unvollständig",
   "f3232d0fa98c4014": "Schließe diese Seite und starte die Anmeldung erneut über deinen Agenten.",
@@ -4988,6 +4998,7 @@
   "2281dc87b05d4a4c": "Anmeldung wird gestartet…",
   "f91296e641fed934": "Anmeldeseite öffnen",
   "2d951e0612bc14d6": "Link kopieren",
+  "24d5399708e9867d": "Aus der Liste entfernen",
   "880d3e6e7ff86899": "Adresse der Seite, die dein Browser geöffnet hat",
   "e52585cdfcf317cf": "Anmeldung abschließen",
   "64e950d19d0040cd": "Das Diagramm konnte nicht gerendert werden.",
