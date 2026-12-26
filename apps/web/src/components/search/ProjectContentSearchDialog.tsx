@@ -84,44 +84,25 @@ const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: "nearest" });
 };
 
-interface SearchSelectionState {
-  readonly generation: number;
-  readonly selectedIndex: number;
-  readonly scrollSelectionIntoView: boolean;
-}
+/** Kept outside React state so moving the selection renders two rows, not the whole dialog. */
+const createSearchSelection = () => createStore(() => ({ index: 0, scrollIntoView: true }));
 
-const createSearchSelection = () =>
-  createStore<SearchSelectionState>(() => ({
-    generation: 0,
-    selectedIndex: 0,
-    scrollSelectionIntoView: true,
-  }));
-
-type SearchSelectionStore = ReturnType<typeof createSearchSelection>;
+type SearchSelection = ReturnType<typeof createSearchSelection>;
 
 function ContentSearchMatchRow(props: {
   readonly match: ProjectContentMatch;
-  readonly resultsGeneration: number;
   readonly resultIndex: number;
   readonly groupPath: string;
   readonly lineNumberWidth: string;
   readonly theme: ReturnType<typeof useRenderedAppearance>;
   readonly canOpenMatches: boolean;
-  readonly selection: SearchSelectionStore;
+  readonly selection: SearchSelection;
   readonly onOpenMatch: (match: ProjectContentMatch) => void;
 }) {
-  const isSelected = useStore(
-    props.selection,
-    (state) =>
-      (state.generation === props.resultsGeneration ? state.selectedIndex : 0) ===
-      props.resultIndex,
-  );
+  const isSelected = useStore(props.selection, ({ index }) => index === props.resultIndex);
   const shouldScroll = useStore(
     props.selection,
-    (state) =>
-      (state.generation === props.resultsGeneration ? state.selectedIndex : 0) ===
-        props.resultIndex &&
-      (state.generation === props.resultsGeneration ? state.scrollSelectionIntoView : true),
+    ({ index, scrollIntoView }) => scrollIntoView && index === props.resultIndex,
   );
   return (
     <button
@@ -134,11 +115,7 @@ function ContentSearchMatchRow(props: {
       )}
       disabled={!props.canOpenMatches}
       onMouseEnter={() => {
-        props.selection.setState({
-          generation: props.resultsGeneration,
-          selectedIndex: props.resultIndex,
-          scrollSelectionIntoView: false,
-        });
+        props.selection.setState({ index: props.resultIndex, scrollIntoView: false });
       }}
       onClick={() => props.onOpenMatch(props.match)}
     >
@@ -185,14 +162,12 @@ function OpenContentSearchDialog(props: {
   );
   const canOpenMatches = search.canReadFiles && !search.isPending && search.error === null;
   const matches = search.matches;
-  const [selection] = useState(createSearchSelection);
-  const [resultsState, setResultsState] = useState({ matches, generation: 0 });
-  const resultsGeneration =
-    resultsState.matches === matches ? resultsState.generation : resultsState.generation + 1;
-  if (resultsState.matches !== matches) {
-    setResultsState({ matches, generation: resultsGeneration });
+  const [results, setResults] = useState(() => ({ matches, selection: createSearchSelection() }));
+  if (results.matches !== matches) {
+    setResults({ matches, selection: createSearchSelection() });
     setVisibleCount(VISIBLE_MATCH_WINDOW);
   }
+  const { selection } = results;
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupContentMatches(visibleMatches);
   // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
@@ -221,6 +196,10 @@ function OpenContentSearchDialog(props: {
     useRightPanelStore
       .getState()
       .openFile(target.threadRef, projectPanelPath(match.path), match.lineNumber);
+  };
+  const selectWithKeyboard = (index: number) => {
+    if (index >= visibleCount) setVisibleCount(index + VISIBLE_MATCH_WINDOW);
+    selection.setState({ index, scrollIntoView: true });
   };
   const fileCount = contentSearchFileCount(matches);
   const showSearchStatus =
@@ -267,37 +246,19 @@ function OpenContentSearchDialog(props: {
         placeholder: gt`Search in ${{ project: target.projectName }}`,
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          const currentState = selection.getState();
-          const currentIndex =
-            currentState.generation === resultsGeneration ? currentState.selectedIndex : 0;
+          const { index } = selection.getState();
           if (event.key === "ArrowDown" && matches.length > 0) {
             event.preventDefault();
-            const nextIndex = (currentIndex + 1) % matches.length;
-            if (nextIndex >= visibleCount) {
-              setVisibleCount(nextIndex + VISIBLE_MATCH_WINDOW);
-            }
-            selection.setState({
-              generation: resultsGeneration,
-              selectedIndex: nextIndex,
-              scrollSelectionIntoView: true,
-            });
+            selectWithKeyboard((index + 1) % matches.length);
           } else if (event.key === "ArrowUp" && matches.length > 0) {
             event.preventDefault();
-            const nextIndex = (currentIndex - 1 + matches.length) % matches.length;
-            if (nextIndex >= visibleCount) {
-              setVisibleCount(nextIndex + VISIBLE_MATCH_WINDOW);
-            }
-            selection.setState({
-              generation: resultsGeneration,
-              selectedIndex: nextIndex,
-              scrollSelectionIntoView: true,
-            });
+            selectWithKeyboard((index - 1 + matches.length) % matches.length);
           } else if (event.key === "Enter") {
             if (!canOpenMatches) {
               event.preventDefault();
               return;
             }
-            const match = matches[currentIndex];
+            const match = matches[index];
             if (match) {
               event.preventDefault();
               openMatch(match);
@@ -351,7 +312,7 @@ function OpenContentSearchDialog(props: {
           <div className="py-2">
             {groups.map((group) => (
               <section className="pb-2" key={group.path}>
-                <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover px-3 text-xs">
+                <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">
                   <PierreEntryIcon
                     pathValue={group.path}
                     kind="file"
@@ -372,7 +333,6 @@ function OpenContentSearchDialog(props: {
                   <ContentSearchMatchRow
                     key={`${match.path}:${match.lineNumber}:${resultIndex}`}
                     match={match}
-                    resultsGeneration={resultsGeneration}
                     resultIndex={resultIndex}
                     groupPath={group.path}
                     lineNumberWidth={lineNumberWidth}
