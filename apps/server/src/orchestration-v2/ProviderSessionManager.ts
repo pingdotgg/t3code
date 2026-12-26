@@ -337,6 +337,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
+    readonly interruptProviderTurnIds?: ReadonlyArray<ProviderTurnId>;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
@@ -4554,8 +4555,11 @@ export const layerWithOptions = (
                     .map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
+                const interruptTurnIds = new Set(input.interruptProviderTurnIds ?? []);
                 const activeTurns = projection.value.providerTurns.filter(
-                  (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
+                  (turn) =>
+                    (turn.status === "running" || interruptTurnIds.has(turn.id)) &&
+                    providerThreads.has(turn.providerThreadId),
                 );
                 yield* Effect.forEach(
                   activeTurns,

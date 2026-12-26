@@ -1119,7 +1119,11 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (projection.thread.deletedAt != null || run.status !== "starting") {
+      if (
+        projection.thread.deletedAt != null ||
+        projection.thread.archivedAt != null ||
+        run.status !== "starting"
+      ) {
         return;
       }
       const resolvePolicy = runtimePolicy
@@ -4001,6 +4005,9 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           let { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          if (thread.deletedAt !== null || thread.archivedAt !== null) {
+            return;
+          }
           let admission;
           if (input.launchSlot && isDelegatedAppThread(thread)) {
             const { runs, messages } = yield* projectionStore.getThreadRecords(

@@ -205,6 +205,7 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.succeed(Provider.unloadThread),
         Story.projection(side, (p) => {
           assert.isNotNull(p.thread.archivedAt);
+          assert.equal(p.runs[0]?.status, "cancelled");
           assert.equal(p.runs[1]?.status, "cancelled");
           assert.isEmpty(p.providerSessions);
         }),

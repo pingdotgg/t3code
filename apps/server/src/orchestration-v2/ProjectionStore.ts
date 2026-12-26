@@ -6435,7 +6435,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 filter?.archiveWorkOnly
                   ? sql`AND run_id IN (
                       SELECT run_id FROM orchestration_v2_projection_runs
-                      WHERE thread_id = ${threadId} AND status IN ('queued', 'preparing')
+                      WHERE thread_id = ${threadId}
+                        AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     ) AND status IN ('pending', 'running')`
                   : sql``
               }
@@ -6592,7 +6593,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )`
                     : sql``
               }
-              ${filter?.archiveWorkOnly ? sql`AND origin = 'app_owned'` : sql``}
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `
               : sql<PayloadRow>`
@@ -6707,12 +6707,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json
             FROM orchestration_v2_projection_provider_threads
             WHERE ${
-              filter?.omitSettledSubagentRecords === true
-                ? // A dispatcher's settled tasks' provider threads belong to the child threads;
-                  // only a session this thread also uses is probed when it detaches. Most rows
-                  // lack an owner or session, so ANALYZE rates those indexes as matching every
-                  // row and SQLite scans for an OR of them; each union branch seeks instead.
-                  sql`rowid IN (
+              filter?.archiveWorkOnly === true
+                ? sql`thread_id = ${threadId} AND status = 'active'`
+                : filter?.omitSettledSubagentRecords === true
+                  ? // A dispatcher's settled tasks' provider threads belong to the child threads;
+                    // only a session this thread also uses is probed when it detaches. Most rows
+                    // lack an owner or session, so ANALYZE rates those indexes as matching every
+                    // row and SQLite scans for an OR of them; each union branch seeks instead.
+                    sql`rowid IN (
               SELECT rowid FROM orchestration_v2_projection_provider_threads
               WHERE thread_id = ${threadId}
               UNION
@@ -6741,7 +6743,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND owner.thread_id = ${threadId}
                 )
             )`
-                : sql`(thread_id = ${threadId}
+                  : sql`(thread_id = ${threadId}
                OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
                OR provider_thread_id IN (
                  SELECT provider_thread_id
@@ -6838,6 +6840,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ? // Equality, not IN, lets the latest-usage index return its first entry.
                       sql`AND provider_thread_id = ${filter.providerTurnThreadIds[0]}`
                     : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`
+              }
+              ${
+                filter?.archiveWorkOnly === true
+                  ? sql`AND run_attempt_id IN (
+                      SELECT attempt_id FROM orchestration_v2_projection_run_attempts
+                      WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
+                    ) AND status IN ('pending', 'running')`
+                  : sql``
               }
               ${
                 filter?.runningProviderTurnsOnly === true
