@@ -380,10 +380,14 @@ describe("AgentAwarenessRelay", () => {
       yield* setShell(sibling);
       yield* relay.publishThread(SECOND_THREAD_ID);
       assert.equal(publications[3]?.state?.updatedAt, DateTime.formatIso(later));
+      // The relay tells the second request from the first by its id.
+      assert.equal(publications[3]?.state?.waitRequestId, "sibling-request");
       yield* setShell({ ...sibling, activityRunStatus: null, pendingRuntimeRequest: null });
       yield* relay.publishThread(SECOND_THREAD_ID);
       assert.equal(publications[4]?.state?.phase, "waiting_for_approval");
       assert.equal(publications[4]?.state?.updatedAt, publications[1]?.state?.updatedAt);
+      assert.equal(publications[4]?.state?.waitRequestId, publications[1]?.state?.waitRequestId);
+      assert.notEqual(publications[4]?.state?.waitRequestId, "sibling-request");
 
       yield* setShell(waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
@@ -740,6 +744,36 @@ describe("AgentAwarenessRelay", () => {
         assert.equal(publications.length, before + 1);
         assert.equal(publications[before]?.state?.projectTitle, "Renamed project");
         assert.equal(publications[before]?.state?.updatedAt, publications[0]?.state?.updatedAt);
+
+        // A second approval opens next to the first and is answered first. The first returns
+        // with the time it was announced at, though the answer moved the thread's time.
+        const asking = (id: string, time: string) =>
+          Ref.update(currentShell, (thread) =>
+            thread === null
+              ? null
+              : {
+                  ...thread,
+                  updatedAt: DateTime.makeUnsafe(time),
+                  pendingRuntimeRequest: {
+                    id: RuntimeRequestId.make(id),
+                    kind: "command" as const,
+                    createdAt: DateTime.makeUnsafe(NOW),
+                  },
+                },
+          );
+        yield* asking("second-request", "2026-09-04T12:20:00.000Z");
+        yield* relay.publishThread(THREAD_ID);
+        yield* asking("parent-request", "2026-09-04T12:21:00.000Z");
+        yield* relay.publishThread(THREAD_ID);
+        assert.deepEqual(
+          publications
+            .slice(before + 1)
+            .map(({ state }) => [state?.waitRequestId, state?.updatedAt]),
+          [
+            ["second-request", "2026-09-04T12:20:00.000Z"],
+            ["parent-request", publications[0]?.state?.updatedAt],
+          ],
+        );
       }),
   );
 

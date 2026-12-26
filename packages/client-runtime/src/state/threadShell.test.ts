@@ -400,6 +400,68 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("dates a parent's flag by its newest subagent request, so a second one reads as a change", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = {
+      ...v2ThreadShell,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+    };
+    const at = (time: string) => DateTime.makeUnsafe(`2026-12-07T${time}:00.000Z`);
+    const child = (id: string, kind?: "command" | "user_input", time = "10:00") => ({
+      ...root,
+      id: ThreadId.make(id),
+      creationSource: "mcp" as const,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "subagent" as const,
+      },
+      pendingRuntimeRequest:
+        kind === undefined
+          ? null
+          : { id: RuntimeRequestId.make(`${id}-asks`), kind, createdAt: at(time) },
+    });
+    const parent = threads.threadShellAtom({ environmentId, threadId: root.id });
+    const dispose = registry.mount(parent);
+    const flaggedAt = (...children: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [root, ...children],
+      });
+      const row = registry.get(parent);
+      expect(row?.pendingSubagentRequest).toBe("approval");
+      return row?.pendingSubagentRequestAt;
+    };
+    const first = child("a", "command", "10:00");
+    const second = child("b", "command", "11:00");
+    expect(flaggedAt(first)).toBe(DateTime.toEpochMillis(at("10:00")));
+    const row = registry.get(parent);
+    // A quiet subagent asks nothing, and the running parent answers a question itself.
+    expect(flaggedAt(first, child("b"), child("c", "user_input", "12:00"))).toBe(
+      DateTime.toEpochMillis(at("10:00")),
+    );
+    expect(registry.get(parent)).toBe(row);
+    expect(flaggedAt(first, second)).toBe(DateTime.toEpochMillis(at("11:00")));
+    // The second is answered: the first is the newest again.
+    expect(flaggedAt(first, child("b"))).toBe(DateTime.toEpochMillis(at("10:00")));
+    // A wait only the user can end counts by its mark, and a question next to it adds nothing.
+    const waiting = {
+      ...child("b", "user_input", "13:00"),
+      pendingBackgroundTasks: [
+        {
+          taskId: "login",
+          kind: "command" as const,
+          needsUserAction: true as const,
+          needsUserActionAt: "2026-12-07T12:00:00.000Z",
+        },
+      ],
+    };
+    expect(flaggedAt(first, waiting)).toBe(DateTime.toEpochMillis(at("12:00")));
+    dispose();
+    registry.dispose();
+  });
+
   it("flags the parent while a subagent waits on a user-only card, even after its run ends", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
@@ -821,6 +883,33 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(inputs).map((thread) => `${thread.environmentId}/${thread.id}`)).toEqual([
       `${remoteEnvironmentId}/${helper.id}`,
     ]);
+
+    // The task's own later question, which its running parent answers, is not another request.
+    const flag = () => {
+      const row = registry.get(threads.threadShellAtom(parentRef));
+      return [row?.pendingSubagentRequest, row?.pendingSubagentRequestAt];
+    };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, status: "running" as const, activityRunStatus: "running" as const }],
+    });
+    expect(flag()).toEqual(["approval", DateTime.toEpochMillis(v2Now)]);
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...task,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("question"),
+            kind: "user_input" as const,
+            createdAt: DateTime.add(v2Now, { minutes: 5 }),
+          },
+        },
+        { ...helper, pendingRuntimeRequest: approval },
+      ],
+    });
+    expect(flag()).toEqual(["approval", DateTime.toEpochMillis(v2Now)]);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
 
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,
