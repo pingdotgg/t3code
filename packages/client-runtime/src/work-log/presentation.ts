@@ -1208,6 +1208,8 @@ export function stripBoldMarkers(text: string): string {
     if (isPathSeparator(prev) || isPathSeparator(next)) pathRuns.push(index);
     // A backslash escapes the asterisk after it.
     if (prev === "\\" || (prev === "/" && isPathSeparator(next))) continue;
+    // Adjacent powers like `2**3+4**5` would otherwise pair across `3+4`.
+    if (match[0] === "**" && /[\w)\]}]/.test(prev) && /\d/.test(next)) continue;
     const leftFlanking =
       !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
     const rightFlanking =
