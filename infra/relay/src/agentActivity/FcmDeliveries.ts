@@ -310,6 +310,8 @@ const make = Effect.gen(function* () {
           !isExpiredAgentActivityState(state, now.epochMilliseconds)
         ) {
           alert = androidAlertForState(state, preferences.value, now.epochMilliseconds);
+          // This alert has no baseline behind it, so the one saved below has to name its run.
+          if (alert !== null) alertedResult = aggregateRowForState(state);
         }
       }
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;

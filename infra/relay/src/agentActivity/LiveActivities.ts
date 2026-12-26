@@ -22,7 +22,7 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
-import type { DeliveredAgentActivity } from "./agentActivityAlerts.ts";
+import { alertedResultsAfter, type DeliveredAgentActivity } from "./agentActivityAlerts.ts";
 import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
@@ -281,12 +281,14 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.registration.deviceId,
       });
       const registered = yield* Effect.gen(function* () {
-        const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        const now = yield* DateTime.now;
+        const updatedAt = DateTime.formatIso(now);
         const registration = input.registration;
         const [current] = yield* db
           .select({
             activityPushToken: relayLiveActivities.activityPushToken,
             remoteStartedAt: relayLiveActivities.remoteStartedAt,
+            lastAggregateJson: relayLiveActivities.lastAggregateJson,
           })
           .from(relayLiveActivities)
           .where(
@@ -312,6 +314,12 @@ const make = Effect.gen(function* () {
           })
           .where(eq(relayLiveActivities.activityPushToken, registration.activityPushToken));
 
+        const handledRuns = alertedResultsAfter({
+          previous: current?.lastAggregateJson ?? null,
+          next: null,
+          alerted: null,
+          nowMs: now.epochMilliseconds,
+        });
         yield* db
           .insert(relayLiveActivities)
           .values({
@@ -333,7 +341,8 @@ const make = Effect.gen(function* () {
               remoteStartQueuedAt: null,
               remoteStartedAt: armedAt,
               endedAt: null,
-              lastAggregateJson: null,
+              // Without the rows the next delivery repaints the card; the handled runs stay.
+              lastAggregateJson: handledRuns.alertedResults === undefined ? null : handledRuns,
               lastLiveActivityDeliveryAt: null,
               updatedAt,
             },

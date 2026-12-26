@@ -8,12 +8,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
- * What a device was last sent. `alertedResults` names runs whose result the device already
- * handled but that have no row on the card: they alerted without one, or lost theirs to a busier
- * thread. It is absent unless that happened.
+ * Runs whose result a device already handled but that have no row on its card: they alerted
+ * without one, or lost theirs to a busier thread. A Live Activity registration keeps only this
+ * part of the baseline, so the card repaints while a rename of a handled result stays quiet.
  */
-export const DeliveredAgentActivity = Schema.Struct({
-  ...RelayAgentActivityAggregateState.fields,
+export const HandledRuns = Schema.Struct({
   alertedResults: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -24,8 +23,15 @@ export const DeliveredAgentActivity = Schema.Struct({
     ),
   ),
 });
+export type HandledRuns = typeof HandledRuns.Type;
+
+/** What a device was last sent. `alertedResults` is absent unless a run needed remembering. */
+export const DeliveredAgentActivity = Schema.Struct({
+  ...RelayAgentActivityAggregateState.fields,
+  ...HandledRuns.fields,
+});
 export type DeliveredAgentActivity = typeof DeliveredAgentActivity.Type;
-type AlertedResults = NonNullable<DeliveredAgentActivity["alertedResults"]>;
+type AlertedResults = NonNullable<HandledRuns["alertedResults"]>;
 
 export interface AgentActivityAlert {
   readonly title: string;
@@ -214,7 +220,9 @@ export function alertRowsForTransition(
  * just ended, and the key is left out when empty so the common baseline is unchanged.
  */
 export function alertedResultsAfter(input: {
-  readonly previous: TransitionInput["previousAggregate"];
+  readonly previous:
+    | (HandledRuns & { readonly activities?: DeliveredAgentActivity["activities"] })
+    | null;
   readonly next: Pick<RelayAgentActivityAggregateState, "activities"> | null;
   readonly alerted: RelayAgentActivityAggregateRow | null;
   readonly nowMs: number;
@@ -228,20 +236,21 @@ export function alertedResultsAfter(input: {
     ...(input.alerted === null ? [] : [input.alerted]),
   ];
   if (runs.length === 0) return {};
-  const alertedResults = runs.flatMap((run, index) =>
-    run.runCompletedAt !== undefined &&
-    isFreshTerminalNotification(run.runCompletedAt, input.nowMs) &&
-    !runs.slice(index + 1).some((later) => sameThread(later, run))
-      ? [
-          {
-            environmentId: run.environmentId,
-            threadId: run.threadId,
-            runCompletedAt: run.runCompletedAt,
-          },
-        ]
-      : [],
-  );
-  return alertedResults.length > 0 ? { alertedResults } : {};
+  // One entry per thread; the latest run wins.
+  const byThread = new Map<string, AlertedResults[number]>();
+  for (const run of runs) {
+    if (
+      run.runCompletedAt !== undefined &&
+      isFreshTerminalNotification(run.runCompletedAt, input.nowMs)
+    ) {
+      byThread.set(JSON.stringify([run.environmentId, run.threadId]), {
+        environmentId: run.environmentId,
+        threadId: run.threadId,
+        runCompletedAt: run.runCompletedAt,
+      });
+    }
+  }
+  return byThread.size > 0 ? { alertedResults: [...byThread.values()] } : {};
 }
 
 /**

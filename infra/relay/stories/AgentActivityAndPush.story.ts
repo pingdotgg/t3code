@@ -470,6 +470,105 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   );
 
   it.effect(
+    "keeps a handled result quiet on rename after a first Android delivery and after a Live Activity token refresh",
+    () => {
+      const alice = Story.User.ref("user_handled_runs");
+      const box = Story.Host.ref("env-handled-runs");
+      const pixel = Story.Device.android("android-handled-runs", {
+        label: "Pixel",
+        pushToken: "fcm-handled-runs",
+      });
+      const phone = Story.Device.ios("ios-handled-runs", {
+        label: "iPhone",
+        pushToken: "push-handled-runs",
+      });
+      const expectAlerts = (
+        label: string,
+        expected: { readonly android: ReadonlyArray<string>; readonly ios: ReadonlyArray<string> },
+      ) =>
+        Story.expect(label, ({ ctx }) => {
+          expect({
+            android: ctx.http.fcmRequests.flatMap((request) => {
+              const title = (
+                decodeJson(request.bodyText) as { readonly message: { readonly data: FcmData } }
+              ).message.data.alert_title;
+              return title === undefined ? [] : [title];
+            }),
+            ios: ctx.http.apnsRequests.flatMap((request) => {
+              const { alert } = decodeJson(request.bodyText).aps as {
+                readonly alert?: { readonly title: string };
+              };
+              return alert === undefined ? [] : [alert.title];
+            }),
+          }).toEqual(expected);
+        });
+      const drained = [Story.drainFcm(), Story.drainApns(), Story.advance("5 seconds")] as const;
+      const cleared = [
+        Story.External.clearRecorded("fcm"),
+        Story.External.clearRecorded("apns"),
+      ] as const;
+      const result = (thread: string, run: number, threadTitle: string) =>
+        Story.Host.publishActivity(box, thread, {
+          phase: "completed",
+          threadTitle,
+          runCompletedAt: DateTime.formatIso(
+            DateTime.makeUnsafe(Story.DEFAULT_START_TIME + run * 10_000),
+          ),
+        });
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        ...["a", "b", "c", "d", "e", "f"].flatMap((thread) => [
+          Story.Host.publishActivity(box, thread),
+          Story.ok(),
+        ]),
+        Story.User.registerDevice(alice, pixel),
+        Story.ok(),
+        // The Android registration replay never arrives, so the device has no baseline.
+        Story.do("lose the registration replay", (state) => {
+          state.ctx.queues.fcmJobs.length = 0;
+        }),
+        Story.User.registerDevice(alice, phone),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, phone, "la-handled-runs"),
+        Story.ok(),
+        ...drained,
+        ...cleared,
+
+        // Android's first delivery is a result that five running threads keep off the card.
+        result("f", 1, "Sixth"),
+        Story.ok(),
+        ...drained,
+        expectAlerts("the hidden result alerts", { android: ["Sixth"], ios: ["Sixth"] }),
+        ...cleared,
+        result("f", 1, "Sixth renamed"),
+        Story.ok(),
+        ...drained,
+        expectAlerts("its rename stays silent", { android: [], ios: [] }),
+
+        // A result alerts on the card, then a new thread takes its row.
+        result("e", 2, "Fifth"),
+        Story.ok(),
+        ...drained,
+        expectAlerts("the shown result alerts", { android: ["Fifth"], ios: ["Fifth"] }),
+        ...cleared,
+        Story.Host.publishActivity(box, "g"),
+        Story.ok(),
+        ...drained,
+
+        // Refreshing the Live Activity token repaints the card and keeps what was handled.
+        Story.User.registerLiveActivity(alice, phone, "la-handled-runs"),
+        Story.ok(),
+        ...drained,
+        result("e", 2, "Fifth renamed"),
+        Story.ok(),
+        ...drained,
+        expectAlerts("a rename after the refresh stays silent", { android: [], ios: [] }),
+      );
+    },
+  );
+
+  it.effect(
     "applies each publish proof once whatever the host clock does, still delivers retried states, and keeps guarding through window changes, removal, and pruning",
     () => {
       const alice = Story.User.ref("user_replay");

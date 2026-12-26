@@ -58,6 +58,7 @@ import {
   alertForTerminalAggregate,
   alertRowsForTransition,
   DeliveredAgentActivity,
+  HandledRuns,
   rowPhasesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -154,6 +155,8 @@ function parseDelivered(value: string | null): DeliveredAgentActivity | null {
   }
   return Option.getOrNull(decodeDeliveredAgentActivityJson(value));
 }
+
+const decodeHandledRunsJson = Schema.decodeUnknownOption(Schema.fromJsonString(HandledRuns));
 
 function deliveredAggregate(
   delivered: DeliveredAgentActivity | null,
@@ -270,6 +273,15 @@ function chooseLiveActivityDelivery(input: {
   const { state } = input;
   const publishedRow =
     state && !input.replay ? sanitizeAgentActivityAggregateRow(aggregateRowForState(state)) : null;
+  // Only a result that names its run can alert without a row, and nothing else gets past the
+  // throttle, so every other throttled publish stops here as it does without this check.
+  const throttled = !shouldUpdateLiveActivity({
+    previousAggregate: deliveredAggregate(delivered),
+    nextAggregate,
+    lastDeliveryAt: input.target.last_live_activity_delivery_at,
+    nowMs: input.nowMs,
+  });
+  if (throttled && publishedRow?.runCompletedAt === undefined) return "suppressed";
   const alertRows = input.replay
     ? []
     : alertRowsForTransition({
@@ -282,17 +294,7 @@ function chooseLiveActivityDelivery(input: {
   const hiddenResult =
     publishedRow !== null && alertRows.includes(publishedRow) ? publishedRow : null;
   // A result without a row changes nothing the throttle looks at, and still has to alert.
-  if (
-    hiddenResult === null &&
-    !shouldUpdateLiveActivity({
-      previousAggregate: deliveredAggregate(delivered),
-      nextAggregate,
-      lastDeliveryAt: input.target.last_live_activity_delivery_at,
-      nowMs: input.nowMs,
-    })
-  ) {
-    return "suppressed";
-  }
+  if (throttled && hiddenResult === null) return "suppressed";
   return {
     kind: "live_activity_update",
     token: input.target.activity_push_token,
@@ -751,12 +753,11 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     // A silent send needs the baseline only to carry finished rows and alerted results forward.
+    const carriesResults =
+      currentTarget.last_aggregate_json !== null &&
+      CARRIES_RESULTS.test(currentTarget.last_aggregate_json);
     const delivered =
-      alert !== null ||
-      (currentTarget.last_aggregate_json !== null &&
-        CARRIES_RESULTS.test(currentTarget.last_aggregate_json))
-        ? parseDelivered(currentTarget.last_aggregate_json)
-        : null;
+      alert !== null || carriesResults ? parseDelivered(currentTarget.last_aggregate_json) : null;
     let alertedResult: RelayAgentActivityAggregateRow | null = null;
     if (alert) {
       const queuedAlert = alert;
@@ -832,7 +833,12 @@ const make = Effect.gen(function* () {
         kind: input.kind,
         aggregate,
         ...alertedResultsAfter({
-          previous: delivered,
+          // A registration leaves only the handled runs, which do not parse as a baseline.
+          previous:
+            delivered ??
+            (carriesResults && currentTarget.last_aggregate_json
+              ? Option.getOrNull(decodeHandledRunsJson(currentTarget.last_aggregate_json))
+              : null),
           next: aggregate,
           alerted: alertedResult,
           nowMs: now.epochMilliseconds,
