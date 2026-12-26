@@ -685,32 +685,34 @@ it.effect(
       comments_count: 1,
     };
     const comment = { id: 12, body: "ordinary", user, created_at: review.submitted_at };
+    const inline = {
+      ...comment,
+      id: 38,
+      body: "inline",
+      path: "file.ts",
+      position: 1,
+      original_position: 1,
+      commit_id: "head",
+      original_commit_id: "head",
+      resolver: null,
+    };
     const responses: Record<string, unknown> = {
       user,
       "repos/maria/project/issues/2/comments": [comment],
-      "repos/maria/project/pulls/2/reviews": [review],
+      // Forgejo files a single line comment as its own review without a body.
+      "repos/maria/project/pulls/2/reviews": [review, { ...review, id: 10, body: "" }],
       "repos/maria/project/pulls/2/reviews/8": review,
       "repos/maria/project/pulls/2/reviews/9": { ...review, id: 9, html_url: "" },
       "repos/maria/project/pulls/2/commits": [],
       "repos/maria/project/issues/2/reactions": [],
-      "repos/maria/project/pulls/2/reviews/8/comments": [
-        {
-          ...comment,
-          id: 38,
-          body: "inline",
-          path: "file.ts",
-          position: 1,
-          original_position: 1,
-          commit_id: "head",
-          original_commit_id: "head",
-          resolver: null,
-        },
-      ],
+      "repos/maria/project/pulls/2/reviews/8/comments": [inline],
+      "repos/maria/project/pulls/2/reviews/10/comments": [{ ...inline, id: 39 }],
       "repos/maria/project/issues/comments/12/reactions": [{ content: "+1", user }],
       "repos/maria/project/issues/comments/37/reactions": [{ content: "heart", user }],
       "repos/maria/project/issues/comments/38/reactions": [
         { content: "rocket", user: { login: "reviewer" } },
       ],
+      "repos/maria/project/issues/comments/39/reactions": [],
     };
     const writes: ForgejoCli.ForgejoApiInput[] = [];
     let reactionReads = 0;
@@ -742,6 +744,7 @@ it.effect(
               { content: "rocket", count: 1, actors: ["reviewer"], viewerHasReacted: false },
             ],
           },
+          { id: "39", kind: "review-comment", reactions: [] },
         ],
       );
       const inlineComment = activity.comments[2];
