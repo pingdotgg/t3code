@@ -167,6 +167,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
         contextUsage: { usedTokens: 22_468 },
         nativeMetadata: {
           deliveredInstructions: { nativeThreadId: "late-usage-native", instructions: "digest" },
+          sessionCostUsd: 0.25,
         },
       },
     );
@@ -215,7 +216,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
             ...thread,
             status: "idle",
             contextUsage: { usedTokens: 22_521 },
-            nativeMetadata: null,
+            nativeMetadata: { sessionCostUsd: 0.5 },
             updatedAt: at(11),
           },
           false,
@@ -252,6 +253,7 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
     const storedFirst = yield* reportFirst.stored;
     assert.equal(storedFirst?.contextUsage?.usedTokens, 22_521);
     assert.isUndefined(storedFirst?.nativeMetadata?.deliveredInstructions);
+    assert.equal(storedFirst?.nativeMetadata?.sessionCostUsd, 0.5);
 
     // The run settles before the report is stored.
     const reportLast = runTurn("report-last");

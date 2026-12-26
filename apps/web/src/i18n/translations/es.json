@@ -12047,7 +12047,6 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", paso ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", paso ", ["number"]],
   "8d802467f2a7f93b": "¿Mostrar el uso de los agentes?",
-  "7722abfa18e471c0": "T3 Code lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
   "d0eb90f0a42166b7": "No permitir",
   "c23c1f8ee3808edb": "Permitir",
   "7c9ec5cf59c9dbda": "Por encima del ritmo: gastas más rápido de lo que avanza la ventana",
@@ -13137,5 +13136,8 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "a8111ff78a4661a2": "Turnos ejecutados en T3 Code",
+  "9e806c7937649dec": "Cuenta los turnos ejecutados en T3 Code.",
+  "21010551a4f30284": "Elige los agentes cuyo uso puede leer T3 Code."
 }

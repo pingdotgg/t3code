@@ -146,7 +146,7 @@ export interface EventSinkV2Shape {
      * The batch must not also change that run's lifecycle.
      */
     readonly updateDelegatedCompletionOnly?: boolean;
-    /** Each provider-thread.updated keeps the stored row's contextUsage. */
+    /** Each provider-thread.updated keeps the stored context usage, delivered instructions and session cost. */
     readonly keepStoredContextUsage?: boolean;
     readonly unlessNativeThreadOwned?: Pick<
       OrchestrationV2ProviderThread,
@@ -580,12 +580,14 @@ const layerBase: Layer.Layer<
       const rows = yield* sql<{
         readonly context_usage: string | null;
         readonly delivered_instructions: string | null;
+        readonly session_cost_usd: number | null;
         readonly updated_at: string | null;
       }>`
         SELECT
           json_extract(payload_json, '$.contextUsage') AS context_usage,
           json_extract(payload_json, '$.nativeMetadata.deliveredInstructions')
             AS delivered_instructions,
+          json_extract(payload_json, '$.nativeMetadata.sessionCostUsd') AS session_cost_usd,
           json_extract(payload_json, '$.updatedAt') AS updated_at
         FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = ${event.payload.id}
@@ -603,8 +605,11 @@ const layerBase: Layer.Layer<
         stored.context_usage === null
           ? null
           : yield* decodeStoredContextUsage(stored.context_usage);
-      const { deliveredInstructions: snapshotInstructions, ...nativeMetadata } =
-        event.payload.nativeMetadata ?? {};
+      const {
+        deliveredInstructions: _instructions,
+        sessionCostUsd: _cost,
+        ...nativeMetadata
+      } = event.payload.nativeMetadata ?? {};
       // A compaction reported after the turn settled drops this record; an older one must not return.
       const deliveredInstructions =
         stored.delivered_instructions === null
@@ -615,12 +620,17 @@ const layerBase: Layer.Layer<
         payload: {
           ...event.payload,
           contextUsage,
-          ...(snapshotInstructions === undefined && deliveredInstructions === undefined
+          ...(event.payload.nativeMetadata == null &&
+          deliveredInstructions === undefined &&
+          stored.session_cost_usd === null
             ? {}
             : {
                 nativeMetadata: {
                   ...nativeMetadata,
                   ...(deliveredInstructions === undefined ? {} : { deliveredInstructions }),
+                  ...(stored.session_cost_usd === null
+                    ? {}
+                    : { sessionCostUsd: stored.session_cost_usd }),
                 },
               }),
           // Keep the stored report's time, or the next older snapshot would look newer.

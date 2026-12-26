@@ -29,7 +29,6 @@ import {
   type AcpAdapterFlavor,
   type AcpAdapterOptions,
   type AcpPromptBackgroundActivity,
-  acpPerTurnPromptUsage,
   acpScopedNativeId,
   acpToolCallDiffPatch,
   makeAcpAdapter,
@@ -461,61 +460,6 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
   };
 });
 
-describe("acpPerTurnPromptUsage", () => {
-  it("maps a per-turn sample straight onto TurnTokenUsage", () => {
-    assert.deepEqual(
-      acpPerTurnPromptUsage(
-        {
-          inputTokens: 2453,
-          outputTokens: 4,
-          totalTokens: 2457,
-          cachedReadTokens: 512,
-          cachedWriteTokens: 32,
-          thoughtTokens: 3,
-        },
-        false,
-        "completed",
-      ),
-      {
-        usageScope: "main_agent",
-        usageStatus: "complete",
-        hasSubagents: false,
-        inputTokens: 2453,
-        outputTokens: 4,
-        cachedInputTokens: 512,
-        cacheCreationTokens: 32,
-        reasoningTokens: 3,
-      },
-    );
-    // Antigravity 1.5+: inputTokens excludes cached reads, while outputTokens already includes thinking.
-    assert.deepEqual(
-      acpPerTurnPromptUsage(
-        {
-          inputTokens: 2181,
-          outputTokens: 23,
-          totalTokens: 14323,
-          cachedReadTokens: 12119,
-          cachedWriteTokens: 0,
-          thoughtTokens: 19,
-        },
-        false,
-        "completed",
-        true,
-      ),
-      {
-        usageScope: "main_agent",
-        usageStatus: "complete",
-        hasSubagents: false,
-        inputTokens: 14300,
-        outputTokens: 23,
-        cachedInputTokens: 12119,
-        cacheCreationTokens: 0,
-        reasoningTokens: 19,
-      },
-    );
-  });
-});
-
 describe("acpToolCallDiffPatch", () => {
   it("builds per-file patches from ACP hunks and recorded old/new text", () => {
     const patch = (operation: "add" | "delete" | "modify", path: string, text: string) => ({
@@ -614,6 +558,109 @@ describe("AcpAdapter", () => {
         outputTokens: 30,
       });
       assert.equal(promptOrdinal, 2, "continuation turn must not dispatch session/prompt");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("records the model the agent runs when the user left the choice to it", () =>
+    Effect.gen(function* () {
+      const configOptions = [
+        selectOpt("model", "Model", "model", "composer-2", [["composer-2", "Composer 2"]]),
+      ];
+      const acp = yield* openAcpHarness({
+        runtime: {
+          configOptions,
+          onStart: () => Effect.succeed(acpStartResult(SESSION_ID, { configOptions })),
+        },
+      });
+      yield* acp.thread.turn("Start");
+      assert.equal(
+        acp.eventsOf("provider_turn.updated").at(-1)?.providerTurn.selectedModel,
+        "composer-2",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("records what each turn added to the session cost the agent reports", () =>
+    Effect.gen(function* () {
+      const usage = { inputTokens: 60, outputTokens: 15, totalTokens: 75 };
+      const sessionCosts = [
+        { amount: 0, currency: "USD" },
+        { amount: 0.5, currency: "USD" },
+        { amount: 0.75, currency: "USD" },
+        undefined,
+        { amount: 0.125, currency: "USD" },
+        { amount: 0.125, currency: "USD" },
+      ];
+      const reportCost = (controller: FakeAcpRuntimeController, amount: number) =>
+        controller.emitSessionUpdate({
+          sessionUpdate: "usage_update",
+          used: 75,
+          size: 1000,
+          cost: { amount, currency: "USD" },
+        });
+      const responses = yield* Queue.unbounded<EffectAcpSchema.PromptResponse>();
+      const acp = yield* openAcpHarness({ runtime: { onPrompt: () => Queue.take(responses) } });
+      const turnCosts: Array<number | undefined> = [];
+      let threadAfterLateCost = acp.thread.currentProviderThread();
+      for (const [index, cost] of sessionCosts.entries()) {
+        const turn = yield* acp.thread.startTurn(`turn ${index + 1}`);
+        yield* emit(acp.controller(), {
+          sessionUpdate: "usage_update",
+          used: 75,
+          size: 1000,
+          ...(cost === undefined ? {} : { cost }),
+        });
+        yield* Queue.offer(responses, { ...END_TURN, usage });
+        yield* turn.awaitTerminal();
+        // The first turn has an estimate by now, so a late cost must not count toward the second.
+        if (index === 0) {
+          yield* reportCost(acp.controller(), 0.25);
+          const saved = yield* acp.harness.awaitEventOf(
+            "provider_thread.updated",
+            (e) => e.providerThread.nativeMetadata?.sessionCostUsd === 0.25,
+          );
+          threadAfterLateCost = saved.providerThread;
+        }
+        const id = yield* turn.providerTurnId;
+        turnCosts.push(
+          acp
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage?.reportedCostUsd,
+        );
+      }
+      assert.deepEqual(turnCosts, [undefined, 0.25, 0.25, 0, 0.125, undefined]);
+
+      const costAfterReopening = Effect.fn("costAfterReopening")(function* (
+        savedThread: OrchestrationV2ProviderThread,
+        replayedCosts: ReadonlyArray<number>,
+        cost: number,
+      ) {
+        const reopened = yield* openAcpHarness({
+          initialNativeThreadId: SESSION_ID,
+          ensureThread: false,
+          runtime: {
+            onStart: (controller) =>
+              Effect.forEach(replayedCosts, (replayed) => reportCost(controller, replayed)).pipe(
+                Effect.as(acpStartResult(SESSION_ID)),
+              ),
+            onPrompt: (_payload, _options, controller) =>
+              reportCost(controller, cost).pipe(Effect.as({ ...END_TURN, usage })),
+          },
+        });
+        yield* reopened.harness.session.startTurn(
+          // Compaction and model changes clear the context usage that also held the cost.
+          yield* reopened.turnInputFor({ ...savedThread, contextUsage: null }, "reopened", 7),
+        );
+        const settled = yield* reopened.harness.awaitEventOf(
+          "provider_turn.updated",
+          (e) => e.providerTurn.status === "completed",
+        );
+        return settled.providerTurn.turnTokenUsage?.reportedCostUsd;
+      });
+      const lastThread = acp.thread.currentProviderThread();
+      assert.equal(yield* costAfterReopening(lastThread, [0.0625, 0.125], 0.375), 0.25);
+      assert.equal(yield* costAfterReopening(threadAfterLateCost, [], 0.5), 0.25);
     }).pipe(Effect.provide(layerTest)),
   );
 

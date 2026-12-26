@@ -100,7 +100,10 @@ export function wrappedMachines(
   ];
 
   const list = groups
-    .map(({ environmentIds, spend }): WrappedMachine => {
+    .map(({ environmentIds, spend: read }): WrappedMachine => {
+      const spend = new Map(read);
+      // ACP usage is only turns T3 Code ran, which Wrapped counts from its own history.
+      spend.delete("acp");
       const inT3 = new Map<UsageProviderKind | null, number>();
       const byEnvironment = new Map(environmentIds.map((id) => [id, 0]));
       for (const { source, driver, usd } of claims.values()) {

@@ -11791,7 +11791,6 @@
   "e7bc1ae8c3cc7ad1": [["step"], ", steg ", ["number"], ", ", ["summary"]],
   "714f828e9d55616b": [["step"], ", steg ", ["number"]],
   "8d802467f2a7f93b": "Visa agenternas användning?",
-  "7722abfa18e471c0": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
   "d0eb90f0a42166b7": "Tillåt inte",
   "c23c1f8ee3808edb": "Tillåt",
   "7c9ec5cf59c9dbda": "Före takten: förbrukar snabbare än fönstret löper",
@@ -12877,5 +12876,8 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "a8111ff78a4661a2": "Omgångar som körts i T3 Code",
+  "9e806c7937649dec": "Räknar omgångar som körts i T3 Code.",
+  "21010551a4f30284": "Välj vilka agenters användning T3 Code får läsa."
 }

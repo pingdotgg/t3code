@@ -5,6 +5,10 @@ import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
+import {
+  USAGE_PROVIDER_ORDER,
+  USAGE_PROVIDERS,
+} from "@t3tools/client-runtime/state/usage-providers";
 import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
@@ -16,6 +20,7 @@ import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
   splitOutputTokens,
+  usageModelKey,
   type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
@@ -33,6 +38,7 @@ import {
   formatCacheSavings,
   usageSourceMessages,
 } from "@t3tools/shared/usageFormatCopy";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import {
   msg,
   T,
@@ -71,12 +77,7 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
-import {
-  PROVIDER_LABEL,
-  PROVIDER_ORDER,
-  useProviderColors,
-  useUsageMixColors,
-} from "./usageProviders";
+import { useProviderColors, useUsageMixColors } from "./usageColors";
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
@@ -113,7 +114,7 @@ const WIDE_CHART_HEIGHT = 260;
 // Below this the page keeps the phone's single column.
 const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
-const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
+const providerLabel = (provider: UsageProviderKind) => USAGE_PROVIDERS[provider].label;
 
 export function UsageRouteScreen(props: {
   readonly workspace?: boolean;
@@ -265,9 +266,9 @@ function UsageScreen(props: {
   const providerGroup = {
     id: "providers",
     title: gt`Providers`,
-    items: [null, ...PROVIDER_ORDER].map((provider) => ({
+    items: [null, ...USAGE_PROVIDER_ORDER].map((provider) => ({
       id: `provider:${provider ?? "all"}`,
-      title: provider === null ? gt`All providers` : PROVIDER_LABEL[provider],
+      title: provider === null ? gt`All providers` : USAGE_PROVIDERS[provider].label,
       selected: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
       onPress: () => setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider)),
     })),
@@ -567,7 +568,7 @@ function ChartCard(props: {
 }) {
   const { merged, metric } = props;
   const locale = useLocale();
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const hasActivity = props.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
   const [fillHeight, setFillHeight] = useState(0);
   const height = props.fill ? Math.max(fillHeight, props.height) : props.height;
   const chart = hasActivity ? (
@@ -706,8 +707,10 @@ function UsageRows({
           cost && unpriced
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
-        const name = model ? entry.model : PROVIDER_LABEL[provider];
-        const detail = model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m);
+        const name = model ? entry.model : USAGE_PROVIDERS[provider].label;
+        const detail = model
+          ? (entry.agent ?? USAGE_PROVIDERS[provider].label)
+          : sessionLabel(entry.sessions, locale, m);
         const spokenTokens = tokenLabel(
           entry.totalTokens,
           formatCount(entry.totalTokens, locale),
@@ -715,7 +718,7 @@ function UsageRows({
         );
         return (
           <View
-            key={model ? `${provider}:${entry.model}` : provider}
+            key={model ? usageModelKey(entry) : provider}
             accessible
             accessibilityLabel={[
               name,
@@ -731,7 +734,7 @@ function UsageRows({
               columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
             )}
           >
-            <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            <ProviderIcon provider={USAGE_PROVIDERS[provider].driverKind} size={20} />
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
                 {name}
@@ -744,7 +747,9 @@ function UsageRows({
                   />
                 )}
                 <Text className="shrink text-sm tabular-nums text-foreground-muted">
-                  {[share, detail].filter(Boolean).join(" · ")}
+                  {[share, `${textDirectionIsolate(detail)}${detail}${POP_DIRECTIONAL_ISOLATE}`]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
               </View>
             </View>

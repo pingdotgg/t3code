@@ -28,6 +28,7 @@ export interface ProviderTotals {
 export interface ModelTotals {
   readonly model: string;
   readonly provider: UsageProviderKind;
+  readonly agent?: string | undefined;
   readonly costUsd: number;
   readonly totalTokens: number;
   readonly tokens: UsageTokenTotals;
@@ -36,6 +37,14 @@ export interface ModelTotals {
   readonly unpricedTokens: number;
   readonly costShare: number;
   readonly tokenShare: number;
+}
+
+export function usageModelKey({
+  provider,
+  agent,
+  model,
+}: Pick<ModelTotals, "provider" | "agent" | "model">): string {
+  return JSON.stringify([provider, agent ?? null, model]);
 }
 
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */
@@ -197,7 +206,7 @@ function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly 
 }
 
 function bucketKey(bucket: UsageBucket): string {
-  return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
+  return JSON.stringify([bucket.day, bucket.hourStart ?? null, usageModelKey(bucket)]);
 }
 
 function claimSources(
@@ -503,15 +512,7 @@ export function mergeUsage(
   >();
   const modelAccumulator = new Map<
     string,
-    {
-      provider: UsageProviderKind;
-      costUsd: number;
-      totalTokens: number;
-      tokens: UsageTokenTotals;
-      records: number;
-      unpricedRecords: number;
-      unpricedTokens: number;
-    }
+    { -readonly [K in keyof Omit<ModelTotals, "costShare" | "tokenShare">]: ModelTotals[K] }
   >();
   const dailyAccumulator = new Map<
     string,
@@ -590,9 +591,11 @@ export function mergeUsage(
       provider.records += bucket.records;
       providerAccumulator.set(bucket.provider, provider);
 
-      const modelKey = `${bucket.provider} ${bucket.model}`;
+      const modelKey = usageModelKey(bucket);
       const model = modelAccumulator.get(modelKey) ?? {
+        model: bucket.model,
         provider: bucket.provider,
+        agent: bucket.agent,
         costUsd: 0,
         totalTokens: 0,
         tokens: {
@@ -673,16 +676,9 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd);
 
-  const models: ModelTotals[] = [...modelAccumulator.entries()]
-    .map(([key, totals]) => ({
-      model: key.slice(key.indexOf(" ") + 1),
-      provider: totals.provider,
-      costUsd: totals.costUsd,
-      totalTokens: totals.totalTokens,
-      tokens: totals.tokens,
-      records: totals.records,
-      unpricedRecords: totals.unpricedRecords,
-      unpricedTokens: totals.unpricedTokens,
+  const models: ModelTotals[] = [...modelAccumulator.values()]
+    .map((totals) => ({
+      ...totals,
       costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
       tokenShare: totalTokens === 0 ? 0 : totals.totalTokens / totalTokens,
     }))

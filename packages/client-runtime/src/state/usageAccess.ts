@@ -22,6 +22,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "./runtime.ts";
+import { usageProviderForDriver } from "./usageProviders.ts";
 
 export function resolveUsageAccess(
   input: {
@@ -94,7 +95,7 @@ export const mayAskForUsageAccess = (
   config?.providers.some(
     ({ driver, enabled, instanceId }) =>
       enabled &&
-      usageAccessReadsSentence(driver) !== null &&
+      usageProviderForDriver(driver) !== null &&
       config.settings.providerInstances[instanceId]?.usageAccess === undefined,
   ) ?? false;
 
@@ -109,6 +110,8 @@ export function usageAccessReadsLabel(driver: string, resolve: M = mSource): str
       return resolve(msg("Usage database and Go key"));
     case "cursor":
       return resolve(msg("Account usage from Grok Build"));
+    case "acpRegistry":
+      return resolve(msg("Turns run in T3 Code"));
     default:
       return resolve(msg("Session history"));
   }
@@ -125,13 +128,12 @@ export function usageAccessReadsSentence(driver: string, resolve: M = mSource): 
       return resolve(msg("Counts its usage history, and uses its Go key to check limits."));
     case "cursor":
       return resolve(msg("Gets your usage and limits from Grok Build."));
-    case "codex":
-    case "pi":
-    case "muse":
-    case "githubCopilot":
-      return resolve(msg("Counts its session history on your Usage page."));
+    case "acpRegistry":
+      return resolve(msg("Counts turns run in T3 Code."));
     default:
-      return null;
+      return usageProviderForDriver(driver) === null
+        ? null
+        : resolve(msg("Counts its session history on your Usage page."));
   }
 }
 

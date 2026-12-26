@@ -23,6 +23,7 @@ export const UsageProviderKind = Schema.Literals([
   "pi",
   "muse",
   "githubCopilot",
+  "acp",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -61,6 +62,8 @@ export const UsageBucket = Schema.Struct({
   day: UsageDay,
   hourStart: Schema.optional(TrimmedNonEmptyString),
   provider: UsageProviderKind,
+  /** Which agent ran the model, for a provider that covers several (`acp`). */
+  agent: Schema.optional(TrimmedNonEmptyString),
   model: TrimmedNonEmptyString,
   sourcePath: Schema.optional(NonBlankString),
   totals: UsageTokenTotals,

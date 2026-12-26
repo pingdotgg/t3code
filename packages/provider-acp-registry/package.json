@@ -7,6 +7,7 @@
     "./settings": "./src/settings.ts",
     "./server": "./src/server.ts",
     "./server/driver": "./src/server/driver.ts",
+    "./server/usage": "./src/server/usage.ts",
     "./testing": "./src/testing.ts",
     "./server/AcpRegistrySupport": "./src/server/AcpRegistrySupport.ts",
     "./server/AcpRegistryRuntimeCoordinator": "./src/server/AcpRegistryRuntimeCoordinator.ts"

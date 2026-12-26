@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { usageProviderForDriver } from "@t3tools/client-runtime/state/usage-providers";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -29,7 +30,6 @@ import { useTheme } from "../../ui/theme.ts";
 import { paceTickFraction, resetLabels } from "../usage/limitLabels.ts";
 import { ResetCredits } from "../usage/UsageAccountScreen.tsx";
 import { useProviderColors } from "../usage/usageColors.ts";
-import { usageProviderKind } from "../usage/usageProviders.ts";
 
 const PACE_LABEL = {
   ahead: msg("ahead of pace"),
@@ -143,7 +143,7 @@ function AccountLimits(props: {
   const theme = useTheme();
   const m = useMessages();
   const colors = useProviderColors();
-  const kind = usageProviderKind(account.driver);
+  const kind = usageProviderForDriver(account.driver);
   const color =
     normalizeProviderAccentColor(account.accentColor) ?? (kind ? colors[kind] : theme.foreground);
   const driverLabel = providerClients.get(account.driver)?.label ?? account.driver;

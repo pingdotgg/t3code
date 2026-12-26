@@ -3,7 +3,7 @@ import { View } from "react-native";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
 import { buildChartDays, type UsageChartMetric } from "./usageChartData";
-import { useProviderColors } from "./usageProviders";
+import { useProviderColors } from "./usageColors";
 
 export interface UsageDailyChartProps {
   readonly days: readonly string[];

@@ -1,5 +1,6 @@
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import { usageProviderForDriver } from "@t3tools/client-runtime/state/usage-providers";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -42,7 +43,7 @@ import {
   limitsRefreshFailuresAtom,
   refreshEnvironmentLimits,
 } from "./usageLimitsRefresh";
-import { usageProviderKind, useProviderColors } from "./usageProviders";
+import { useProviderColors } from "./usageColors";
 
 const PACE_LABEL = {
   ahead: msg("ahead of pace"),
@@ -54,7 +55,7 @@ type Driver = ServerProvider["driver"];
 
 function useBarColor(driver: Driver): string | null {
   const colors = useProviderColors();
-  const kind = usageProviderKind(driver);
+  const kind = usageProviderForDriver(driver);
   return kind ? colors[kind] : null;
 }
 

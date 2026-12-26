@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import {
+  USAGE_PROVIDER_ORDER,
+  USAGE_PROVIDERS,
+} from "@t3tools/client-runtime/state/usage-providers";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -15,12 +19,14 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
+import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
   isModelCostUnknown,
   splitOutputTokens,
+  usageModelKey,
   type DailyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
@@ -60,7 +66,6 @@ import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
-import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -80,7 +85,7 @@ const WINDOW_OPTIONS = [
 ] as const;
 
 const CHART_HEIGHT = 156;
-const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
+const providerLabel = (provider: UsageProviderKind) => USAGE_PROVIDERS[provider].label;
 
 type BlockItem = { readonly node: ReactNode; readonly signature?: string };
 type Blocks = { block: BlockItem };
@@ -245,14 +250,14 @@ export function UsageScreen() {
     },
   };
   const providerFilter = {
-    items: [null, ...PROVIDER_ORDER].map((provider) => ({
+    items: [null, ...USAGE_PROVIDER_ORDER].map((provider) => ({
       id: `provider:${provider ?? "all"}`,
-      title: provider === null ? m(msg("All providers")) : PROVIDER_LABEL[provider],
+      title: provider === null ? m(msg("All providers")) : USAGE_PROVIDERS[provider].label,
       group: m(msg("Providers")),
       on: provider === null ? hiddenProviders.size === 0 : !hiddenProviders.has(provider),
     })),
     select: (id: string) => {
-      const provider = PROVIDER_ORDER.find((entry) => `provider:${entry}` === id);
+      const provider = USAGE_PROVIDER_ORDER.find((entry) => `provider:${entry}` === id);
       if (id !== "provider:all" && !provider) return false;
       setHiddenProviders((hidden) => toggleUsageProvider(hidden, provider ?? null));
       return true;
@@ -620,7 +625,7 @@ function ChartCard(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const hasActivity = props.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
@@ -656,7 +661,7 @@ function ChartCard(props: {
                   ? scrubbed.values
                       .map(
                         (entry) =>
-                          `${PROVIDER_LABEL[entry.provider]} ${
+                          `${USAGE_PROVIDERS[entry.provider].label} ${
                             props.metric === "cost"
                               ? formatUsd(entry.value, locale)
                               : formatTokens(entry.value, locale)
@@ -740,22 +745,25 @@ function UsageRows(props: {
           cost && unpriced
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
+        const detail = model
+          ? (entry.agent ?? USAGE_PROVIDERS[provider].label)
+          : sessionLabel(entry.sessions, locale, m);
         return (
           <View
-            key={model ? `${provider}:${entry.model}` : provider}
+            key={model ? usageModelKey(entry) : provider}
             layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}
           >
-            <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            <ProviderIcon driver={USAGE_PROVIDERS[provider].driverKind} size={20} />
             <View layout={{ flex: 1, gap: 2 }}>
               <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
-                {model ? entry.model : PROVIDER_LABEL[provider]}
+                {model ? entry.model : USAGE_PROVIDERS[provider].label}
               </Text>
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 {model ? null : <ColorKey color={colors[provider]} />}
                 <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
                   {[
                     share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
-                    model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m),
+                    `${textDirectionIsolate(detail)}${detail}${POP_DIRECTIONAL_ISOLATE}`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}

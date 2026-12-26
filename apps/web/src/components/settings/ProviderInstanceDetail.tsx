@@ -62,7 +62,6 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import {
   type CustomModelSave,
@@ -289,9 +288,7 @@ export function ProviderInstanceDetail({
     readInstanceCustomModels(instance),
     (next) => onUpdate(withCustomModels(instance, next)),
   );
-  const readsUsage = Object.values(PROVIDER_PRESENTATION).some(
-    (presentation) => presentation.driverKind === instance.driver,
-  );
+  const usageReads = usageAccessReadsSentence(instance.driver, m);
   const signInKey = driverOption?.signInKey && signInKeyText(driverOption.signInKey, m);
   const keyVariable =
     signInKey && readProviderEnvironmentVariable(instance.environment, signInKey.name);
@@ -604,7 +601,7 @@ export function ProviderInstanceDetail({
             />
           </div>
         ) : null}
-        {readsUsage ? (
+        {usageReads !== null ? (
           <SettingsRow
             title={
               <>
@@ -612,7 +609,7 @@ export function ProviderInstanceDetail({
                 <SaveMark status={usageSave.status} />
               </>
             }
-            description={usageAccessReadsSentence(instance.driver, m)}
+            description={usageReads}
             control={
               <Switch
                 checked={instance.usageAccess === "allowed"}
