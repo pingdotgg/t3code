@@ -594,7 +594,118 @@ const make = Effect.gen(function* () {
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
   const git = yield* GitVcsDriver.GitVcsDriver;
 
-  const { exists, realPath, classify } = yield* folderProbes();
+  const { exists, realPath, classify, stat } = yield* folderProbes();
+
+  const readPointer = Effect.fnUntraced(function* (filePath: string) {
+    const info = yield* stat(filePath);
+    if (info?.type !== "File" || info.size > 1024n * 1024n) return undefined;
+    return yield* probe(fileSystem.readFileString(filePath)).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+  });
+
+  const gitCommonDir = Effect.fnUntraced(function* (dir: string) {
+    const dotGit = path.join(dir, ".git");
+    const info = yield* stat(dotGit);
+    let common: string | undefined;
+    if (info?.type === "Directory") {
+      common = dotGit;
+    } else if (info?.type === "File") {
+      const raw = yield* readPointer(dotGit);
+      const target = raw === undefined ? undefined : parseGitfileTarget(raw);
+      if (target !== undefined) {
+        const gitDir = yield* realPath(path.resolve(dir, target));
+        // Derive the common dir from the worktrees/<name> layout instead of reading writable commondir files.
+        common =
+          path.basename(path.dirname(gitDir)) === "worktrees"
+            ? path.dirname(path.dirname(gitDir))
+            : gitDir;
+      }
+    }
+    if (common === undefined) return undefined;
+    const [head, objects] = yield* Effect.all([
+      stat(path.join(common, "HEAD")),
+      stat(path.join(common, "objects")),
+    ]);
+    return head?.type === "File" && objects?.type === "Directory" ? common : undefined;
+  });
+
+  const jjRepoDir = Effect.fnUntraced(function* (dir: string) {
+    const jjRepoPath = path.join(dir, ".jj", "repo");
+    const info = yield* stat(jjRepoPath);
+    let target: string | undefined;
+    if (info?.type === "Directory") {
+      target = jjRepoPath;
+    } else if (info?.type === "File") {
+      const raw = (yield* readPointer(jjRepoPath))?.replace(/[\r\n]+$/u, "");
+      if (raw) target = path.resolve(path.join(dir, ".jj"), raw);
+    }
+    if (target === undefined) return undefined;
+    const [store, opStore] = yield* Effect.all([
+      stat(path.join(target, "store")),
+      stat(path.join(target, "op_store")),
+    ]);
+    return store?.type === "Directory" && opStore?.type === "Directory" ? target : undefined;
+  });
+
+  const authorizedVcsRoots = Effect.fnUntraced(function* (anchor: string) {
+    const allowed = new Set<string>();
+    let current = anchor;
+    let foundGit = false;
+    let foundJj = false;
+    for (;;) {
+      if (!foundGit) {
+        const gitDir = yield* gitCommonDir(current);
+        if (gitDir !== undefined) {
+          allowed.add(yield* realPath(gitDir));
+          foundGit = true;
+        }
+      }
+      if (!foundJj) {
+        const jjDir = yield* jjRepoDir(current);
+        if (jjDir !== undefined) {
+          allowed.add(yield* realPath(jjDir));
+          foundJj = true;
+        }
+      }
+      if (foundGit && foundJj) break;
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+    return allowed;
+  });
+
+  // Linked Git worktrees and secondary jj workspaces store shared metadata outside cwd.
+  // Bind discovered targets to the trusted anchor outside scopeRoot without reading files inside writable metadata dirs.
+  const linkedVcsRoots = Effect.fnUntraced(function* (
+    checkout: string,
+    anchor: string,
+    scopeRoot: string,
+  ) {
+    const anchorReal = yield* realPath(anchor);
+    if (isWithinRoot(path, anchorReal, scopeRoot)) return [];
+    const allowed = yield* authorizedVcsRoots(anchorReal);
+    if (allowed.size === 0) return [];
+    const checkoutReal = yield* realPath(checkout);
+    const discovered: Array<string> = [];
+    const gitDir = yield* gitCommonDir(checkoutReal);
+    if (gitDir !== undefined) discovered.push(gitDir);
+    const jjDir = yield* jjRepoDir(checkoutReal);
+    if (jjDir !== undefined) discovered.push(jjDir);
+    const candidates: Array<string> = [];
+    for (const dir of discovered) {
+      const real = yield* realPath(dir);
+      if (
+        allowed.has(real) &&
+        !isWithinRoot(path, real, scopeRoot) &&
+        !isWithinRoot(path, scopeRoot, real)
+      ) {
+        candidates.push(dir, real);
+      }
+    }
+    return [...new Set(candidates)];
+  });
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
     const row = yield* projects.get(projectId).pipe(
@@ -735,7 +846,11 @@ const make = Effect.gen(function* () {
   const forThread: WorkspaceFolders["Service"]["forThread"] = Effect.fn(
     "WorkspaceFolders.forThread",
   )(function* (input) {
+    let cwd: string;
+    let base: ThreadWorkspace;
+    let vcsPairs: ReadonlyArray<readonly [checkout: string, anchor: string]> = [];
     if (input.worktreePath !== null) {
+      cwd = input.worktreePath;
       const taskFolder = yield* taskFolders
         .findContaining(input.worktreePath)
         .pipe(
@@ -743,29 +858,60 @@ const make = Effect.gen(function* () {
             (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
           ),
         );
-      return taskFolder === null
-        ? EMPTY_WORKSPACE
-        : yield* forTaskFolder(input.worktreePath, taskFolder);
+      if (taskFolder === null) {
+        base = EMPTY_WORKSPACE;
+        const project = yield* readProject(input.projectId).pipe(Effect.option);
+        if (Option.isSome(project)) {
+          vcsPairs = [[cwd, project.value.workspaceRoot]];
+        }
+      } else {
+        base = yield* forTaskFolder(input.worktreePath, taskFolder);
+        vcsPairs = [
+          [cwd, taskFolder.anchor],
+          ...base.folders.flatMap((folder) =>
+            folder.repositoryPath === undefined
+              ? []
+              : ([[folder.path, folder.repositoryPath]] as const),
+          ),
+        ];
+      }
+    } else {
+      const project = yield* readProject(input.projectId);
+      cwd = project.workspaceRoot;
+      const tracked = yield* foldersOf(project);
+      if (tracked.length === 0) {
+        base = EMPTY_WORKSPACE;
+      } else {
+        const folders = (yield* classifyAll(tracked)).flatMap((folder) =>
+          folder.state === "missing"
+            ? []
+            : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
+        );
+        const projectRoot = yield* realPath(project.workspaceRoot);
+        // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
+        const outside = yield* Effect.forEach(
+          folders,
+          (folder) =>
+            realPath(folder.path).pipe(
+              Effect.map((real) =>
+                isWithinRoot(path, real, projectRoot) ? [] : [folder.path, real],
+              ),
+            ),
+          { concurrency: DETECTION_CONCURRENCY },
+        );
+        base = { folders, extraRoots: [...new Set(outside.flat())] };
+      }
     }
-    const project = yield* readProject(input.projectId);
-    const tracked = yield* foldersOf(project);
-    if (tracked.length === 0) return EMPTY_WORKSPACE;
-    const folders = (yield* classifyAll(tracked)).flatMap((folder) =>
-      folder.state === "missing"
-        ? []
-        : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
-    );
-    const projectRoot = yield* realPath(project.workspaceRoot);
-    // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
-    const outside = yield* Effect.forEach(
-      folders,
-      (folder) =>
-        realPath(folder.path).pipe(
-          Effect.map((real) => (isWithinRoot(path, real, projectRoot) ? [] : [folder.path, real])),
-        ),
+    const scopeRoot = yield* realPath(cwd);
+    const vcsRoots = yield* Effect.forEach(
+      vcsPairs,
+      ([checkout, anchor]) => linkedVcsRoots(checkout, anchor, scopeRoot),
       { concurrency: DETECTION_CONCURRENCY },
     );
-    return { folders, extraRoots: [...new Set(outside.flat())] };
+    const extraRoots = [...new Set([...base.extraRoots, ...vcsRoots.flat()])];
+    return base.folders.length === 0 && extraRoots.length === 0
+      ? EMPTY_WORKSPACE
+      : { folders: base.folders, extraRoots };
   });
 
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(

@@ -822,4 +822,73 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
     }),
   );
+
+  it.effect("grants shared Git and jj metadata dirs for linked worktrees only", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const main = path.join(tmp, "main");
+      const mainGit = path.join(main, ".git");
+      const mainJjRepo = path.join(main, ".jj", "repo");
+      const other = path.join(tmp, "other");
+      const wt = path.join(tmp, "wt");
+      const bogus = path.join(tmp, "bogus");
+      const tampered = path.join(tmp, "tampered");
+
+      for (const dir of [
+        path.join(mainGit, "objects"),
+        path.join(mainGit, "worktrees", "wt"),
+        path.join(mainJjRepo, "store"),
+        path.join(mainJjRepo, "op_store"),
+        path.join(other, ".git", "objects"),
+        path.join(other, ".jj", "repo", "store"),
+        path.join(other, ".jj", "repo", "op_store"),
+        path.join(wt, ".jj"),
+        path.join(bogus, ".jj"),
+        path.join(tampered, ".jj"),
+        path.join(tmp, "not-a-repo"),
+      ]) {
+        yield* fileSystem.makeDirectory(dir, { recursive: true });
+      }
+      yield* fileSystem.writeFileString(path.join(mainGit, "HEAD"), "ref: refs/heads/main\n");
+      yield* fileSystem.writeFileString(path.join(other, ".git", "HEAD"), "ref: refs/heads/main\n");
+      yield* fileSystem.writeFileString(
+        path.join(mainGit, "worktrees", "wt", "commondir"),
+        "../..\n",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(wt, ".git"),
+        "gitdir: ../main/.git/worktrees/wt\n",
+      );
+      yield* fileSystem.writeFileString(path.join(wt, ".jj", "repo"), "../../main/.jj/repo");
+      yield* fileSystem.writeFileString(
+        path.join(mainJjRepo, "store", "git_target"),
+        "../../../../other/.git",
+      );
+      yield* fileSystem.writeFileString(path.join(bogus, ".jj", "repo"), "../../not-a-repo");
+      yield* fileSystem.writeFileString(path.join(tampered, ".git"), "gitdir: ../other/.git\n");
+      yield* fileSystem.writeFileString(path.join(tampered, ".jj", "repo"), "../../other/.jj/repo");
+
+      yield* Effect.gen(function* () {
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: null }), {
+          folders: [],
+          extraRoots: [],
+        });
+        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: wt }), {
+          folders: [],
+          extraRoots: [mainGit, mainJjRepo],
+        });
+        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: bogus }), {
+          folders: [],
+          extraRoots: [],
+        });
+        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: tampered }), {
+          folders: [],
+          extraRoots: [],
+        });
+      }).pipe(Effect.provide(layerFor({ workspaceRoot: main, trackedFolders: [] })));
+    }),
+  );
 });
