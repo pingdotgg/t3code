@@ -28,6 +28,7 @@ import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBod
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
+  compactThreadReadForStorage,
   capProjectionCheckpointFilesForWire,
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
@@ -63,6 +64,30 @@ const base = {
 };
 
 describe("orchestration V2 wire projection", () => {
+  it("retains the linked thread without copying its history into the read event", () => {
+    const thread = { threadId: "other", title: "Other", link: "[Other](t3-thread://v2/env/other)" };
+    const item = {
+      ...base,
+      toolName: "t3-code.t3_thread_read",
+      input: { threadId: "other" },
+      output: { thread, items: [{ text: "history" }], recentRuns: [] },
+    };
+    expect(compactThreadReadForStorage(item)).toEqual({ ...item, output: { thread } });
+    const text = JSON.stringify({ thread, recentRuns: [], items: [{ text: "x".repeat(150_000) }] });
+    const oversized = { ...item, output: { content: [{ type: "text", text }] } };
+    expect(compactThreadReadForStorage(oversized)).toEqual({ ...item, output: { thread } });
+    expect(compactThreadReadForStorage({ ...item, status: "failed" })).toEqual({
+      ...item,
+      status: "failed",
+    });
+    const error = { isError: true, content: [{ type: "text", text: "Access denied" }] };
+    expect(compactThreadReadForStorage({ ...item, output: structuredClone(error) })).toEqual({
+      ...item,
+      output: error,
+    });
+    expect(item.output.items).toHaveLength(1);
+  });
+
   it("keeps copied handoff transcripts out of activity items and live events", () => {
     const item = {
       ...base,

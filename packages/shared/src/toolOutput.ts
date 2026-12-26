@@ -40,6 +40,7 @@ interface ResultReadBudget {
   remainingBytes: number;
   remainingNodes: number;
   exceeded: boolean;
+  oversizedText?: string;
 }
 
 interface ResultEnvelope {
@@ -77,13 +78,13 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     return { failed: false };
   }
   if (typeof value === "string") {
-    if (value.length > budget.remainingBytes) {
-      budget.exceeded = true;
-      return { failed: false };
-    }
-    const bytes = NON_ASCII.test(value) ? encoder.encode(value).byteLength : value.length;
+    const bytes =
+      value.length <= budget.remainingBytes && NON_ASCII.test(value)
+        ? encoder.encode(value).byteLength
+        : value.length;
     if (bytes > budget.remainingBytes) {
       budget.exceeded = true;
+      budget.oversizedText = value;
       return { failed: false };
     }
     budget.remainingBytes -= bytes;
@@ -163,6 +164,20 @@ export const THREAD_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_interrupt",
 ]);
 
+/** Thread reads put the thread first. Only parse that complete field if the page is too large. */
+function readThreadHeader(text: string): ResultEnvelope["data"] {
+  const prefix = text.slice(0, MAX_PARSED_BYTES);
+  if (!/^\s*\{\s*"thread"\s*:\s*\{/.test(prefix)) return undefined;
+  const end = prefix.search(/\}\s*,\s*"(?:recentRuns|items)"\s*:/);
+  if (end < 0) return undefined;
+  try {
+    const header: unknown = JSON.parse(prefix.slice(0, end + 1) + "}");
+    if (Predicate.isObject(header)) return { thread: header.thread };
+  } catch {
+    return undefined;
+  }
+}
+
 export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
@@ -176,7 +191,11 @@ export function compactDynamicToolOutput(
   };
   const result = readResult(value, budget);
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
-  const data = budget.exceeded ? undefined : result.data;
+  const data = !budget.exceeded
+    ? result.data
+    : readsThread && !result.failed && budget.oversizedText !== undefined
+      ? readThreadHeader(budget.oversizedText)
+      : undefined;
   if (data !== undefined) {
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);

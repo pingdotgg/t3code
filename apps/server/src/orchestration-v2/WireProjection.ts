@@ -17,6 +17,7 @@ import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import {
@@ -354,6 +355,20 @@ function truncateDetail(
     { stream: true },
   );
   return `${prefix}${TRUNCATION_MARKER}`;
+}
+
+/** A read result copies timeline entries, which can themselves contain earlier reads. */
+export function compactThreadReadForStorage(
+  item: OrchestrationV2TurnItem,
+): OrchestrationV2TurnItem {
+  if (
+    item.type !== "dynamic_tool" ||
+    item.status !== "completed" ||
+    resolveT3McpToolId(item.toolName) !== "t3_thread_read"
+  )
+    return item;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  return output?.isError ? item : { ...item, output: output ?? null };
 }
 
 /** Bound stored diffs to the client wire limit to avoid retaining invisible data in SQLite and heap. */
