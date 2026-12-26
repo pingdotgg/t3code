@@ -1,12 +1,10 @@
+import { NonNegativeInt, type ThreadId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   isProviderNativeSubagentThread,
-  NonNegativeInt,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
@@ -34,6 +32,12 @@ export const THREAD_HISTORY_PAGE_POLICY = {
 } as const;
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
+
+/**
+ * Folding reads every item of a run. A run past this size stays unfolded, like a live or stopped
+ * one, so opening its thread reads only the window.
+ */
+export const THREAD_HISTORY_MAX_FOLDED_RUN_ITEMS = 20_000;
 
 /** A long turn's prompt joins the opening window only when it fits in this share of its budget. */
 export const THREAD_HISTORY_DETACHED_PROMPT_MAX_BYTES =
@@ -520,9 +524,11 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
 
 function blockedTurnFoldRunIds<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
+  unfoldedRunIds: ReadonlySet<string> = new Set(),
 ): ReadonlySet<string> {
-  return new Set(
-    items.flatMap(({ item }) =>
+  return new Set([
+    ...unfoldedRunIds,
+    ...items.flatMap(({ item }) =>
       item.runId != null &&
       (((item.type === "run_interrupt_request" || item.type === "run_interrupt_result") &&
         item.status !== "cancelled") ||
@@ -530,7 +536,7 @@ function blockedTurnFoldRunIds<Row extends HistoryRow>(
         ? [item.runId]
         : [],
     ),
-  );
+  ]);
 }
 
 export type TurnFoldCandidateRun = {
@@ -550,11 +556,12 @@ export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
   readonly inlineLimit?: number | undefined;
   readonly retainEntryId?: string | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
+  readonly unfoldedRunIds?: ReadonlySet<string> | undefined;
 }): ReadonlyArray<TurnFoldCandidateRun> {
   const cursorEnd = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
   if (cursorEnd <= 0) return [];
   const inlineLimit = input.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
-  const blocked = blockedTurnFoldRunIds(input.items);
+  const blocked = blockedTurnFoldRunIds(input.items, input.unfoldedRunIds);
   const segments = new Map<string, number>();
   const groups = new Map<
     string,
@@ -669,6 +676,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
     readonly latestStartedRunId?: string | null | undefined;
     readonly subagentMode?: "normal" | "include" | "exclude" | undefined;
     readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
+    readonly unfoldedRunIds?: ReadonlySet<string> | undefined;
     /** Called for each row with `workDetailsUnread` whose details could change the plan. */
     readonly onUnreadWorkRow?: ((row: Row) => void) | undefined;
   },
@@ -677,7 +685,7 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
   const mode = options?.mode ?? "work";
   const latestStartedRunId = options?.latestStartedRunId ?? null;
   const subagentMode = options?.subagentMode ?? "normal";
-  const blocked = blockedTurnFoldRunIds(items);
+  const blocked = blockedTurnFoldRunIds(items, options?.unfoldedRunIds);
   const runInfoByKey =
     mode === "turn"
       ? computeCompletedRunTurnFoldInfo(
@@ -760,12 +768,14 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
   mode: DeferredWorkMode = "work",
   latestStartedRunId?: string | null,
   turnFoldRunKeys?: ReadonlySet<string>,
+  unfoldedRunIds?: ReadonlySet<string>,
 ): Row[] {
   const groups = planDeferredWorkGroups(items, {
     inlineLimit,
     mode,
     latestStartedRunId,
     turnFoldRunKeys,
+    unfoldedRunIds,
   });
   if (groups.length === 0) return [...items];
   const omitted = new Set<Row>();
