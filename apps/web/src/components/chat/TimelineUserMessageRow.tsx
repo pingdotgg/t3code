@@ -750,7 +750,8 @@ function UserTimelineRow({
   const author = userMessage.attribution === "t3code" ? "T3 Code" : ownerAuthor;
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
-  const [expanded, setExpanded] = useState(false);
+  // A message with only attachments has no words to summarize, so it starts open.
+  const [expanded, setExpanded] = useState(() => folded && userMessage.text.trim() === "");
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const canOpenThreads = use(SideThreadsOpenContext);
   const senderTitle =
