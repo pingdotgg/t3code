@@ -40,9 +40,9 @@ export function ownedAgentSlice(stateDir: string): string {
 const GiB = 1024 ** 3;
 
 /**
- * Agents leave 4 GiB free (at least three quarters of RAM go to agents) before an
- * OOM kill so the server and sshd keep working. MemoryHigh stays unlimited so normal
- * builds are not throttled into swap and runaways reach MemoryMax instead of stalling.
+ * Agents leave 4 GiB free (at least three quarters of RAM go to agents) before an OOM
+ * kill so the server and sshd keep working. A finite MemoryHigh stalls agents short of
+ * that kill; infinity is set explicitly to clear the limit an older server left behind.
  */
 function agentSliceMemoryLimits(totalBytes: number) {
   return {
