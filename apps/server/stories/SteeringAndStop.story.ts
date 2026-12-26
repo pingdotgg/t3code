@@ -398,6 +398,19 @@ describe("Spec: Steering & Completion Races", () => {
   );
 });
 
+const interruptTimeout = (
+  call: Pick<
+    ProviderAdapter.ProviderAdapterInterruptTimeoutError,
+    "driver" | "providerThreadId" | "providerTurnId"
+  >,
+) =>
+  new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+    driver: call.driver,
+    providerThreadId: call.providerThreadId,
+    providerTurnId: call.providerTurnId,
+    timeoutMs: 10_000,
+  });
+
 describe("Spec: Thread Stop & Held Queues", () => {
   const story = Story.make({ name: "thread-stop" });
 
@@ -628,6 +641,33 @@ describe("Spec: Thread Stop & Held Queues", () => {
   });
 
   it.effect.each([
+    { name: "before the run fails", failsDuringCleanup: false },
+    { name: "while a dead stream is cleaned up", failsDuringCleanup: true },
+  ])("[#66245] answers a Stop that timed out $name", ({ failsDuringCleanup }) => {
+    const t1 = Thread.ref(`stop-timeout-then-fails-${failsDuringCleanup}`);
+    const streamFails = Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" }));
+    const cleanup = Story.call(Provider.interruptTurn, {
+      threadId: t1,
+      requestRuntimeRestart: true,
+    });
+    const stopTimesOut = Story.fail(Provider.interruptTurn, interruptTimeout);
+    return story(
+      Story.runningTurn(t1, "stuck work"),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      ...(failsDuringCleanup
+        ? [streamFails, cleanup, stopTimesOut]
+        : [stopTimesOut, streamFails, cleanup]),
+      Story.runs(t1, ["running"]),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.isTrue(p.turnItems.some((item) => item.type === "run_interrupt_result"));
+      }),
+    );
+  });
+
+  it.effect.each([
     { name: "keeps Force stop while a child survives", childSurvives: true },
     { name: "records the Stop's result when nothing is left", childSurvives: false },
   ])("[#66245] an unconfirmed Stop of a failed run $name", ({ childSurvives }) => {
@@ -641,28 +681,23 @@ describe("Spec: Thread Stop & Held Queues", () => {
       Story.emit(
         Provider.turnFailed(t1, { message: "root failed", childTurnsContinue: childSurvives }),
       ),
-      Story.fail(
-        Provider.interruptTurn,
-        (call) =>
-          new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-            driver: call.driver,
-            providerThreadId: call.providerThreadId,
-            providerTurnId: call.providerTurnId,
-            timeoutMs: 10_000,
-          }),
-      ),
+      Story.advance("5 seconds"),
+      Story.fail(Provider.interruptTurn, interruptTimeout),
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
         assert.equal(p.subagents[0]?.status, childSurvives ? "running" : "failed");
-        const request = p.turnItems.find((item) => item.type === "run_interrupt_request");
-        assert.equal(
-          request?.type === "run_interrupt_request" && request.unresponsiveAt !== undefined,
-          childSurvives,
-        );
-        assert.equal(
-          p.turnItems.some((item) => item.type === "run_interrupt_result"),
-          !childSurvives,
-        );
+        const result = p.turnItems.find((item) => item.type === "run_interrupt_result");
+        if (childSurvives) {
+          const request = p.turnItems.find((item) => item.type === "run_interrupt_request");
+          assert.isTrue(
+            request?.type === "run_interrupt_request" && request.unresponsiveAt !== undefined,
+          );
+          assert.isUndefined(result);
+        } else {
+          // The turn's time ends with its failure, not with the Stop's timeout.
+          assert.isDefined(result?.startedAt);
+          assert.deepEqual(result?.startedAt, p.runs[0]?.completedAt);
+        }
       }),
     );
   });

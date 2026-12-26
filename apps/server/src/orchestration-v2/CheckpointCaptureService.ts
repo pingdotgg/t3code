@@ -7,6 +7,8 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -65,6 +67,56 @@ export const layer: Layer.Layer<
     const ids = yield* IdAllocator.IdAllocatorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+
+    /**
+     * The Stop that was still pending when its run failed. None while the run's work goes on:
+     * a result would take away its Force stop.
+     */
+    const loadFailedRunStop = Effect.fn("orchestrationV2.checkpointCapture.loadFailedRunStop")(
+      function* (run: OrchestrationV2Run) {
+        const { turnItems: signals } = yield* projections.getThreadRecords(
+          run.threadId,
+          ["turnItems"],
+          {
+            turnItemTypes: ["run_interrupt_request", "run_interrupt_result", "error"],
+            turnItemStatuses: ["completed", "interrupted", "failed"],
+            turnItemRunIds: [run.id],
+          },
+        );
+        const request = signals.find((item) => item.type === "run_interrupt_request");
+        if (
+          request?.type !== "run_interrupt_request" ||
+          signals.some((item) => item.type === "run_interrupt_result") ||
+          // A Stop stored after the failure was for background work, not for this run.
+          !signals.some((item) => item.type === "error" && item.ordinal > request.ordinal)
+        )
+          return undefined;
+        const { thread, subagents, turnItems, providerThreads } =
+          yield* projections.getThreadRecords(
+            run.threadId,
+            ["subagents", "turnItems", "providerThreads"],
+            {
+              turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+              turnItemStatuses: ["pending", "running", "waiting"],
+            },
+          );
+        const workContinues =
+          subagents.some(
+            (task) =>
+              task.runId === run.id &&
+              task.origin === "provider_native" &&
+              isOrchestrationV2WorkActive(task.status),
+          ) ||
+          derivePendingBackgroundWork({
+            latestRun: run,
+            hasActiveRun: false,
+            providerThreads,
+            turnItems,
+            activeProviderThreadId: thread.activeProviderThreadId,
+          }).length > 0;
+        return workContinues ? undefined : request;
+      },
+    );
 
     const execute = Effect.fn("orchestrationV2.checkpointCapture.execute")(function* (input: {
       readonly threadId: ThreadId;
@@ -198,16 +250,20 @@ export const layer: Layer.Layer<
           onSome: (capture) => [{ scope: changed ? target : null, ...capture }],
         });
       });
-      const [{ threadStartCheckpoint, baselineCheckpoint, checkpoint }, repositoryCaptures] =
-        yield* Effect.all(
-          [
-            captureRoot,
-            Effect.forEach(repositoryScopes, captureRepository, {
-              concurrency: REPOSITORY_CAPTURE_CONCURRENCY,
-            }),
-          ],
-          { concurrency: 2 },
-        );
+      const [
+        { threadStartCheckpoint, baselineCheckpoint, checkpoint },
+        repositoryCaptures,
+        failedRunStop,
+      ] = yield* Effect.all(
+        [
+          captureRoot,
+          Effect.forEach(repositoryScopes, captureRepository, {
+            concurrency: REPOSITORY_CAPTURE_CONCURRENCY,
+          }),
+          run.status === "failed" ? loadFailedRunStop(run) : Effect.undefined,
+        ],
+        { concurrency: 3 },
+      );
       const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
       const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
         Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({
@@ -280,6 +336,7 @@ export const layer: Layer.Layer<
           const settledStatus =
             stopRequest === undefined ? ("completed" as const) : ("interrupted" as const);
           const settlesRun = legacyWaiting || stopRequest !== undefined;
+          const answeredStop = stopRequest ?? failedRunStop;
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
           const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
             currentRun;
@@ -349,7 +406,7 @@ export const layer: Layer.Layer<
                   completedAt: capturedAt,
                 }),
               },
-              ...(stopRequest?.type !== "run_interrupt_request"
+              ...(answeredStop?.type !== "run_interrupt_request"
                 ? []
                 : [
                     {
@@ -365,8 +422,11 @@ export const layer: Layer.Layer<
                         run,
                         rootNode,
                         providerThread,
-                        reason: stopRequest.message,
-                        completedAt: capturedAt,
+                        reason: answeredStop.message,
+                        // Clients count a stopped turn up to its result; a failed one ended before.
+                        completedAt: settlesRun
+                          ? capturedAt
+                          : (currentRun.completedAt ?? capturedAt),
                       }),
                     },
                   ]),
