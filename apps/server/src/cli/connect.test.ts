@@ -49,6 +49,7 @@ it.effect("does not install the relay client when the user declines the managed 
             installCalls += 1;
             return managedExecutable;
           }),
+        launchPath: (client) => Effect.succeed(client.executablePath),
         pruneManagedVersions: Effect.void,
       },
       () => Effect.succeed(false),

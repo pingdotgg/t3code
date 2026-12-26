@@ -553,6 +553,35 @@ describe("RelayClient", () => {
     );
   });
 
+  it.effect("launches every managed release from one path on Windows", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
+      const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
+      const launch = Effect.fnUntraced(function* (version: string) {
+        const executablePath = `${baseDir}/tools/cloudflared/${version}/win32-x64/cloudflared.exe`;
+        yield* writeExecutable(executablePath, `cloudflared ${version}`);
+        return yield* manager.launchPath({
+          status: "available",
+          source: "managed",
+          executablePath,
+          version,
+        });
+      });
+
+      const before = yield* launch("2026.10.4");
+      expect(yield* fileSystem.readFileString(before)).toBe("cloudflared 2026.10.4");
+      const after = yield* launch("2026.12.20");
+      expect(after).toBe(before);
+      expect(yield* fileSystem.readFileString(after)).toBe("cloudflared 2026.12.20");
+
+      yield* manager.pruneManagedVersions;
+      expect(yield* fileSystem.readDirectory(`${baseDir}/tools/cloudflared/win32-x64`)).toEqual([
+        "cloudflared.exe",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("win32"))),
+  );
+
   it("orders and parses cloudflared versions", () => {
     expect(
       RelayClient.parseCloudflaredVersionOutput(

@@ -1094,6 +1094,7 @@ export const make = Effect.gen(function* () {
       } satisfies CloudManagedEndpointRuntimeStatus;
     }
 
+    const launchPath = yield* relayClient.launchPath(executable);
     const http2 = yield* Ref.get(http2Ref);
     const connectorScope = yield* Scope.make("sequential");
     // Added before the spawn so it runs after the spawner's finalizer has stopped the client.
@@ -1107,7 +1108,7 @@ export const make = Effect.gen(function* () {
         spawner
           .spawn(
             ChildProcess.make(
-              executable.executablePath,
+              launchPath,
               [
                 "tunnel",
                 "--no-autoupdate",

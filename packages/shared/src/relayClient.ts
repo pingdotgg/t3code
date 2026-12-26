@@ -150,6 +150,7 @@ const INSTALL_VALIDATION_TIMEOUT = "2 minutes";
 
 const ACTIVATE_RETRY_COUNT = 40;
 const ACTIVATE_RETRY_DELAY = "250 millis";
+const REPLACED_LAUNCH_SUFFIX = ".old";
 
 const trimmedString = (name: string) =>
   Config.String(name).pipe(
@@ -177,6 +178,8 @@ export interface RelayClientShape {
   readonly installWithProgress: (
     report: (event: RelayClientInstallProgressEvent) => Effect.Effect<void>,
   ) => Effect.Effect<AvailableRelayClient, RelayClientInstallError>;
+  /** The path to start the client from. On Windows it stays the same across managed releases. */
+  readonly launchPath: (client: AvailableRelayClient) => Effect.Effect<string>;
   /** Removes managed releases older than the pin, except the newest one. Call once the pin has connected. */
   readonly pruneManagedVersions: Effect.Effect<void>;
 }
@@ -297,6 +300,11 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
   const managedPathFor = (version: string) =>
     path.join(managedRoot, version, `${platform}-${arch}`, executableFileName(platform));
   const managedPath = managedPathFor(CLOUDFLARED_VERSION);
+  const windowsLaunchPath = path.join(
+    managedRoot,
+    `${platform}-${arch}`,
+    executableFileName(platform),
+  );
 
   const isExecutableFile = Effect.fn("cloudflared.isExecutableFile")(function* (
     executablePath: string,
@@ -461,6 +469,14 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         ),
       );
     }
+    if (platform !== "win32") return;
+    const launchDirectory = path.dirname(windowsLaunchPath);
+    const names = yield* fileSystem
+      .readDirectory(launchDirectory)
+      .pipe(Effect.orElseSucceed(() => []));
+    for (const name of names.filter((name) => name.endsWith(REPLACED_LAUNCH_SUFFIX))) {
+      yield* fileSystem.remove(path.join(launchDirectory, name)).pipe(Effect.ignore);
+    }
   }).pipe(Effect.withSpan("cloudflared.pruneManagedVersions"));
 
   // Node can finish an in-flight rename after interruption. Wait for each attempt before
@@ -474,6 +490,51 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         while: (error) => platform === "win32" && isWindowsRenameLock(error),
       }),
     );
+
+  const refreshWindowsLaunchPath = Effect.fn("cloudflared.refreshWindowsLaunchPath")(function* (
+    source: string,
+  ) {
+    // Windows keeps the modification time when it copies a file.
+    const wanted = yield* fileSystem.stat(source);
+    const current = yield* fileSystem.stat(windowsLaunchPath).pipe(Effect.option);
+    if (
+      Option.isSome(current) &&
+      current.value.size === wanted.size &&
+      Option.getOrUndefined(current.value.mtime)?.getTime() ===
+        Option.getOrUndefined(wanted.mtime)?.getTime()
+    ) {
+      return;
+    }
+    yield* fileSystem.makeDirectory(path.dirname(windowsLaunchPath), { recursive: true });
+    const id = yield* random.uuidV4();
+    const stagedPath = `${windowsLaunchPath}.${id}.tmp`;
+    yield* Effect.addFinalizer(() =>
+      fileSystem.remove(stagedPath, { force: true }).pipe(Effect.ignore),
+    );
+    yield* fileSystem.copyFile(source, stagedPath).pipe(Effect.uninterruptible);
+    if (Option.isSome(current)) {
+      // Windows refuses to overwrite a running executable but lets it be renamed.
+      yield* renameWhenUnlocked(
+        windowsLaunchPath,
+        `${windowsLaunchPath}.${id}${REPLACED_LAUNCH_SUFFIX}`,
+      );
+    }
+    yield* renameWhenUnlocked(stagedPath, windowsLaunchPath);
+  }, Effect.scoped);
+
+  // Windows Firewall remembers its answer per program path, so a path that names the version
+  // would prompt again after every update.
+  const launchPath: RelayClientShape["launchPath"] = (client) =>
+    platform !== "win32" || client.source !== "managed"
+      ? Effect.succeed(client.executablePath)
+      : refreshWindowsLaunchPath(client.executablePath).pipe(
+          Effect.as(windowsLaunchPath),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not refresh the relay client launch path", { cause }).pipe(
+              Effect.as(client.executablePath),
+            ),
+          ),
+        );
 
   const runCommand = Effect.fn("cloudflared.runCommand")(function* (
     command: string,
@@ -740,7 +801,13 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     );
   const install = installWithProgress(() => Effect.void);
 
-  return RelayClient.of({ resolve, install, installWithProgress, pruneManagedVersions });
+  return RelayClient.of({
+    resolve,
+    install,
+    installWithProgress,
+    launchPath,
+    pruneManagedVersions,
+  });
 });
 
 export const layerCloudflared = (options: CloudflaredRelayClientOptions) =>
