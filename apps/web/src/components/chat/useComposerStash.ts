@@ -469,33 +469,29 @@ export function useComposerStash(input: {
         setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
         promptChanged = true;
       }
+      const unrestoredUploads = [
+        ...duplicateFiles.map(({ id, attachmentId }) => ({ id, attachmentId })),
+        ...skippedFiles.flatMap(({ id, uploadedAttachmentId }) =>
+          uploadedAttachmentId ? [{ id, attachmentId: uploadedAttachmentId }] : [],
+        ),
+      ];
       // A non-durable take can resurrect the stash entry after a reload;
       // deleting these uploads would leave it pointing at nothing.
-      if (durable) {
+      // Recordings stay too: their bytes are pruned once no draft or stash names them.
+      if (durable && unrestoredUploads.length > 0) {
         const { draftsByThreadKey, sendingDraftsByThreadKey } = useComposerDraftStore.getState();
-        const isPersistedUploadUsed = (id: string) =>
-          [...Object.values(draftsByThreadKey), ...Object.values(sendingDraftsByThreadKey)].some(
-            ({ files }) => files.some((file) => file.uploadedAttachmentId === id),
-          ) ||
-          [...readStoredComposerDrafts(), ...usePromptStashStore.getState().entries].some(
-            ({ files }) => files?.some((file) => file.attachmentId === id),
-          );
-        for (const file of duplicateFiles) {
-          if (isPersistedUploadUsed(file.attachmentId)) continue;
-          releasePersistedAttachmentUpload({
-            id: file.id,
-            environmentId,
-            attachmentId: file.attachmentId,
-          });
-        }
-        for (const file of skippedFiles) {
-          if (file.uploadedAttachmentId && !isPersistedUploadUsed(file.uploadedAttachmentId)) {
-            releasePersistedAttachmentUpload({
-              id: file.id,
-              environmentId,
-              attachmentId: file.uploadedAttachmentId,
-            });
-          }
+        const usedUploadIds = new Set([
+          ...[...Object.values(draftsByThreadKey), ...Object.values(sendingDraftsByThreadKey)]
+            .flatMap((draft) => draft.files)
+            .map((file) => file.uploadedAttachmentId),
+          // Other tabs' drafts reach this tab only through storage.
+          ...[...readStoredComposerDrafts(), ...usePromptStashStore.getState().entries]
+            .flatMap((saved) => saved.files ?? [])
+            .map((file) => file.attachmentId),
+        ]);
+        for (const upload of unrestoredUploads) {
+          if (usedUploadIds.has(upload.attachmentId)) continue;
+          releasePersistedAttachmentUpload({ ...upload, environmentId });
         }
       }
       if (markerReplacements.length > 0) {
