@@ -1568,6 +1568,50 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
   ),
 );
 
+it.live.each([
+  { registration: "is pruned", reused: false },
+  { registration: "is pruned and its name goes to another worktree", reused: true },
+])(
+  "does not call a thread's own worktree a separate checkout when it $registration",
+  ({ reused }) =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { fileSystem, path, tmp, run, repository } = yield* fixture;
+        const taskFolders = yield* TaskFolders.TaskFolders;
+        const shop = path.join(tmp, "shop");
+        const web = yield* repository("shop/web");
+        state.workspaceRoot = shop;
+        state.trackedFolders = tracked(web);
+        const { taskFolder } = yield* create("feature");
+        const worktree = path.join(taskFolder.root, "web");
+        const draft = path.join(worktree, "draft.md");
+        yield* fileSystem.writeFileString(draft, "uncommitted\n");
+
+        // Git prunes a worktree it cannot see, as from a sandbox that hides the other threads'.
+        const hidden = path.join(tmp, "hidden");
+        yield* fileSystem.rename(worktree, hidden);
+        yield* run(web, "worktree", "prune");
+        yield* fileSystem.rename(hidden, worktree);
+        if (reused)
+          yield* run(web, "worktree", "add", "-b", "other", path.join(tmp, "other", "web"));
+
+        const message = yield* taskFolders
+          .restore({
+            taskFolder,
+            branch: "feature",
+            projectCommands: "permitted",
+            recreate: () => Effect.die("an existing checkout is never recreated"),
+          })
+          .pipe(
+            Effect.as(""),
+            Effect.catch((error) => Effect.succeed(error.message)),
+          );
+        assert.notInclude(message, "separate checkout");
+        assert.equal(yield* fileSystem.readFileString(draft), "uncommitted\n");
+      }),
+    ),
+);
+
 it.live("keeps a repository git will not remove and removes the rest", () =>
   withState((state) =>
     Effect.gen(function* () {
