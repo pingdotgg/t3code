@@ -12,6 +12,7 @@ import type {
   OrchestrationV2IdleCompaction,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
+  OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   collectComposerContextReferences,
@@ -144,11 +145,14 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
   readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
 }): {
   readonly text: string;
   readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
+  /** The workflow's name, when `attribution` is "automation" and a workflow's step sent it. */
+  readonly workflow?: string;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
 } {
@@ -170,6 +174,14 @@ export function resolveUserMessagePresentation(message: {
       text: message.text,
       attribution: "automation",
       scheduledTaskId: message.scheduledTaskId,
+    };
+  }
+  if (message.workflowRun !== undefined) {
+    return {
+      text: message.text,
+      attribution: "automation",
+      scheduledTaskId: undefined,
+      workflow: message.workflowRun.workflow,
     };
   }
   const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);

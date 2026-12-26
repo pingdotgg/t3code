@@ -68,13 +68,22 @@ const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
 function QueuedAutomationSender(props: {
   readonly environmentId: EnvironmentId;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
+  readonly workflow: string | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const taskTitle = useScheduledTaskTitle(props.environmentId, props.scheduledTaskId);
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-      <Icon name="calendar.badge.clock" size={11} color={theme.muted} />
+      <Icon
+        name={
+          props.workflow === undefined
+            ? "calendar.badge.clock"
+            : "point.3.connected.trianglepath.dotted"
+        }
+        size={11}
+        color={theme.muted}
+      />
       <Text
         fontSize={11}
         fontWeight="medium"
@@ -83,7 +92,9 @@ function QueuedAutomationSender(props: {
         iosRenderer="label"
         layout={{ flexShrink: 1 }}
       >
-        {taskTitle ?? m(msg("Automation"))}
+        {props.workflow === undefined
+          ? (taskTitle ?? m(msg("Automation")))
+          : m(msg`Workflow: ${{ summary: props.workflow }}`)}
       </Text>
     </View>
   );
@@ -291,6 +302,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     <QueuedAutomationSender
                       environmentId={target.environmentId}
                       scheduledTaskId={presentation?.scheduledTaskId}
+                      workflow={presentation?.workflow}
                     />
                   ) : attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>

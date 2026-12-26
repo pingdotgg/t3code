@@ -477,6 +477,9 @@ export const layerExecutor: Layer.Layer<
                         ...(message.linkedSender === undefined
                           ? {}
                           : { linkedSender: message.linkedSender }),
+                        ...(message.workflowRun === undefined
+                          ? {}
+                          : { workflowRun: message.workflowRun }),
                       })
                       .pipe(
                         // A disabled instance cannot retry this completed turn; its result stands.

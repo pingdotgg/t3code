@@ -33,6 +33,7 @@ import {
   MessagesSquareIcon,
   PencilIcon,
   XIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -616,6 +617,7 @@ function QueuedMessage(props: {
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
+  const workflow = presentation?.workflow;
   const sender =
     attribution === "agent" && props.message ? messageSenderReference(props.message) : null;
   const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
@@ -629,10 +631,10 @@ function QueuedMessage(props: {
   const fold =
     attribution === "automation"
       ? {
-          icon: CalendarClockIcon,
-          label: gt`Automation`,
+          icon: workflow === undefined ? CalendarClockIcon : WorkflowIcon,
+          label: workflow === undefined ? gt`Automation` : gt`Workflow`,
           fitLabel: true,
-          summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
+          summary: workflow ?? taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
         }
       : attribution === "agent"
         ? {

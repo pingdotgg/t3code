@@ -33,7 +33,10 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { AuthSessionId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
 import { DeviceToolError } from "@t3tools/contracts/device";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import {
+  OrchestrationV2LinkedSender,
+  OrchestrationV2WorkflowOrigin,
+} from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -303,6 +306,29 @@ const withSenderThread = (
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
 
+const decodeWorkflowRun = Schema.decodeUnknownOption(OrchestrationV2WorkflowOrigin);
+
+/** Records the workflow step a linked environment calls for; a malformed header only loses the name. */
+const withWorkflowRun = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  request: HttpServerRequest.HttpServerRequest,
+): McpInvocationContext.McpInvocationScope => {
+  const header = request.headers[McpInvocationContext.WORKFLOW_RUN_HEADER];
+  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  let parts: ReadonlyArray<string>;
+  try {
+    parts = header.trim().split("/").map(decodeURIComponent);
+  } catch {
+    return invocation;
+  }
+  if (parts.length !== 4) return invocation;
+  const [environmentId, runId, workflow, step] = parts;
+  const decoded = decodeWorkflowRun({ environmentId, runId, workflow, step });
+  return Option.isNone(decoded)
+    ? invocation
+    : { ...invocation, client: { ...invocation.client, workflowRun: decoded.value } };
+};
+
 /** Same bound as a client name at registration (`McpOAuth`). */
 const LINK_LABEL_MAX_LENGTH = 100;
 
@@ -468,7 +494,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withLinkLabel(withWorkflowRun(withSenderThread(invocation, request), request), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;

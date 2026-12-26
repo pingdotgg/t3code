@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
@@ -90,5 +90,24 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+
+  it.each([
+    ["on this environment", { createdBy: "system", creationSource: "server" }],
+    ["through a link", { createdBy: "agent", creationSource: "mcp" }],
+  ] as const)("names the workflow whose step sent a message %s", (_, sender) => {
+    expect(
+      resolveUserMessagePresentation({
+        ...sender,
+        role: "user",
+        text: "Fix it.",
+        workflowRun: {
+          environmentId: EnvironmentId.make("environment"),
+          runId: "run-1",
+          workflow: "triage",
+          step: "fix",
+        },
+      }),
+    ).toMatchObject({ text: "Fix it.", attribution: "automation", workflow: "triage" });
   });
 });

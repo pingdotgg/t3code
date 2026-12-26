@@ -54,6 +54,7 @@ import {
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -531,11 +532,10 @@ function AutomationMessageRow({
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
-  const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
-  const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+  const { text, scheduledTaskId, workflow } = resolveUserMessagePresentation(row.message);
+  const label = workflow === undefined ? gt`Automation` : gt`Workflow`;
+  const taskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
+  const summary = workflow ?? taskTitle ?? text.trim().split(/\r?\n/, 1)[0] ?? "";
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -553,10 +553,10 @@ function AutomationMessageRow({
         )}
         data-user-message-bubble=""
       >
-        <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
+        <MessageAuthorHeading>{label}</MessageAuthorHeading>
         <FoldedMessageHeader
-          icon={CalendarClockIcon}
-          label={gt`Automation`}
+          icon={workflow === undefined ? CalendarClockIcon : WorkflowIcon}
+          label={label}
           fitLabel
           summary={summary}
           expanded={expanded}

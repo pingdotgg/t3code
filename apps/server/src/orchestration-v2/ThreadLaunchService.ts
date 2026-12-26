@@ -1720,6 +1720,7 @@ const make = Effect.gen(function* () {
               ...(input.initialMessage.linkedSender === undefined
                 ? {}
                 : { linkedSender: input.initialMessage.linkedSender }),
+              ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               attachments: input.initialMessage.attachments,
               ...(input.initialMessage.context ? { context: input.initialMessage.context } : {}),
               ...(input.initialMessage.outputSchema === undefined

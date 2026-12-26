@@ -6579,6 +6579,7 @@
   "de4527462589ccca": ["No threads in ", ["project"]],
   "660cc8dae49b790d": "Could not send queued message",
   "5d10a3131a8d5949": "Automation",
+  "dfcc0d3a334604bf": ["Workflow: ", ["summary"]],
   "4fb2612d7b539d95": "Could not resume queue",
   "88fd7892a67d9bac": "Opens this message in the composer for editing",
   "b5e9dcc6e500bf20": ["Send now, queued message ", ["number"]],

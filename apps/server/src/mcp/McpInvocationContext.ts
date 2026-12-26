@@ -2,6 +2,7 @@ import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2LinkedSender,
+  OrchestrationV2WorkflowOrigin,
   OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
@@ -56,6 +57,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** The linked environment's workflow run this request is made for (`T3-Workflow-Run`). */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -80,6 +83,13 @@ export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
  * it. Read only from a linked client.
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
+
+/**
+ * `T3-Workflow-Run: <environmentId>/<runId>/<workflow>/<step>`, each URI-encoded: the workflow
+ * step another environment sends a message for. A header because older peers reject unknown tool
+ * arguments. Read only from a linked client.
+ */
+export const WORKFLOW_RUN_HEADER = "t3-workflow-run";
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";

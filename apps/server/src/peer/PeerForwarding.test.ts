@@ -631,6 +631,29 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
+it.effect("a linked environment records which workflow step sent a message", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a, seen } = yield* setupLinked("auto");
+      const workflowRun = {
+        environmentId: laptop.environmentId,
+        runId: "run-1",
+        workflow: "fix/é",
+        step: "write",
+      };
+      yield* a.peers.call({
+        environmentId: box.environmentId,
+        tool: "t3_thread_send",
+        arguments: { threadId: boxThread, message: "Carry on there." },
+        limits: { runtimeMode: "auto", interactionMode: "default" },
+        workflowRun,
+        success: Schema.Unknown,
+      });
+      expect((yield* Ref.get(seen)).sends[0]?.workflowRun).toEqual(workflowRun);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
     Effect.gen(function* () {

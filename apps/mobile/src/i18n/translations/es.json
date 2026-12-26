@@ -7061,6 +7061,7 @@
   "de4527462589ccca": ["No hay hilos en ", ["project"]],
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
   "5d10a3131a8d5949": "Automatización",
+  "dfcc0d3a334604bf": ["Flujo de trabajo: ", ["summary"]],
   "4fb2612d7b539d95": "No se pudo reanudar la cola",
   "88fd7892a67d9bac": "Abre este mensaje en el cuadro de mensaje para editarlo",
   "b5e9dcc6e500bf20": ["Enviar ahora, mensaje en cola ", ["number"]],

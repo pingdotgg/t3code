@@ -1,5 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2LinkedSender } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2LinkedSender,
+  OrchestrationV2WorkflowOrigin,
+} from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { PeerLinkError } from "@t3tools/contracts/peerLink";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -22,8 +25,15 @@ import * as PeerLinks from "./PeerLinks.ts";
 /** The only MCP protocol version a T3 Code `/mcp` registers. */
 const PROTOCOL_VERSION = "2025-06-18";
 
-/** A title can be any length; the header carrying it stays well under HTTP header limits. */
-const SENDER_TITLE_MAX_LENGTH = 200;
+/** A name can be any length; the header carrying it stays well under HTTP header limits. */
+const HEADER_NAME_MAX_LENGTH = 200;
+
+/** Whole code points, so a cut never leaves half an emoji for encodeURIComponent. */
+const headerName = (name: string) => Array.from(name).slice(0, HEADER_NAME_MAX_LENGTH).join("");
+
+/** encodeURIComponent throws on an unpaired surrogate, which a name can hold. */
+const headerParts = (parts: ReadonlyArray<string>) =>
+  parts.map((part) => encodeURIComponent(part.toWellFormed())).join("/");
 
 /** The limits a call carries to the peer: the calling agent's modes here. */
 export interface PeerCallLimits {
@@ -48,6 +58,8 @@ export class PeerMcpClient extends Context.Service<
       readonly questionCursor?: string | undefined;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** The workflow step here the call is made for, sent as `T3-Workflow-Run`. */
+      readonly workflowRun?: OrchestrationV2WorkflowOrigin;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -293,15 +305,22 @@ const make = Effect.gen(function* () {
         input.sender === undefined
           ? {}
           : {
-              [McpInvocationContext.SENDER_THREAD_HEADER]: [
+              [McpInvocationContext.SENDER_THREAD_HEADER]: headerParts([
                 input.sender.environmentId,
                 input.sender.threadId,
-                // Whole code points, so a cut never leaves half an emoji for encodeURIComponent.
-                Array.from(input.sender.title).slice(0, SENDER_TITLE_MAX_LENGTH).join(""),
-              ]
-                // encodeURIComponent throws on an unpaired surrogate, which a title can hold.
-                .map((part) => encodeURIComponent(part.toWellFormed()))
-                .join("/"),
+                headerName(input.sender.title),
+              ]),
+            };
+      const workflowRunHeader =
+        input.workflowRun === undefined
+          ? {}
+          : {
+              [McpInvocationContext.WORKFLOW_RUN_HEADER]: headerParts([
+                input.workflowRun.environmentId,
+                input.workflowRun.runId,
+                headerName(input.workflowRun.workflow),
+                headerName(input.workflowRun.step),
+              ]),
             };
       // The peer keeps the name this environment paired with; this one follows a rename.
       const labelHeader = {
@@ -323,6 +342,7 @@ const make = Effect.gen(function* () {
           {
             ...limitHeader,
             ...senderHeader,
+            ...workflowRunHeader,
             ...(input.questionCursor === undefined
               ? {}
               : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),

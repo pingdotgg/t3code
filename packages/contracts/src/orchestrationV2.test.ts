@@ -709,6 +709,20 @@ describe("withMessageSenderNote", () => {
       '[T3 Code: scheduled task "s" sent this prompt, not the user typing in this chat.]\n\nHi',
     ],
     [
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        workflowRun: {
+          environmentId: EnvironmentId.make("e"),
+          runId: "r",
+          workflow: "triage",
+          step: "fix",
+        },
+      },
+      "Hi",
+      '[T3 Code: workflow "triage" (run "r", step "fix") sent this prompt, not the user typing in this chat.]\n\nHi',
+    ],
+    [
       { createdBy: "agent", creationSource: "mcp" },
       "Hi",
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",

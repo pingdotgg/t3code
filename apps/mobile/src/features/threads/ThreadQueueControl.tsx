@@ -94,7 +94,7 @@ function QueuedRunSender(props: {
   readonly message: QueuedRunMessage;
 }) {
   const gt = useGT();
-  const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
+  const { attribution, scheduledTaskId, workflow } = resolveUserMessagePresentation(props.message);
   const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
   // A linked environment's agent sent it from a thread there.
   const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
@@ -107,20 +107,26 @@ function QueuedRunSender(props: {
       : null,
   );
   const sender =
-    attribution === "automation"
+    workflow !== undefined
       ? {
-          icon: "calendar.badge.clock" as const,
-          label:
-            tasks.data?.tasks.find((task) => task.id === scheduledTaskId)?.title ?? gt`Automation`,
+          icon: "point.3.connected.trianglepath.dotted" as const,
+          label: gt`Workflow: ${{ summary: workflow }}`,
         }
-      : attribution === "agent"
+      : attribution === "automation"
         ? {
-            icon: "bubble.left.and.bubble.right" as const,
-            label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
+            icon: "calendar.badge.clock" as const,
+            label:
+              tasks.data?.tasks.find((task) => task.id === scheduledTaskId)?.title ??
+              gt`Automation`,
           }
-        : attribution === "t3code"
-          ? { icon: null, label: gt`Sent by T3 Code` }
-          : null;
+        : attribution === "agent"
+          ? {
+              icon: "bubble.left.and.bubble.right" as const,
+              label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
+            }
+          : attribution === "t3code"
+            ? { icon: null, label: gt`Sent by T3 Code` }
+            : null;
   if (sender === null) return null;
   return (
     <View className="flex-row items-center gap-1">

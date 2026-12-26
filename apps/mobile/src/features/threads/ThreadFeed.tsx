@@ -1940,6 +1940,7 @@ function ThreadAutomationMessageRow(props: {
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
+  readonly workflow: string | undefined;
   readonly timestampLabel: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
@@ -1963,7 +1964,7 @@ function ThreadAutomationMessageRow(props: {
       : null,
   );
   const taskTitle = tasks.data?.tasks.find((task) => task.id === props.scheduledTaskId)?.title;
-  const summary = taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
+  const summary = props.workflow ?? taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
 
   return (
     <View className="mb-2 items-end">
@@ -1977,7 +1978,11 @@ function ThreadAutomationMessageRow(props: {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt`Automation: ${{ summary }}`}
+          accessibilityLabel={
+            props.workflow === undefined
+              ? gt`Automation: ${{ summary }}`
+              : gt`Workflow: ${{ summary }}`
+          }
           accessibilityHint={
             props.expanded ? gt`Double tap to hide the prompt.` : gt`Double tap to show the prompt.`
           }
@@ -1990,14 +1995,18 @@ function ThreadAutomationMessageRow(props: {
           }}
         >
           <SymbolView
-            name="calendar.badge.clock"
+            name={
+              props.workflow === undefined
+                ? "calendar.badge.clock"
+                : "point.3.connected.trianglepath.dotted"
+            }
             size={14}
             weight="medium"
             tintColorClassName="accent-user-bubble-foreground-muted"
             type="monochrome"
           />
           <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
-            <T>Automation</T>
+            {props.workflow === undefined ? <T>Automation</T> : gt`Workflow`}
           </Text>
           <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
             {summary}
@@ -2837,6 +2846,7 @@ function renderFeedEntry(
           text={presentation.text}
           context={message.context}
           scheduledTaskId={presentation.scheduledTaskId}
+          workflow={presentation.workflow}
           timestampLabel={props.formatMessageTime(message.createdAt)}
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}

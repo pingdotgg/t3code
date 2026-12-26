@@ -27,6 +27,7 @@ interface Call {
   readonly tool: string;
   readonly arguments: Record<string, unknown>;
   readonly runtimeMode: string;
+  readonly workflowRun: unknown;
 }
 
 const TIMESTAMP = "2026-07-01T00:00:00.000Z";
@@ -86,6 +87,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
               tool: input.tool,
               arguments: input.arguments,
               runtimeMode: input.limits.runtimeMode,
+              workflowRun: input.workflowRun,
             });
             const answer = left.get(input.tool)?.shift();
             return isFailure(answer) ? Effect.fail(answer) : decodeAnswer(input.success, answer);
@@ -259,6 +261,42 @@ it.effect("starts a thread there by the project's folder, with the step's key as
     });
     // The link's own access is the ceiling, not a mode narrower than it.
     assert.equal(launch?.runtimeMode, "full-access");
+  }),
+);
+
+it.effect("names the run when it continues a thread there", () =>
+  Effect.gen(function* () {
+    const there = peer({
+      t3_thread_send: [
+        {
+          threadId: "thread-1",
+          messageId: "message-1",
+          runId: "turn-2",
+          status: "queued",
+          delivery: "queued",
+        },
+      ],
+    });
+    yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.start(
+          { ...input, thread: "thread-1" },
+          "env-b",
+          "workflow:c",
+          EnvironmentId.make("env-a"),
+        ),
+      ),
+      there.layer,
+    );
+    const send = there.calls.at(-1);
+    assert.deepStrictEqual(send?.workflowRun, {
+      environmentId: "env-a",
+      runId: "run-1",
+      workflow: "fix",
+      step: "write",
+    });
+    // Older peers reject unknown tool arguments.
+    assert.notProperty(send?.arguments, "workflowRun");
   }),
 );
 
