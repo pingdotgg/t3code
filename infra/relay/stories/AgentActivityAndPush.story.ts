@@ -95,6 +95,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     () => {
       const alice = Story.User.ref("user_apns");
       const box = Story.Host.ref("env-apns-1");
+      const liveOnly = Story.Host.ref("env-live-only");
       const prodPhone = Story.Device.ios("ios-prod", {
         label: "Prod iPhone",
         bundleId: "com.t3tools.t3code",
@@ -189,6 +190,35 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
             expect(state.ctx.http.apnsRequests.length).toBe(beforeDup);
           }),
         ),
+
+        Story.External.clearRecorded("apns"),
+        Story.Host.publishActivity(box, "thread-1", {
+          phase: "completed",
+          updatedAt: "2020-01-01T00:00:00.000Z",
+          alertDisposition: "read",
+        }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.expect(
+          "an old read clears both devices without ending the current run",
+          ({ ctx }) => {
+            expect(ctx.http.apnsRequests.map((req) => req.headers["apns-push-type"])).toEqual([
+              "background",
+              "background",
+            ]);
+          },
+        ),
+
+        Story.User.link(alice, liveOnly, { notificationsEnabled: false }),
+        Story.advance("3 minutes"),
+        Story.Host.publishActivity(liveOnly, "thread-1", {
+          phase: "completed",
+          alertDisposition: "read",
+        }),
+        Story.ok(),
+        Story.expect("a read with alerts off queues no Live Activity end", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs).toHaveLength(0);
+        }),
 
         // Completion sends sandbox alert push to push-only iPad and still skips quiet device.
         Story.External.clearRecorded("apns"),
@@ -331,6 +361,23 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.ok(),
       Story.drainApns(),
       expectAlerts("the registration replay is silent", []),
+
+      Story.External.clearRecorded("apns"),
+      Story.advance("5 seconds"),
+      Story.Host.publishActivity(box, "main", { phase: "waiting_for_approval" }),
+      Story.ok(),
+      Story.Host.publishActivity(box, "main", {
+        phase: "waiting_for_approval",
+        alertDisposition: "read",
+      }),
+      Story.ok(),
+      Story.drainApns(),
+      expectAlerts("a read before delivery silences the queued alert", []),
+      Story.expect("the Live Activity still updates", ({ ctx }) => {
+        expect(
+          ctx.http.apnsRequests.some((req) => req.headers["apns-push-type"] === "liveactivity"),
+        ).toBe(true);
+      }),
     );
   });
 
@@ -524,6 +571,38 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           expect(modernBurst).toHaveLength(1);
           expect(modernBurst[0]?.data.alert_title).toBeDefined();
           expect(messages.filter((m) => m.token === "fcm-off-v1")).toHaveLength(0);
+        }),
+
+        Story.External.clearRecorded("fcm"),
+        Story.Host.publishActivity(box, "thread-a", {
+          phase: "completed",
+          alertDisposition: "read",
+        }),
+        Story.ok(),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "thread-a", { phase: "waiting_for_input" }),
+        Story.ok(),
+        Story.do("legacy device has no card history", ({ ctx }) =>
+          Effect.promise(() =>
+            ctx.db
+              .update(RelaySchema.relayLiveActivities)
+              .set({ lastAggregateJson: null, lastLiveActivityDeliveryAt: null })
+              .where(eq(RelaySchema.relayLiveActivities.deviceId, "android-legacy")),
+          ),
+        ),
+        Story.drainFcm(),
+        Story.expect("the dismissal and the newer question arrive separately", ({ ctx }) => {
+          const messages = parseFcmMessages(ctx.http.fcmRequests);
+          expect(
+            messages
+              .filter((m) => m.data.alert_id)
+              .map((m) => m.token)
+              .sort(),
+          ).toEqual(["fcm-legacy-v1", "fcm-modern-v1"]);
+          const read = messages.find((m) => m.token === "fcm-modern-v1" && m.data.dismiss_group);
+          expect(read?.data.dismiss_group).toBe(JSON.stringify([box.id, "thread-a"]));
+          expect(read?.data.dismiss_through).toBe(String(Story.DEFAULT_START_TIME + 7000));
+          expect(read?.data.alert_id).toBeUndefined();
         }),
 
         // Rotating push token before queue drain drops stale queued job.

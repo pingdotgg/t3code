@@ -586,6 +586,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AgentNotifications.clear(AndroidHost.context)
   }
 
+  override fun deliveredNotificationGroups(): Promise<Array<String>> =
+    Promise.async { T3AgentNotifications.deliveredNotificationGroups(AndroidHost.context) }
+
+  override fun dismissReadNotifications(environmentId: String, threadId: String, readThrough: Double) {
+    T3AgentNotifications.dismissReadNotifications(AndroidHost.context, environmentId, threadId, readThrough)
+  }
+
   override fun openAndroidLiveUpdateSettings(): Boolean =
     T3AgentNotifications.openLiveUpdateSettings(AndroidHost.context)
 

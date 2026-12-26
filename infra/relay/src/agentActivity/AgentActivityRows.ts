@@ -109,8 +109,9 @@ const make = Effect.gen(function* () {
           cause,
         });
       const now = yield* DateTime.now;
+      const read = input.state?.alertDisposition === "read";
       const stateJson =
-        input.state === null
+        input.state === null || read
           ? sql`'null'::jsonb`
           : yield* encodeRelayAgentActivityStateJson(input.state).pipe(
               Effect.flatMap(decodeJsonString),
@@ -137,8 +138,11 @@ const make = Effect.gen(function* () {
           .onConflictDoUpdate({
             target: [row.environmentId, row.environmentPublicKey, row.threadId],
             set: {
-              stateJson: sql`excluded.state_json`,
-              updatedAt: sql`excluded.updated_at`,
+              stateJson: read
+                ? sql`case when ${row.updatedAt} = excluded.updated_at and ${row.stateJson}->>'phase' = ${input.state.phase}
+                      then ${row.stateJson} || '{"alertDisposition":"read"}'::jsonb else ${row.stateJson} end`
+                : sql`excluded.state_json`,
+              updatedAt: read ? row.updatedAt : sql`excluded.updated_at`,
               proofWindowStart: sql`case when ${inWindow} then ${row.proofWindowStart} else excluded.proof_window_start end`,
               proofJtis: sql`case when ${inWindow} then ${row.proofJtis} || excluded.proof_jtis else excluded.proof_jtis end`,
               previousProofJtis: sql`case when ${inWindow} then ${row.previousProofJtis} else ${row.proofJtis} end`,

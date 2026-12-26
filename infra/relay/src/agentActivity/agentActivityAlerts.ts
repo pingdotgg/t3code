@@ -26,7 +26,9 @@ type TransitionInput = {
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
 
-function rowKey(row: RelayAgentActivityAggregateRow): string {
+export function rowKey(
+  row: Pick<RelayAgentActivityAggregateRow, "environmentId" | "threadId">,
+): string {
   return JSON.stringify([row.environmentId, row.threadId]);
 }
 
@@ -72,6 +74,7 @@ export function attentionTransitionRows(input: TransitionInput) {
   );
   return input.nextAggregate.activities.filter(
     (row) =>
+      !row.alertDisposition &&
       isAttentionPhase(row.phase) &&
       !previouslyAttention.has(rowKey(row)) &&
       alertAllowedForPhase(input.preferences, row.phase),
@@ -107,6 +110,7 @@ export function terminalTransitionRows(
     input.includeUnobserved,
   ).filter((row) => {
     return (
+      !row.alertDisposition &&
       alertAllowedForPhase(input.preferences, row.phase) &&
       isFreshTerminalNotification(row.updatedAt, input.nowMs)
     );
@@ -164,17 +168,20 @@ export function alertForTerminalAggregate(input: {
   readonly preferences: RelayAgentAwarenessPreferences | null;
 }): AgentActivityAlert | null {
   const row = input.aggregate?.activities[0];
-  if (!row || (row.phase !== "completed" && row.phase !== "failed")) return null;
+  if (!row || row.alertDisposition || (row.phase !== "completed" && row.phase !== "failed"))
+    return null;
   return alertAllowedForPhase(input.preferences, row.phase) ? alertForActivityRows([row]) : null;
 }
 
 export function shouldAlertForActivity(input: {
   readonly phase: RelayAgentActivityAggregateRow["phase"];
+  readonly alertDisposition?: RelayAgentActivityAggregateRow["alertDisposition"];
   readonly updatedAt: string;
   readonly preferences: RelayAgentAwarenessPreferences | null;
   readonly nowMs: number;
 }): boolean {
   return (
+    !input.alertDisposition &&
     input.preferences?.notificationsEnabled === true &&
     alertAllowedForPhase(input.preferences, input.phase) &&
     ((input.phase !== "completed" && input.phase !== "failed") ||

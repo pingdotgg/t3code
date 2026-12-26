@@ -9,6 +9,7 @@ import {
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
+import { androidAlertForAggregate } from "./FcmDeliveries.ts";
 
 const state: RelayAgentActivityState = {
   environmentId: EnvironmentId.make("env"),
@@ -61,6 +62,11 @@ describe("shared agent activity policy", () => {
     ]);
     const nextAggregate = aggregate([{ ...state, phase: "completed" }]);
     const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
+    const read = aggregate([{ ...state, phase: "completed", alertDisposition: "read" }]);
+    expect(read.activities).toHaveLength(1);
+    expect(
+      terminalTransitionRows({ ...input, nextAggregate: read, includeUnobserved: true }),
+    ).toEqual([]);
     expect(terminalTransitionRows(input)).toEqual([]);
     expect(terminalTransitionRows({ ...input, includeUnobserved: true })).toHaveLength(1);
     expect(
@@ -78,6 +84,7 @@ describe("shared agent activity policy", () => {
   it("checks current permission, event preferences, and freshness together", () => {
     const input = { ...state, phase: "completed" as const, preferences, nowMs: 0 };
     expect(shouldAlertForActivity(input)).toBe(true);
+    expect(shouldAlertForActivity({ ...input, alertDisposition: "silent" })).toBe(false);
     expect(
       shouldAlertForActivity({
         ...input,
@@ -230,19 +237,27 @@ describe("shared agent activity policy", () => {
         projectTitle: longTitle,
       })),
     );
+    const alert = androidAlertForAggregate({
+      previousAggregate: fiveRows,
+      nextAggregate: {
+        ...fiveRows,
+        activities: fiveRows.activities.map((row) => ({ ...row, phase: "completed" })),
+      },
+      preferences,
+      nowMs: 0,
+    });
     const data = fitFcmData({
       ...androidActivityData(fiveRows),
+      ...alert,
       t3_kind: "agent_activity",
       device_id: "d".repeat(128),
       user_id: "u".repeat(128),
       updated_at: "1788780000000",
       alert_id: "a".repeat(64),
-      alert_title: "5 agents finished",
-      alert_body: Array(5).fill(longTitle).join(", "),
-      alert_path: "/threads/env/thread",
     });
     expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThanOrEqual(3800);
-    expect(data.alert_path).toBe("/threads/env/thread");
+    expect(data.alert_members?.split("\n")).toHaveLength(5);
+    expect(data.alert_path).toBe("/");
     expect(data.activity_path).toBe("/threads/env/thread");
     expect(data.alert_id).toBe("a".repeat(64));
     expect(data.activity_line_4).toContain("Working\t");

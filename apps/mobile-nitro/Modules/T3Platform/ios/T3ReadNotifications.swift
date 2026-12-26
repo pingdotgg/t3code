@@ -1,0 +1,1 @@
+../../../../mobile/modules/t3-native-controls/ios/T3ReadNotifications.swift

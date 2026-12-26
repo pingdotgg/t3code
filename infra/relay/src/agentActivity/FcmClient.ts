@@ -132,7 +132,9 @@ const make = Effect.gen(function* () {
             android: {
               priority: "HIGH",
               ttl: "300s",
-              ...(!input.alert ? { collapse_key: "t3-agent-activity" } : {}),
+              ...(!input.alert && !input.data.dismiss_group
+                ? { collapse_key: "t3-agent-activity" }
+                : {}),
               ...(input.packageName ? { restricted_package_name: input.packageName } : {}),
             },
           },

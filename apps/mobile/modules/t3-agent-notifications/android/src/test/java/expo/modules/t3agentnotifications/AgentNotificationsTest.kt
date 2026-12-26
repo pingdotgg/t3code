@@ -82,9 +82,19 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
   }
 
   @Test
-  fun alertsStackByThreadGroup() {
-    AgentNotifications.receive(context, update("grouped", false))
+  fun readClearsOnlyCoveredAlertsAndBlocksLateDelivery() {
+    val read = update("", false).filterKeys { !it.startsWith("alert_") } +
+      mapOf("dismiss_group" to "environment/thread", "dismiss_through" to "42")
+    AgentNotifications.receive(context, update("grouped", false) + ("alert_at" to "43"))
+    AgentNotifications.receive(context, read)
     assertEquals("environment/thread", manager.activeNotifications.single().notification.group)
+    val through = System.currentTimeMillis().toString()
+    AgentNotifications.receive(context, read + ("dismiss_through" to through))
+    assertTrue(manager.activeNotifications.isEmpty())
+    repeat(64) { AgentNotifications.receive(context, read + ("dismiss_group" to "other-$it")) }
+    AgentNotifications.receive(context, update("late", true) + ("alert_at" to through))
+    AgentNotifications.receive(context, read + ("active" to "true"))
+    assertEquals("t3-agent-activity", manager.activeNotifications.single().tag)
   }
 
   @Test
@@ -195,10 +205,13 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
 
   @Test
   fun foregroundGroupForOtherThreadsAlertsOnceAcrossBackgroundRetry() {
+    val first = """["env","one"]"""
+    val second = """["env","two"]"""
     val grouped = update("group-attention", true) - "alert_group" + mapOf(
       "alert_title" to "2 agents need attention",
       "alert_body" to "First thread, Second thread",
       "alert_path" to "/",
+      "alert_members" to "42\t$first\n43\t$second",
     )
     lifecycle.currentState = Lifecycle.State.RESUMED
     AgentNotifications.receive(context, grouped)
@@ -209,6 +222,17 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
     assertEquals(2, manager.activeNotifications.size)
     assertEquals(1, manager.activeNotifications.count { it.tag == "t3-agent-activity" })
     assertEquals(1, manager.activeNotifications.count { it.tag.startsWith("t3-agent-alert") })
+
+    assertEquals(
+      setOf(first, second),
+      AgentNotifications.deliveredNotificationGroups(context).toSet(),
+    )
+    AgentNotifications.dismissReadNotifications(context, "env", "one", 42.0)
+    assertEquals(2, manager.activeNotifications.size)
+    repeat(64) { AgentNotifications.dismissReadNotifications(context, "env", "other-$it", 1.0) }
+    AgentNotifications.dismissReadNotifications(context, "env", "two", 43.0)
+    AgentNotifications.receive(context, grouped + ("alert_id" to "late"))
+    assertEquals("t3-agent-activity", manager.activeNotifications.single().tag)
   }
 
   @Test

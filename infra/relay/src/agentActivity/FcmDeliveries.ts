@@ -28,6 +28,7 @@ import { isExpiredAgentActivityState, notificationForActivity } from "./agentAct
 import {
   alertForActivityRows,
   attentionTransitionRows,
+  rowKey,
   terminalTransitionRows,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -66,7 +67,8 @@ export function androidAlertForState(
   const notification = notificationForActivity({ ...state, status: statusForPhase(state.phase) });
   return {
     alert_id: JSON.stringify([state.environmentId, state.threadId, state.phase, state.updatedAt]),
-    alert_group: JSON.stringify([state.environmentId, state.threadId]),
+    alert_group: rowKey(state),
+    alert_at: String(Date.parse(state.updatedAt)),
     alert_title: notification.title,
     alert_body: notification.body,
     alert_path: notification.deepLink,
@@ -92,7 +94,8 @@ export function androidAlertForAggregate(input: {
     const notification = notificationForActivity(first);
     return {
       alert_id: JSON.stringify([first.environmentId, first.threadId, first.phase, first.updatedAt]),
-      alert_group: JSON.stringify([first.environmentId, first.threadId]),
+      alert_group: rowKey(first),
+      alert_at: String(Date.parse(first.updatedAt)),
       alert_title: notification.title,
       alert_body: notification.body,
       alert_path: notification.deepLink,
@@ -105,6 +108,9 @@ export function androidAlertForAggregate(input: {
         .map((row) => [row.environmentId, row.threadId, row.phase, row.updatedAt])
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     ),
+    alert_members: activities
+      .map((row) => `${Date.parse(row.updatedAt)}\t${rowKey(row)}`)
+      .join("\n"),
     alert_title: alert.title,
     alert_body: alert.body,
     // Target the overview so one visible thread cannot suppress other threads' alerts.
@@ -213,6 +219,8 @@ const make = Effect.gen(function* () {
       if (!target) return;
       const preferences = decodePreferences(target.preferences_json);
       if (Option.isNone(preferences)) return;
+      const read = job.state?.alertDisposition === "read";
+      if (read && !preferences.value.notificationsEnabled) return;
 
       // Re-read at consumption to honor current links, tokens, preferences, and thread states.
       const states = preferences.value.liveActivitiesEnabled
@@ -230,16 +238,20 @@ const make = Effect.gen(function* () {
         : target.last_live_activity_delivery_at && aggregate
           ? { activities: [] }
           : null;
+      let dismissal;
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
       if (job.state && preferences.value.notificationsEnabled) {
-        const state = yield* rows.getForUserThread({
-          userId: job.userId,
-          environmentId: job.state.environmentId,
-          threadId: job.state.threadId,
-        });
+        const state = read
+          ? null
+          : yield* rows.getForUserThread({
+              userId: job.userId,
+              environmentId: job.state.environmentId,
+              threadId: job.state.threadId,
+            });
         if (
+          !read &&
           !previousAggregate &&
           (!state || state.phase !== job.state.phase || state.updatedAt !== job.state.updatedAt)
         )
@@ -258,7 +270,14 @@ const make = Effect.gen(function* () {
         // Notification-only jobs must not acknowledge another environment's pending card transitions.
         acknowledgeAggregate =
           deliveryUser?.liveActivitiesEnabled === true || !preferences.value.liveActivitiesEnabled;
-        if (
+        if (read) {
+          if (!deliveryUser?.notificationsEnabled) return;
+          acknowledgeAggregate = false;
+          dismissal = {
+            dismiss_group: rowKey(job.state),
+            dismiss_through: String(Date.parse(job.state.updatedAt)),
+          };
+        } else if (
           deliveryUser?.liveActivitiesEnabled &&
           preferences.value.liveActivitiesEnabled &&
           previousAggregate &&
@@ -292,6 +311,7 @@ const make = Effect.gen(function* () {
             nowMs: now.epochMilliseconds,
           });
         } else if (
+          !job.state.alertDisposition &&
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
           state.updatedAt === job.state.updatedAt &&
@@ -302,13 +322,15 @@ const make = Effect.gen(function* () {
       }
       const displayedAggregate = preferences.value.liveActivitiesEnabled ? aggregate : null;
       const active = (displayedAggregate?.activeCount ?? 0) > 0;
-      if (!displayedAggregate && !alert && !previousAggregate && job.state !== null) return;
+      if (!displayedAggregate && !alert && !dismissal && !previousAggregate && job.state !== null)
+        return;
       const data: Record<string, string> = {
         t3_kind: "agent_activity",
         ...androidRecipientData(job.userId, job.deviceId, target.app_version),
         updated_at: String(now.epochMilliseconds),
         ...androidActivityData(displayedAggregate),
         ...alert,
+        ...dismissal,
       };
       if (alert) {
         // Hash the full stable group identity to stay within the payload budget.

@@ -94,9 +94,12 @@ const make = Effect.gen(function* () {
     readonly nowMs: number;
   }) {
     const { targets } = input;
+    const read = input.state?.alertDisposition === "read";
+    if (read && !input.deliveryUser.notificationsEnabled) return [];
     // Only iOS targets with a running Live Activity read the aggregate, and few users have one,
     // so skip the per-user activity query otherwise.
     const liveActivityAggregate =
+      !read &&
       input.deliveryUser.liveActivitiesEnabled &&
       targets.some((target) => target.platform !== "android" && target.activity_push_token)
         ? makeAggregateState({

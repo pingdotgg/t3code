@@ -60,6 +60,14 @@ final class AppDelegate: NitroUIAppDelegate {
     T3AppEvents.shared.didFailToRegisterForRemoteNotifications(error: error)
   }
 
+  func application(
+    _ application: UIApplication,
+    didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    T3ReadNotifications.receive(userInfo, completionHandler: completionHandler)
+  }
+
   override var keyCommands: [UIKeyCommand]? {
     T3HardwareKeyboardManager.shared.keyCommands()
   }

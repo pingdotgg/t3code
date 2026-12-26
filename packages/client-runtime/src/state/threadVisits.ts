@@ -1,8 +1,9 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -10,9 +11,11 @@ import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { visitThread, type VisitThreadInput } from "../operations/commands.ts";
@@ -20,7 +23,8 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
-import { selectThreadShell } from "./threadShell.ts";
+import { type createEnvironmentThreadShellAtoms, selectThreadShell } from "./threadShell.ts";
+import { threadWokeAt } from "./threadSettled.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
 // During an active turn the thread's updatedAt advances several times per
@@ -47,6 +51,7 @@ interface VisitedShell {
    * when later than `updatedAt`) so leaving clears Woke cleanly.
    */
   readonly wokeAt?: string | null | undefined;
+  readonly requestAt?: string | null | undefined;
 }
 
 export interface ThreadVisitTrackerOptions {
@@ -68,6 +73,51 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+}
+
+export interface ThreadNotifications {
+  deliveredNotificationGroups(): Promise<string[]>;
+  dismissReadNotifications(environmentId: string, threadId: string, readThrough: number): void;
+}
+
+const decodeNotificationGroup = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Tuple([EnvironmentId, ThreadId])),
+);
+
+export function subscribeReadNotifications(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly foregroundReturnsAtom: Atom.Atom<number>;
+  readonly threadShellAtom: ThreadVisitTrackerOptions["threadShellAtom"];
+  readonly native: ThreadNotifications | null;
+}) {
+  const { native, registry } = input;
+  if (!native?.deliveredNotificationGroups) return () => {};
+  const groups = Atom.make((get) => {
+    get(input.foregroundReturnsAtom);
+    return Effect.tryPromise({
+      try: () => native.deliveredNotificationGroups(),
+      catch: () => "notifications-unavailable" as const,
+    });
+  });
+  const watch = Atom.make((get) => {
+    const delivered = get(groups);
+    if (!AsyncResult.isSuccess(delivered) || delivered.waiting) return;
+    for (const key of new Set(delivered.value)) {
+      const group = decodeNotificationGroup(key);
+      if (Option.isNone(group)) continue;
+      const [environmentId, threadId] = group.value;
+      const shell = input.threadShellAtom({ environmentId, threadId });
+      get.subscribe(
+        Atom.map(shell, (value) => value?.lastVisitedAt),
+        (visitedAt) => {
+          if (visitedAt)
+            native.dismissReadNotifications(environmentId, threadId, Date.parse(visitedAt));
+        },
+        { immediate: true },
+      );
+    }
+  });
+  return registry.mount(watch);
 }
 
 interface ThreadVisitTrackerHooks {
@@ -230,10 +280,14 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 
     const shellUpdatedAtMs = Date.parse(shell.updatedAt);
     if (Number.isNaN(shellUpdatedAtMs)) return;
-    const wokeAtMs = shell.wokeAt ? Date.parse(shell.wokeAt) : NaN;
-    const wakeIsLatest = wokeAtMs > shellUpdatedAtMs;
-    const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;
-    const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;
+    const attentionAt =
+      shell.requestAt && (!shell.wokeAt || shell.requestAt > shell.wokeAt)
+        ? shell.requestAt
+        : shell.wokeAt;
+    const attentionAtMs = attentionAt ? Date.parse(attentionAt) : NaN;
+    const visitedAt =
+      attentionAt && attentionAtMs > shellUpdatedAtMs ? attentionAt : shell.updatedAt;
+    const updatedAtMs = attentionAtMs > shellUpdatedAtMs ? attentionAtMs : shellUpdatedAtMs;
     if (shell.lastVisitedAt === undefined) {
       hooks.markLocalVisit?.(ref, visitedAt);
       return;
@@ -312,16 +366,16 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
       (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
     // A sent or accepted wake visit covers the wake before its echo lands,
     // so streaming in that window stays throttled.
-    const wakeSeenAtMs = Math.max(
+    const seenAtMs = Math.max(
       Number.isNaN(lastVisitedAtMs) ? -Infinity : lastVisitedAtMs,
       lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
       lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
     );
-    const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
+    const needsAttention = attentionAtMs > seenAtMs;
     if (
       retryPending ||
       hasUnseenCompletion ||
-      hasUnseenWake ||
+      needsAttention ||
       elapsed >= VISIT_DISPATCH_THROTTLE_MS
     ) {
       dispatch(shell, visitedAt, false);
@@ -342,6 +396,53 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   };
 }
 
+// oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
+const now = () => Date.now();
+const schedule: ThreadVisitTrackerHooks["schedule"] = (delayMs, run) => {
+  // oxlint-disable-next-line effecttsgo/global-timers -- Atom subscriptions run outside an Effect runtime
+  const timer = setTimeout(run, delayMs);
+  return () => clearTimeout(timer);
+};
+
+export function createThreadVisitShellAtom(
+  shells: Pick<
+    ReturnType<typeof createEnvironmentThreadShellAtoms>,
+    "threadShellAtom" | "childThreadInputsAtom"
+  >,
+) {
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const shell = get(shells.threadShellAtom(ref));
+      if (!shell) return null;
+      const nowMs = now();
+      const wokeAt = threadWokeAt(shell, { now: DateTime.formatIso(DateTime.makeUnsafe(nowMs)) });
+      const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
+      if (wokeAt === null && wakeAtMs > nowMs) {
+        get.addFinalizer(
+          schedule(Math.min(wakeAtMs - nowMs + 50, 2_147_483_647), () => get.refreshSelf()),
+        );
+      }
+      const approval = shell.hasPendingApprovals && shell.source.pendingRuntimeRequest;
+      const approvalAt = approval ? DateTime.formatIso(approval.createdAt) : null;
+      let requestAt = shell.pendingUserInputAt;
+      if (approvalAt && (!requestAt || approvalAt > requestAt)) requestAt = approvalAt;
+      if (shell.pendingSubagentRequest != null) {
+        for (const child of get(shells.childThreadInputsAtom(ref))) {
+          if (child.environmentId !== ref.environmentId) continue;
+          const current = get(
+            shells.threadShellAtom({ environmentId: ref.environmentId, threadId: child.id }),
+          );
+          if (current && (!requestAt || current.updatedAt > requestAt))
+            requestAt = current.updatedAt;
+        }
+      }
+      return { ...shell, wokeAt, requestAt };
+    }).pipe(Atom.withLabel(`thread-visit-shell:${key}`));
+  });
+  return (ref: ScopedThreadRef) => family(threadKey(ref));
+}
+
 /**
  * While mounted and `viewingAtom` holds, a tracker counts as the user viewing the thread: mounting it
  * records one open (which also feeds search ranking), and every shell update
@@ -358,14 +459,8 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       const tracker = startThreadVisitTracker({
         ref,
         threadOpens: options.threadOpens,
-        // Atom subscriptions run outside an Effect runtime, so this form keeps the host clock.
-        // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
-        now: () => Date.now(),
-        schedule: (delayMs, run) => {
-          // oxlint-disable-next-line effecttsgo/global-timers -- Atom subscriptions run outside an Effect runtime
-          const timer = setTimeout(run, delayMs);
-          return () => clearTimeout(timer);
-        },
+        now,
+        schedule,
         shell: () => registry.get(shellAtom),
         sessionGeneration: () => registry.get(sessionGenerationAtom),
         viewing: () => viewingAtom === undefined || registry.get(viewingAtom),
