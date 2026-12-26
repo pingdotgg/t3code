@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import * as NodeCrypto from "node:crypto";
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -77,6 +78,8 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const http = yield* HttpClient.HttpClient;
   const config = yield* ServerConfig.ServerConfig;
+  const platform = yield* HostProcess.Platform;
+  const arch = yield* HostProcess.Architecture;
   const clock = yield* Clock.Clock;
   const scope = yield* Effect.scope;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -224,6 +227,8 @@ const make = Effect.gen(function* () {
     const controller = new AbortController();
     stopLoad = controller;
     const pending: Promise<CleanupTagger> = loadCleanupTagger(folder, import.meta.url, {
+      platform,
+      arch,
       signal: controller.signal,
       // A worker that dies after loading is dropped so the next dictation loads a new one.
       onExit: () => {
