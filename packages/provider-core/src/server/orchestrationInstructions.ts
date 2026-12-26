@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- prompts are wrapped synchronously; Crypto.digest is effectful.
+import * as NodeCrypto from "node:crypto";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
@@ -133,7 +135,21 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
   ].join("\n\n");
 }
 
-/** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
+const T3_REQUEST_OPEN = "<user_request>\n";
+const T3_REQUEST_CLOSE = "\n</user_request>\n\n<t3_code_instructions>\n";
+const T3_INSTRUCTIONS_CLOSE = "\n</t3_code_instructions>";
+
+/**
+ * Ends the guidance with its digest. Replay can then tell T3's block from one a user pasted and
+ * edited, also after an update changes the guidance.
+ */
+const signed = (guidance: string) =>
+  `${guidance}\n\n[T3 Code ${NodeCrypto.createHash("sha256").update(guidance).digest("hex").slice(0, 16)}]`;
+
+/**
+ * ACP lacks system/developer fields; inject context on first prompt and tool/mode changes.
+ * The request goes first: Antigravity's compaction keeps only the start of each user message.
+ */
 export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
@@ -148,12 +164,13 @@ export function t3AcpPromptWithInstructions(input: {
   ) {
     return input.prompt;
   }
-  return `<t3_code_instructions>\n${t3AcpInstructions(input.state)}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  return `${T3_REQUEST_OPEN}${input.prompt}${T3_REQUEST_CLOSE}${signed(t3AcpInstructions(input.state))}${T3_INSTRUCTIONS_CLOSE}`;
 }
 
-const T3_PROMPT_START = /^<t3_code(?:_orchestration)?_instructions>/;
+const T3_PROMPT_START = /^<(?:user_request|t3_code(?:_orchestration)?_instructions)>/;
+// Instructions-first: Cursor's envelope, and ACP conversations from before the request went first.
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
-  /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
+  /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/d;
 const T3_RUNTIME_START = "<runtime_info>In case you're asked: you are running in T3 Code";
 const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).filter((line) => line !== "");
 
@@ -166,6 +183,7 @@ const skipSection = (text: string, open: string, close: string): string | null =
 
 /** Whether `text` is exactly a buildRuntimeInstructions block; a quoted one with more text after is not. */
 function isT3RuntimeBlock(text: string): boolean {
+  if (!text.startsWith(T3_RUNTIME_START)) return false;
   const infoEnd = text.indexOf("</runtime_info>");
   if (infoEnd === -1 || /[\r\n]/.test(text.slice(0, infoEnd))) return false;
   const rest = skipSection(
@@ -184,9 +202,20 @@ function isT3RuntimeBlock(text: string): boolean {
   );
 }
 
-/** Whether text opens like T3's prompt envelope, before its end has been seen. */
-export function startsWithT3PromptInstructions(text: string): boolean {
-  return T3_PROMPT_START.test(text);
+/** The request in T3's request-first envelope; the last close wins because a request can quote an envelope. */
+function requestFirstRange(text: string): readonly [start: number, end: number] | undefined {
+  if (!text.startsWith(T3_REQUEST_OPEN)) return undefined;
+  const end = text.lastIndexOf(T3_REQUEST_CLOSE);
+  if (end < T3_REQUEST_OPEN.length) return undefined;
+  const block = text.slice(end + T3_REQUEST_CLOSE.length);
+  const blockEnd = block.indexOf(T3_INSTRUCTIONS_CLOSE);
+  if (blockEnd === -1) return undefined;
+  const guidanceEnd = block.lastIndexOf("\n\n[T3 Code ", blockEnd);
+  if (guidanceEnd === -1 || block.slice(0, blockEnd) !== signed(block.slice(0, guidanceEnd))) {
+    return undefined;
+  }
+  const rest = block.slice(blockEnd + T3_INSTRUCTIONS_CLOSE.length).trimStart();
+  return rest === "" || isT3RuntimeBlock(rest) ? [T3_REQUEST_OPEN.length, end] : undefined;
 }
 
 /** The display cut can split the envelope or a trailing runtime block. */
@@ -194,22 +223,22 @@ export function mayContainT3PromptInstructions(text: string): boolean {
   return T3_PROMPT_START.test(text) || text.includes(T3_RUNTIME_START);
 }
 
-/** Where the user's text ends before a trailing runtime block, or -1 when the text ends otherwise. */
-export function t3RuntimeSuffixStart(text: string): number {
+/** Where the user's own text sits in an echoed or replayed prompt; all of `text` when T3 added nothing. */
+export function t3UserTextRange(text: string): readonly [start: number, end: number] {
+  const requestFirst = requestFirstRange(text);
+  if (requestFirst !== undefined) return requestFirst;
+  const instructionsFirst = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text)?.indices;
+  const instructionsFirstRequest = instructionsFirst?.[1] ?? instructionsFirst?.[2];
+  if (instructionsFirstRequest !== undefined) return instructionsFirstRequest;
+  // ACP can append changed runtime instructions to a plain follow-up without a separator.
   const start = text.lastIndexOf(T3_RUNTIME_START);
-  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return -1;
-  return text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length;
+  if (start === -1 || !isT3RuntimeBlock(text.slice(start))) return [0, text.length];
+  return [0, text.slice(0, start).replace(/(?:^\s+|\r?\n)$/, "").length];
 }
 
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
-  if (T3_PROMPT_START.test(text)) {
-    const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-    return match?.[1] ?? match?.[2] ?? text;
-  }
-  // ACP can append changed runtime instructions to a plain follow-up without a separator.
-  const end = t3RuntimeSuffixStart(text);
-  return end === -1 ? text : text.slice(0, end);
+  return text.slice(...t3UserTextRange(text));
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>

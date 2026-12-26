@@ -33,7 +33,6 @@ const TREE_ID = /^[0-9a-f]{40}$/;
 const ENTRY_NAME = /^([0-9a-f]{40})-([0-9a-f]{16})$/;
 const GIT_FALSE = new Set(["false", "no", "off", "0"]);
 const MAX_LIST_BYTES = 256 * 1024 * 1024;
-const NULL_OID = "0".repeat(40);
 // 2.42 names its system attributes file, which the fingerprint needs; `git hook run` is from 2.36.
 const MIN_GIT = [2, 42] as const;
 // Settings that change what a checkout writes. Read in the new worktree, so conditional includes apply.
@@ -51,6 +50,33 @@ const CACHE_INDEX_CONFIG = [
   "core.hooksPath=/dev/null",
   "submodule.recurse=false",
 ].flatMap((setting) => ["-c", setting]);
+
+/** Runs the hook as `git worktree add` would. Needs Git 2.36. */
+export const runPostCheckoutHook = Effect.fn("runPostCheckoutHook")(function* (
+  execute: GitVcsDriver.GitVcsDriver["Service"]["execute"],
+  input: { readonly cwd: string; readonly worktreePath: string; readonly commit: string },
+) {
+  const nullOid = "0".repeat(input.commit.length);
+  const hook = yield* execute({
+    operation: "GitVcsDriver.createWorktree.postCheckout",
+    cwd: input.worktreePath,
+    args: ["hook", "run", "--ignore-missing", "post-checkout", "--", nullOid, input.commit, "1"],
+    env: { LANGUAGE: "C" },
+    allowNonZeroExit: true,
+    // Hooks may print without bound.
+    appendTruncationMarker: true,
+    timeoutMs: null,
+  });
+  if (hook.exitCode === 0) return;
+  return yield* new GitCommandError({
+    operation: "GitVcsDriver.createWorktree",
+    command: "git worktree add",
+    cwd: input.cwd,
+    detail: "git worktree add failed: the post-checkout hook failed",
+    exitCode: hook.exitCode,
+    stderrLength: hook.stderr.length,
+  });
+});
 
 // How a case- and normalization-insensitive volume such as default APFS compares names.
 const foldCase = (file: string) => file.normalize("NFC").toLowerCase();
@@ -778,33 +804,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     if (target === null) return null;
 
     // `git worktree add --no-checkout` skips this hook; a normal add runs it.
-    const hook = yield* execute({
-      operation: "GitVcsDriver.createWorktree.postCheckout",
-      cwd: worktreePath,
-      args: [
-        "hook",
-        "run",
-        "--ignore-missing",
-        "post-checkout",
-        "--",
-        NULL_OID,
-        target.commit,
-        "1",
-      ],
-      env: { LANGUAGE: "C" },
-      allowNonZeroExit: true,
-      timeoutMs: null,
-    });
-    if (hook.exitCode !== 0) {
-      return yield* new GitCommandError({
-        operation: "GitVcsDriver.createWorktree",
-        command: "git worktree add",
-        cwd: input.cwd,
-        detail: "git worktree add failed: the post-checkout hook failed",
-        exitCode: hook.exitCode,
-        stderrLength: hook.stderr.length,
-      });
-    }
+    yield* runPostCheckoutHook(execute, { cwd: input.cwd, worktreePath, commit: target.commit });
     return { wroteFiles: target.wroteFiles };
   });
 
