@@ -60,7 +60,9 @@ import {
   sameThreadGroup,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  idleCompactionOf,
   isCompactionCommandMessage,
+  latestResultCompletedAt,
   isDeliveredProviderTurn,
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
@@ -90,6 +92,7 @@ import {
 } from "@t3tools/contracts/settings";
 import {
   type ThreadPullRequestLink,
+  type ThreadPullRequestKey,
   type ThreadPullRequestWatch,
   type PullRequestWatchUntil,
   ThreadLinkedPullRequest,
@@ -264,6 +267,8 @@ import {
   type ActiveThreadPageQuery,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
+  isQuietRunForShell,
+  isSilentRunForShell,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -300,6 +305,20 @@ import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
+
+/** Option values are exact, so a blank or padded one is still an answer when it names an option. */
+function isQuestionAnswered(
+  question: { readonly options: ReadonlyArray<{ readonly value?: string | undefined }> },
+  answer: unknown,
+  hasAttachments: boolean,
+): answer is string | ReadonlyArray<string> {
+  // Clients send "" for an attachment-only answer.
+  if (answer === "" && hasAttachments) return false;
+  return (
+    isMessageQuestionAnswer(answer) ||
+    (typeof answer === "string" && question.options.some((option) => option.value === answer))
+  );
+}
 
 function formatQuestionReplyText(
   question: {
@@ -1529,6 +1548,43 @@ function currentPullRequestWatchWake(
 
 function withoutSection({ section: _, ...stamp }: MonitorPullRequestStamp) {
   return stamp;
+}
+
+/**
+ * A queued wake moved from an ended watch to the one that resumes it, or undefined when it has no
+ * news from the ended watch. A final notice stays behind: the new watch supersedes it.
+ */
+function resumedPullRequestWatchWake(
+  message: OrchestrationV2ConversationMessage,
+  key: ThreadPullRequestKey,
+  endedStartedAt: ThreadPullRequestWatch["startedAt"],
+  startedAt: ThreadPullRequestWatch["startedAt"],
+): OrchestrationV2ConversationMessage | undefined {
+  const { notification } = message;
+  if (notification?.source.kind !== "monitor") return undefined;
+  const { source } = notification;
+  const resumes = (stamp: MonitorPullRequestStamp) =>
+    stamp.watchEnded !== true &&
+    stamp.watchStartedAt === endedStartedAt &&
+    threadPullRequestKeysEqual(stamp, key);
+  if (source.pullRequest === undefined || !monitorPullRequestStamps(source).some(resumes)) {
+    return undefined;
+  }
+  const resumed = (stamp: MonitorPullRequestStamp) =>
+    resumes(stamp) ? { ...stamp, watchStartedAt: startedAt } : stamp;
+  return {
+    ...message,
+    notification: {
+      ...notification,
+      source: {
+        ...source,
+        pullRequest: resumed(source.pullRequest),
+        ...(source.otherPullRequests && {
+          otherPullRequests: source.otherPullRequests.map(resumed),
+        }),
+      },
+    },
+  };
 }
 
 function queuedRunCancellationEvents(
@@ -3060,6 +3116,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // notifications until the rewind waiter has reacquired the thread lock.
   const rewindStarts = new Map<ThreadId, { runId: RunId; selected: boolean }>();
 
+  /**
+   * Only the newest completed run is checked, so every run that can end with nothing to show (a
+   * scheduled run or an idle compaction) notes the last result as it starts. Behind an active run
+   * the queued start notes it instead, once that run has ended.
+   */
+  const threadWithLastResult = Effect.fn("Orchestrator.threadWithLastResult")(function* (
+    {
+      thread,
+      runs,
+      messages,
+    }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+    message: Pick<OrchestrationV2ConversationMessage, "scheduledTaskId" | "idleCompaction">,
+  ) {
+    const previous = runs.findLast((run) => run.status === "completed");
+    if (
+      (message.scheduledTaskId === undefined && message.idleCompaction === undefined) ||
+      previous === undefined ||
+      previous.completedAt === null ||
+      runs.some(isActiveRun)
+    ) {
+      return thread;
+    }
+    // Settling put earlier results away, and the first message after it reopens the thread. One
+    // reopened by hand ("active") shows its latest result as Done again, so a check keeps that one.
+    const putAway =
+      thread.settledOverride === "settled" ||
+      (thread.settledOverride === null &&
+        thread.unsettledAt != null &&
+        DateTime.isLessThanOrEqualTo(previous.completedAt, thread.unsettledAt));
+    if (putAway) return thread;
+    // Only a check or an idle compaction can end quiet, so any other run needs no read.
+    const prompt = messages.find((candidate) => candidate.id === previous.userMessageId);
+    if (
+      prompt !== undefined &&
+      prompt.scheduledTaskId === undefined &&
+      idleCompactionOf(prompt) === undefined
+    ) {
+      return { ...thread, lastResultAt: previous.completedAt };
+    }
+    const records = yield* projectionStore
+      .getThreadRecords(thread.id, ["messages", "turnItems"], {
+        messageRunIds: [previous.id],
+        turnItemRunIds: [previous.id],
+        turnItemTypes: ["dynamic_tool", "compaction"],
+        turnItemStatuses: ["completed", "failed"],
+      })
+      .pipe(
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId: thread.id, cause })),
+      );
+    return isSilentRunForShell(previous, records) || isQuietRunForShell(previous, records)
+      ? thread
+      : { ...thread, lastResultAt: previous.completedAt };
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -3903,8 +4013,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
+      const thread = yield* threadWithLastResult(projection, queuedMessage);
       yield* writeSystemEvents(
         [
+          ...(thread === projection.thread
+            ? []
+            : [
+                {
+                  type: "thread.metadata-updated" as const,
+                  threadId,
+                  providerInstanceId: thread.providerInstanceId,
+                  occurredAt: now,
+                  payload: thread,
+                },
+              ]),
           ...(selectionChanged
             ? [
                 {
@@ -3916,7 +4038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   providerInstanceId: queuedRun.providerInstanceId,
                   occurredAt: now,
                   payload: {
-                    ...projection.thread,
+                    ...thread,
                     providerInstanceId: queuedRun.providerInstanceId,
                     modelSelection: queuedRun.modelSelection,
                     updatedAt: now,
@@ -5455,6 +5577,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  /** A resumed watch counts the ended one's news as told, so what still waits must reach the agent. */
+  const resumeQueuedPullRequestWakes = Effect.fn("Orchestrator.resumeQueuedPullRequestWakes")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "thread.pull-request.watch" }>,
+      before: OrchestrationV2AppThread,
+      after: OrchestrationV2AppThread,
+      now: DateTime.Utc,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const key = normalizeThreadPullRequestKey(command);
+      const previous = threadPullRequestsOf(before).find((link) =>
+        threadPullRequestKeysEqual(link, key),
+      );
+      const watch = threadPullRequestsOf(after).find((link) =>
+        threadPullRequestKeysEqual(link, key),
+      )?.watch;
+      const ended = previous?.endedWatch;
+      if (previous?.watch !== undefined || ended === undefined || watch === undefined) return;
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      if (runs.length === 0) return;
+      const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+        messageIds: runs.map((run) => run.userMessageId),
+        messageRoles: ["user"],
+      });
+      for (const message of messages) {
+        const wake = resumedPullRequestWatchWake(message, key, ended.startedAt, watch.startedAt);
+        if (wake === undefined) continue;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "message.updated",
+          threadId: command.threadId,
+          ...(wake.runId !== null && { runId: wake.runId }),
+          ...(wake.nodeId !== null && { nodeId: wake.nodeId }),
+          occurredAt: now,
+          payload: { ...wake, updatedAt: now },
+        });
+      }
+    },
+  );
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -6226,15 +6392,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
-      const latestRunCompletedAt = shell?.latestRunCompletedAt ?? null;
-      if (latestRunCompletedAt === null) {
+      const latestResultAt = shell === null ? null : latestResultCompletedAt(shell);
+      if (latestResultAt === null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: `Thread ${command.threadId} has no completed run to mark unread.`,
         });
       }
-      markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
+      markUnreadVisitedAt = DateTime.subtract(latestResultAt, { milliseconds: 1 });
     }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
@@ -6257,6 +6423,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "settled",
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
+            lastResultAt: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
@@ -6948,6 +7115,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (command.type === "thread.pull-request.watch" && command.watching) {
+      yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
+    }
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
@@ -7905,6 +8075,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
+    readonly stopRuledOut?: boolean;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
@@ -7954,7 +8125,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // The run reads as running until its provider stops, but a steer accepted
     // after Stop never reaches the agent.
-    if (yield* stopReachedRun(input.command, input.command.threadId, targetRun.id)) {
+    if (
+      input.stopRuledOut !== true &&
+      (yield* stopReachedRun(input.command, input.command.threadId, targetRun.id))
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: input.command.commandId,
         commandType: input.command.type,
@@ -8266,6 +8440,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | {
           readonly type: "replace";
           readonly replacementProviderSessionId: ProviderSessionId;
+          readonly handoffProviderThread?: OrchestrationV2ProviderThread;
         }
       | { readonly type: "detach" }
       | null = null;
@@ -8442,6 +8617,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       restartSessionTransition = {
         type: "replace",
         replacementProviderSessionId: nextProviderSessionId,
+        // The projection names the replacement by the time the old session detaches.
+        ...(canResumeAcrossInstances ? { handoffProviderThread: providerThread } : {}),
       };
     }
     const checkpointCwd = yield* resolveCheckpointCwd(
@@ -9058,6 +9235,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
+    const threadBeforeRun = yield* threadWithLastResult(projection, command);
+    if (threadBeforeRun !== projection.thread) {
+      const event = yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: threadBeforeRun.providerInstanceId,
+        occurredAt: yield* DateTime.now,
+        payload: threadBeforeRun,
+      });
+      projection = applyToProjection(projection, event);
+    }
 
     // Ordinary steers follow their target. A delegated wake belongs to the task that
     // spawned the work, which delegatedTaskRuns traces through its delivery message.
@@ -9238,15 +9429,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // Stop leaves the run reading as running until its provider stops. A plain
-    // send in that window queues behind the stopped queue instead of steering
-    // text the agent never receives, and like any user send it releases the
-    // hold; an explicit steer still fails below.
+    // send or user composer steer in that window queues behind the stopped
+    // queue instead of steering text the agent never receives, and like any
+    // user send it releases the hold; target-run and agent steers still fail below.
+    const sentByUserFromClient =
+      command.steerFollowUpOfRunId === undefined &&
+      command.createdBy === "user" &&
+      (command.creationSource === "web" || command.creationSource === "mobile") &&
+      command.scheduledTaskId === undefined;
+    // The thread lock keeps this answer true for the whole dispatch, so a steer reads it once.
+    let runWithoutStop: RunId | undefined;
     if (
-      command.deliveryIntent === "auto" &&
-      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
-      (yield* stopReachedRun(command, command.threadId, dispatchMode.targetRunId))
+      (command.deliveryIntent === "auto" ||
+        (command.deliveryIntent === "steer" &&
+          command.dispatchMode.type !== "steer_active" &&
+          sentByUserFromClient)) &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
-      dispatchMode = { type: "queue_after_active" };
+      if (yield* stopReachedRun(command, command.threadId, dispatchMode.targetRunId)) {
+        dispatchMode = { type: "queue_after_active" };
+      } else {
+        runWithoutStop = dispatchMode.targetRunId;
+      }
     }
     // An agent's automatic send must not overtake its own earlier message still queued
     // (e.g. behind /compact), or the agent receives them out of send order. A message it
@@ -9279,7 +9483,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command));
         if (
           [...queuedMessages.values()].some((message) => {
-            if (message.createdBy !== "agent") return false;
+            if (
+              message.createdBy !== "agent" ||
+              // Automatic wakes and completions are not messages the agent sent.
+              message.notification !== undefined ||
+              message.delegatedCompletion !== undefined
+            ) {
+              return false;
+            }
             if (command.linkedSender !== undefined) {
               return (
                 message.linkedSender?.environmentId === command.linkedSender.environmentId &&
@@ -9449,7 +9660,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         target !== undefined &&
         isActiveRun(target) &&
         target.providerInstanceId !== command.modelSelection.instanceId &&
-        !(yield* stopReachedRun(command, command.threadId, target.id))
+        (target.id === runWithoutStop ||
+          !(yield* stopReachedRun(command, command.threadId, target.id)))
       ) {
         // Before the provider session starts, the adapter's capabilities stand in for its own.
         const turns =
@@ -9628,7 +9840,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             !projection.providerTurns.some(
               (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
             ))) &&
-        !(yield* stopReachedRun(command, command.threadId, target.id))
+        (target.id === runWithoutStop ||
+          !(yield* stopReachedRun(command, command.threadId, target.id)))
       ) {
         // Such a caller's message waits for its own turn instead.
         if (yield* limitForbidsParkedSteer) {
@@ -9681,6 +9894,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         forceRestart: dispatchMode.type === "restart_active",
+        stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
       });
       return;
     }
@@ -9766,11 +9980,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A client send resumes a held queue. Answering a question leaves it paused.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
-    const sentByUserFromClient =
-      command.steerFollowUpOfRunId === undefined &&
-      command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
-      command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient &&
       !options?.preserveQueueHold &&
@@ -14017,9 +14226,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             replies.push(`${question.question}\nNone selected`);
             continue;
           }
-          const answered = isMessageQuestionAnswer(answer);
-          // Clients send "" for a skipped optional question or an attachment-only answer.
-          if (!answered && !command.attachmentsByQuestionId?.[question.id]?.length) {
+          const hasAttachments = !!command.attachmentsByQuestionId?.[question.id]?.length;
+          const answered = isQuestionAnswered(question, answer, hasAttachments);
+          // Clients send "" for a skipped optional question.
+          if (!answered && !hasAttachments) {
             if (question.required === false) continue;
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
@@ -14049,7 +14259,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         for (const question of approvalTurnItem.questions) {
           const answer = answers?.[question.id];
-          if (!isMessageQuestionAnswer(answer)) continue;
+          const hasAttachments = !!command.attachmentsByQuestionId?.[question.id]?.length;
+          if (!isQuestionAnswered(question, answer, hasAttachments)) continue;
           replies.push(`${question.question}\n${formatQuestionReplyText(question, answer)}`);
         }
       }

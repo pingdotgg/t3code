@@ -475,6 +475,62 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not wake for the late end of tools a steering restart cancelled", () =>
+    Effect.gen(function* () {
+      const promptCancelled = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/root/.local/bin/agy", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: AGY_INIT,
+          onCancel: () => Deferred.succeed(promptCancelled, undefined).pipe(Effect.asVoid),
+          onPrompt: Effect.fn("cancelledTools.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.toolCall("sched-1", { title: "schedule", kind: "other", status: "in_progress" }),
+              u.toolCall("sched-2", { title: "schedule", kind: "other", status: "in_progress" }),
+              u.toolCall("sched-3", { title: "sleep", kind: "execute", status: "in_progress" }),
+            );
+            yield* Deferred.await(promptCancelled);
+            // agy ends a cancelled command before its prompt returns, then again after.
+            yield* emit(ctrl, u.tool("sched-3", { status: "failed" }));
+            return { stopReason: "cancelled" as const };
+          }),
+        },
+      });
+
+      const first = yield* reg.thread.startTurn("initial prompt");
+      yield* reg.awaitMarker("tools started");
+      yield* first.interrupt();
+      assert.equal((yield* first.awaitTerminal()).status, "interrupted");
+
+      yield* emit(
+        reg.controller(),
+        u.tool("sched-1", { status: "cancelled" }),
+        u.tool("sched-2", { status: "completed" }),
+        u.tool("sched-3", { status: "failed", rawOutput: { stdout: "cancelled" } }),
+      );
+      yield* reg.awaitMarker("late cancelled updates received");
+      assert.lengthOf(reg.offers, 0, "cancelled tools must not trigger a wake");
+
+      // A new tool reusing the same id still wakes when it completes.
+      yield* emit(
+        reg.controller(),
+        u.toolCall("sched-1", { title: "fresh tool", kind: "other", status: "in_progress" }),
+        u.tool("sched-1", { status: "completed" }),
+      );
+      yield* reg.awaitMarker("reused tool completed");
+      assert.lengthOf(reg.offers, 1);
+
+      yield* emit(reg.controller(), u.chunk("Background work finished."), u.usage(100, 1000));
+      yield* reg.awaitMarker("background reply finished");
+      yield* reg.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const cont = yield* reg.thread.startTurn("initial prompt", reg.continuation);
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* cont.awaitTerminal()).status, "completed");
+      assert.include(reg.harness.assistantText(cont), "Background work finished.");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   describe("the agent's own pickers", () => {
     const modelOpt = (
       id: string,
@@ -763,6 +819,58 @@ describe("AcpRegistryAdapter", () => {
             { configId: "model", value: "claude-sonnet-5.5" },
             { configId: "reasoning_effort", value: "xhigh" },
           ]);
+        }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect.each(["config", "legacy"] as const)(
+      "keeps the current model when a %s catalog omits it",
+      (catalog) =>
+        Effect.gen(function* () {
+          const model = "current";
+          const { controller } = yield* openPicks({
+            storedModel: model,
+            turnModels: [model, model],
+            runtime:
+              catalog === "legacy"
+                ? { models: { currentModelId: model, availableModels: [] } }
+                : {
+                    configOptions: [modelOpt("model", model, false, [model])],
+                    onPrompt: (_p, _o, ctrl) =>
+                      ctrl
+                        .emitSessionUpdate({
+                          sessionUpdate: "config_option_update",
+                          configOptions: [modelOpt("model", model, false, [])],
+                        })
+                        .pipe(Effect.as(END_TURN)),
+                  },
+          });
+          assert.lengthOf(controller.prompts(), 2);
+          assert.isEmpty([...controller.configWrites(), ...controller.modelWrites()]);
+        }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect.each(["initial", "changed"] as const)(
+      "checks %s against the last picker model after the agent withdraws the picker",
+      (next) =>
+        Effect.gen(function* () {
+          const { controller } = yield* openPicks({
+            storedModel: "initial",
+            turnModels: ["initial", next],
+            ...(next === "initial" ? { rejectedModel: next } : {}),
+            runtime: {
+              models: { currentModelId: "initial", availableModels: [] },
+              onPrompt: Effect.fn("pickers.onPrompt")(function* (_p, _o, ctrl) {
+                for (const configOptions of [[modelOpt("model", "changed")], []]) {
+                  yield* ctrl.emitSessionUpdate({
+                    sessionUpdate: "config_option_update",
+                    configOptions,
+                  });
+                }
+                return END_TURN;
+              }),
+            },
+          });
+          assert.lengthOf(controller.prompts(), next === "initial" ? 1 : 2);
         }).pipe(Effect.provide(layerTest)),
     );
 
@@ -2319,6 +2427,77 @@ describe("AcpRegistryAdapter", () => {
       assert.equal(qTerminal.status, "interrupted");
       assert.isNull(qTerminal.failure);
       assert.isFalse(yield* queued.harness.session.hasPendingBackgroundWork!);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  // regression: #66169 a follow-up to an agent that stayed busy kept the turn running until Stop
+  it.effect("ends a turn whose agent keeps rejecting its prompt as busy", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      const rejected = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/omp", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            ++promptCalls === 1
+              ? Effect.succeed(END_TURN)
+              : Deferred.succeed(rejected, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      acpRequestError({
+                        code: -32603,
+                        message:
+                          "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
+                      }),
+                    ),
+                  ),
+                ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("turn 1")).terminal.status, "completed");
+      const t2 = yield* reg.thread.startTurn("turn 2");
+      yield* Deferred.await(rejected);
+      const ended = yield* t2.awaitTerminal().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 hour");
+      assert.isDefined(
+        ended.pollUnsafe(),
+        `still running after ${promptCalls - 1} busy rejections`,
+      );
+      assert.equal((yield* Fiber.join(ended)).status, "failed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("delivers a follow-up to an agent that stays busy but keeps reporting output", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      let busy = true;
+      const rejected = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/omp", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            ++promptCalls === 1 || !busy
+              ? Effect.succeed(END_TURN)
+              : Deferred.succeed(rejected, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      acpRequestError({ code: -32603, message: "Agent is already processing." }),
+                    ),
+                  ),
+                ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("turn 1")).terminal.status, "completed");
+      const t2 = yield* reg.thread.startTurn("turn 2");
+      yield* Deferred.await(rejected);
+      yield* TestClock.adjust("10 minutes");
+      yield* emit(reg.controller(), u.chunk("Still working."));
+      yield* TestClock.adjust("10 minutes");
+      busy = false;
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* t2.awaitTerminal()).status, "completed");
     }).pipe(Effect.provide(layerTest)),
   );
 
