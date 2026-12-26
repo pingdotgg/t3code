@@ -759,6 +759,15 @@ const REVEAL_MAX_ATTEMPTS = 30;
 /** Hold the reveal target against late focus/restoration scroll resets. */
 const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
+const RESTORE_CANCEL_KEYS = new Set([
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  "ArrowUp",
+  "ArrowDown",
+  " ",
+]);
 
 interface FileRevealState {
   frameId: number | null;
@@ -872,17 +881,40 @@ function useFileLineReveal(
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
         state.pendingRestoreTop = state.scrollTop;
+        const view = scrollContainer.ownerDocument.defaultView ?? window;
         const onUserScroll = () => cancelPendingRestore();
         const onScroll = () => {
           if (scrollContainer.scrollTop !== 0) cancelPendingRestore();
         };
+        const onKeyDown = (event: KeyboardEvent) => {
+          if (!RESTORE_CANCEL_KEYS.has(event.key)) return;
+          const target = event.target;
+          if (
+            target instanceof view.HTMLElement &&
+            (target.isContentEditable ||
+              target.tagName === "INPUT" ||
+              target.tagName === "TEXTAREA" ||
+              target.tagName === "SELECT") &&
+            !scrollContainer.contains(target)
+          ) {
+            return;
+          }
+          cancelPendingRestore();
+        };
         scrollContainer.addEventListener("wheel", onUserScroll, { passive: true });
         scrollContainer.addEventListener("touchstart", onUserScroll, { passive: true });
+        scrollContainer.addEventListener("pointerdown", onUserScroll, {
+          passive: true,
+          capture: true,
+        });
         scrollContainer.addEventListener("scroll", onScroll, { passive: true });
+        view.addEventListener("keydown", onKeyDown, true);
         const cleanup = () => {
           scrollContainer.removeEventListener("wheel", onUserScroll);
           scrollContainer.removeEventListener("touchstart", onUserScroll);
+          scrollContainer.removeEventListener("pointerdown", onUserScroll, true);
           scrollContainer.removeEventListener("scroll", onScroll);
+          view.removeEventListener("keydown", onKeyDown, true);
           if (state.cancelRestoreListeners === cleanup) state.cancelRestoreListeners = null;
         };
         state.cancelRestoreListeners = cleanup;

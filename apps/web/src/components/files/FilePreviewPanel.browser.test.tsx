@@ -705,6 +705,25 @@ describe("source file scroll", () => {
       await vi.advanceTimersByTimeAsync(200);
     }
     expect(scroller()?.scrollTop).toBe(400);
+
+    // Pressing Home while still at offset 0 during a held download also cancels restoration.
+    scroller()!.scrollTop = 18_000;
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(18_000));
+    await screen.getByRole("button", { name: "Refresh workspace files" }).click();
+    await vi.waitFor(() => expect(heldDownloads).toHaveLength(3));
+    await vi.waitFor(() => {
+      const height = scroller()?.scrollHeight ?? 0;
+      expect(height).toBeGreaterThan(0);
+      expect(height).toBeLessThan(10_000);
+    });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    heldDownloads[2]!.resolve(new Response(fullContents, { status: 200 }));
+    await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
+    {
+      using _timers = fakeTimers();
+      await vi.advanceTimersByTimeAsync(200);
+    }
+    expect(scroller()?.scrollTop).toBe(0);
   });
 
   it("returns a file opened from a line link to where it was scrolled after the panel remounts", async () => {
