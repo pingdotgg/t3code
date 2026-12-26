@@ -20603,19 +20603,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ) {
                   return { run };
                 }
-                return yield* dispatchWithReceiptEffect({ ...command, runId: run.id }).pipe(
-                  Effect.map((dispatch) => ({ run, dispatch })),
-                  Effect.catchTags({
-                    // Providers end a run outside this lock, so it can finish after the read above.
-                    OrchestratorDispatchError: Effect.fnUntraced(function* (error) {
-                      const current = yield* projectionStore
-                        .getRun(command.threadId, run.id)
-                        .pipe(mapDispatchError(command));
-                      if (current === undefined || isActiveRun(current)) return yield* error;
-                      return { run: current };
-                    }),
-                  }),
-                );
+                const dispatch = yield* dispatchWithReceiptEffect({ ...command, runId: run.id });
+                return { run, dispatch };
               }
             }
             const continuation = yield* getRestartContinuation(run).pipe(mapDispatchError(command));

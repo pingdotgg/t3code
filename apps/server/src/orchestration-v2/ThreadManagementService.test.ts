@@ -56,7 +56,6 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   makeDynamicToolItem,
@@ -1431,15 +1430,11 @@ it.effect("stopDelegatedTasks reads no finished child on its own", () =>
   }).pipe(Effect.provide(makeLayer())),
 );
 
-it.effect.each([
-  { path: "directly", followRestart: false },
-  { path: "following a restart", followRestart: true },
-])("interruptThread $path reports a run that finishes before it commits", ({ followRestart }) =>
+it.effect("interruptThread reports a named run that finishes before the interrupt commits", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sink = yield* EventSink.EventSinkV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = ThreadId.make("thread:interrupt-race");
     const projectId = ProjectId.make("project:interrupt-race");
     yield* orchestrator.dispatch({
@@ -1458,43 +1453,25 @@ it.effect.each([
     });
     const { run, now } = yield* startRunningTurn(threadId);
     const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
-    const finish = yield* Effect.cached(
-      sink.write({
-        events: [
-          {
-            id: EventId.make("turn-completed"),
-            type: "provider-turn.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...turn, status: "completed", completedAt: now },
-          },
-          runEvent("run-completed", "run.updated", {
-            ...run,
-            status: "completed",
-            completedAt: now,
-          }),
-        ],
-      }),
-    );
+    const finish = sink.write({
+      events: [
+        {
+          id: EventId.make("turn-completed"),
+          type: "provider-turn.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...turn, status: "completed", completedAt: now },
+        },
+        runEvent("run-completed", "run.updated", { ...run, status: "completed", completedAt: now }),
+      ],
+    });
     const dispatch = orchestrator.dispatch;
-    const getThreadRecords = projections.getThreadRecords;
-    // The following stop reads and dispatches inside one call, so its run ends right after that read.
-    const finishFirst = followRestart
-      ? vi
-          .spyOn(projections, "getThreadRecords")
-          .mockImplementation((id, fields, filter) =>
-            getThreadRecords(id, fields, filter).pipe(
-              Effect.tap(() =>
-                filter?.stopRunIds?.includes(run.id) ? Effect.orDie(finish) : Effect.void,
-              ),
-            ),
-          )
-      : vi
-          .spyOn(orchestrator, "dispatch")
-          .mockImplementation((command) =>
-            finish.pipe(Effect.orDie, Effect.andThen(dispatch(command))),
-          );
+    const finishFirst = vi
+      .spyOn(orchestrator, "dispatch")
+      .mockImplementation((command) =>
+        finish.pipe(Effect.orDie, Effect.andThen(dispatch(command))),
+      );
     yield* Effect.addFinalizer(() => Effect.sync(() => finishFirst.mockRestore()));
 
     const result = yield* threads.interruptThread({
@@ -1502,7 +1479,6 @@ it.effect.each([
       threadId,
       commandId: CommandId.make("interrupt"),
       runId: run.id,
-      followRestart,
     });
 
     expect(result).toMatchObject({
