@@ -12,6 +12,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -174,15 +175,11 @@ const makeMac = Effect.gen(function* () {
   const roots = new Map<number, AgentProcess>();
 
   const layerScope = yield* Effect.scope;
-  // Every unit starts with it, so shutdown finds what idle releases left behind.
-  const unitPrefix = `t3code-acp-${NodeCrypto.randomUUID()}-`;
-  const threadByUnit = new Map<string, string | undefined>();
-  const leftRunning = new Set<string>();
-  let hasLeftJobs = false;
+  const threadByLiveUnit = new Map<string, string | undefined>();
+  const threadByLeftUnit = new Map<string, string>();
 
-  /** Signals the processes whose unit starts with `unit`. */
-  const signalUnit = Effect.fn("AgentScope.signalMacUnit")(function* (
-    unit: string,
+  const signalUnits = Effect.fn("AgentScope.signalMacUnits")(function* (
+    units: ReadonlyArray<string>,
     signal: "SIGTERM" | "SIGKILL",
   ) {
     const ps = yield* runner
@@ -206,38 +203,37 @@ const makeMac = Effect.gen(function* () {
     });
     const marked = yield* MacProcessEnvironment.readMacProcessArguments(
       candidates.map((row) => row.pid),
-      `${MAC_UNIT_ENV}=${unit}`,
+      new Set(units.map((unit) => `${MAC_UNIT_ENV}=${unit}`)),
     );
     return [...marked.keys()].filter((pid) => signalProcess(pid, signal));
   });
 
-  const reap = Effect.fn("AgentScope.reapMacUnit")(function* (unit: string) {
-    const signalled = yield* signalUnit(unit, "SIGTERM");
+  const reap = Effect.fn("AgentScope.reapMacUnits")(function* (units: ReadonlyArray<string>) {
+    if (units.length === 0) return;
+    const signalled = yield* signalUnits(units, "SIGTERM");
     if (signalled.length === 0) return;
     for (let attempt = 0; attempt < MAC_STOP_POLL_ATTEMPTS; attempt++) {
       if (!signalled.some(isProcessAlive)) break;
       yield* Effect.sleep(MAC_STOP_POLL_INTERVAL);
     }
     // Scans again: a pid may be reused, and a process may have started another on SIGTERM.
-    yield* signalUnit(unit, "SIGKILL");
+    yield* signalUnits(units, "SIGKILL");
   });
-  yield* Effect.addFinalizer(() => (hasLeftJobs ? reap(unitPrefix) : Effect.void));
+  yield* Effect.addFinalizer(() => reap([...threadByLeftUnit.keys()]));
+
+  // Closing a session does not wait for the scan. Uninterruptible, so shutdown does.
+  const reapInBackground = (units: ReadonlyArray<string>, delay: Duration.Input = 0) =>
+    reap(units).pipe(
+      Effect.delay(delay),
+      Effect.uninterruptible,
+      Effect.forkIn(layerScope),
+      Effect.asVoid,
+    );
 
   const stop: AgentScopeShape["stop"] = (unit, options) =>
-    Effect.suspend(() => {
-      threadByUnit.delete(unit);
-      if (leftRunning.delete(unit)) {
-        hasLeftJobs = true;
-        return Effect.void;
-      }
-      // Closing a session does not wait for the scan. Uninterruptible, so shutdown does.
-      return reap(unit).pipe(
-        Effect.delay(options?.stopDelay ?? 0),
-        Effect.uninterruptible,
-        Effect.forkIn(layerScope),
-        Effect.asVoid,
-      );
-    });
+    Effect.suspend(() =>
+      threadByLiveUnit.delete(unit) ? reapInBackground([unit], options?.stopDelay) : Effect.void,
+    );
 
   return {
     ...AgentScope.defaultValue(),
@@ -255,14 +251,28 @@ const makeMac = Effect.gen(function* () {
       Effect.sync(() => {
         // Only the shared ACP runtime launches with the returned environment.
         if (name !== "acp") return { command, args };
-        const unit = `${unitPrefix}${NodeCrypto.randomUUID()}`;
-        threadByUnit.set(unit, threadId);
+        const unit = unitName(name, "scope");
+        threadByLiveUnit.set(unit, threadId);
         return { command, args, unit, env: { ...env, [MAC_UNIT_ENV]: unit } };
       }),
-    leaveRunning: (threadId) =>
-      Effect.sync(() => {
-        for (const [unit, owner] of threadByUnit) if (owner === threadId) leftRunning.add(unit);
-      }),
+    detachedJobs: {
+      leave: (threadId) =>
+        Effect.sync(() => {
+          for (const [unit, owner] of threadByLiveUnit) {
+            if (owner !== threadId) continue;
+            threadByLiveUnit.delete(unit);
+            threadByLeftUnit.set(unit, threadId);
+          }
+        }),
+      stopLeft: (threadId) =>
+        Effect.suspend(() => {
+          const units = [...threadByLeftUnit].flatMap(([unit, owner]) =>
+            owner === threadId ? [unit] : [],
+          );
+          for (const unit of units) threadByLeftUnit.delete(unit);
+          return units.length === 0 ? Effect.void : reapInBackground(units);
+        }),
+    },
     stop,
   } satisfies AgentScopeShape;
 });

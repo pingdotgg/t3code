@@ -597,7 +597,7 @@ describe("AgentScope service", () => {
   );
 
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
-    "on macOS stops what a closed ACP session detached, and what an idle one left at shutdown",
+    "on macOS leaves what an idle ACP session detached until its thread closes or T3 shuts down",
     () =>
       Effect.gen(function* () {
         const server = yield* Scope.make();
@@ -631,6 +631,7 @@ describe("AgentScope service", () => {
           return { unit: agent.unit, ...(yield* start(agent.command, agent.args, agent.env)) };
         });
         const idle = yield* detachJob("idle");
+        const resumed = yield* detachJob("resumed");
         const closed = yield* detachJob("closed");
         const argvOnly = yield* start(process.execPath, [
           "-e",
@@ -638,10 +639,16 @@ describe("AgentScope service", () => {
           `T3CODE_AGENT_SCOPE_UNIT=${closed.unit}`,
         ]);
 
-        yield* scope.leaveRunning!("idle");
-        yield* scope.stop(idle.unit);
+        for (const [threadId, { unit }] of Object.entries({ idle, resumed })) {
+          yield* scope.detachedJobs!.leave(threadId);
+          yield* scope.stop(unit);
+        }
         yield* scope.stop(closed.unit);
         yield* Effect.promise(() => closed.ended);
+        expect([idle, resumed].map((job) => isProcessAlive(job.pid))).toEqual([true, true]);
+
+        yield* scope.detachedJobs!.stopLeft("resumed");
+        yield* Effect.promise(() => resumed.ended);
         expect(isProcessAlive(idle.pid)).toBe(true);
 
         yield* Scope.close(server, Exit.void);

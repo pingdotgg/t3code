@@ -42,10 +42,14 @@ export interface AgentScopeShape {
     },
   ) => Effect.Effect<void>;
   /**
-   * macOS only: the thread stays open while T3 releases its idle session, so the `stop` that
-   * follows leaves the jobs its agent detached running.
+   * macOS only: the jobs a thread's agents detached. Releasing an idle session leaves the thread
+   * open, so `leave` exempts its agent's jobs from the `stop` that follows. `stopLeft` ends the
+   * jobs left so far, once the thread's session is closed for good.
    */
-  readonly leaveRunning?: (threadId: string) => Effect.Effect<void>;
+  readonly detachedJobs?: {
+    readonly leave: (threadId: string) => Effect.Effect<void>;
+    readonly stopLeft: (threadId: string) => Effect.Effect<void>;
+  };
   /**
    * Windows has no scope to launch into: once the agent is running, this puts it in a job
    * object that `stop` ends, so background work whose shell has exited ends with it.

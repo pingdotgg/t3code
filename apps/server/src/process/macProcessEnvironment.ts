@@ -55,12 +55,12 @@ export function findMacProcessRoot<Row extends { readonly pid: number; readonly 
 /**
  * Each process's NUL-separated arguments and launch environment, as `ps -E` reads them. Setting
  * Node's `process.title` pads the arguments with NULs, where `ps` stops before the environment.
- * Processes that cannot be read are left out, as are those whose launch environment lacks
- * a variable starting with `marker` (`NAME=value`) when it is given. System binaries such as `/bin/sh` hide theirs.
+ * Processes that cannot be read are left out, as are those whose launch environment has none of
+ * `markers` (`NAME=value`) when given. System binaries such as `/bin/sh` can hide theirs.
  */
 export const readMacProcessArguments = Effect.fn("process.readMacProcessArguments")(function* (
   pids: ReadonlyArray<number>,
-  marker?: string,
+  markers?: ReadonlySet<string>,
 ) {
   const processes = new Map<number, string>();
   if (pids.length === 0) return processes;
@@ -94,11 +94,11 @@ export const readMacProcessArguments = Effect.fn("process.readMacProcessArgument
         // The buffer starts with the 32-bit argument count.
         if (result === 0) {
           const raw = output.toString("utf8", 4, Number(size.readBigUInt64LE()));
-          if (marker !== undefined) {
+          if (markers !== undefined) {
             // The executable path and its NUL padding precede the arguments.
             const strings = raw.replace(/^[^\0]*\0+/, "").split("\0");
             const environment = strings.slice(output.readInt32LE());
-            if (!environment.some((variable) => variable.startsWith(marker))) continue;
+            if (!environment.some((variable) => markers.has(variable))) continue;
           }
           processes.set(pid, raw);
         }

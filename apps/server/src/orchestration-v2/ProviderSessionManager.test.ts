@@ -2193,13 +2193,17 @@ it.effect.each(["completed", "interrupted"] as const)(
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
     }),
 );
-it.effect.each(["idle release", "close"] as const)(
-  "ProviderSessionManagerV2 leaves an agent's detached jobs running only on idle release (%s)",
+it.effect.each(["idle release", "close", "detach"] as const)(
+  "ProviderSessionManagerV2 leaves an agent's detached jobs on idle release and stops them after (%s)",
   (ending) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const threadId = ThreadId.make("thread-detached-job");
-      const left: Array<{ readonly threadId: string; readonly closeCount: number }> = [];
+      const jobs: Array<readonly [string, string, number]> = [];
+      const record = (action: string) => (id: string) =>
+        Ref.get(state).pipe(
+          Effect.map(({ closeCount }) => void jobs.push([action, id, closeCount])),
+        );
       yield* Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2214,20 +2218,20 @@ it.effect.each(["idle release", "close"] as const)(
         });
         yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         if (ending === "close") yield* manager.close(providerSessionId);
+        else if (ending === "detach") yield* manager.detach({ providerSessionId, threadId });
         else yield* TestClock.adjust("2 seconds");
         assert.equal((yield* Ref.get(state)).closeCount, 1);
       }).pipe(
-        Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })),
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 1_000, capabilities: ExclusiveCapabilities }),
+        ),
         Effect.provideService(AgentScope, {
           ...AgentScope.defaultValue(),
-          leaveRunning: (threadId) =>
-            Ref.get(state).pipe(
-              Effect.map(({ closeCount }) => void left.push({ threadId, closeCount })),
-            ),
+          detachedJobs: { leave: record("leave"), stopLeft: record("stopLeft") },
         }),
       );
       // Before the session closes, which is what stops its agent scope.
-      assert.deepEqual(left, ending === "idle release" ? [{ threadId, closeCount: 0 }] : []);
+      assert.deepEqual(jobs, [[ending === "idle release" ? "leave" : "stopLeft", threadId, 0]]);
     }),
 );
 
