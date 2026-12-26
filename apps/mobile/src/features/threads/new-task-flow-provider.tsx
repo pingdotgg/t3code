@@ -14,6 +14,7 @@ import { type EnvironmentId, CommandId, MessageId, ThreadId } from "@t3tools/con
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
   type RuntimeMode,
   DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -190,7 +191,8 @@ type NewTaskFlowContextValue = {
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
-  readonly setProject: (project: EnvironmentProject) => void;
+  /** `group` is the group a new draft's thread joins; an existing draft keeps its own. */
+  readonly setProject: (project: EnvironmentProject, group?: ThreadGroup) => void;
   /** The flow's project, read when a continuation resumes after an await. */
   readonly getSelectedProjectKey: () => string | null;
   /**
@@ -296,7 +298,6 @@ export function NewTaskFlowProvider(
     routeDraftResolution.kind === "open" ? routeDraftResolution.flow : storedFlowState;
   const {
     environmentId: selectedEnvironmentIdOverride,
-    projectKey: selectedProjectKey,
     draftKey: activeDraftKey,
     submitting,
     expandedProvider,
@@ -327,6 +328,9 @@ export function NewTaskFlowProvider(
             project.environmentId === draftStamp.environmentId &&
             project.id === draftStamp.projectId,
         );
+  const selectedProjectKey = stampedProject
+    ? scopedProjectKey(stampedProject.environmentId, stampedProject.id)
+    : flowState.projectKey;
   const selectedEnvironmentId =
     stampedProject?.environmentId ??
     (selectedEnvironmentIdOverride !== null &&
@@ -533,7 +537,7 @@ export function NewTaskFlowProvider(
       option.providerDriver,
       option.capabilities,
     );
-    rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
+    rememberModelOptions(selection);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -541,13 +545,13 @@ export function NewTaskFlowProvider(
     if (!selectedModel || !selectedProjectDraftKey) {
       return;
     }
-    rememberModelOptions(selectedModel.instanceId, selectedModel.model, options ?? []);
     const nextSelection: ModelSelection = options
       ? { ...selectedModel, options }
       : {
           instanceId: selectedModel.instanceId,
           model: selectedModel.model,
         };
+    rememberModelOptions(nextSelection);
     updateComposerDraftSettings(selectedProjectDraftKey, {
       modelSelection: nextSelection,
     });
@@ -596,6 +600,7 @@ export function NewTaskFlowProvider(
   const carryDraftContentTo = (
     project: EnvironmentProject,
     options?: Parameters<typeof retargetNewTaskDraft>[2],
+    group?: ThreadGroup,
   ): string => {
     const target = { environmentId: project.environmentId, projectId: project.id };
     const current = readFlow().draftKey;
@@ -603,12 +608,12 @@ export function NewTaskFlowProvider(
       retargetNewTaskDraft(current, target, options);
       return current;
     }
-    return createNewTaskDraft(target);
+    return createNewTaskDraft(target, group);
   };
 
-  const setProject = (project: EnvironmentProject) => {
+  const setProject = (project: EnvironmentProject, group?: ThreadGroup) => {
     updateFlow({
-      draftKey: carryDraftContentTo(project),
+      draftKey: carryDraftContentTo(project, undefined, group),
       environmentId: project.environmentId,
       projectKey: scopedProjectKey(project.environmentId, project.id),
     });
@@ -882,6 +887,7 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(draft.group ? { group: draft.group } : {}),
       },
       sourceDraftKey: selectedProjectDraftKey,
       createdAt: metadata.createdAt,
@@ -1015,7 +1021,11 @@ export function NewTaskFlowProvider(
     selectedProviderStatus,
     providerGroups,
     setProject,
-    getSelectedProjectKey: () => readFlow().projectKey,
+    getSelectedProjectKey: () => {
+      const { draftKey, projectKey } = readFlow();
+      const stamp = draftKey === null ? undefined : getComposerDraftSnapshot(draftKey).project;
+      return stamp ? scopedProjectKey(stamp.environmentId, stamp.projectId) : projectKey;
+    },
     unopenableRouteDraft:
       draftId !== undefined &&
       (routeDraftResolution.kind === "missing" || routeDraftResolution.kind === "pickProject")
