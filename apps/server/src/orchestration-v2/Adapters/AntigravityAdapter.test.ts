@@ -3172,10 +3172,24 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const turn = yield* agy.thread.startTurn("chart");
         yield* agy.awaitPromptSettled();
         if (ending === "the agent exiting")
-          yield* agy.controller().terminate(acpTransportError("agent exited"));
+          yield* agy.controller().terminate(
+            new EffectAcpErrors.AcpProcessExitedError({
+              signal: "SIGKILL",
+              stderr: "killed token=secret-value",
+            }),
+          );
         else yield* turn.interrupt(ending === "Stop" ? { requestRuntimeRestart: true } : {});
-        assert.equal((yield* turn.awaitTerminal()).status, status);
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, status);
         assert.equal(agy.controller().cancels(), cancels);
+        if (ending === "the agent exiting") {
+          assert.equal(terminal.failure?.class, "transport_error");
+          assert.equal(
+            terminal.failure?.message,
+            "The provider event stream closed unexpectedly: the provider process exited after signal SIGKILL. Check the server logs for the provider's output, then retry the turn.",
+          );
+          assert.notInclude(terminal.failure?.message ?? "", "secret-value");
+        }
       }).pipe(Effect.provide(layerSession)),
   );
 });
