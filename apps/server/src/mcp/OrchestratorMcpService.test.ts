@@ -5421,6 +5421,16 @@ describe("OrchestratorMcpService thread stop", () => {
           clientRequestId: "k1",
         });
         assert.equal(first.delivery, "queued");
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.include(
+          first.next ?? "",
+          JSON.stringify({
+            action: "promote_to_steer",
+            threadId,
+            queuedRunId: first.runId,
+            targetRunId: runs.find((run) => run.status === "running")?.id,
+          }),
+        );
         yield* orchestrator.dispatch({
           type: "queued-run.edit",
           commandId: CommandId.make("edit:k1"),

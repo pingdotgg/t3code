@@ -721,7 +721,12 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  mode: Schema.optional(
+    Schema.Literals(["auto", "queue", "steer", "restart"]).annotate({
+      description:
+        "Default `auto`: starts an idle thread, steers a running turn, or queues. `queue`: a new turn after its current turn and all queued messages, only for work that can wait that long. Choose per message, whatever earlier sends used. `steer`: read between tool calls. `restart`: interrupt, restart.",
+    }),
+  ),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:
@@ -738,6 +743,18 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
+/**
+ * `next` for a `queue` send that a running turn will not see. Agents repeat the mode of their
+ * earlier sends, so this is where one that queued an urgent message can still deliver it.
+ */
+export const orchestratorMcpQueuedSendNext = (promote: {
+  readonly environmentId?: string;
+  readonly threadId: string;
+  readonly queuedRunId: string;
+  readonly targetRunId: string;
+}) =>
+  `The running turn has not received this and will finish without it. If that turn is waiting for it or would act differently knowing it, call \`t3_queue\` with ${JSON.stringify({ action: "promote_to_steer", ...promote })} now. Leave it queued only if it is separate, later work.`;
+
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
@@ -748,6 +765,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
+  next: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 

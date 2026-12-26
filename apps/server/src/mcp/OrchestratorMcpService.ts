@@ -70,6 +70,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
   type OrchestratorMcpThreadWaitInput,
   type OrchestratorMcpThreadWaitResult,
+  orchestratorMcpQueuedSendNext,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
@@ -4625,6 +4626,23 @@ const make = Effect.gen(function* () {
           `clientRequestId ${input.clientRequestId} was already used for a different message, so this message was not sent. Use a new clientRequestId.`,
         );
       }
+      // Fresh and result-asking sends never join a running turn, so those have nothing to promote.
+      const running =
+        input.mode === "queue" &&
+        input.threadId !== parent?.thread.id &&
+        result.delivery === "queued" &&
+        !input.freshContext &&
+        input.outputSchema === undefined
+          ? yield* threadManagement
+              .getThreadRecords(input.threadId, ["runs", "providerTurns"], {
+                runStatuses: ["running"],
+                runningProviderTurnsOnly: true,
+              })
+              .pipe(
+                Effect.map(ThreadManagementService.latestSteerableRun),
+                Effect.orElseSucceed(() => undefined),
+              )
+          : undefined;
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
@@ -4634,6 +4652,16 @@ const make = Effect.gen(function* () {
         status: result.run.status,
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
+        ...(running === undefined
+          ? {}
+          : {
+              next: orchestratorMcpQueuedSendNext({
+                ...(scope.client?.linked === true ? { environmentId: scope.environmentId } : {}),
+                threadId: input.threadId,
+                queuedRunId: result.run.id,
+                targetRunId: running.id,
+              }),
+            }),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

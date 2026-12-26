@@ -25,6 +25,7 @@ import {
 import {
   OrchestratorMcpTaskRole,
   orchestratorMcpQuestionBlocksSend,
+  orchestratorMcpQueuedSendNext,
   orchestratorMcpReadOnlySubagentSend,
   orchestratorMcpThreadReadOnly,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -1443,7 +1444,11 @@ export const buildMessages = (sample: Sample) => {
       const replayed =
         normalizeToolName(tool.name) === "orchestrator_capabilities"
           ? capabilities(sample, result)
-          : (sample.priorResults.get(prior) ?? result);
+          : withQueuedSendNext(
+              normalizeToolName(tool.name),
+              input,
+              sample.priorResults.get(prior) ?? result,
+            );
       const answer = toolResult(id, replayed);
       const failed = sample.priorErrors.has(prior) || FAILED_OUTPUT.test(valueText(replayed));
       push("user", failed ? { ...answer, is_error: true } : answer);
@@ -2128,6 +2133,25 @@ const providerSubagentParent = (sample: Sample, threadId: string): string | unde
   const { mocks, priorTurns } = sample.testCase.setup;
   return visit([mocks, priorTurns?.flatMap((turn) => turn.toolCalls ?? [])]);
 };
+
+/** T3's `next` on a queued send to a running thread, for prior and live sends alike. */
+const withQueuedSendNext = (name: string, input: unknown, value: unknown): unknown =>
+  name === "t3_thread_send" &&
+  isRecord(input) &&
+  isRecord(value) &&
+  input.mode === "queue" &&
+  input.freshContext !== true &&
+  input.outputSchema === undefined &&
+  value.delivery === "queued"
+    ? {
+        ...value,
+        next: orchestratorMcpQueuedSendNext({
+          threadId: valueText(input.threadId),
+          queuedRunId: valueText(value.runId),
+          targetRunId: "run-active",
+        }),
+      }
+    : value;
 
 /** Fields T3 adds to real thread and task results, applied to mocks and defaults alike. */
 const withProductFields = (name: string, value: unknown, child: boolean): unknown => {
@@ -2822,7 +2846,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
                       ? sample.sidebarRowLayout
                       : DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
                 }
-              : mock,
+              : withQueuedSendNext(name, input, mock),
             testCase.setup.role === "delegated-child",
           ),
     );
@@ -2861,7 +2885,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       call.id,
       name === "orchestrator_capabilities"
         ? capabilities(sample, value)
-        : withProductFields(name, value, testCase.setup.role === "delegated-child"),
+        : withProductFields(
+            name,
+            withQueuedSendNext(name, input, value),
+            testCase.setup.role === "delegated-child",
+          ),
     );
   }
   if (call.name === "clock__curr_time")
