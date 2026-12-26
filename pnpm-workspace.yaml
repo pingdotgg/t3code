@@ -366,6 +366,9 @@ patchedDependencies:
   # Clamps the caret to the live DOM: dictation can shorten the text before ProseMirror reads the edit,
   # and Selection.collapse then throws and takes down the app. 1.45.0 still throws.
   prosemirror-view@1.42.3: patches/prosemirror-view@1.42.3.patch
+  # Small compressed messages skip libuv's thread pool, so slow file reads no longer hold up
+  # pings and other short RPC messages.
+  ws@8.22.0: patches/ws@8.22.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
