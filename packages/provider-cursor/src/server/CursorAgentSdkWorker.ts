@@ -107,6 +107,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
   });
 
   // Untraced: called from closeSession/close/shutdown handlers that already carry spans.
+  // Uninterruptible: a worker shutdown waits for a close that is still cancelling its run.
   const closeSession = Effect.fnUntraced(function* (
     sessionId: number,
   ): Effect.fn.Return<Exit.Exit<void, CursorAgentSdk.CursorAgentSdkRunnerError>> {
@@ -123,9 +124,11 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     for (const start of startingSends.values()) {
       if (start.sessionId === sessionId) start.controller.abort();
     }
+    // Closing the agent leaves the command its run started running, so the run is cancelled first.
     for (const [sendId, entry] of activeRuns.entries()) {
       if (entry.sessionId === sessionId) {
         activeRuns.delete(sendId);
+        yield* entry.run.cancel.pipe(Effect.timeoutOption(CLOSE_GRACE), Effect.ignore);
       }
     }
     if (current === undefined) {
@@ -133,7 +136,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     }
     const closeExit = yield* Effect.exit(current.close.pipe(Effect.timeoutOption(CLOSE_GRACE)));
     return Exit.isFailure(closeExit) ? closeExit : Exit.void;
-  });
+  }, Effect.uninterruptible);
 
   // Untraced: shutdown helper invoked from close request or finalizer.
   const closeAllSessions = Effect.fnUntraced(function* () {

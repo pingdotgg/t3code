@@ -293,7 +293,7 @@ const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
 interface TestProviderRuntimeState {
   readonly openCount: number;
   readonly closeCount: number;
-  readonly interruptCount: number;
+  readonly interrupts: ReadonlyArray<ProviderAdapter.ProviderAdapterInterruptInput>;
   readonly resumeCount: number;
   readonly unloadedNativeThreadIds: ReadonlyArray<string>;
   readonly eventQueues: ReadonlyMap<
@@ -305,7 +305,7 @@ interface TestProviderRuntimeState {
 const emptyState: TestProviderRuntimeState = {
   openCount: 0,
   closeCount: 0,
-  interruptCount: 0,
+  interrupts: [],
   resumeCount: 0,
   unloadedNativeThreadIds: [],
   eventQueues: new Map(),
@@ -642,10 +642,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
                 discardPreparedCompaction: () => Effect.void,
               }),
           steerTurn: () => Effect.void,
-          interruptTurn: () =>
+          interruptTurn: (input) =>
             Ref.update(state, (current) => ({
               ...current,
-              interruptCount: current.interruptCount + 1,
+              interrupts: [...current.interrupts, input],
             })).pipe(Effect.andThen(options.interruptTurn ?? Effect.void)),
           unloadThread: ({ providerThread, archive }) =>
             (options.beforeUnload ?? Effect.void).pipe(
@@ -3008,10 +3008,59 @@ it.effect.each([
         yield* manager.detach({ providerSessionId, threadId: firstThreadId });
         assert.isTrue(Option.isSome(yield* manager.get(providerSessionId)));
         assert.equal((yield* Ref.get(state)).closeCount, 0);
-        assert.equal((yield* Ref.get(state)).interruptCount, 1);
+        const [detachInterrupt, ...afterDetach] = (yield* Ref.get(state)).interrupts;
+        assert.isUndefined(detachInterrupt?.requestRuntimeRestart);
+        assert.isEmpty(afterDetach);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["native-thread"]);
 
+        // Deleting a thread records its turn as cancelled before the detach runs.
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "provider-thread.updated",
+              threadId: secondThreadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: secondProviderThread,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "provider-turn.updated",
+              threadId: secondThreadId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.providerTurn({
+                  driver: CODEX_DRIVER,
+                  nativeTurnId: "native-turn-shared-runtime-b",
+                }),
+                providerThreadId: secondProviderThread.id,
+                nodeId: idAllocator.derive.rootNode({
+                  runId: idAllocator.derive.run({ threadId: secondThreadId, ordinal: 1 }),
+                }),
+                runAttemptId: null,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "cancelled",
+                startedAt: now,
+                completedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: secondThreadId }),
+              type: "thread.deleted",
+              threadId: secondThreadId,
+              occurredAt: now,
+              payload: { ...appThread, deletedAt: now },
+            },
+          ],
+        });
         yield* manager.detach({ providerSessionId, threadId: secondThreadId });
+        const [, deleteInterrupt, ...afterDelete] = (yield* Ref.get(state)).interrupts;
+        assert.equal(deleteInterrupt?.providerThread.id, secondProviderThread.id);
+        assert.isTrue(deleteInterrupt?.requestRuntimeRestart);
+        assert.isEmpty(afterDelete);
         yield* TestClock.adjust("2 minutes");
         assert.equal((yield* Ref.get(state)).closeCount, 1);
       });

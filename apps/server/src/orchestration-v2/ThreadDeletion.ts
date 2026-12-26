@@ -231,9 +231,19 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     }
   }
 
+  // A session detached before the deletion, as the web app does, can still run this thread's
+  // background work.
+  const detachIds = new Set(
+    projection.providerThreads.flatMap((providerThread) =>
+      providerThread.appThreadId === command.threadId && providerThread.providerSessionId !== null
+        ? [providerThread.providerSessionId]
+        : [],
+    ),
+  );
   for (const session of projection.providerSessions) {
     // An errored session can still own a reusable live runtime.
     if (session.status === "stopped") continue;
+    detachIds.add(session.id);
     yield* emitEvent({
       type: "provider-session.detached",
       threadId: command.threadId,
@@ -246,13 +256,15 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
         reason: "Thread deleted.",
       },
     });
+  }
+  for (const providerSessionId of detachIds) {
     effects.push({
-      id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
+      id: `effect:${command.commandId}:provider-session.detach:${providerSessionId}`,
       commandId: command.commandId,
       threadId: command.threadId,
       request: {
         type: "provider-session.detach",
-        providerSessionId: session.id,
+        providerSessionId,
         detail: "Thread deleted.",
         revokeMcpCredential: true,
       },
