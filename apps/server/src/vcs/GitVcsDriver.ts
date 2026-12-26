@@ -250,16 +250,27 @@ export interface GitPushResult {
   status: "pushed" | "skipped_up_to_date";
   branch: string;
   upstreamBranch?: string | undefined;
-  /** Set when `upstreamBranch` is on a configured push remote instead of the tracked upstream. */
+  /** The remote holding the pushed head when the tracked upstream doesn't identify it. */
   pushRemote?: string | undefined;
   setUpstream?: boolean | undefined;
 }
 
+/** False means no matching PR. Null means the host could not verify the destination. */
+export type ConfirmForkHead = (
+  cwd: string,
+  input: {
+    readonly branch: string;
+    readonly remoteName: string;
+    readonly upstreamRef: string;
+    readonly checkedOutUrl: string | null;
+  },
+) => Effect.Effect<boolean | null>;
+
 export interface GitPushTarget {
   remoteName: string;
   branchName: string;
-  /** The tracked upstream is current, yet pushes go to this configured push remote. */
-  viaPushRemote: boolean;
+  /** The branch may need publishing even when it matches its upstream. */
+  needsPushWhenCurrent: boolean;
 }
 
 export interface GitRangeContext {
@@ -510,6 +521,7 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
+        readonly confirmForkHead?: ConfirmForkHead;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
@@ -518,6 +530,7 @@ export class GitVcsDriver extends Context.Service<
     readonly resolvePushTarget: (
       cwd: string,
       current: { readonly branch: string; readonly hasUpstream: boolean },
+      confirmForkHead?: ConfirmForkHead,
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     readonly readRangeContext: (
       cwd: string,

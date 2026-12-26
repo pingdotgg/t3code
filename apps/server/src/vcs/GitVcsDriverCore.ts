@@ -52,7 +52,11 @@ import type {
 } from "@t3tools/contracts/review";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
+import {
+  isOriginRefShadowedByLocal,
+  parseGitRemoteRepository,
+  refSearchMatcher,
+} from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -119,6 +123,7 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
+export const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 /**
  * Where T3 kept that record before it had a key of its own, for every host alike: the GitHub
  * CLI's key, which branches cut before then still carry instead.
@@ -132,6 +137,10 @@ export const isAliasOfUpstreamHead = (
 ) =>
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
+// Both names `resolvePullRequestWorktreeLocalBranchName` gives a fork pull request's branch.
+export function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
+  return /^t3code[/-]pr-\d+[/-]/u.test(branch);
+}
 const gitProcesses = Semaphore.makeUnsafe(8);
 const reviewDiffGitProcesses = Semaphore.makeUnsafe(4);
 const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork", {
@@ -6716,11 +6725,67 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ),
   );
 
+  const isPullRequestAlias = Effect.fn("isPullRequestAlias")(function* (
+    cwd: string,
+    branch: string,
+    upstream: {
+      readonly remoteName: string;
+      readonly branchName: string;
+      readonly upstreamRef: string;
+    },
+    confirmForkHead: GitVcsDriver.ConfirmForkHead | undefined,
+    willPush: boolean,
+  ) {
+    const { remoteName, branchName, upstreamRef } = upstream;
+    const checkedOutUrl = yield* readConfigValue(cwd, checkedOutPullRequestKey(branch));
+    // Older fork checkouts may lack the marker. GitCafe prefixes the PR number and
+    // GitHub the fork owner, which need not be the local name of the remote.
+    const prefix =
+      remoteName !== "origin" && branch.endsWith(`/${branchName}`)
+        ? branch.slice(0, -branchName.length - 1)
+        : null;
+    const checkout =
+      checkedOutUrl !== null ||
+      isPullRequestWorktreeLocalBranchName(branch) ||
+      (prefix !== null && /^pr-\d+$/u.test(prefix));
+    if (!checkout) {
+      if (!prefix) return false;
+      const url = yield* readConfigValue(cwd, `remote.${remoteName}.url`);
+      if (!url || parseGitRemoteRepository(url)?.path.split("/")[0] !== prefix.toLowerCase())
+        return false;
+      const defaultBranch = yield* resolvePrimaryDefaultBranchName(cwd);
+      if (
+        defaultBranch === null
+          ? branchName !== "main" && branchName !== "master"
+          : branchName !== defaultBranch
+      )
+        return false;
+    }
+
+    const explicitRemote = yield* readConfigValue(cwd, `branch.${branch}.pushRemote`);
+    if (explicitRemote && explicitRemote !== remoteName) return false;
+    if (checkout && !willPush) return true;
+
+    // An owner prefix alone can also name an ordinary branch. Only a successful lookup
+    // with no matching PR lets us publish it under its own name.
+    const confirmed = confirmForkHead
+      ? yield* confirmForkHead(cwd, { branch, remoteName, upstreamRef, checkedOutUrl })
+      : null;
+    if (!checkout && confirmed === false) return false;
+    if (confirmed && (!willPush || (yield* pushesOnlyToFetchUrl(cwd, remoteName)))) return true;
+    return yield* new GitCommandError({
+      ...gitCommandContext({ operation: "GitVcsDriver.pushCurrentBranch", cwd, args: ["push"] }),
+      detail: `Could not verify ${upstreamRef} as the fork PR head. Check the PR and its push URL, then retry. Nothing was pushed.`,
+    });
+  });
+
   // `publishes` is false only when HEAD goes to the head of its current `upstream`.
   const resolvePushDestination = Effect.fn("resolvePushDestination")(function* (
     cwd: string,
     branch: string,
     hasUpstream: boolean,
+    confirmForkHead?: GitVcsDriver.ConfirmForkHead,
+    willPush = false,
   ) {
     if (!hasUpstream) {
       // A deleted upstream keeps its config: republish to it when it was this branch's own,
@@ -6804,6 +6869,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         pushRemote,
       };
     }
+    if (yield* isPullRequestAlias(cwd, branch, upstream, confirmForkHead, willPush)) {
+      return {
+        remoteName: upstream.remoteName,
+        branchName: upstream.branchName,
+        publishes: false,
+        upstream,
+        pushRemote: null,
+        pullRequestAlias: true,
+      };
+    }
     const publishRemoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
       Effect.orElseSucceed(() => null),
     );
@@ -6819,13 +6894,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const resolvePushTarget: GitVcsDriver.GitVcsDriver["Service"]["resolvePushTarget"] = Effect.fn(
     "resolvePushTarget",
-  )(function* (cwd, current) {
-    const destination = yield* resolvePushDestination(cwd, current.branch, current.hasUpstream);
+  )(function* (cwd, current, confirmForkHead) {
+    const destination = yield* resolvePushDestination(
+      cwd,
+      current.branch,
+      current.hasUpstream,
+      confirmForkHead,
+    );
     return destination
       ? {
           remoteName: destination.remoteName,
           branchName: destination.branchName,
-          viaPushRemote: destination.pushRemote !== null,
+          needsPushWhenCurrent: destination.pushRemote !== null || destination.publishes,
         }
       : null;
   });
@@ -6878,17 +6958,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const hasNoLocalDelta = details.aheadCount === 0 && details.behindCount === 0;
-    const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
+    const destination = yield* resolvePushDestination(
+      cwd,
+      branch,
+      details.hasUpstream,
+      options?.confirmForkHead,
+      !hasNoLocalDelta,
+    );
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
-        // A local upstream and a separate push URL both leave the publish destination unchecked.
+        // Matching a base branch says nothing about the branch we need to publish.
         if (
           !destination ||
-          (destination.upstream?.remoteName !== "." &&
+          destination.pullRequestAlias ||
+          (!destination.publishes &&
             (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-            // A branch that tracks a base has no remote branch of its own yet: nothing was deleted.
-            (destination.publishes ||
-              !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))))
+            !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName)))
         ) {
           return {
             status: "skipped_up_to_date" as const,
@@ -6991,11 +7076,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
         { timeoutMs: null, pushes: true },
       );
+      const setUpstream = yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch);
       return {
         status: "pushed" as const,
         branch,
         upstreamBranch: `${remoteName}/${publishBranch}`,
-        setUpstream: yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch),
+        setUpstream,
+        // A failed config write can leave the base as the upstream. Open the PR from the pushed ref.
+        ...(!setUpstream && upstream ? { pushRemote: remoteName } : {}),
       };
     }
 
@@ -7005,6 +7093,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cwd,
         ["push", "--", destination.remoteName, `${source}:refs/heads/${destination.branchName}`],
         { timeoutMs: null, pushes: true },
+      ).pipe(
+        Effect.mapError((error) =>
+          destination.pullRequestAlias && error.detail === gitFailureDetail(null)
+            ? new GitCommandError({
+                ...error,
+                detail: `Could not update ${destination.upstream.upstreamRef}. Check your write access to the fork and try again.`,
+              })
+            : error,
+        ),
       );
       return {
         status: "pushed" as const,

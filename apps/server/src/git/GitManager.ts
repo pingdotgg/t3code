@@ -103,7 +103,12 @@ import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
+import {
+  checkedOutPullRequestKey,
+  isAliasOfUpstreamHead,
+  isNonRepositoryGitStderr,
+  isPullRequestWorktreeLocalBranchName,
+} from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
@@ -467,11 +472,6 @@ export function pullRequestRepositoryKey(value: string): string | null {
 /** Null when the host did not name the repository the head lives in. */
 function resolveHeadRepositoryNameWithOwner(pullRequest: PullRequestHeadRemoteInfo): string | null {
   return normalizeOptionalString(pullRequest.headRepositoryNameWithOwner);
-}
-
-// Both names `resolvePullRequestWorktreeLocalBranchName` gives a fork pull request's branch.
-function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
-  return /^t3code[/-]pr-\d+[/-]/u.test(branch);
 }
 
 const isCommitSha = (value: string) => /^[0-9a-f]{7,64}$/i.test(value);
@@ -1086,7 +1086,10 @@ export const make = Effect.gen(function* () {
     branch: string | null,
     expectedBranch?: string,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      expectedBranch,
+      confirmForkHead,
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -1138,11 +1141,13 @@ export const make = Effect.gen(function* () {
   ) {
     if (!status.branch) return false;
     if (!status.hasUpstream || status.aheadCount > 0) return true;
-    // A current upstream says nothing about a separate push remote, which may lack HEAD.
-    const target = yield* gitCore
-      .resolvePushTarget(cwd, { branch: status.branch, hasUpstream: true })
-      .pipe(Effect.orElseSucceed(() => null));
-    return target?.viaPushRemote === true;
+    // The branch may track its base or push to a separate remote.
+    const target = yield* gitCore.resolvePushTarget(
+      cwd,
+      { branch: status.branch, hasUpstream: true },
+      confirmForkHead,
+    );
+    return target?.needsPushWhenCurrent === true;
   });
   const readWorktreeCreationSettings = serverSettingsService.getSettings.pipe(
     Effect.map((settings) => ({
@@ -2675,6 +2680,76 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
+  // An alias or a stale checkout marker alone cannot authorize a push to a shared branch.
+  const confirmForkHead: GitVcsDriver.ConfirmForkHead = Effect.fn("GitManager.confirmForkHead")(
+    function* (cwd, input) {
+      const head = yield* resolveBranchHeadContext(cwd, input);
+      if (!head.isCrossRepository) return false;
+      // Several open PRs can share this head. Look up the checkout itself when we know its number.
+      const { checkedOutUrl } = input;
+      const number = checkedOutUrl
+        ? sourceControlDefinitions.parseChangeRequestUrl(checkedOutUrl)?.link.number
+        : /^(?:t3code[/-])?pr-(\d+)[/-]/u.exec(input.branch)?.[1];
+      let pr: PullRequestInfo | null;
+      if (number !== undefined) {
+        const provider = yield* branchChangeRequestProvider(cwd, input.remoteName);
+        pr = toPullRequestInfo(
+          yield* provider.getChangeRequest({ cwd, reference: String(number) }),
+        );
+        if (pr.number !== Number(number) || (checkedOutUrl && pr.url !== checkedOutUrl))
+          return false;
+      } else {
+        if (checkedOutUrl) return false;
+        pr = yield* findOpenPr(cwd, head, head.preferredHeadSelector);
+      }
+      if (
+        !pr ||
+        pr.state !== "open" ||
+        !pr.isCrossRepository ||
+        !matchesBranchHeadContext(pr, head)
+      ) {
+        return false;
+      }
+      const parsed = sourceControlDefinitions.parseChangeRequestUrl(pr.url);
+      const repository = resolveHeadRepositoryNameWithOwner(pr);
+      if (!parsed || parsed.link.number !== pr.number || !repository) return null;
+
+      // The remote can change while the provider looks up the PR.
+      const remoteUrl = yield* readRemoteUrl(cwd, input.remoteName);
+      if (!remoteUrl) return null;
+      let remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
+      if (remoteKey !== head.headRemoteUrlKey) return null;
+
+      // SSH can name a host alias. Keep the repository path from the push destination.
+      const { link, definition } = parsed;
+      const remote = isSshRemoteUrl(remoteUrl)
+        ? sourceControlDefinitions.recognizeRemote(remoteUrl)
+        : null;
+      const provider = remote ? yield* sourceControlProviders.get(definition.kind) : null;
+      if (remote && provider?.resolveRemoteWebHost) {
+        const requestedHost = link.authority ?? link.host;
+        const host = yield* provider.resolveRemoteWebHost({
+          cwd,
+          context: { provider: remote, remoteName: input.remoteName, remoteUrl, requestedHost },
+          resolveContext: (request) =>
+            sourceControlProviders
+              .resolveHandle(request)
+              .pipe(Effect.map((handle) => handle.context)),
+        });
+        // A host lookup can outlive a remote change, even one that only switches transport.
+        if ((yield* readRemoteUrl(cwd, input.remoteName)) !== remoteUrl) return null;
+        if (host !== null) {
+          if (host !== requestedHost) return null;
+          remoteKey = remoteKey.replace(/^[^/]+/u, () => link.host);
+        }
+      }
+      const destination = sourceControlDefinitions.canonicalRepositoryKey(remoteKey);
+      const fork = sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${repository}`);
+      return destination === fork ? true : null;
+    },
+    Effect.orElseSucceed(() => null),
+  );
+
   // A host that targets another repository (gh's upstream) misses a pull request merged
   // inside the branch's own repository. Kept out of status so it cannot hide Create PR upstream.
   const findMergedPrInHeadRepository = Effect.fn("findMergedPrInHeadRepository")(function* (
@@ -3142,7 +3217,7 @@ export const make = Effect.gen(function* () {
     status: { branch: string; upstreamRef: string | null; hasUpstream: boolean },
     changeRequestLabel: string,
   ) {
-    const target = yield* gitCore.resolvePushTarget(cwd, status);
+    const target = yield* gitCore.resolvePushTarget(cwd, status, confirmForkHead);
     if (!target) return;
     const headContext = yield* resolveBranchHeadContext(cwd, {
       branch: status.branch,
@@ -4247,8 +4322,6 @@ export const make = Effect.gen(function* () {
       repositoryKey: pullRequestRepositoryKey(pullRequest.url),
     };
   });
-
-  const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
     "branchPullRequest",
