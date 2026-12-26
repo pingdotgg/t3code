@@ -64,3 +64,17 @@ Off by default. `T3CODE_PUBLISH=fork scripts/custom-frontend/install.sh` turns i
 - Builds are signed with `~/Library/Application Support/Better T3 Publisher/signing-key.pem`. **Back it
   up and never commit it.** Installed copies trust only `release-key.pub`, so with the key lost,
   everyone has to install again, and with it stolen, someone else can publish to them.
+
+## Try it yourself
+
+```bash
+node apps/web/scripts/custom-frontend/frontendSandbox.ts
+```
+
+This opens a second T3 Code with its own data and helper, installs Better T3 into it with `get.sh`, and
+then takes one letter at a time to bring out a new Better T3, a new T3 Code, or both. Your own T3 Code
+keeps running. `q` deletes everything again.
+
+- `--build <folder>` uses a finished build instead of making one.
+- `--next <app>` updates to a real newer T3 Code, such as one unpacked from its release. Without it, the
+  update is the same app with a higher version number.

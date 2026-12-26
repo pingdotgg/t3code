@@ -45,7 +45,7 @@ export function readConfig(key: string): string | undefined {
   }
 }
 
-const appPath = () => readConfig("APP") ?? DEFAULT_APP;
+export const appPath = () => readConfig("APP") ?? DEFAULT_APP;
 
 /** Installed by get.sh, which downloads finished builds instead of building a checkout. */
 export const usesDownloads = () => readConfig("SOURCE") === "download";

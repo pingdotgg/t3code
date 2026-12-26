@@ -165,6 +165,42 @@ NodeTest.test("a new install without a build for its version gets the previous o
   NodeAssert.match(shown(), /custom two/);
 });
 
+NodeTest.test(
+  "someone who skipped versions gets the closest build, once they are away",
+  async () => {
+    publish(version, "one");
+    await update(away);
+    installApp(nextVersion());
+    publish(version, "two");
+    installApp(nextVersion());
+    await update(busy);
+    NodeAssert.match(shown(), /custom two/);
+    requests = [];
+    await update({ force: true });
+    NodeAssert.ok(!requests.some((url) => url.endsWith(".xz")), "it isn't downloaded again");
+  },
+);
+
+NodeTest.test("the build for the T3 Code update on offer is downloaded ahead", async () => {
+  publish(version, "one");
+  await update(away);
+  const installed = version;
+  const offered = nextVersion();
+  installApp(offered);
+  const { release } = publish(offered, "two");
+  installApp(installed);
+  requests = [];
+  await updateStatus(offered);
+  NodeAssert.match(shown(), /custom one/);
+  installApp(offered);
+  // Pressing update right away waits for the early download instead of starting another.
+  await update(busy);
+  NodeAssert.match(shown(), /custom two/);
+  const downloads = requests.filter((url) => url.endsWith(release.archive.name));
+  NodeAssert.equal(downloads.length, 1);
+  NodeAssert.ok(!NodeFS.existsSync(NodePath.join(state, "ahead")));
+});
+
 NodeTest.test("an app older than every build is told to update", async () => {
   const older = version;
   installApp(nextVersion());

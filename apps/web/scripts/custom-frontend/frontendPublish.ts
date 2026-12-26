@@ -114,6 +114,8 @@ export function pack(
       NodeChildProcess.execFileSync(
         "/usr/bin/tar",
         ["--no-xattrs", "--uid", "0", "--gid", "0", "--uname", "", "--gname", ""].concat([
+          "--options",
+          "xz:threads=0",
           "-cJf",
           file,
           "-C",

@@ -21,6 +21,7 @@ import {
   sha256,
 } from "./frontendRelease.ts";
 import {
+  appPath,
   installCustom,
   installedVersion,
   locationOf,
@@ -36,6 +37,8 @@ import {
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 
 const WATCH_MS = 10_000;
+/** After the app was replaced: several events arrive together. */
+const SETTLE_MS = 200;
 const CHECK_MS = 10 * 60_000;
 /** A reload the person didn't ask for waits until they have been away this long. */
 const IDLE_SECONDS = 120;
@@ -45,6 +48,8 @@ const INSTALLED_FILE = NodePath.join(STATE_DIR, "installed.json");
 const AUTO_UPDATE_OFF_FILE = NodePath.join(STATE_DIR, "auto-update-off");
 const PUBLIC_KEY_FILE = NodePath.join(STATE_DIR, "release-key.pub");
 const SERVICE_DIR = NodePath.join(STATE_DIR, "service");
+/** The build for the T3 Code update on offer, fetched while the person still uses the old one. */
+const AHEAD_DIR = NodePath.join(STATE_DIR, "ahead");
 const LOCK = NodePath.join(STATE_DIR, "update.lock");
 
 const log = (message: string) => console.log(`[${new Date().toISOString()}] [update] ${message}`);
@@ -136,18 +141,26 @@ async function findRelease(appVersion: string): Promise<Release | null> {
   );
 }
 
-/** The newest build made for an earlier T3 Code. One made for a later app could need what it lacks. */
-async function findEarlierRelease(appVersion: string): Promise<Release | null> {
+/**
+ * The newest build made for an earlier T3 Code, if it is closer than the one in place. One made for
+ * a later app could need what this one lacks.
+ */
+async function findEarlierRelease(
+  appVersion: string,
+  installed: Release | null,
+): Promise<Release | null> {
   const response = await download("../latest/download", DESCRIPTOR, 20_000);
   if (!response) return null;
   const key = NodeFS.readFileSync(PUBLIC_KEY_FILE, "utf8");
   const release = openRelease(await response.text(), key);
+  if (installed && compareVersions(release.appVersion, installed.appVersion) <= 0) return null;
   if (compareVersions(release.appVersion, appVersion) > 0) {
+    if (installed) return null;
     throw new Error(
       `Better T3 needs T3 Code ${release.appVersion} or newer, and this Mac has ${appVersion}. Update T3 Code first.`,
     );
   }
-  return release.complete ? release : null;
+  return release;
 }
 
 function inside(directory: string, relative: string): string {
@@ -156,19 +169,48 @@ function inside(directory: string, relative: string): string {
   return resolved;
 }
 
-async function installRelease(release: Release, archived: Archive, appVersion: string) {
-  const { name, sha256: expected, size } = archived;
+async function fetchArchive(release: Release, { name, sha256: expected, size }: Archive) {
   if (size > MAX_ARCHIVE_BYTES || name !== NodePath.basename(name)) {
     throw new Error("The build's archive is not acceptable");
   }
+  const intact = (bytes: Uint8Array) => bytes.length === size && sha256(bytes) === expected;
+  const ahead = NodePath.join(AHEAD_DIR, name);
+  if (NodeFS.existsSync(ahead)) {
+    const bytes = NodeFS.readFileSync(ahead);
+    if (intact(bytes)) return bytes;
+  }
+  const response = await download(releaseTag(release.appVersion), name, 10 * 60_000);
+  if (!response) throw new Error("The build's archive is missing");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (!intact(bytes)) throw new Error("The download is damaged");
+  return bytes;
+}
+
+let fetchingAhead: Promise<void> | undefined;
+
+/** With this, Better T3 is ready before the updated T3 Code opens its window. */
+function fetchAhead(release: Release) {
+  const file = NodePath.join(AHEAD_DIR, release.archive.name);
+  if (fetchingAhead || NodeFS.existsSync(file)) return;
+  fetchingAhead = fetchArchive(release, release.archive)
+    .then((bytes) => {
+      NodeFS.rmSync(AHEAD_DIR, { recursive: true, force: true });
+      NodeFS.mkdirSync(AHEAD_DIR, { recursive: true });
+      NodeFS.writeFileSync(`${file}.part`, bytes);
+      NodeFS.renameSync(`${file}.part`, file);
+    })
+    .catch((error: unknown) => log(`Couldn't download ahead: ${messageOf(error)}`))
+    .finally(() => {
+      fetchingAhead = undefined;
+    });
+}
+
+async function installRelease({ release, archive: archived, appVersion }: Found) {
   const work = NodeFS.mkdtempSync(NodePath.join(STATE_DIR, "download."));
   try {
-    const response = await download(releaseTag(release.appVersion), name, 10 * 60_000);
-    if (!response) throw new Error("The build's archive is missing");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length !== size || sha256(bytes) !== expected) {
-      throw new Error("The download is damaged");
-    }
+    // An update pressed right away finds the early download still running.
+    await fetchingAhead;
+    const bytes = await fetchArchive(release, archived);
     const archive = NodePath.join(work, "archive");
     const unpacked = NodePath.join(work, "unpacked");
     NodeFS.writeFileSync(archive, bytes);
@@ -194,6 +236,7 @@ async function installRelease(release: Release, archived: Archive, appVersion: s
     installCustom(build, true);
     NodeFS.writeFileSync(INSTALLED_FILE, `${JSON.stringify(release)}\n`);
     log(`Installed ${release.commit.slice(0, 10)} for ${release.appVersion}`);
+    NodeFS.rmSync(AHEAD_DIR, { recursive: true, force: true });
     await updateHelper(NodePath.join(unpacked, "helper"));
   } finally {
     NodeFS.rmSync(work, { recursive: true, force: true });
@@ -236,8 +279,23 @@ const INSTALLED = "Installed the latest Better T3.";
 const UP_TO_DATE = "Better T3 is up to date.";
 
 let lastCheck: { readonly appVersion: string; readonly at: number } | undefined;
+interface Found {
+  readonly release: Release;
+  /** Everything, when `release` is for an earlier T3 Code and the app can't supply the rest. */
+  readonly archive: Archive;
+  /** The installed app it was found for. */
+  readonly appVersion: string;
+}
+
+async function find(appVersion: string, installed: Release | null): Promise<Found | null> {
+  const exact = await findRelease(appVersion);
+  if (exact) return { release: exact, archive: exact.archive, appVersion };
+  const earlier = await findEarlierRelease(appVersion, installed);
+  return earlier?.complete ? { release: earlier, archive: earlier.complete, appVersion } : null;
+}
+
 /** Found, but waiting for the person to step away. */
-let waiting: Release | undefined;
+let waiting: Found | undefined;
 /** The app version already announced as needing a manual update. */
 let announced: string | undefined;
 
@@ -263,30 +321,25 @@ export async function update({
       try {
         if (due) lastCheck = { appVersion, at: Date.now() };
         // `waiting` changes only once the answer is known, so the sidebar's button never flickers.
-        let release = due ? await findRelease(appVersion) : (waiting ?? null);
-        let archive = release?.archive;
-        // Someone without any build gets the previous one rather than the standard frontend.
-        if (release === null && !hasBuild()) {
-          release = await findEarlierRelease(appVersion);
-          archive = release?.complete;
-        }
-        const newer = !matches() || (release?.sequence ?? 0) > (readInstalled()?.sequence ?? 0);
-        if (release === null) outcome = `No Better T3 build for T3 Code ${appVersion} yet.`;
-        if (!release || !archive || !newer) waiting = undefined;
+        const installed = hasBuild() ? readInstalled() : null;
+        const found = due ? await find(appVersion, installed) : (waiting ?? null);
+        const newer = !matches() || (found?.release.sequence ?? 0) > (installed?.sequence ?? 0);
+        if (found === null) outcome = `No Better T3 build for T3 Code ${appVersion} yet.`;
+        if (!found || !newer) waiting = undefined;
         else {
           const reloads = hasBuild() && readMode() === "custom" && (matches() || !appChanged);
           if (reloads && !force && !(await isAway())) {
-            waiting = release;
+            waiting = found;
             return "An update waits until you're away.";
           }
           // After a failure the person can press the button again. By itself it retries later.
           if (!force) waiting = undefined;
-          await installRelease(release, archive, appVersion);
+          await installRelease(found);
           waiting = undefined;
           outcome =
-            release.appVersion === appVersion
+            found.release.appVersion === appVersion
               ? INSTALLED
-              : `Installed Better T3 for T3 Code ${release.appVersion}. The one for ${appVersion} follows by itself.`;
+              : `Installed Better T3 for T3 Code ${found.release.appVersion}. The one for ${appVersion} follows by itself.`;
           if (NodeFS.existsSync(RESUME_FILE)) {
             notify("Better T3 is ready. Press ⇧⌘F, or it returns when you step away.");
           }
@@ -355,7 +408,7 @@ let nextCheck:
 /** `nextAppVersion` is the T3 Code update the app offers, if any. */
 export async function updateStatus(nextAppVersion: string | null): Promise<UpdateStatus> {
   const installed = installedVersion();
-  const ready = waiting?.appVersion === installed ? waiting : undefined;
+  const ready = waiting?.appVersion === installed ? waiting.release : undefined;
   let next: UpdateStatus["next"] = null;
   if (nextAppVersion !== null && nextAppVersion !== installed && autoUpdate()) {
     if (nextCheck?.appVersion !== nextAppVersion || Date.now() - nextCheck.at >= CHECK_MS) {
@@ -363,6 +416,7 @@ export async function updateStatus(nextAppVersion: string | null): Promise<Updat
       nextCheck = { appVersion: nextAppVersion, at: Date.now(), release };
     }
     const release = await nextCheck.release;
+    if (release) fetchAhead(release);
     next = { details: release && detailsOf(release) };
   }
   return { ready: ready ? detailsOf(ready) : null, next };
@@ -379,7 +433,10 @@ export async function installNow() {
   if (!outcome.startsWith("Installed") && outcome !== UP_TO_DATE) throw new Error(outcome);
 }
 
-/** Reads one small file every 10 s and asks GitHub every 10 minutes, or when the app changes. */
+/**
+ * Reads one small file every 10 s and asks GitHub every 10 minutes. A T3 Code update replaces the
+ * app in its folder, which is noticed at once, so Better T3 follows before the window opens.
+ */
 export function watchForUpdates() {
   let lastError = "";
   const run = async () => {
@@ -390,7 +447,30 @@ export function watchForUpdates() {
       // The app is being replaced, or gone: say it once and keep trying.
       if (messageOf(error) !== lastError) log((lastError = messageOf(error)));
     }
-    setTimeout(run, WATCH_MS);
   };
-  void run();
+  let timer: NodeJS.Timeout | undefined;
+  let running = false;
+  let changed = false;
+  const check = async () => {
+    if (running) return;
+    running = true;
+    changed = false;
+    clearTimeout(timer);
+    await run();
+    running = false;
+    timer = setTimeout(check, changed ? SETTLE_MS : WATCH_MS);
+  };
+  const app = appPath();
+  try {
+    NodeFS.watch(NodePath.dirname(app), (_event, name) => {
+      if (name !== NodePath.basename(app)) return;
+      changed = true;
+      if (running) return;
+      clearTimeout(timer);
+      timer = setTimeout(check, SETTLE_MS);
+    }).on("error", (error) => log(messageOf(error)));
+  } catch (error) {
+    log(`Checks every ${WATCH_MS / 1000} s only: ${messageOf(error)}`);
+  }
+  void check();
 }
