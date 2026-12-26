@@ -13,7 +13,7 @@ import {
   readHtmlRenderNativeSize,
   readHtmlRenderSelection,
   htmlRenderFileName,
-  htmlRenderFitHeight,
+  htmlRenderFrameHeight,
   htmlRenderHeightFollower,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -305,8 +305,8 @@ export function TimelineHtmlRender(props: {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const width = useTimelineEmbedWidth();
   const { attachmentId, title } = props.render;
-  const [contentHeight, setContentHeight] = useState<number>();
-  const height = htmlRenderFitHeight(props.render, width, contentHeight);
+  const [liveHeight, setLiveHeight] = useState<number>();
+  const height = liveHeight ?? htmlRenderFrameHeight(props.render, width);
   const resource = htmlRenderResource(attachmentId, title);
   const page = useHtmlRenderPage(props.environmentId, resource);
   return (
@@ -363,7 +363,9 @@ export function TimelineHtmlRender(props: {
                 : undefined
             }
             nested
-            onContentHeight={setContentHeight}
+            onContentHeight={(contentHeight) =>
+              setLiveHeight(htmlRenderFrameHeight(props.render, width, contentHeight))
+            }
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />

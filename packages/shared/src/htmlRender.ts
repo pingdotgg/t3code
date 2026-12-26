@@ -115,17 +115,24 @@ function measuredHeight(heights: NonNullable<HtmlRenderReference["heights"]>, wi
   return Math.max(heights[low]![1], heights[above]![1]);
 }
 
-/** The height before a page is measured, for a width outside the sampled ones. */
-export function htmlRenderFrameHeight(reference: HtmlRenderReference, width: number) {
+/**
+ * Mobile frames retain the smaller height limit, and a page published shorter than its content
+ * keeps that height and scrolls internally. `contentHeight` is the page's live height.
+ */
+export function htmlRenderFrameHeight(
+  reference: HtmlRenderReference,
+  width: number,
+  contentHeight?: number,
+) {
   const heights = reference.heights;
   if (heights === undefined || heights.length === 0) {
-    return clampHtmlRenderHeight(reference.height);
+    return clampHtmlRenderHeight(Math.min(reference.height, contentHeight ?? reference.height));
   }
   const cap =
     measuredHeight(heights, HTML_RENDER_COLUMN_WIDTH) > reference.height
       ? reference.height
       : HTML_RENDER_MAX_HEIGHT;
-  return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
+  return clampHtmlRenderHeight(Math.min(cap, contentHeight ?? measuredHeight(heights, width)));
 }
 
 export const clampHtmlRenderFitHeight = (contentHeight: number) =>

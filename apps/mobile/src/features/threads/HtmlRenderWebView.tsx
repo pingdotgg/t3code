@@ -13,7 +13,7 @@ import {
   readHtmlRenderNativeSize,
   readHtmlRenderSelection,
   htmlRenderFileName,
-  htmlRenderFitHeight,
+  htmlRenderFrameHeight,
   htmlRenderHeightFollower,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -49,6 +49,25 @@ import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
 const FULL_SCREEN_GUTTER = 16;
+
+export function htmlRenderRowHeight(frameHeight: number) {
+  return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
+}
+
+/** A page's live frame height, which holds only for the width it was reported at. */
+export interface LiveHtmlRenderHeight {
+  readonly width: number;
+  readonly height: number;
+}
+
+export function liveHtmlRenderHeight(
+  render: HtmlRenderReference,
+  width: number,
+  live: LiveHtmlRenderHeight | undefined,
+) {
+  return live?.width === width ? live.height : htmlRenderFrameHeight(render, width);
+}
+
 // Long enough for a tap to open a section, short enough to leave out later changes of the page.
 const TOUCH_RESIZE_MS = 1000;
 
@@ -282,26 +301,25 @@ export function ThreadHtmlRender(props: {
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
-  /** Runs before the page takes a new height after a touch, so the chat can hold its place. */
-  readonly onReaderResize: (touchedAt: number) => void;
+  readonly initialHeight: LiveHtmlRenderHeight | undefined;
+  /** Runs before the frame takes a new height. `touchedAt` is set when a touch may have caused it. */
+  readonly onResize: (live: LiveHtmlRenderHeight, touchedAt: number | undefined) => void;
   readonly iconColor: ColorValue;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
-  const [contentHeight, setContentHeight] = useState<number>();
-  const height = htmlRenderFitHeight(props.render, props.frameWidth, contentHeight);
+  const [live, setLive] = useState(props.initialHeight);
+  const height = liveHtmlRenderHeight(props.render, props.frameWidth, live);
   const touchedAt = useRef(0);
-  const handleContentHeight = (next: number) => {
-    if (
-      Date.now() - touchedAt.current < TOUCH_RESIZE_MS &&
-      contentHeight !== undefined &&
-      next !== contentHeight
-    ) {
-      props.onReaderResize(touchedAt.current);
-      touchedAt.current = 0;
-    }
-    setContentHeight(next);
+  const handleContentHeight = (contentHeight: number) => {
+    const width = props.frameWidth;
+    const next = { width, height: htmlRenderFrameHeight(props.render, width, contentHeight) };
+    const touched = Date.now() - touchedAt.current < TOUCH_RESIZE_MS;
+    props.onResize(next, touched ? touchedAt.current : undefined);
+    setLive((current) =>
+      liveHtmlRenderHeight(props.render, width, current) === next.height ? current : next,
+    );
   };
   const fileName = htmlRenderFileName(title);
   const resource = {

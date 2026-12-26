@@ -43,6 +43,8 @@ describe("htmlRenderFrameHeight", () => {
     expect(htmlRenderFitHeight(render, 644)).toBe(5100);
     expect(htmlRenderFitHeight(render, 644, 5320)).toBe(5320);
     expect(htmlRenderFrameHeight(render, 488)).toBe(2000);
+    expect(htmlRenderFrameHeight({ ...render, height: 400 }, 488, 6156)).toBe(400);
+    expect(htmlRenderFrameHeight(responsive, 728, 900)).toBe(900);
   });
 
   it("uses the last measured height at and above the widest sampled width", () => {
