@@ -320,8 +320,9 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       const issue = yield* jira.getIssue(key);
       const newest = issue.changelog?.histories ?? [];
       const missing = (issue.changelog?.total ?? 0) - newest.length;
-      if (brief || missing <= 0) return { issue, histories: newest };
-      return { issue, histories: [...newest, ...(yield* jira.oldestHistories(key, missing))] };
+      if (brief || missing <= 0) return { issue, histories: newest, truncated: missing > 0 };
+      const oldest = yield* jira.oldestHistories(key, missing);
+      return { issue, histories: [...newest, ...oldest], truncated: false };
     });
 
     const labelNames = (operation: string, labels: ReadonlyArray<string>) =>
@@ -406,7 +407,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       getIssue: Effect.fn("JiraIssueTracker.getIssue")(function* (input) {
         const key = yield* requireKey("getIssue", input.key);
-        const [origin, { issue, histories }, page, allowed, me] = yield* Effect.all(
+        const [origin, { issue, histories, truncated }, page, allowed, me] = yield* Effect.all(
           [
             jira.origin,
             issueWithHistories(key, input.brief === true),
@@ -445,6 +446,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             : {}),
           commentsCursor: page.total > page.comments.length ? String(page.comments.length) : null,
           events: toEvents(histories),
+          ...(truncated ? { eventsTruncated: true } : {}),
           linkedPullRequests: [],
         };
       }),

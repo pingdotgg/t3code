@@ -528,7 +528,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const [composerFocused, setComposerFocused] = useState(false);
   const connected = usePullRequestConnected(params.environmentId);
   const detailAtom = issueEnvironment.detail(target);
-  const detailQuery = useEnvironmentQuery(detailAtom);
+  const detailQuery = useEnvironmentQuery(issueEnvironment.withWholeTimeline(target, detailAtom));
   const pullRefresh = usePullToRefresh(detailAtom);
   const registry = useContext(RegistryContext);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));

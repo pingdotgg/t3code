@@ -506,6 +506,19 @@ describe("IssueService", () => {
       yield* service.setState({ ...ref, state: "open" });
       yield* service.detail(brief);
       expect(reads).toEqual(["brief", "whole", "whole", "brief"]);
+
+      // A whole read still waiting on the tracker's history does not hold up a brief one.
+      const stalled = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [
+          fakeTracker({
+            getIssue: (input) =>
+              input.brief === true ? Effect.succeed(issue(input.key)) : Effect.never,
+          }),
+        ],
+      });
+      yield* Effect.forkScoped(stalled.detail(ref), { startImmediately: true });
+      expect(yield* stalled.detail(brief)).toMatchObject({ key: "42" });
     }).pipe(Effect.scoped),
   );
 

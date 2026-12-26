@@ -1,20 +1,27 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
+  IssueDetail,
+  IssueOperationError,
   IssueTrackerKind,
   type IssueComment,
   type IssueCommentsPage,
   type IssueListEntry,
   type IssueListResult,
+  type IssueRef,
 } from "@t3tools/contracts/issue";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "@effect/vitest";
+import * as Story from "../../testkit/story/Story.ts";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
@@ -222,6 +229,121 @@ describe("issueListPersistence", () => {
         load: (_, key) => Effect.sync(() => Option.fromUndefinedOr(records.get(key))),
         save: (_, key, payload) => Effect.sync(() => void records.set(key, payload)),
       }),
+    );
+  });
+});
+
+describe("withWholeTimeline", () => {
+  it.effect("reads a long Jira history only for a timeline, and says when it cannot", () => {
+    const environmentId = EnvironmentId.make("env-jira-timeline");
+    const host = Story.Host.define(environmentId, {
+      label: "Jira timeline",
+      httpBaseUrl: "https://environment.example.test",
+      capabilities: { repositoryIdentity: true, issues: true },
+    });
+    const encodeDetail = Schema.encodeSync(Schema.toCodecJson(IssueDetail));
+    const encodeError = Schema.encodeSync(Schema.toCodecJson(IssueOperationError));
+    const input: IssueRef = {
+      projectId: ProjectId.make("project-1"),
+      tracker: IssueTrackerKind.make("jira"),
+      host: "atlassian.net",
+      scope: "ENG",
+      key: "ENG-7",
+    };
+    const event = (id: string) => ({
+      id,
+      kind: "labeled" as const,
+      actor: null,
+      createdAt: "2026-10-01T00:00:00.000Z",
+      detail: id,
+    });
+    const answer = (events: ReadonlyArray<string>): IssueDetail => ({
+      ...entry({ key: "ENG-7", tracker: input.tracker, scope: input.scope }),
+      writable: true,
+      capabilities: {
+        create: true,
+        edit: true,
+        comment: true,
+        labels: true,
+        assignees: true,
+        reactions: false,
+        templates: false,
+        linkedPullRequests: false,
+        events: true,
+        search: true,
+      },
+      viewerPermissions: {
+        setState: true,
+        comment: true,
+        edit: true,
+        labels: true,
+        assignees: true,
+      },
+      states: [],
+      viewer: null,
+      body: "",
+      comments: [],
+      commentsCursor: null,
+      events: events.map(event),
+      linkedPullRequests: [],
+    });
+    const reads: Array<"brief" | "whole"> = [];
+    let historyFails = true;
+
+    return Story.make({ name: "jira-timeline", hosts: [host] })(
+      Story.Host.configure(host, "serve an issue with a long history", (h) => {
+        h.setRpcHandler(WS_METHODS.issuesDetail, ({ socket, request }) =>
+          Effect.sync(() => {
+            const brief = (request.payload as { readonly brief?: boolean }).brief === true;
+            reads.push(brief ? "brief" : "whole");
+            if (brief) {
+              const detail = { ...answer(["new"]), eventsTruncated: true };
+              socket.sendExitSuccess(request.id, encodeDetail(detail));
+            } else if (historyFails) {
+              const error = new IssueOperationError({ operation: "detail", detail: "Too many." });
+              socket.sendExitFail(request.id, encodeError(error));
+            } else {
+              socket.sendExitSuccess(request.id, encodeDetail(answer(["new", "old"])));
+            }
+          }),
+        );
+      }),
+      Story.Client.registerBearer(host, { bearerToken: "token" }),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Story.do("show a badge, then the timeline", ({ atomRegistry, runtimeLayer }) =>
+        Effect.gen(function* () {
+          const issues = createIssueEnvironmentAtoms(Atom.runtime(runtimeLayer()));
+          const target = { environmentId, input };
+          const detail = issues.detail(target);
+          const timeline = issues.withWholeTimeline(target, detail);
+          const settled = (atom: typeof detail) =>
+            AtomRegistry.getResult(atomRegistry, atom, { suspendOnWaiting: true });
+          const eventIds = () =>
+            Option.getOrThrow(AsyncResult.value(atomRegistry.get(timeline))).events.map(
+              ({ id }) => id,
+            );
+
+          const closeBadge = atomRegistry.mount(detail);
+          yield* Effect.addFinalizer(() => Effect.sync(closeBadge));
+          yield* settled(detail);
+          expect(reads).toEqual(["brief"]);
+
+          const closePage = atomRegistry.mount(timeline);
+          yield* Effect.addFinalizer(() => Effect.sync(closePage));
+          // What the badge read is on the page at once, marked as still loading.
+          expect(eventIds()).toEqual(["new"]);
+          expect(atomRegistry.get(timeline).waiting).toBe(true);
+          expect(yield* Effect.flip(settled(timeline))).toMatchObject({ detail: "Too many." });
+          expect(eventIds()).toEqual(["new"]);
+
+          historyFails = false;
+          atomRegistry.refresh(detail);
+          yield* settled(detail);
+          yield* settled(timeline);
+          expect(eventIds()).toEqual(["new", "old"]);
+          expect(reads).toEqual(["brief", "whole", "brief", "whole"]);
+        }),
+      ),
     );
   });
 });

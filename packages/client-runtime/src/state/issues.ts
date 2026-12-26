@@ -378,25 +378,15 @@ export function createIssueEnvironmentAtoms<R, E>(
       return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
-  /** Jira pages through a long change history for a whole detail, which a link does not show. */
-  const briefDetail = createEnvironmentQueryAtomFamily(runtime, {
-    label: "environment-data:issues:brief-detail",
-    staleTimeMs: 30_000,
-    execute: (input: IssueRef) => request(WS_METHODS.issuesDetail, { ...input, brief: true }),
-  });
-  /** What a link reads where that is not the issue page's own detail. */
-  const linkOnlyQuery = (tracker: IssueRef["tracker"]) =>
-    tracker === "gitlab" ? summary : tracker === "jira" ? briefDetail : null;
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        const query = linkOnlyQuery(target.input.tracker);
-        if (query === null) return;
+        if (target.input.tracker !== "gitlab") return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
-        // must not start a link's request (including on older environments).
-        const linked = query({
+        // must not start a summary request (including on older environments).
+        const linked = summary({
           environmentId: target.environmentId,
           input: detailRef(target.input),
         });
@@ -422,15 +412,65 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      // Badges, tabs and pages share this read, so Jira's long histories stay out of it.
+      const read = input.tracker === "jira" ? { ...input, brief: true } : input;
       return yield* readOwing(detail({ environmentId, input }), (refresh) =>
-        request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
+        request(WS_METHODS.issuesDetail, refresh ? { ...read, refresh } : read),
       );
     }),
   });
+  /** Read again after each answer of `detail`, and only while a timeline shows it. */
+  const wholeDetail = createEnvironmentQueryAtomFamily(runtime, {
+    label: "environment-data:issues:whole-detail",
+    staleTimeMs: Number.POSITIVE_INFINITY,
+    refreshTrigger: (target: IssueTarget) =>
+      Atom.make((get) => {
+        const result = get(detail(target));
+        return AsyncResult.isFailure(result)
+          ? Option.getOrUndefined(result.previousSuccess)?.timestamp
+          : AsyncResult.isSuccess(result)
+            ? result.timestamp
+            : undefined;
+      }),
+    execute: (input: IssueRef) => request(WS_METHODS.issuesDetail, input),
+  });
+  type DetailAtom = ReturnType<typeof detail>;
+  const timelines = new WeakMap<DetailAtom, DetailAtom>();
+  /**
+   * `detail` for a surface that shows the timeline. When the detail left older events out, it
+   * shows at once and stays `waiting` until they arrive; if they cannot be read, it is a failure
+   * that still carries the detail.
+   */
+  const withWholeTimeline = (target: IssueTarget, detailAtom: DetailAtom): DetailAtom => {
+    const existing = timelines.get(detailAtom);
+    if (existing !== undefined) return existing;
+    const timeline: DetailAtom = Atom.readable(
+      (get) => {
+        const result = get(detailAtom);
+        if (Option.getOrUndefined(AsyncResult.value(result))?.eventsTruncated !== true) {
+          return result;
+        }
+        const whole = get(wholeDetail(target));
+        const events = Option.getOrUndefined(AsyncResult.value(whole))?.events;
+        const merged =
+          events === undefined
+            ? result
+            : AsyncResult.map(result, (issue): IssueDetail => ({ ...issue, events }));
+        if (AsyncResult.isFailure(whole) && !AsyncResult.isFailure(merged)) {
+          return AsyncResult.failureWithPrevious(whole.cause, {
+            previous: Option.some(merged),
+            waiting: merged.waiting || whole.waiting,
+          });
+        }
+        return whole.waiting ? AsyncResult.waiting(merged) : merged;
+      },
+      (refresh) => refresh(detailAtom),
+    );
+    timelines.set(detailAtom, timeline);
+    return timeline;
+  };
   const queryForLink = (input: IssueRef, mode: LinkedIssueMode) =>
-    input.tracker === "gitlab" && mode === "detail"
-      ? detail
-      : (linkOnlyQuery(input.tracker) ?? detail);
+    mode === "summary" && input.tracker === "gitlab" ? summary : detail;
 
   const sidebarStates = Atom.family((key: string) => {
     const [environmentId, refs, mode] = JSON.parse(key) as [
@@ -438,14 +478,14 @@ export function createIssueEnvironmentAtoms<R, E>(
       IssueRef[],
       LinkedIssueMode,
     ];
-    const queries: Array<ReturnType<typeof summary | typeof briefDetail | typeof detail>> = [];
+    const queries: Array<ReturnType<typeof summary | typeof detail>> = [];
     return Atom.make((get): IssueState | null => {
       let pending = 0;
       let missing = false;
       let first: IssueState | undefined;
       let incomplete: IssueState | undefined;
       // The first open link decides the badge. Stay subscribed through it so closing
-      // it resumes the scan. Only details need a window: summaries already batch.
+      // it resumes the scan. Only full details need a window: summaries already batch.
       for (const [index, ref] of refs.entries()) {
         const query = queryForLink(ref, mode);
         queries[index] ??= query({ environmentId, input: ref }, "sidebar");
@@ -454,7 +494,7 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (state?.category === "open") return state;
         if (state === undefined) {
           missing = true;
-          if (query !== summary && AsyncResult.isInitial(result)) {
+          if (query === detail && AsyncResult.isInitial(result)) {
             pending++;
             if (pending === SIDEBAR_PENDING_DETAILS) return null;
           }
@@ -542,6 +582,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
+    withWholeTimeline,
     linked: (
       environmentId: EnvironmentId,
       link: ThreadIssueLink,

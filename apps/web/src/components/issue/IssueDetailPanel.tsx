@@ -470,8 +470,9 @@ export function IssueDetailPanel({
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
-  const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
-  const detailQuery = useEnvironmentQuery(detailAtom);
+  const target = { environmentId, input: reference };
+  const detailAtom = issueEnvironment.detail(target);
+  const detailQuery = useEnvironmentQuery(issueEnvironment.withWholeTimeline(target, detailAtom));
   const registry = useContext(RegistryContext);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);

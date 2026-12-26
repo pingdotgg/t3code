@@ -738,9 +738,15 @@ const make = Effect.gen(function* () {
               .pipe(Effect.mapError(toIssueError("detail"))),
           );
         const whole = read(false);
-        // A whole detail already here serves a brief one too.
-        return (input.brief === true ? Cache.has(details, whole) : Effect.succeed(true)).pipe(
-          Effect.flatMap((useWhole) => Cache.get(details, useWhole ? whole : read(true))),
+        // A whole detail already here serves a brief one too. One still being read does not: it may
+        // wait for, or fail on, history the brief read leaves out.
+        return (input.brief === true ? Cache.getSuccess(details, whole) : Effect.succeedNone).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Cache.get(details, input.brief === true ? read(true) : whole),
+              onSome: Effect.succeed,
+            }),
+          ),
           Effect.map((issue) => toDetail(project, issue)),
         );
       }),

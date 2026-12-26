@@ -286,6 +286,8 @@ export const IssueDetail = Schema.Struct({
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
   commentsUnavailable: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
+  /** A `brief` read left older events out; a whole read has them. */
+  eventsTruncated: Schema.optionalKey(Schema.Boolean),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
 });
 export type IssueDetail = typeof IssueDetail.Type;
@@ -294,7 +296,7 @@ export const IssueDetailInput = Schema.Struct({
   ...IssueRef.fields,
   /** An explicit refresh reads the tracker instead of a recently shared read. */
   refresh: Schema.optional(Schema.Boolean),
-  /** For a link's title and state: may lack reactions, events and permissions, and answers faster. */
+  /** May lack reactions, events and permissions, for a faster answer. */
   brief: Schema.optional(Schema.Boolean),
 });
 export type IssueDetailInput = typeof IssueDetailInput.Type;

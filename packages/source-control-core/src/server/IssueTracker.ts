@@ -96,6 +96,8 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
   readonly commentsUnavailable?: boolean;
   readonly events: ReadonlyArray<IssueEvent>;
+  /** Set when a `brief` read left older events out. */
+  readonly eventsTruncated?: boolean;
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
 }
 

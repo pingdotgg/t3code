@@ -363,10 +363,11 @@ describe("JiraIssueTracker", () => {
         new Set(oldestFirst.map((_, index) => `label${index}`)),
       );
 
-      // A link's read shows no timeline, so it neither waits for nor fails on the older pages.
+      // A brief read neither waits for nor fails on the older pages, and says it left them out.
       const historyReads = () => requests.filter(({ path }) => path.endsWith("/changelog")).length;
       const before = historyReads();
-      yield* api.getIssue({ ...target, key: "ENG-7", brief: true });
+      const brief = yield* api.getIssue({ ...target, key: "ENG-7", brief: true });
+      expect([detail.eventsTruncated, brief.eventsTruncated]).toEqual([undefined, true]);
       expect(historyReads()).toBe(before);
     }),
   );
