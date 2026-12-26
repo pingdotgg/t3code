@@ -37,6 +37,7 @@ export type SettingsPath =
   | "/settings/scheduled-tasks"
   | "/settings/source-control"
   | "/settings/worktrees"
+  | "/settings/account"
   | "/settings/connections"
   | "/settings/access"
   | "/settings/secrets"
@@ -120,6 +121,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
+  "/settings/account": msg("Account"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
@@ -177,7 +179,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
+    paths: ["/settings/account", "/settings/connections", "/settings/access", "/settings/secrets"],
   },
   {
     heading: msg("More"),
@@ -186,16 +188,32 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-/** Built once, so the sidebar gets a stable list. */
-const NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-  ...group,
-  paths: group.paths.filter((path) => path !== "/settings/secrets"),
-}));
-
-/** Sidebar groups. Secrets shows only when some environment's server enables secret providers. */
-export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
-  return hasSecretProvidersEnvironment ? ALL_SETTINGS_NAV_GROUPS : NAV_GROUPS_WITHOUT_SECRETS;
+/**
+ * Sidebar groups. Account shows only with cloud config, and Secrets only when some environment's
+ * server enables secret providers.
+ */
+export function settingsNavGroups(
+  hasSecretProvidersEnvironment: boolean,
+  hasCloudPublicConfig: boolean,
+) {
+  return NAV_GROUPS_BY_AVAILABILITY[
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasCloudPublicConfig ? 1 : 0}`
+  ]!;
 }
+
+const navGroupsWithout = (hidden: ReadonlySet<string>) =>
+  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+    ...group,
+    paths: group.paths.filter((path) => !hidden.has(path)),
+  }));
+
+/** Built once per combination, so the sidebar gets a stable list. */
+const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
+  "11": navGroupsWithout(new Set()),
+  "10": navGroupsWithout(new Set(["/settings/account"])),
+  "01": navGroupsWithout(new Set(["/settings/secrets"])),
+  "00": navGroupsWithout(new Set(["/settings/account", "/settings/secrets"])),
+};
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -1699,6 +1717,38 @@ const SETTINGS_SEARCH_ITEMS = [
     wslAvailableOnly: true,
   },
   {
+    id: "account",
+    title: msg("Account"),
+    to: "/settings/account",
+    searchTerms: [
+      msg("t3 account profile security sign in sign out login password passkey email clerk"),
+    ],
+    cloudOnly: true,
+  },
+  {
+    id: "account-t3-connect",
+    title: msg("T3 Connect"),
+    to: "/settings/account",
+    searchTerms: [
+      msg("t3 connect registered servers environments host spaces deregister tunnels usage limit"),
+    ],
+    cloudOnly: true,
+  },
+  {
+    id: "account-t3-chat",
+    title: msg("T3 Chat"),
+    to: "/settings/account",
+    searchTerms: [msg("link unlink subscription pro premier extra tunnels upgrade")],
+    cloudOnly: true,
+  },
+  {
+    id: "account-mobile-clients",
+    title: msg("Mobile clients"),
+    to: "/settings/account",
+    searchTerms: [msg("phone ios android push notifications live activities devices")],
+    cloudOnly: true,
+  },
+  {
     id: "t3-connect",
     localEnvironmentOnly: true,
     title: msg("T3 Connect"),
@@ -1840,6 +1890,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/devices": null,
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
+  "/settings/account": null,
   "/settings/connections": "connections",
   "/settings/access": "connections",
   "/settings/secrets": null,

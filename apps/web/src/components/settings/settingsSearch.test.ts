@@ -6,6 +6,7 @@ import {
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
   searchSettings,
+  settingsNavGroups,
   SETTINGS_NAV_LABELS,
   SETTINGS_SECTION_LABELS,
   type SettingsSearchItem,
@@ -95,6 +96,27 @@ describe("searchSettings", () => {
     );
     expect(ids("opening threads")).toEqual(["open-threads-at-last-user-message"]);
     expect(ids("checkouts")).toContain("project-overview");
+  });
+
+  it("shows the Account page in nav and search only when cloud config is available", () => {
+    for (const enabled of [false, true]) {
+      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
+      const availableItems = filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: enabled,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        isWslSettingsRowVisible: false,
+        hasThreadAutoSettlement: false,
+      });
+      expect(navPaths.includes("/settings/account")).toBe(enabled);
+      for (const query of ["account", "t3 chat", "mobile clients"]) {
+        const matches = searchSettings(query, availableItems).filter(
+          (item) => item.to === "/settings/account",
+        );
+        expect(matches.length > 0, query).toBe(enabled);
+      }
+    }
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {
