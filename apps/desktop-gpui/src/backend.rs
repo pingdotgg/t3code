@@ -184,15 +184,22 @@ impl LocalServer {
 
 pub struct LaunchConfig {
     pub node: PathBuf,
-    pub server_entry: PathBuf,
+    /// The entry script for a script server (Node). `None` when `node` is a self-contained
+    /// server binary, like the Rust `t3code` server.
+    pub server_entry: Option<PathBuf>,
     pub home: PathBuf,
     /// The server's cwd, which is also the default provider cwd.
     pub cwd: PathBuf,
 }
 
 impl LaunchConfig {
-    /// `T3_NODE_BIN`, `T3_SERVER_ENTRY` and `T3CODE_HOME` override the defaults.
+    /// `T3_SERVER_BIN` selects a native server binary; otherwise `T3_NODE_BIN`, `T3_SERVER_ENTRY`
+    /// and `T3CODE_HOME` override the Node defaults.
     pub fn from_env() -> Result<Self> {
+        let home = crate::settings::t3_home().context("no home directory; set T3CODE_HOME")?;
+        if let Some(bin) = std::env::var_os("T3_SERVER_BIN") {
+            return Ok(Self { node: PathBuf::from(bin), server_entry: None, home, cwd: user_home()? });
+        }
         let node = std::env::var_os("T3_NODE_BIN").map_or_else(|| "node".into(), PathBuf::from);
         // Electron runs the server in the user's home when packaged and in the repo root
         // from source. The in-repo server entry is our source run.
@@ -200,8 +207,7 @@ impl LaunchConfig {
             Some(path) => (PathBuf::from(path), user_home()?),
             None => (default_server_entry()?, repo_root()),
         };
-        let home = crate::settings::t3_home().context("no home directory; set T3CODE_HOME")?;
-        Ok(Self { node, server_entry, home, cwd })
+        Ok(Self { node, server_entry: Some(server_entry), home, cwd })
     }
 }
 
@@ -251,8 +257,10 @@ pub async fn launch(config: LaunchConfig) -> Result<(Endpoint, LocalServer)> {
     // Bootstrap goes over stdin (fd 0): Rust cannot hand fd 3 to a child on Windows.
     let mut command = Command::new(&config.node);
     command.envs(shell.vars.iter().map(|(name, value)| (name, value)));
+    if let Some(entry) = &config.server_entry {
+        command.arg(entry);
+    }
     command
-        .arg(&config.server_entry)
         .args(["--bootstrap-fd", "0"])
         .current_dir(&config.cwd)
         .stdin(Stdio::piped())
@@ -270,11 +278,12 @@ pub async fn launch(config: LaunchConfig) -> Result<(Endpoint, LocalServer)> {
         Some(Err(error)) => log::warn!("could not install t3 launcher: {error:#}"),
         None => log::warn!("no t3 launcher: could not find {} or the server entry", config.node.display()),
     }
-    let mut server = LocalServer::new(
-        command
-            .spawn()
-            .with_context(|| format!("start {} {}", config.node.display(), config.server_entry.display()))?,
-    );
+    let started = match &config.server_entry {
+        Some(entry) => format!("{} {}", config.node.display(), entry.display()),
+        None => config.node.display().to_string(),
+    };
+    let mut server =
+        LocalServer::new(command.spawn().with_context(|| format!("start {started}"))?);
 
     // Network access and Tailscale Serve, as `DesktopServerExposure` starts the server; the
     // client still talks to it over loopback.

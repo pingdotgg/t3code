@@ -43,7 +43,8 @@ impl CliState {
 /// What the launcher starts.
 pub struct Target {
     pub node: PathBuf,
-    pub entry: PathBuf,
+    /// The entry script for a script server; `None` when `node` is a self-contained binary.
+    pub entry: Option<PathBuf>,
     pub home: PathBuf,
 }
 
@@ -56,8 +57,11 @@ impl Target {
 
     pub fn from_config(config: &LaunchConfig) -> Option<Self> {
         let node = if config.node.is_absolute() { config.node.clone() } else { which(&config.node)? };
-        let entry = std::fs::canonicalize(&config.server_entry).ok()?;
-        Some(Self { node, entry: strip_verbatim(entry), home: config.home.clone() })
+        let entry = match &config.server_entry {
+            Some(path) => Some(strip_verbatim(std::fs::canonicalize(path).ok()?)),
+            None => None,
+        };
+        Some(Self { node, entry, home: config.home.clone() })
     }
 
     pub fn launcher(&self) -> PathBuf {
@@ -98,7 +102,7 @@ fn cmd_text(value: &str) -> String {
 pub fn render(target: &Target, launcher: &Path, windows: bool) -> String {
     let (node, entry, launcher, home) = (
         target.node.to_string_lossy(),
-        target.entry.to_string_lossy(),
+        target.entry.as_ref().map(|path| path.to_string_lossy()).unwrap_or_default(),
         launcher.to_string_lossy(),
         target.home.to_string_lossy(),
     );
@@ -124,13 +128,21 @@ pub fn render(target: &Target, launcher: &Path, windows: bool) -> String {
         lines.push(format!("echo {MOVED} 1>&2"));
         lines.push("exit /b 127".into());
         lines.push(":run".into());
-        lines.push(format!(r#""{}" "{}" %*"#, cmd_text(&node), cmd_text(&entry)));
+        if target.entry.is_some() {
+            lines.push(format!(r#""{}" "{}" %*"#, cmd_text(&node), cmd_text(&entry)));
+        } else {
+            lines.push(format!(r#""{}" %*"#, cmd_text(&node)));
+        }
         lines.push(r#"set "t3_exit=%ERRORLEVEL%""#.into());
         lines.extend(restore.iter().map(|line| (*line).to_owned()));
         lines.push("exit /b %t3_exit%".into());
         lines.push(String::new());
         return lines.join("\r\n");
     }
+    let exec = match &target.entry {
+        Some(entry) => format!(r#"exec "$app" {} "$@""#, shell_word(&entry.to_string_lossy())),
+        None => r#"exec "$app" "$@""#.to_owned(),
+    };
     [
         "#!/bin/sh".to_owned(),
         format!("# {MARKER}"),
@@ -142,7 +154,7 @@ pub fn render(target: &Target, launcher: &Path, windows: bool) -> String {
         format!(r#"  echo "{MOVED}" >&2"#),
         "  exit 127".into(),
         "fi".into(),
-        format!(r#"exec "$app" {} "$@""#, shell_word(&entry)),
+        exec,
         String::new(),
     ]
     .join("\n")
@@ -398,7 +410,7 @@ mod tests {
     fn target() -> Target {
         Target {
             node: r"C:\Program Files (x86)\nodejs\node.exe".into(),
-            entry: r"H:\t3\apps\server\dist\bin.mjs".into(),
+            entry: Some(r"H:\t3\apps\server\dist\bin.mjs".into()),
             home: r"C:\Users\me\100%\.t3-gpui".into(),
         }
     }
@@ -420,7 +432,7 @@ mod tests {
     #[test]
     fn unix_launchers_escape_single_quotes() {
         let target =
-            Target { node: "/usr/bin/node".into(), entry: "/opt/it's/bin.mjs".into(), home: "/home/me/.t3".into() };
+            Target { node: "/usr/bin/node".into(), entry: Some("/opt/it's/bin.mjs".into()), home: "/home/me/.t3".into() };
         let text = render(&target, Path::new("/home/me/.t3/bin/t3"), false);
         assert!(text.contains(r#"exec "$app" '/opt/it'"'"'s/bin.mjs' "$@""#));
         assert!(text.contains("export T3CODE_HOME=\"${T3CODE_HOME:-$home}\""));

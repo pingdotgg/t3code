@@ -421,7 +421,7 @@ fn owned_listeners(roots: &[(u32, String, String)]) -> Vec<Value> {
                 .strip_prefix("socket:[")
                 .and_then(|s| s.strip_suffix(']'))
             {
-                sockets.insert(inode.to_owned(), (*pid, Some(owner.clone()), None));
+                sockets.insert(inode.to_owned(), (*pid, Some(owner.clone()), None::<Value>));
             }
         }
     }
