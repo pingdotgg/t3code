@@ -4552,6 +4552,7 @@
   "7b8a7cd89a22d822": "Kopiera som PNG",
   "392217ef284328ee": ["Läs tråden på ", ["label"]],
   "ef2f7c9e97179446": ["Tillåta ", ["server"], " att köra ", ["tool"], "?"],
+  "7348d094f5e809cd": ["Öppna en länk från ", ["server"], "?"],
   "f068d785016c5b55": ["Skicka det här meddelandet från ", ["server"], "?"],
   "87a3348166130447": ["Spara ", ["names"], " från ", ["server"], "?"],
   "bdbb9f9945e2b8cf": "Avsluta helskärm",

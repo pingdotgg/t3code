@@ -79,6 +79,10 @@ if (typeof window !== "undefined") {
   }
 }
 
+// Desktop opens links over IPC, which leaves the click's activation usable for more links.
+// On web, `window.open` spends it.
+let lastLinkOpenedAt = Number.NEGATIVE_INFINITY;
+
 function saveBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -348,6 +352,20 @@ export function McpAppFrame(props: {
           });
           return;
         }
+        if (performance.now() - lastLinkOpenedAt < PAGE_ACTIVATION_MS) {
+          // Refuse while a question is open: a burst would queue one dialog per link.
+          if (isConfirmDialogActive()) {
+            throw new McpAppHostRefusal({ message: "Each link needs its own click in the app." });
+          }
+          const approved = await ask(
+            `${m(msg`Open a link from ${{ server: app.server }}?`)}\n${url}`,
+          );
+          // Answering by click or key activates the page again, even when declining.
+          lastLinkOpenedAt = performance.now();
+          if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
+          requireCurrentDocument();
+        }
+        if (window.desktopBridge) lastLinkOpenedAt = performance.now();
         await readLive().openLink(url);
       },
       sendMessage: async (text) => {
