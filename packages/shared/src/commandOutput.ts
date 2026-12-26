@@ -22,10 +22,25 @@ function storesRawClaudeBashResult(item: CommandExecutionItem): boolean {
   );
 }
 
-/** The output a command row shows: the stored bytes, except early Claude rows' raw Bash envelopes. */
+// Antigravity's terminal fallback wraps both shell output and acp-mcp-call results.
+const ANTIGRAVITY_OUTPUT_HEADER =
+  /^(?:Created At: [^\r\n]+\r?\n)?(?:Completed At: [^\r\n]+\r?\n)?(?:Duration: [^\r\n]+\r?\n)?Command exited with code (-?\d+)\.\r?\n\r?\n(?:Command output:\r?\n|No output from the command\.\s*$)/u;
+
+export function antigravityTerminalOutput(output: string, exitCode?: number): string | undefined {
+  const header = ANTIGRAVITY_OUTPUT_HEADER.exec(output);
+  // Keep a failure visible if the item has no separate exit code to show.
+  if (!header || Number(header[1]) !== (exitCode ?? 0)) return undefined;
+  return output.slice(header[0].length);
+}
+
+/** Preserve the command's own bytes, including when the program prints JSON. */
 export function commandItemOutput(item: CommandExecutionItem): string | undefined {
   const output = item.output;
-  if (output === undefined || !storesRawClaudeBashResult(item)) return output;
+  if (output === undefined) return output;
+  if (item.nativeItemRef?.driver === "antigravity") {
+    return antigravityTerminalOutput(output, item.exitCode) ?? output;
+  }
+  if (!storesRawClaudeBashResult(item)) return output;
   if (!output.trimStart().startsWith('{"stdout"')) return output;
   const parsed = decodeClaudeBashResult(output);
   if (Option.isNone(parsed)) return output;

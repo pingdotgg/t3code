@@ -87,7 +87,7 @@ import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 import {
-  formatItemFullDetail,
+  workRowDetail,
   formatLiveThoughtPreview,
   type ThreadFeedActivity,
   type ThreadFeedStreamingTextSource,
@@ -98,9 +98,7 @@ import {
   isJsonToolText,
   threadReadTarget,
   toolArgumentLanguage,
-  toolCallLines,
   turnItemOutputImages,
-  turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useTurnItemDetail } from "../../state/queries";
 import {
@@ -1389,51 +1387,30 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : gt`Loading output…`;
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shownItem = fetchedItem ?? row.projectedItem.item;
-  const call =
-    expanded && !isRead && shownItem.type === "command_execution"
-      ? toolCallLines({ command: shownItem.input })
-      : expanded && !isRead && shownItem.type === "dynamic_tool"
-        ? toolCallLines({ args: shownItem.input })
-        : expanded && shownItem.type === "file_search"
-          ? toolCallLines({ args: { pattern: shownItem.pattern } })
-          : expanded && shownItem.type === "web_search"
-            ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
-            : null;
-  const failedExitCode =
-    call && shownItem.type === "command_execution" && shownItem.exitCode
-      ? shownItem.exitCode
+  const detail =
+    expanded && !reasoning && !row.workEntry.questionAnswer
+      ? workRowDetail(row, fetchedItem, messages, streamsOutput)
       : null;
-  const fullDetail =
-    expanded &&
-    !reasoning &&
-    !call &&
-    !row.workEntry.questionAnswer &&
-    !(shownItem.type === "notification" && row.fetchesDetail)
-      ? fetchedItem && !isRead
-        ? formatItemFullDetail(row.projectedItem, fetchedItem)
-        : row.getFullDetail()
-      : null;
-  const outputImages = expanded && fetchedItem ? turnItemOutputImages(fetchedItem) : [];
+  const call = detail?.call;
+  const fullDetail = detail?.fullDetail;
+  const failedExitCode = detail?.exitCode ?? null;
+  const outputImages = expanded ? turnItemOutputImages(shownItem) : [];
   const viewedImagePath = workEntryViewedImagePath(row.workEntry);
   const fetchedOutput =
-    !expanded || streamsOutput || reasoning !== null
+    !detail || streamsOutput
       ? null
-      : shownItem.type === "file_search" || shownItem.type === "web_search"
-        ? turnItemOutputText(shownItem)
-        : fetchedItem
-          ? (turnItemOutputText(fetchedItem) ??
-            (fetchedItem.type === "notification"
-              ? fetchedItem.summary
-              : fullDetail || outputImages.length > 0 || viewedImagePath
-                ? null
-                : gt`No output.`))
-          : fetchedDetail.error
-            ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
-            : row.fetchesDetail
-              ? fetchedDetail.data
+      : (detail.output ??
+        (!row.fetchesDetail
+          ? null
+          : fetchedItem
+            ? fullDetail || outputImages.length > 0 || viewedImagePath
+              ? null
+              : gt`No output.`
+            : fetchedDetail.error
+              ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+              : fetchedDetail.data
                 ? gt`Output is no longer available.`
-                : gt`Loading output…`
-              : null;
+                : gt`Loading output…`));
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">

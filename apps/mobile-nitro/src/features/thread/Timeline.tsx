@@ -24,12 +24,10 @@ import {
 import {
   isJsonToolText,
   threadReadTarget,
-  toolCallLines,
   turnItemDetailRevision,
-  turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
-  formatItemFullDetail,
+  workRowDetail,
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
@@ -1442,43 +1440,21 @@ function WorkRowDetail(props: {
       </View>
     );
   }
-  const isRead = toolGroupAction(row.workEntry) === "read";
   const shown = fetchedItem ?? row.projectedItem.item;
-  const call =
-    !isRead && shown.type === "command_execution"
-      ? toolCallLines({ command: shown.input })
-      : !isRead && shown.type === "dynamic_tool"
-        ? toolCallLines({ args: shown.input })
-        : shown.type === "file_search"
-          ? toolCallLines({ args: { pattern: shown.pattern } })
-          : shown.type === "web_search"
-            ? toolCallLines({ args: { query: shown.patterns?.join(", ") } })
-            : null;
-  const fullDetail =
-    !call && !(shown.type === "notification" && row.fetchesDetail)
-      ? fetchedItem && !isRead
-        ? formatItemFullDetail(row.projectedItem, fetchedItem)
-        : row.getFullDetail()
-      : null;
+  const { call, fullDetail, output: text, exitCode } = workRowDetail(row, fetchedItem, m);
   const output =
-    shown.type === "file_search" || shown.type === "web_search"
-      ? turnItemOutputText(shown)
+    text ??
+    (!row.fetchesDetail
+      ? null
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ??
-          (fetchedItem.type === "notification"
-            ? fetchedItem.summary
-            : fullDetail
-              ? null
-              : m(msg("No output."))))
+        ? fullDetail
+          ? null
+          : m(msg("No output."))
         : AsyncResult.isFailure(fetched)
           ? m(msg("Couldn't load output."))
-          : row.fetchesDetail
-            ? AsyncResult.isSuccess(fetched)
-              ? m(msg("Output is no longer available."))
-              : m(msg("Loading output…"))
-            : null;
-  const exitCode =
-    call && shown.type === "command_execution" && shown.exitCode ? shown.exitCode : null;
+          : AsyncResult.isSuccess(fetched)
+            ? m(msg("Output is no longer available."))
+            : m(msg("Loading output…")));
   const lines = call
     ? [
         call.command,

@@ -10,11 +10,7 @@ import {
   type LinkedThreadFailure,
   type LinkedThreadTarget,
 } from "@t3tools/client-runtime/linked-thread";
-import {
-  toolCallLines,
-  turnItemDetailRevision,
-  turnItemOutputText,
-} from "@t3tools/client-runtime/work-log/item-detail";
+import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import {
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   transitionThreadHistoryAutoLoad,
@@ -36,7 +32,7 @@ import { useEnvironments } from "../../state/environments";
 import {
   buildThreadFeed,
   createThreadFeedCache,
-  formatItemFullDetail,
+  workRowDetail,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -55,6 +51,7 @@ function ActivityRow(props: {
   readonly target: LinkedThreadTarget;
 }) {
   const { activity, target } = props;
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const row = activity.projectedItem;
@@ -74,44 +71,26 @@ function ActivityRow(props: {
   );
   const fetchedItem = fetched.data?.item ?? null;
   const shownItem = fetchedItem ?? row.item;
-  // A command or tool call reads as what was called, as on the thread screen; only an item with
-  // no call to show falls back to its full detail.
-  const call = !open
-    ? null
-    : shownItem.type === "command_execution"
-      ? toolCallLines({ command: shownItem.input })
-      : shownItem.type === "dynamic_tool"
-        ? toolCallLines({ args: shownItem.input })
-        : shownItem.type === "file_search"
-          ? toolCallLines({ args: { pattern: shownItem.pattern } })
-          : shownItem.type === "web_search"
-            ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
-            : null;
-  const callText = call
+  const detail = open ? workRowDetail(activity, fetchedItem, m) : null;
+  const call = detail?.call;
+  const body = call
     ? (call.command ??
       call.args?.map(({ key, text }) => `${key}: ${text}`).join("\n") ??
       call.argsText)
-    : null;
-  const body = !open
-    ? null
-    : call
-      ? callText
-      : shownItem.type === "reasoning"
-        ? shownItem.text
-        : fetchedItem
-          ? formatItemFullDetail(row, fetchedItem)
-          : (activity.getFullDetail() ?? activity.detail);
-  const output = !open
-    ? null
-    : !activity.fetchesDetail
-      ? turnItemOutputText(row.item)
+    : detail?.fullDetail;
+  const output =
+    detail?.output ??
+    (!open || !activity.fetchesDetail
+      ? null
       : fetchedItem
-        ? (turnItemOutputText(fetchedItem) ?? (call === null && body ? null : gt`No output.`))
+        ? body && !call
+          ? null
+          : gt`No output.`
         : fetched.error
           ? gt`Couldn't load output: ${{ error: fetched.error }}`
           : fetched.data
             ? gt`Output is no longer available.`
-            : gt`Loading output…`;
+            : gt`Loading output…`);
   return (
     <View>
       <Pressable
@@ -141,6 +120,11 @@ function ActivityRow(props: {
             {output}
           </Text>
         </View>
+      ) : null}
+      {detail?.exitCode != null ? (
+        <Text className="mt-1 font-mono text-xs text-danger-foreground">
+          exit {detail.exitCode}
+        </Text>
       ) : null}
       {open && shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
         <CommandOutputNotice path={shownItem.savedOutputPath} />

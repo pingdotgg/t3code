@@ -24,6 +24,7 @@ import { summarizeToolGroup } from "./presentation.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
+import { mSource } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -32,6 +33,7 @@ import {
   formatItemCopyText,
   resolveWorkRowCopyText,
   workEntryRowLabel,
+  workRowDetail,
   threadFeedCompactionLabels,
   createThreadFeedCache,
   feedReplyIsInProgress,
@@ -877,7 +879,7 @@ describe("buildThreadFeed", () => {
       "Submit empty value · None selected",
     );
     const copied = "Which color?\nSubmit empty value\n\nWhich sizes?\nNone selected";
-    expect(formatItemCopyText(projected(question, 0), question)).toBe(copied);
+    expect(formatItemCopyText(question)).toBe(copied);
     expect(feed[0]?.type === "activity-group" && feed[0].activities[0]?.getCopyText()).toBe(copied);
     expect(buildThreadFeed([projected(reply, 0)])[0]?.type).toBe("message");
   });
@@ -990,16 +992,16 @@ describe("buildThreadFeed", () => {
     },
   );
 
-  it("omits cached tool output and patch bodies from expanded and copied activity", () => {
+  it("shows inline output separately from the call, keeping raw payloads and patches out of copies", () => {
     const rawOutput = "RAW_TOOL_OUTPUT";
     const items: OrchestrationV2TurnItem[] = [
-      { ...command(), output: rawOutput },
+      { ...command(), output: rawOutput, exitCode: 2 },
       {
         ...base("dynamic-output", "2026-06-20T00:00:03.000Z", 2),
         type: "dynamic_tool",
         toolName: "example",
         input: { query: "keep input" },
-        output: { text: rawOutput },
+        output: { type: "text", text: rawOutput },
       },
       {
         ...base("file-output", "2026-06-20T00:00:04.000Z", 3),
@@ -1020,9 +1022,41 @@ describe("buildThreadFeed", () => {
       expect(activity.getCopyText()).not.toContain(rawOutput);
     }
     expect(activities[0]?.detail).toBe("vp check");
-    expect(activities[1]?.getFullDetail()).toContain("keep input");
+    expect(workRowDetail(activities[0]!, null, mSource)).toMatchObject({
+      call: { command: "vp check" },
+      fullDetail: null,
+      output: rawOutput,
+      exitCode: 2,
+    });
+    expect(workRowDetail(activities[0]!, null, mSource, true).output).toBeNull();
+    expect(workRowDetail(activities[1]!, null, mSource).output).toBe(rawOutput);
+    expect(activities[1]?.getFullDetail()).toBe("query: keep input");
+    expect(activities[2]?.getFullDetail()).toBe("src/example.ts");
     expect(activities[2]?.detail).toBe("src/example.ts");
     expect(items[0]).toMatchObject({ output: rawOutput });
+  });
+
+  it("uses a compact call's summary until its arguments and result arrive", () => {
+    const item = {
+      ...base("search", "2026-06-20T00:00:03.000Z", 2),
+      type: "dynamic_tool",
+      toolName: "example",
+      input: { truncated: true, summary: "Search files" },
+      output: { isError: true },
+      outputOmitted: true,
+    } as const;
+    const row = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    expect(workRowDetail(row, null, mSource)).toMatchObject({
+      call: { argsText: "Search files" },
+      output: null,
+    });
+    const full = { ...item, input: { query: "test" }, output: "no matches", outputOmitted: false };
+    expect(workRowDetail(row, full, mSource)).toMatchObject({
+      call: { args: [{ key: "query", text: "test" }] },
+      output: "no matches",
+    });
   });
 
   it("counts every file of a multi-file patch", () => {
@@ -1162,7 +1196,7 @@ describe("buildThreadFeed", () => {
     ]);
     const activity = feed.find((entry) => entry.type === "activity-group")?.activities[0];
     expect(activity?.projectedItem).toBe(rows[1]);
-    expect(activity?.getFullDetail()).toContain('"input": "vp check"');
+    expect(activity?.getFullDetail()).toBe("vp check");
   });
 
   it("keeps adjacent work from different V2 attempts in separate groups", () => {
@@ -3217,7 +3251,7 @@ it.each([false, true])(
       row.type === "activity-group" ? row.activities : [],
     )[0]!;
     expect(activity.detail).toBe(prompt);
-    expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ prompt });
+    expect(activity.getFullDetail()).toBe(prompt);
     expect(activity.getCopyText()).toContain(prompt);
   },
 );
@@ -3248,7 +3282,7 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(header!.thought!.length).toBeLessThanOrEqual(203);
   const activity = feed.flatMap((row) => (row.type === "activity-group" ? row.activities : []))[0]!;
   expect(activity.detail).toBe(text);
-  expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
+  expect(activity.getFullDetail()).toBe(text);
   expect(activity.getCopyText()).toContain(text);
 });
 
@@ -3419,16 +3453,10 @@ it("marks compacted reasoning as expandable detail-fetch and preserves checkpoin
     fetchesDetail: true,
     detail: "Single-line reasoning preview…",
   });
-  expect(formatItemCopyText(projected(reasoning, 0), fullReasoning)).toContain(fullReasoning.text);
-  expect(formatItemCopyText(projected(checkpointMany, 1), checkpointMany)).toContain(
-    "40 changed files",
-  );
-  expect(formatItemCopyText(projected(checkpointOne, 2), checkpointOne)).toContain(
-    "1 changed file",
-  );
-  expect(formatItemCopyText(projected(checkpointSingleFile, 3), checkpointSingleFile)).toContain(
-    "src/only.ts",
-  );
+  expect(formatItemCopyText(fullReasoning)).toContain(fullReasoning.text);
+  expect(formatItemCopyText(checkpointMany)).toContain("40 changed files");
+  expect(formatItemCopyText(checkpointOne)).toContain("1 changed file");
+  expect(formatItemCopyText(checkpointSingleFile)).toContain("src/only.ts");
 });
 
 it("fetches full detail on unexpanded long-press copy for compacted reasoning and subagent items and falls back cleanly on failure or abort", async () => {

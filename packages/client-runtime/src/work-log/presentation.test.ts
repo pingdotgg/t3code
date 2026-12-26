@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { formatItemFullDetail } from "./threadFeed.ts";
+
 import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
@@ -11,7 +13,6 @@ import {
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
-  toolItemForDisplay,
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
@@ -139,7 +140,7 @@ describe("workEntryIndicatesToolFailure", () => {
         structuredPayload,
       };
       expect(workEntryDisplayIndicatesToolFailure(entry)).toBe(failed);
-      expect(JSON.stringify(toolItemForDisplay(structuredPayload))).not.toContain('"output":');
+      expect(formatItemFullDetail(structuredPayload)).toBe(structuredPayload.input);
     },
   );
 

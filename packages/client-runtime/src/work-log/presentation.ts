@@ -45,25 +45,6 @@ import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
-export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
-  switch (item.type) {
-    case "command_execution":
-    case "dynamic_tool": {
-      const { output: _output, ...displayItem } = item;
-      return displayItem;
-    }
-    case "file_change": {
-      const { diffStr, oldStr: _oldStr, newStr: _newStr, ...displayItem } = item;
-      // A failed edit's diffStr holds the provider's error, not a diff.
-      return item.status === "failed" && diffStr?.trim()
-        ? { ...displayItem, diffStr }
-        : displayItem;
-    }
-    default:
-      return item;
-  }
-}
-
 type CompactionLabelItem = Pick<
   Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
   "status" | "beforeTokenCount" | "afterTokenCount"

@@ -21,9 +21,11 @@ import {
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import { getQuestionAnswerHistory, getQuestionTextPreview } from "./userInput.ts";
 import {
+  toolCallLines,
   turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
+  turnItemOutputText,
 } from "./itemDetail.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
@@ -33,7 +35,6 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
-  toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
   liveActivityToolStatus,
@@ -975,11 +976,7 @@ function toWorkLogEntry(
   }
 }
 
-export function formatItemFullDetail(
-  row: OrchestrationV2ProjectedTurnItem,
-  item: OrchestrationV2TurnItem,
-  resolve: M = mSource,
-): string {
+export function formatItemFullDetail(item: OrchestrationV2TurnItem, resolve: M = mSource): string {
   if (item.type === "user_input_request" && item.questionAnswer) {
     return getQuestionAnswerHistory(item.questionAnswer, item.questions, resolve)
       .entries.map(({ question, text, attachments }) =>
@@ -988,20 +985,72 @@ export function formatItemFullDetail(
       .filter(Boolean)
       .join("\n\n");
   }
-  return JSON.stringify(
-    {
-      visibility: row.visibility,
-      sourceThreadId: row.sourceThreadId,
-      sourceItemId: row.sourceItemId,
-      item: toolItemForDisplay(item),
-    },
-    null,
-    2,
-  );
+  switch (item.type) {
+    case "dynamic_tool": {
+      const call = toolCallLines({ args: item.input });
+      return call.args?.map(({ key, text }) => `${key}: ${text}`).join("\n") ?? call.argsText ?? "";
+    }
+    case "file_change": {
+      const paths = item.changes?.length
+        ? item.changes.map(({ oldPath, path }) => (oldPath ? `${oldPath} → ${path}` : path))
+        : [item.fileName];
+      // Failed edits carry the provider's error in the diff field.
+      if (item.status === "failed" && item.diffStr?.trim()) paths.push(item.diffStr);
+      return paths.join("\n");
+    }
+    case "approval_request":
+      return [item.prompt, item.reason].filter(Boolean).join("\n");
+    case "checkpoint":
+      return item.files
+        .map((file) => `${file.path}  +${file.additions} -${file.deletions}`)
+        .join("\n");
+    case "subagent":
+      return [item.prompt, item.progress, item.result].filter(Boolean).join("\n\n");
+    case "todo_list":
+      return item.steps
+        .map((step) => `[${step.status === "completed" ? "x" : " "}] ${step.text}`)
+        .join("\n");
+    default:
+      return itemPreview(item, resolve) ?? "";
+  }
+}
+
+/** Expand lazily. A full item may already be in the timeline, especially on older hosts. */
+export function workRowDetail(
+  row: ThreadFeedActivity,
+  fetched: OrchestrationV2TurnItem | null,
+  resolve: M,
+  streamsOutput = false,
+) {
+  const item = fetched ?? row.projectedItem.item;
+  const isRead = item.type === "dynamic_tool" && toolGroupAction(row.workEntry) === "read";
+  const call =
+    item.type === "command_execution"
+      ? toolCallLines({ command: item.input })
+      : item.type === "dynamic_tool" && !isRead
+        ? toolCallLines({ args: item.input })
+        : item.type === "file_search"
+          ? toolCallLines({ args: { pattern: item.pattern } })
+          : item.type === "web_search"
+            ? toolCallLines({ args: { query: item.patterns?.join(", ") } })
+            : null;
+  const fullDetail =
+    call || item.type === "notification"
+      ? null
+      : !fetched
+        ? row.getFullDetail()
+        : isRead
+          ? collectToolFilePaths(item).join("\n") || null
+          : formatItemFullDetail(item, resolve);
+  const output =
+    streamsOutput || (row.fetchesDetail && !fetched)
+      ? null
+      : (turnItemOutputText(item) ?? (item.type === "notification" ? item.summary : null));
+  const exitCode = item.type === "command_execution" && item.exitCode ? item.exitCode : null;
+  return { call, fullDetail, output, exitCode };
 }
 
 export function formatItemCopyText(
-  row: OrchestrationV2ProjectedTurnItem,
   item: OrchestrationV2TurnItem,
   resolve: M = mSource,
   options?: { readonly isRead?: boolean },
@@ -1010,16 +1059,16 @@ export function formatItemCopyText(
     return `${item.markdown.trimEnd()}\n`;
   }
   if (item.type === "user_input_request" && item.questionAnswer) {
-    return formatItemFullDetail(row, item, resolve);
+    return formatItemFullDetail(item, resolve);
   }
   const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
-  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const detail = item.type === "checkpoint" ? itemPreview(item, resolve) : null;
   const fullDetail =
     item.type === "dynamic_tool" && options?.isRead
       ? collectToolFilePaths(item).join("\n") || null
       : item.type === "notification"
         ? item.detail?.trim() || null
-        : formatItemFullDetail(row, item);
+        : formatItemFullDetail(item, resolve);
   return [summary, detail, fullDetail]
     .filter(
       (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
@@ -1045,7 +1094,7 @@ export async function resolveWorkRowCopyText(input: {
 }): Promise<string | null> {
   const resolve = input.resolve ?? mSource;
   if (input.fetchedItem !== null) {
-    return formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
+    return formatItemCopyText(input.fetchedItem, resolve, {
       isRead: input.isRead,
     });
   }
@@ -1074,7 +1123,7 @@ export async function resolveWorkRowCopyText(input: {
       return null;
     }
     return item !== null
-      ? formatItemCopyText(input.row.projectedItem, item, resolve, { isRead: input.isRead })
+      ? formatItemCopyText(item, resolve, { isRead: input.isRead })
       : input.row.getCopyText();
   } catch {
     return input.signal?.aborted ? null : input.row.getCopyText();
@@ -1129,7 +1178,7 @@ export function createWorkRowCopyCoordinator(
     if (input.fetchedItem !== null) {
       input.onCopy(
         input.row.id,
-        formatItemCopyText(input.row.projectedItem, input.fetchedItem, resolve, {
+        formatItemCopyText(input.fetchedItem, resolve, {
           isRead: input.isRead,
         }),
       );
@@ -1190,12 +1239,12 @@ function toFeedActivity(
     if (readPaths) return readPaths.join("\n") || null;
     if (item.type === "notification") return item.detail?.trim() || null;
     if (item.type === "error" && item.retry !== undefined) return null;
-    return formatItemFullDetail(row, item, resolve);
+    return formatItemFullDetail(item, resolve);
   });
   const getCopyText = memoizeValue(() => {
     if (item.type === "proposed_plan") return `${item.markdown.trimEnd()}\n`;
     if (workEntry.questionAnswer) return getFullDetail() ?? "";
-    return [summary, detail, getFullDetail()]
+    return [summary, item.type === "checkpoint" ? detail : null, getFullDetail()]
       .filter(
         (value, index, values): value is string =>
           Boolean(value) && values.indexOf(value) === index,
@@ -1212,7 +1261,9 @@ function toFeedActivity(
     canExpand:
       !(item.type === "error" && item.status === "failed") &&
       (readPaths
-        ? readPaths.length > 0 || turnItemNeedsDetailFetch(item)
+        ? readPaths.length > 0 ||
+          turnItemNeedsDetailFetch(item) ||
+          (item.type === "dynamic_tool" && item.output != null)
         : turnItemHasDetail(item) || workEntry.questionAnswer !== undefined),
     fetchesDetail: turnItemNeedsDetailFetch(item),
     getFullDetail,

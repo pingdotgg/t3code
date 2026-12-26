@@ -342,6 +342,66 @@ describe("tool image output parsing", () => {
 });
 
 describe("tool text output formatting", () => {
+  const nativeItemRef = {
+    driver: ProviderDriverKind.make("antigravity"),
+    nativeId: "terminal",
+    strength: "strong",
+  } as const;
+
+  it("unwraps Antigravity terminal results without reformatting command stdout or erasing failures", () => {
+    const stdout = '  {"content":[{"type":"text","text":"user data"}]}\r\n';
+    const output =
+      "Duration: 0.2s\r\nCommand exited with code 2.\r\n\r\nCommand output:\r\n" + stdout;
+    const command = {
+      ...toolItem(null),
+      type: "command_execution",
+      input: "run",
+      nativeItemRef,
+      output,
+    } as const;
+    expect(turnItemOutputText({ ...command, exitCode: 2 })).toBe(stdout);
+    expect(turnItemOutputText(command)).toBe(output);
+    expect(turnItemOutputText({ ...command, exitCode: 2, nativeItemRef: null })).toBe(output);
+    expect(turnItemOutputText({ ...toolItem(output), toolName: "Read", nativeItemRef })).toBe(
+      output,
+    );
+  });
+
+  it("shows the MCP text carried in Antigravity's acp-mcp-call terminal response", () => {
+    const result = {
+      content: [{ type: "text", text: "Linked issue" }],
+      structuredContent: { linkedCount: 1 },
+      isError: false,
+    };
+    const output =
+      "Created At: 2026-11-19T02:54:02Z\nCompleted At: 2026-11-19T02:54:02Z\n" +
+      "Command exited with code 0.\n\nCommand output:\n" +
+      JSON.stringify(result) +
+      "\r\n";
+    const tool = {
+      ...toolItem({ output, exit_code: 0 }),
+      nativeItemRef,
+      toolName: "t3-code.link_issue",
+    };
+    expect(turnItemOutputText(tool)).toBe("Linked issue");
+    expect(turnItemOutputText({ ...tool, output: { output, error: "failed" } })).toContain(
+      "failed",
+    );
+  });
+
+  it("keeps tool search results and truncation notices readable without the input schema", () => {
+    const result = {
+      tools: [
+        { name: "link_issue", description: "Link an issue", inputSchema: { type: "object" } },
+      ],
+      notice: "More tools matched.",
+    };
+    const tool = { ...toolItem(JSON.stringify(result)), toolName: "t3-code.tool_search" };
+    expect(turnItemHasDetail(tool)).toBe(true);
+    expect(turnItemOutputText(tool)).toBe("link_issue\nLink an issue\n\nMore tools matched.");
+    expect(turnItemOutputText({ ...tool, toolName: "other.search" })).toContain("inputSchema");
+  });
+
   it("shows a Claude MCP result's JSON text once when the envelope includes metadata", () => {
     const payload = { projects: [{ id: "project-1", title: "Example" }], nextCursor: 20 };
     const output = {

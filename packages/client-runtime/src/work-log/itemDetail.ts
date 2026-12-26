@@ -5,7 +5,7 @@ import type {
   OrchestrationV2ThreadReference,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { commandItemOutput } from "@t3tools/shared/commandOutput";
+import { antigravityTerminalOutput, commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
@@ -110,7 +110,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isSummarizedValue(value: unknown): boolean {
+function isSummarizedValue(
+  value: unknown,
+): value is { readonly truncated: true; readonly summary: string } {
   return isRecord(value) && value.truncated === true && typeof value.summary === "string";
 }
 
@@ -322,7 +324,10 @@ export function toolCallLines(input: {
     return { command: command || null, args: null, argsText: null };
   }
   const args = input.args;
-  if (isRecord(args) && !isSummarizedValue(args)) {
+  if (isSummarizedValue(args)) {
+    return { command: null, args: null, argsText: args.summary };
+  }
+  if (isRecord(args)) {
     const entries = Object.entries(args).flatMap(([key, value]): ToolArgument[] => {
       if (value === undefined) return [];
       // An empty string or null can be the point of a call (a clear or reset), so show it.
@@ -391,18 +396,63 @@ export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean
   }
 }
 
+function toolSearchResults(output: unknown): string | null {
+  if (isRecord(output) && (output.isError || output.is_error || output.error != null)) return null;
+  const value =
+    isRecord(output) && output.structuredContent != null ? output.structuredContent : output;
+  const result = typeof value === "string" ? parseJson(value) : value;
+  if (
+    !isRecord(result) ||
+    !Array.isArray(result.tools) ||
+    Object.keys(result).some((key) => key !== "tools" && key !== "notice")
+  )
+    return null;
+  const lines: string[] = [];
+  for (const tool of result.tools) {
+    if (!isRecord(tool) || typeof tool.name !== "string" || typeof tool.description !== "string") {
+      return null;
+    }
+    lines.push(`${tool.name}\n${tool.description}`);
+  }
+  if (typeof result.notice === "string") lines.push(result.notice);
+  return lines.join("\n\n") || null;
+}
+
+function antigravityToolOutput(output: unknown): unknown {
+  if (
+    !isRecord(output) ||
+    typeof output.output !== "string" ||
+    (output.exit_code ?? output.exitCode ?? 0) !== 0 ||
+    Object.keys(output).some((key) => key !== "output" && key !== "exit_code" && key !== "exitCode")
+  )
+    return output;
+  const body = antigravityTerminalOutput(output.output);
+  if (body === undefined) return output;
+  const result = parseJson(body);
+  return isRecord(result) && Array.isArray(result.content) && !hasLossyJson(body) ? result : body;
+}
+
 // App calls store the provider result beside the app reference; its images get no preview.
 function dynamicToolOutputText(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
 ): string | null {
-  const output = item.output;
+  const output =
+    item.nativeItemRef?.driver === "antigravity" ? antigravityToolOutput(item.output) : item.output;
+  if (resolveT3McpToolId(item.toolName) === "tool_search") {
+    const results = toolSearchResults(output);
+    if (results !== null) return results;
+  }
   // Text output is already readable; only a structured read would print as JSON.
   if (textFromBlocks(output, 0, []) === null) {
     const excerpt = fileReadExcerpt(item, MAX_FILE_READ_OUTPUT_LINES);
     if (excerpt) return excerpt.lines.join("\n") || null;
   }
   if (!isRecord(output) || !(MCP_APP_OUTPUT_KEY in output) || !("result" in output)) {
-    return formatToolValue(output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
+    return formatToolValue(
+      output,
+      viewedImagePreviewPath(item.viewedImagePath) !== undefined,
+      toolOutputImageBlocks(item.output),
+    );
   }
   const result = output.result;
   return formatToolValue(isRecord(result) ? mcpToolResultOutput(result) : result, false, []);
@@ -728,9 +778,13 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "web_search":
       return (item.results?.length ?? 0) > 0 || (item.patterns?.length ?? 0) > 0;
     case "dynamic_tool":
-      return item.outputOmitted === true || toolCallHasLines(toolCallLines({ args: item.input }));
+      return (
+        item.outputOmitted === true ||
+        item.output != null ||
+        toolCallHasLines(toolCallLines({ args: item.input }))
+      );
     case "approval_request":
-      return Boolean(item.prompt?.trim());
+      return Boolean(item.prompt?.trim() || item.reason?.trim());
     case "user_input_request":
       return item.questions.length > 0;
     case "notification":
