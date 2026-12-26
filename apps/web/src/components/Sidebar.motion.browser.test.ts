@@ -33,4 +33,34 @@ describe("sidebar list motion", () => {
     expect(viewport.scrollTop).toBe(0);
     motion.dispose();
   });
+
+  it("skips animations for offscreen rows when a long list shifts", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "display: flex; flex-direction: column; height: 300px; overflow: auto";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; flex: 1; margin: 0; padding: 0; list-style: none";
+    const rows: HTMLLIElement[] = [];
+    for (let index = 0; index < 200; index++) {
+      const row = document.createElement("li");
+      row.style.height = "40px";
+      rows.push(row);
+      list.append(row);
+    }
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    motion.update(false);
+
+    const inserted = document.createElement("li");
+    inserted.style.height = "40px";
+    list.prepend(inserted);
+    motion.update(true);
+
+    expect(rows[0]!.getAnimations().length).toBeGreaterThan(0);
+    expect(rows[150]!.getAnimations()).toHaveLength(0);
+    expect(list.getAnimations({ subtree: true }).length).toBeLessThan(20);
+    motion.dispose();
+  });
 });

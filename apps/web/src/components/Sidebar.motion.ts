@@ -2,6 +2,9 @@ const motionTiming = { duration: 150, easing: "ease-out" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
 const MAX_FADED_ROWS_PER_UPDATE = 40;
+// Offscreen rows use content-visibility:auto; skipping animations beyond a small margin avoids
+// spawning hundreds of compositor animations on offscreen rows when a long list updates.
+const VIEWPORT_ANIMATION_OVERSCAN_PX = 100;
 
 type RowPosition = {
   top: number;
@@ -214,6 +217,19 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (scrollTop > max && scroller.scrollTop >= max - 1)
           shift = scroller.scrollTop - scrollTop;
       }
+      const scrollerRect = scroller?.getBoundingClientRect() ?? null;
+      const parentRect = scrollerRect ? parent.getBoundingClientRect() : null;
+      const visibleTop =
+        scrollerRect && parentRect && scrollerRect.height > 0
+          ? scrollerRect.top - parentRect.top
+          : null;
+      const visibleBottom =
+        visibleTop !== null && scrollerRect ? visibleTop + scrollerRect.height : null;
+      const isBandVisible = (top: number, height: number) =>
+        visibleTop === null ||
+        visibleBottom === null ||
+        (top + height >= visibleTop - VIEWPORT_ANIMATION_OVERSCAN_PX &&
+          top <= visibleBottom + VIEWPORT_ANIMATION_OVERSCAN_PX);
       const movedDelta = new Map<HTMLElement, number>();
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
@@ -240,7 +256,14 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         for (const [node, position] of positions!) {
           if (kept(node)) continue;
           const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), kept);
-          fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
+          const travel = delta === undefined ? rowTravel(position.height) : -delta;
+          const startTop = position.top + remainingOffset(node) + shift;
+          if (
+            isBandVisible(startTop, position.height) ||
+            isBandVisible(startTop + travel, position.height)
+          ) {
+            fadeOut(node, position, travel, shift);
+          }
         }
         // The clones above read these animations, so they stop only now.
         for (const node of crossed) {
@@ -270,35 +293,54 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
                 (n) => positions!.has(n) && !crossed.has(n),
               );
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
-              const animation = node.animate(
-                [
-                  { opacity: 0, transform: `translateY(${travel}px)` },
-                  { opacity: 1, transform: "translateY(0px)" },
-                ],
-                motionTiming,
-              );
-              entering.set(node, { animation, travel });
-              animation.addEventListener(
-                "finish",
-                () => {
-                  if (entering.get(node)?.animation === animation) entering.delete(node);
-                },
-                { once: true },
-              );
+              if (
+                isBandVisible(position.top, position.height) ||
+                isBandVisible(position.top + travel, position.height)
+              ) {
+                const animation = node.animate(
+                  [
+                    { opacity: 0, transform: `translateY(${travel}px)` },
+                    { opacity: 1, transform: "translateY(0px)" },
+                  ],
+                  motionTiming,
+                );
+                entering.set(node, { animation, travel });
+                animation.addEventListener(
+                  "finish",
+                  () => {
+                    if (entering.get(node)?.animation === animation) entering.delete(node);
+                  },
+                  { once: true },
+                );
+              }
             }
             continue;
           }
           const delta = movedDelta.get(node);
           // Computed progress includes easing; carry forward only our translation, never dnd-kit's
           // transforms.
-          if (delta !== undefined) move(node, delta);
+          if (delta !== undefined) {
+            if (
+              isBandVisible(position.top, position.height) ||
+              isBandVisible(position.top + delta, position.height)
+            ) {
+              move(node, delta);
+            } else {
+              cancel(node);
+            }
+          }
         }
       }
       if (released !== null) {
         if (!reducedMotion?.matches) {
           for (const [node, position] of next) {
             const top = released.tops.get(node);
-            if (top !== undefined) move(node, top - position.top);
+            if (
+              top !== undefined &&
+              (isBandVisible(position.top, position.height) || isBandVisible(top, position.height))
+            ) {
+              move(node, top - position.top);
+            }
           }
         }
         released = null;
