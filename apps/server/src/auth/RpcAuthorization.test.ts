@@ -546,6 +546,20 @@ describe("settings mutation authorization", () => {
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({
+            patch: {
+              setProjectMcpServer: {
+                projectId: ProjectId.make("project"),
+                name: "docs",
+                server: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+                },
+              },
+            },
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({
             patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });

@@ -1,10 +1,9 @@
+import type { ArgumentRow } from "@t3tools/client-runtime/argument-rows";
 import {
   type ProviderInstanceDescription,
   withProviderConfig,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import {
-  newProviderArgument,
-  type ProviderArgumentRow,
   type ProviderInstanceDraft,
   providerArgumentRows,
   type ProviderTextId,
@@ -13,7 +12,7 @@ import {
 import {
   providerConfigSecret,
   type ProviderSecretSetting,
-  providerSetupSecrets,
+  providerSignInSecret,
 } from "@t3tools/client-runtime/provider-secret-forms";
 import {
   nextProviderConfigWithFieldValue,
@@ -24,13 +23,14 @@ import {
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import type { ReactNode } from "react";
 import { View } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListRow } from "../../components/ui/ListRow";
+import { ArgumentsSection } from "./ArgumentsSection";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 
@@ -68,18 +68,31 @@ function SecretRow(props: {
   );
 }
 
-/** Variables the driver names itself, such as an API key. */
-export function ProviderSetupSections({ description, disabled, onOpenSecret }: SectionsProps) {
-  const gt = useGT();
-  return providerSetupSecrets(description).map((setting, index) => (
-    <SettingsSection
-      key={setting.id}
-      title={index === 0 ? gt`Setup` : undefined}
-      footer={footerOf(setting.description, setting.managedReason)}
-    >
-      <SecretRow setting={setting} disabled={disabled} onPress={() => onOpenSecret(setting)} />
-    </SettingsSection>
-  ));
+export interface ProviderSignInKeyRow {
+  readonly row: ReactNode;
+  readonly footer: string | undefined;
+}
+
+/** The key a provider can use in place of a sign-in, for its Account section. */
+export function providerSignInKeyRow({
+  description,
+  disabled,
+  onOpenSecret,
+}: Pick<SectionsProps, "description" | "disabled" | "onOpenSecret">): ProviderSignInKeyRow | null {
+  const setting = providerSignInSecret(description);
+  if (setting === null) return null;
+  const isSet = setting.stored || setting.saved !== undefined;
+  return {
+    row: (
+      <SecretRow
+        key="sign-in-key"
+        setting={isSet ? setting : { ...setting, label: setting.action }}
+        disabled={disabled}
+        onPress={() => onOpenSecret(setting)}
+      />
+    ),
+    footer: footerOf(setting.description, setting.managedReason),
+  };
 }
 
 /** The driver's own settings, one section each so its footer explains only that setting. */
@@ -98,7 +111,7 @@ export function ProviderConfigSections({
   readonly draft: ProviderInstanceDraft;
   readonly problems: ReadonlySet<ProviderTextId>;
   readonly onChangeText: (id: ProviderTextId, text: string) => void;
-  readonly onChangeArguments: (rows: ReadonlyArray<ProviderArgumentRow>) => void;
+  readonly onChangeArguments: (rows: ReadonlyArray<ArgumentRow>) => void;
   readonly onApply: (next: ProviderInstanceConfig) => void;
   /** Lets the page scroll to the section when its text cannot be saved. */
   readonly onPlaceSection: (id: ProviderTextId, top: number) => void;
@@ -152,29 +165,35 @@ export function ProviderConfigSections({
             </SettingsSection>
           );
         }
+        const id: ProviderTextId = `config.${field.key}`;
+        const problem = !problems.has(id)
+          ? undefined
+          : (draft.texts[id] ?? savedProviderText(instance, id)).trim() === "" && !field.secret
+            ? gt`Enter a value.`
+            : gt`Enter a valid value. It was not saved.`;
         if (field.secret) {
           const setting = providerConfigSecret(description, field);
           return (
-            <SettingsSection key={field.key} footer={footer}>
-              <SecretRow
-                setting={setting}
-                disabled={disabled}
-                onPress={() => onOpenSecret(setting)}
-              />
-            </SettingsSection>
+            <View
+              key={field.key}
+              onLayout={({ nativeEvent }) => onPlaceSection(id, nativeEvent.layout.y)}
+            >
+              <SettingsSection footer={footer} problem={problem}>
+                <SecretRow
+                  setting={setting}
+                  disabled={disabled}
+                  onPress={() => onOpenSecret(setting)}
+                />
+              </SettingsSection>
+            </View>
           );
         }
-        const id: ProviderTextId = `config.${field.key}`;
         return (
           <View
             key={field.key}
             onLayout={({ nativeEvent }) => onPlaceSection(id, nativeEvent.layout.y)}
           >
-            <SettingsSection
-              title={field.label}
-              footer={footer}
-              problem={problems.has(id) ? gt`Enter a valid value. It was not saved.` : undefined}
-            >
+            <SettingsSection title={field.label} footer={footer} problem={problem}>
               <ListInputRow
                 accessibilityLabel={field.label}
                 placeholder={field.placeholder}
@@ -200,53 +219,6 @@ export function ProviderConfigSections({
   );
 }
 
-function ArgumentsSection(props: {
-  readonly rows: ReadonlyArray<ProviderArgumentRow>;
-  readonly managedReason: string | undefined;
-  readonly locked: boolean;
-  readonly onChange: (rows: ReadonlyArray<ProviderArgumentRow>) => void;
-}) {
-  const gt = useGT();
-  const { rows } = props;
-  const [addedId, setAddedId] = useState<string | null>(null);
-  const locked = props.locked || props.managedReason !== undefined;
-  return (
-    <SettingsSection
-      title={gt`Arguments`}
-      footer={footerOf(gt`One literal argument per row, in launch order.`, props.managedReason)}
-      separated
-    >
-      {rows.map((row, index) => (
-        <ListInputRow
-          key={row.id}
-          accessibilityLabel={gt`Argument ${{ number: index + 1 }}`}
-          value={row.value}
-          keyboard="verbatim"
-          autoFocus={row.id === addedId}
-          disabled={locked}
-          remove={{
-            label: gt`Remove argument ${{ number: index + 1 }}`,
-            onPress: () => props.onChange(rows.filter(({ id }) => id !== row.id)),
-          }}
-          onChangeText={(value) =>
-            props.onChange(rows.map((entry) => (entry.id === row.id ? { ...entry, value } : entry)))
-          }
-        />
-      ))}
-      <ListActionRow
-        icon="plus"
-        label={gt`Add argument`}
-        disabled={locked}
-        onPress={() => {
-          const added = newProviderArgument();
-          setAddedId(added.id);
-          props.onChange([...rows, added]);
-        }}
-      />
-    </SettingsSection>
-  );
-}
-
 export function ProviderEnvironmentSection({
   description,
   disabled: pageDisabled,
@@ -263,8 +235,7 @@ export function ProviderEnvironmentSection({
       title={gt`Environment variables`}
       separated
       footer={footerOf(
-        gt`API keys, base URLs, and other per-instance CLI settings.`,
-        gt`Sensitive values are stored separately and never returned to the app.`,
+        gt`Set each time this provider starts, for example an API key or a base URL.`,
         locks !== undefined &&
           (locks.wholeEnvironment ||
             environment.some((variable) => locks.environmentNames.has(variable.name)))

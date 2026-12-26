@@ -669,17 +669,11 @@ describe("composer file attachments", () => {
     expect(mocks.copy).not.toHaveBeenCalled();
   });
 
-  it.each([0])("copies an Android SAF file when the picker size is %s", async (size) => {
-    const reader = {
-      readBytes: vi
-        .fn()
-        .mockReturnValueOnce(new Uint8Array(42))
-        .mockReturnValueOnce(new Uint8Array()),
-      close: vi.fn(),
-    };
-    const writer = { writeBytes: vi.fn(), close: vi.fn() };
+  it("copies an Android file whose provider reports no size and only streams", async () => {
     mocks.size.mockImplementation((uri: string) => (uri.startsWith("content:") ? 0 : 42));
-    mocks.open.mockImplementation((uri: string) => (uri.startsWith("content:") ? reader : writer));
+    mocks.open.mockImplementation(() => {
+      throw new Error("The content provider may not support random access.");
+    });
     mocks.pickFile.mockResolvedValue({
       canceled: false,
       assets: [
@@ -687,7 +681,7 @@ describe("composer file attachments", () => {
           uri: "content://shared/report",
           name: "report.pdf",
           mimeType: "application/pdf",
-          size,
+          size: 0,
         },
       ],
     });

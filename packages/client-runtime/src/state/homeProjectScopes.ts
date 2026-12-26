@@ -13,6 +13,7 @@ import {
   buildProjectGroups,
   memberIconFallbacks,
   pickableProjectGroups,
+  projectDisplayNamesByKey,
   resolveScratchProjectScopeKey,
 } from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
@@ -89,6 +90,20 @@ export function homeProjectIconFallbacksByKey(scopes: ReadonlyArray<HomeProjectS
           : [];
       }),
     ),
+  );
+}
+
+export function homeProjectDisplayNamesByKey(
+  projects: ReadonlyArray<EnvironmentProject>,
+  scopes: ReadonlyArray<HomeProjectScope>,
+) {
+  return projectDisplayNamesByKey(
+    projects,
+    scopes.map((scope) => ({
+      key: scope.key,
+      label: scope.title,
+      memberProjectRefs: scope.projectRefs,
+    })),
   );
 }
 

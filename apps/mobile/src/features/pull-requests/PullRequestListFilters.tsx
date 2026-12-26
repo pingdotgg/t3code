@@ -1,3 +1,5 @@
+import { useEnvironmentSymbol } from "../../state/environmentSymbol";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Platform, ScrollView } from "react-native";
@@ -76,7 +78,7 @@ export interface PullRequestFilterMenu {
  * the call so both the pills and the header it frames read the same menu.
  */
 export function usePullRequestListFilters(props: {
-  readonly environments: readonly { id: string; label: string }[];
+  readonly environments: readonly { id: EnvironmentId; label: string }[];
   readonly environmentId: string | null;
   readonly onEnvironmentChange: (id: string | null) => void;
   readonly value: PullRequestListControls;
@@ -267,6 +269,7 @@ export function usePullRequestListFilters(props: {
     ...(author && author !== "me" ? [author] : []),
     ...props.authors,
   ]).slice(0, 60);
+  const symbolOf = useEnvironmentSymbol();
   const environmentActions = choices(
     "environment",
     Object.fromEntries([
@@ -274,7 +277,12 @@ export function usePullRequestListFilters(props: {
       ...props.environments.map((environment) => [environment.id, environment.label]),
     ]),
     props.environmentId ?? "",
-  );
+  ).map((action) => {
+    const environment = props.environments.find(
+      (candidate) => id("environment", candidate.id) === action.id,
+    );
+    return environment === undefined ? action : { ...action, image: symbolOf(environment.id) };
+  });
   const stateActions = choices("state", resolveOptions(STATES, m), value.state);
   const involvementActions = choices(
     "involvement",

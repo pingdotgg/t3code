@@ -591,6 +591,8 @@ type SortableThreadRowBag = Pick<
 >;
 
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
+/** Stronger inside a colored group, whose own tint mutes the amber. */
+const groupedDraftSurfaceClassName = "bg-warning/8 hover:bg-warning/12";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
@@ -1300,6 +1302,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
   };
 
+  // A thread dragged on its own can land in another group, so it drops its tint.
+  const groupTint =
+    variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
@@ -1310,7 +1315,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       : isSelected || props.sweepAction !== null
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : hasUnsentDraft
-          ? cn(draftSurfaceClassName, "text-sidebar-foreground")
+          ? cn(
+              groupTint ? groupedDraftSurfaceClassName : draftSurfaceClassName,
+              "text-sidebar-foreground",
+            )
           : shouldRecede
             ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
@@ -1583,8 +1591,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {environmentIcon}
       </SharedTooltipTrigger>
     );
+  const worktreePath = props.project?.isScratch
+    ? null
+    : checkoutThread.worktreePath?.trim() || null;
   // A worktree's own icon names its branch too, so icon only keeps it for worktree threads.
-  const compactBranch = checkoutThread.worktreePath?.trim() ? (
+  const compactBranch = worktreePath ? (
     <ThreadWorktreeIndicator thread={checkoutThread} />
   ) : checkoutThread.branch ? (
     <SharedTooltipTrigger
@@ -1601,10 +1612,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <GitBranchIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
     </SharedTooltipTrigger>
   ) : null;
-  const worktreeIndicator = <ThreadWorktreeIndicator thread={checkoutThread} />;
-  const branchName = checkoutThread.branch ? (
-    <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
+  const worktreeIndicator = worktreePath ? (
+    <ThreadWorktreeIndicator thread={checkoutThread} />
   ) : null;
+  const branchLabel =
+    checkoutThread.branch ||
+    (worktreePath
+      ? visibleGitStatus?.isRepo === false
+        ? formatWorktreePathForDisplay(worktreePath)
+        : gt`Detached HEAD`
+      : null);
+  const branchName = branchLabel ? <MiddleTruncate value={branchLabel} showTitle={false} /> : null;
   const providerIcon = (
     <SidebarProviderStack
       thread={thread}
@@ -1677,7 +1695,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "branch":
-        if (!checkoutThread.branch) return null;
+        if (!checkoutThread.branch && !worktreePath) return null;
         return token.form === "compact" ? (
           compactBranch
         ) : (
@@ -1911,14 +1929,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           // A dragged row sits at the depth the drop gives it.
           (props.dragInGroup ?? outline) && "ps-5",
           outline && "relative",
-          // A thread dragged on its own can land in another group, so it drops its tint.
-          outline &&
-            props.groupTint &&
-            props.dragInGroup == null &&
+          groupTint &&
             cn(
               "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
               props.lastInGroup && "before:rounded-b-md",
-              projectIconTintClassName(props.groupTint),
+              projectIconTintClassName(groupTint),
             ),
         )}
       >

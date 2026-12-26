@@ -5,17 +5,31 @@ import {
   type McpServerTransport,
   type McpServerVariable,
 } from "@t3tools/contracts/agentTools";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { isWebUrl } from "@t3tools/shared/url";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
+import { type ArgumentRow, commandArgumentsEqual, newArgumentRow } from "./argumentRows.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
-import type { McpServerCommands } from "./toolsSettings.ts";
+import {
+  projectMcpServerConfigs,
+  saveMcpServerPatch,
+  type McpServerCommands,
+} from "./toolsSettings.ts";
 
 /** What the form was opened for: a new server, a saved one, or one from an agent's own config. */
 export type McpServerFormMode =
   | { readonly kind: "add" }
-  | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
+  | {
+      readonly kind: "edit";
+      readonly name: string;
+      readonly config: McpServerConfig;
+      /** Set for one project's own server; the environment's otherwise. */
+      readonly projectId?: ProjectId | undefined;
+    }
   | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer }
   /** A server another environment has. Its saved secrets stay there, so they're asked for again. */
   | { readonly kind: "copy"; readonly name: string; readonly transport: McpServerTransport };
@@ -34,13 +48,12 @@ export interface McpServerDraft {
   readonly name: string;
   readonly kind: "stdio" | "http";
   readonly command: string;
-  /** One argument per line, so an argument can hold spaces. */
-  readonly args: string;
-  /** The saved arguments, kept exactly while the text above is unchanged. */
+  readonly args: ReadonlyArray<ArgumentRow>;
+  /** The saved arguments, kept exactly while the rows above say the same. */
   readonly savedArgs?: ReadonlyArray<string>;
-  /** Starts with every Claude session, not on first use. Command servers only. */
+  /** Starts with every session, not on first use. Command servers only. */
   readonly eager: boolean;
-  /** `eager` as the form opened, where a save must leave environments that differ alone. */
+  /** `eager` as an edit opened. A save sends it only when changed, so newer choices stay. */
   readonly openedEager?: boolean;
   readonly url: string;
   readonly variables: ReadonlyArray<McpVariableDraft>;
@@ -70,19 +83,27 @@ export const newVariableDraft = (): McpVariableDraft => ({
   sensitive: true,
 });
 
-/** `eagerServers` holds the names the environment starts with every Claude session. */
+/** The saved servers the form's belongs with: a project's own, or the environment's. */
+export const siblingServers = (settings: ServerSettings | null, mode: McpServerFormMode) =>
+  mode.kind === "edit" && mode.projectId !== undefined
+    ? projectMcpServerConfigs(settings, mode.projectId)
+    : (settings?.mcpServers ?? {});
+
+export const EVERY_AGENT_NOTE = msg("Every agent in this environment gets it.");
+export const PROJECT_AGENTS_NOTE = msg("Only agents working in this project get it.");
+
 export function initialDraft(
   mode: McpServerFormMode,
-  eagerServers: ReadonlyArray<string>,
+  settings: ServerSettings | null,
 ): McpServerDraft {
   switch (mode.kind) {
     case "add":
       return draftOf("");
-    case "edit":
-      return {
-        ...draftOf(mode.name, mode.config.transport),
-        eager: eagerServers.includes(mode.name),
-      };
+    case "edit": {
+      const eager =
+        settings !== null && mcpServerStartsEagerly(settings, mode.projectId, mode.name);
+      return { ...draftOf(mode.name, mode.config.transport), eager, openedEager: eager };
+    }
     case "import":
       return draftOf(mode.name, mode.server.transport);
     case "copy": {
@@ -103,9 +124,9 @@ export const transportHasStoredSecrets = (transport: McpServerTransport): boolea
   ) ||
   (transport.type === "http" && transport.oauth?.clientSecret?.valueRedacted === true);
 
-export const STARTUP_LABEL = msg("Start with every Claude session");
+export const STARTUP_LABEL = msg("Start with every session");
 export const STARTUP_HINT = msg(
-  "Claude otherwise starts it the first time it uses one of its tools. Turn this on for a server that watches files or opens a port.",
+  "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
 );
 
 /** The names a draft can't take: every server's on the environment, except the one being edited. */
@@ -130,7 +151,7 @@ export function draftOf(name: string, transport?: McpServerTransport): McpServer
     name,
     kind: transport?.type ?? "stdio",
     command: transport?.type === "stdio" ? transport.command : "",
-    args: transport?.type === "stdio" ? transport.args.join("\n") : "",
+    args: transport?.type === "stdio" ? transport.args.map((arg) => newArgumentRow(arg)) : [],
     ...(transport?.type === "stdio" ? { savedArgs: transport.args } : {}),
     eager: false,
     url: transport?.type === "http" ? transport.url : "",
@@ -319,6 +340,14 @@ function oauthOf(oauth: McpOAuthDraft): Extract<McpServerTransport, { type: "htt
   };
 }
 
+/** A row left blank isn't an argument, but a saved server can have an empty one. */
+function argumentsOf({ args, savedArgs }: McpServerDraft): ReadonlyArray<string> {
+  const values = args.map(({ value }) => value);
+  return savedArgs !== undefined && commandArgumentsEqual(values, savedArgs)
+    ? savedArgs
+    : values.filter((value) => value.trim().length > 0);
+}
+
 /** The config to save. `previous` is the server being edited or imported: its switch carries over. */
 export function draftConfig(
   draft: McpServerDraft,
@@ -331,11 +360,7 @@ export function draftConfig(
       ? {
           type: "stdio",
           command: draft.command.trim(),
-          // Lines can't hold an empty argument or a line break, so untouched ones stay as saved.
-          args:
-            draft.savedArgs !== undefined && draft.args === draft.savedArgs.join("\n")
-              ? draft.savedArgs
-              : draft.args.split("\n").filter((arg) => arg.trim().length > 0),
+          args: argumentsOf(draft),
           env: variables,
         }
       : {
@@ -385,23 +410,30 @@ export async function saveServerDraft(
         ? { enabled: mode.server.sources.some((source) => source.disabled !== true) }
         : undefined,
   );
+  const setsStartup = canSetStartup && draft.kind === "stdio" && draft.eager !== draft.openedEager;
+  const projectId = mode.kind === "edit" ? mode.projectId : undefined;
   const previous = mode.kind === "edit" ? mode.config.transport : undefined;
   if (
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)
   ) {
-    const result = await signOut({ server: name });
+    const result = await signOut({
+      server: name,
+      ...(projectId === undefined ? {} : { removingFrom: projectId }),
+    });
     if (result._tag === "Failure") return { name, config, result };
     if (!hasServer(name)) return { name, config, result: null };
+  }
+  if (projectId !== undefined) {
+    const server = setsStartup ? { ...config, eager: draft.eager } : config;
+    return { name, config, result: await save(saveMcpServerPatch(name, server, projectId)) };
   }
   return {
     name,
     config,
     result: await save({
       mcpServers: { [name]: config },
-      ...(canSetStartup && draft.kind === "stdio"
-        ? { setMcpServerEager: { name, eager: draft.eager } }
-        : {}),
+      ...(setsStartup ? { setMcpServerEager: { name, eager: draft.eager } } : {}),
     }),
   };
 }

@@ -963,9 +963,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
-  const startupFailureMessage = (stderr: string) =>
+  const startupFailureMessage = (stderr: string, result?: object) =>
     Effect.gen(function* () {
-      const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nexit 1`);
+      const output = result === undefined ? "" : `${JSON.stringify(result)}\n`;
+      const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nprintf '%s' '${output}'\nexit 1`);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
       );
@@ -992,6 +993,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.notInclude(unknown, "sk-private-123");
       // The exit status carries no private text and tells the user the CLI itself died.
       assert.include(unknown, "Claude Code process exited with code 1");
+
+      const reported = yield* startupFailureMessage("token=sk-private-123", {
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        // What Claude Code 2.1.326 writes.
+        errors: [
+          'Invalid proxy URL in HTTPS_PROXY: "user:pa ss-private-123@proxy" cannot be parsed',
+        ],
+        startup_failure_reason: "proxy_invalid",
+      });
+      assert.include(reported, "HTTPS_PROXY is not a valid proxy URL");
+      assert.notInclude(reported, "private-123");
 
       const missingConversation = yield* startupFailureMessage(
         "No conversation found with session ID: sk-private-123",

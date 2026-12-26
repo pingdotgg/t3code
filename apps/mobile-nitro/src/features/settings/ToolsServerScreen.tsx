@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import {
   matrixState,
   matrixStateLabel,
@@ -17,14 +18,16 @@ import {
   toolAddTargets,
   type ToolCell,
   toolCellActions,
-  toolCellLock,
+  toolCellEdit,
   toolCellNote,
   toolAgents,
   toolAgentsCopy,
   toolAgentWhere,
   toolCopySource,
+  toolDefinitionEdit,
   toolDefinitions,
   toolRemoval,
+  toolRemovalClearsRow,
   toolRemovalCopy,
   type ToolRow,
   type ToolsEnvironment,
@@ -53,7 +56,6 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { openMcpSignInSheet } from "../thread/McpSignInSheet.tsx";
 import { Note, SettingsPage } from "./controls.tsx";
 import { MatrixListRow, type MatrixNote } from "./EnvironmentMatrix.tsx";
-import { MACHINE_SYMBOLS } from "./EnvironmentRows.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { runToolWrite, toolCommands, useTools } from "./tools.ts";
 import { UnreadToolsSection, useAddedServerSignIn } from "./ToolsScreen.tsx";
@@ -149,6 +151,9 @@ function ServerPage(props: {
       confirmTitle: mNow(msg("Remove")),
       destructive: true,
     });
+  const closeIfCleared = (removed: ReadonlyArray<ToolCell>) => {
+    if (toolRemovalClearsRow(row, removed) && navigation.isFocused()) navigation.goBack();
+  };
   const perform = async (action: ToolAction, cell: ToolCell) => {
     const { environment } = cell;
     const { environmentId } = environment;
@@ -156,7 +161,13 @@ function ServerPage(props: {
     if (isToolWriteAction(action)) {
       if (action === "remove" && !(await confirmRemoval([cell], []))) return;
       await whileBusy([environment], () =>
-        runToolWrite([environment], () => writeToolAction(action, row, [cell], toolCommands)),
+        runToolWrite(
+          [environment],
+          () => writeToolAction(action, row, [cell], toolCommands),
+          () => {
+            if (action === "remove") closeIfCleared([cell]);
+          },
+        ),
       );
       return;
     }
@@ -195,10 +206,10 @@ function ServerPage(props: {
         if (source !== null) openForm(source, [environmentId]);
         return;
       }
-      case "edit":
-        if (cell.config) {
-          openForm({ kind: "edit", name: row.name, config: cell.config }, [environmentId]);
-        }
+      case "edit": {
+        const mode = toolCellEdit(cell, row.name);
+        if (mode !== null) openForm(mode, [environmentId]);
+      }
     }
   };
 
@@ -236,11 +247,7 @@ function ServerPage(props: {
             removal.cells.filter((cell) => left.includes(cell.environment)),
             toolCommands,
           ),
-        () => {
-          if (removal.clearsRow && navigation.isFocused()) {
-            navigation.goBack();
-          }
-        },
+        () => closeIfCleared(removal.cells),
       ),
     );
   };
@@ -260,14 +267,9 @@ function ServerPage(props: {
               ? { footer: m(msg("Only agents working in this project get it.")) }
               : {})}
         >
-          {definitions.map(({ summary, transport, cells }) => {
-            const editable = cells.filter(
-              (cell) =>
-                cell.config !== undefined &&
-                cell.project === undefined &&
-                toolCellLock(cell, row.name, projectSelected) === null,
-            );
-            const config = editable[0]?.config;
+          {definitions.map((definition) => {
+            const { summary, transport, cells } = definition;
+            const edit = toolDefinitionEdit(definition, row.name, projectSelected);
             return (
               <MatrixListRow
                 key={summary + cells[0]!.environment.environmentId}
@@ -280,16 +282,8 @@ function ServerPage(props: {
                       : m(msg({ context: "an MCP server's URL" })`Address`)
                 }
                 note={{ tone: "muted", text: summary }}
-                chevron={config !== undefined}
-                onPress={
-                  config === undefined
-                    ? undefined
-                    : () =>
-                        openForm(
-                          { kind: "edit", name: row.name, config },
-                          editable.map((cell) => cell.environment.environmentId),
-                        )
-                }
+                chevron={edit !== null}
+                onPress={edit === null ? undefined : () => openForm(edit.mode, edit.environmentIds)}
               />
             );
           })}

@@ -80,6 +80,15 @@ export function createApprovalPromptQueue<P extends { readonly pairingLinkId: st
         known.delete(prompt.pairingLinkId);
       }
     },
+    /** Shows a prompt the user asked for: now, or right after the one on screen. */
+    open(prompt: P) {
+      if (showing?.prompt.pairingLinkId === prompt.pairingLinkId) return;
+      const index = waiting.findIndex((entry) => entry.pairingLinkId === prompt.pairingLinkId);
+      if (index >= 0) waiting.splice(index, 1);
+      known.add(prompt.pairingLinkId);
+      waiting.unshift(prompt);
+      next();
+    },
     offer(prompts: ReadonlyArray<P>) {
       for (const prompt of prompts) {
         if (known.has(prompt.pairingLinkId)) continue;

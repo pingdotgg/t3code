@@ -334,7 +334,8 @@ const make = Effect.gen(function* () {
       }
       const inheritedOptions =
         instanceId === inherited.instanceId && model === inherited.model
-          ? inherited.options
+          ? // Unset here stays unset there, where omitted options mean the ones saved there.
+            (inherited.options ?? [])
           : undefined;
       // Only full access may pick an agent's own mode there, and the other side cannot see
       // that this thread already runs in one. Below that the task starts in the agent's default.
@@ -705,17 +706,82 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * The last reply `runId` gave on the task's thread there, which is its
-   * result, read whole however long it is. A failed run prefers its error
-   * from the activity view over an earlier reply, without taking another run's.
-   * Led by a note when its provider reported running another model than it asked for.
+   * Finds the last reply and error of `runId` on the task's thread there, newest page first.
+   * Items are stored in run order, so the read ends at the result or at an earlier run's item.
    */
-  const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
+  const findNewestFirst = Effect.fnUntraced(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
     runId: RunId | null,
-    failed = false,
-    probeSuccess = true,
+    failed: boolean,
+  ) {
+    let reply: OrchestratorMcpThreadTimelineItem | undefined;
+    let error: OrchestratorMcpThreadTimelineItem | undefined;
+    let run: OrchestratorMcpThreadRun | undefined;
+    let olderRuns: ReadonlySet<RunId> = new Set();
+    let seen = false;
+    let oldest: OrchestratorMcpThreadTimelineItem | undefined;
+    let beforePosition = Number.MAX_SAFE_INTEGER;
+    while (true) {
+      const read = yield* forwarding.readThread(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        view: failed ? "activity" : "messages",
+        limit: 100,
+        beforePosition,
+        // Only the newest page is likely to hold the result; a later one is read for its ids.
+        ...(oldest === undefined
+          ? { runLimit: 50, maxCharsPerItem: 20_000 }
+          : { maxCharsPerItem: 1 }),
+      });
+      // Pages overlap by one item. Without it, a late item of an older run moved the positions.
+      if (oldest !== undefined && !read.items.some((item) => item.itemId === oldest?.itemId)) {
+        reply = undefined;
+        seen = false;
+        oldest = undefined;
+        beforePosition = Number.MAX_SAFE_INTEGER;
+        continue;
+      }
+      // Nothing is newer than the newest page, so this peer ignored the cursor and read forward.
+      if (beforePosition === Number.MAX_SAFE_INTEGER && read.hasMore) return undefined;
+      const current = read.recentRuns.find((candidate) => candidate.runId === runId);
+      if (current !== undefined) {
+        run = current;
+        olderRuns = new Set(
+          read.recentRuns
+            .filter((candidate) => candidate.ordinal < current.ordinal)
+            .map((candidate) => candidate.runId),
+        );
+      }
+      const own = read.items.filter((item) => runId === null || item.runId === runId);
+      reply ??= own.findLast((item) => item.type === "assistant_message");
+      if (failed) error = own.findLast((item) => item.type === "error");
+      if ((failed ? error : reply) !== undefined) break;
+      // A steer can wait among another run's items, so a user message marks no boundary.
+      const placed = read.items.filter(
+        (item) => item.runId !== null && item.type !== "user_message",
+      );
+      seen ||= placed.some((item) => item.runId === runId);
+      if (placed.some((item) => item.runId !== null && olderRuns.has(item.runId))) break;
+      if (runId !== null && seen && placed[0] !== undefined && placed[0].runId !== runId) break;
+      oldest = read.items[0];
+      if (oldest === undefined || read.earlierPosition == null) break;
+      // An item too large to share a page with the next one is stepped over instead.
+      if (oldest.position + 1 < beforePosition) beforePosition = oldest.position + 1;
+      else {
+        beforePosition = oldest.position;
+        oldest = undefined;
+      }
+    }
+    return { reply, error, run };
+  });
+
+  /** The same for a peer too old to page backwards: scans the thread from its start. */
+  const findOldestFirst = Effect.fnUntraced(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    runId: RunId | null,
+    failed: boolean,
+    probeSuccess: boolean,
   ) {
     let reply: OrchestratorMcpThreadTimelineItem | undefined;
     let error: OrchestratorMcpThreadTimelineItem | undefined;
@@ -772,7 +838,28 @@ const make = Effect.gen(function* () {
       afterPosition = read.nextPosition;
       remainingItems = read.thread.itemCount - afterPosition - 1;
     }
-    reply = error ?? reply;
+    return { reply, error, run };
+  });
+
+  /**
+   * The last reply `runId` gave on the task's thread there, which is its
+   * result, read whole however long it is. A failed run prefers its error
+   * from the activity view over an earlier reply, without taking another run's.
+   * Led by a note when its provider reported running another model than it asked for.
+   */
+  const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    runId: RunId | null,
+    failed = false,
+    probeSuccess = true,
+  ) {
+    const newestFirst = yield* findNewestFirst(scope, remote, runId, failed).pipe(
+      Effect.catchIf(PeerForwarding.refusesBeforePosition, () => Effect.undefined),
+    );
+    const { run, error, ...found } =
+      newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
+    const reply = error ?? found.reply;
     const executedModel = run?.executedModel ?? undefined;
     if (reply === undefined) return { text: undefined, executedModel };
     let text = reply.text ?? "";

@@ -1,5 +1,6 @@
 import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 
+import { type ArgumentRow, commandArgumentsEqual } from "./argumentRows.ts";
 import {
   type ProviderInstanceDescription,
   withProviderAccentColor,
@@ -7,7 +8,6 @@ import {
   withProviderDisplayName,
 } from "./providerInstanceSettings.ts";
 import {
-  commandArgumentsEqual,
   configuredCommandArgs,
   nextProviderConfigWithFieldValue,
   readProviderConfigString,
@@ -15,15 +15,9 @@ import {
 import { normalizeProviderAccentColor } from "./state/providerInstanceDisplay.ts";
 
 const HEX_COLOR = /^#[\da-f]{6}$/i;
-let addedArguments = 0;
 
 /** A text setting of the instance page: one of its own, or a driver field by key. */
 export type ProviderTextId = "displayName" | "accentColor" | `config.${string}`;
-
-export interface ProviderArgumentRow {
-  readonly id: string;
-  readonly value: string;
-}
 
 /**
  * Text typed on an instance's page and not saved yet. It holds only what differs from the saved
@@ -31,7 +25,7 @@ export interface ProviderArgumentRow {
  */
 export interface ProviderInstanceDraft {
   readonly texts: Readonly<Partial<Record<ProviderTextId, string>>>;
-  readonly args: ReadonlyArray<ProviderArgumentRow> | null;
+  readonly args: ReadonlyArray<ArgumentRow> | null;
   /** Changes when a text is replaced from outside its input, which then has to be mounted again. */
   readonly revision: number;
 }
@@ -74,7 +68,7 @@ export function withoutProviderDraftText(
   return { ...draft, texts, revision: draft.revision + 1 };
 }
 
-const savedArgumentRows = (instance: ProviderInstanceConfig): ReadonlyArray<ProviderArgumentRow> =>
+const savedArgumentRows = (instance: ProviderInstanceConfig): ReadonlyArray<ArgumentRow> =>
   configuredCommandArgs(instance.config).map((value, index) => ({
     id: `${index}:${value}`,
     value,
@@ -83,17 +77,12 @@ const savedArgumentRows = (instance: ProviderInstanceConfig): ReadonlyArray<Prov
 export const providerArgumentRows = (
   draft: ProviderInstanceDraft,
   instance: ProviderInstanceConfig,
-): ReadonlyArray<ProviderArgumentRow> => draft.args ?? savedArgumentRows(instance);
-
-export const newProviderArgument = (): ProviderArgumentRow => ({
-  id: `added:${addedArguments++}`,
-  value: "",
-});
+): ReadonlyArray<ArgumentRow> => draft.args ?? savedArgumentRows(instance);
 
 export function withProviderDraftArguments(
   draft: ProviderInstanceDraft,
   instance: ProviderInstanceConfig,
-  rows: ReadonlyArray<ProviderArgumentRow>,
+  rows: ReadonlyArray<ArgumentRow>,
 ): ProviderInstanceDraft {
   const saved = savedArgumentRows(instance);
   const unchanged =

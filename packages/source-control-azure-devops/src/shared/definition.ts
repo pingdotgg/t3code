@@ -9,11 +9,14 @@ import {
   parseIssuePath,
   parseCommitPath,
   remoteWebOrigin,
+  repositoryUrlFromPagePath,
 } from "@t3tools/source-control-core/shared/definition";
 import { icon } from "./icon.ts";
 
 // Azure DevOps Server runs on any hostname; its `_git` route identifies it.
 const CHANGE_REQUEST_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/pullrequest\/(\d+)(?:\/|$)/u;
+// `_git/_full/{repo}` and `_git/_optimized/{repo}` are clone URLs, so they stay as written.
+const REPOSITORY_PAGE_PATH = /^\/((?:[^/]+\/)*_git\/(?!_(?:full|optimized)(?:\/|$))[^/]+)/u;
 const COMMIT_PATH = /^\/((?:[^/]+\/)*_git\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 // Work items belong to the project: /{organization}/{project}/_workitems/edit/{id}.
 const WORK_ITEM_PATH = /^\/([^/]+\/[^/]+)\/_workitems\/edit\/(\d+)(?:\/|$)/u;
@@ -117,6 +120,9 @@ export const definition = defineSourceControl({
     return buildCommitUrl({ ...input, host, repository: path.join("/") }, "commit");
   },
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
+  // Elsewhere any path below `_git` may be a nested clone URL or another host's page.
+  repositoryUrlFromPage: (url, known) =>
+    known ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
   // Servers on different ports are different servers, so a port stays in the link.
   parseChangeRequestUrl: (url) => {
     const link = parseChangeRequestPath(url, CHANGE_REQUEST_PATH);

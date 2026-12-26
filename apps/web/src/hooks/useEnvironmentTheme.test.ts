@@ -13,7 +13,13 @@ const refreshTheme = vi.hoisted(() => vi.fn());
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { getThemeDefinition, publishedThemeDefinitions } from "../themePalette";
+import {
+  createVividThemeColors,
+  getStandardThemeColors,
+  getThemeDefinition,
+  publishedThemeDefinitions,
+  toCanonicalThemeColor,
+} from "../themePalette";
 
 const NIGHTFALL_THEME = {
   id: "nightfall",
@@ -50,6 +56,24 @@ describe("environment themes", () => {
       "partial",
       "light-variant",
     ]);
+    const [nightfall, partial, lightVariant] = definitions;
+    expect(nightfall?.colors).toEqual(
+      createVividThemeColors("dark", NIGHTFALL_THEME.canvas, NIGHTFALL_THEME.accent),
+    );
+    expect(partial?.colors).toEqual({
+      ...getStandardThemeColors("dark"),
+      canvas: "#000000",
+      chrome: "#000000",
+      toolbar: "#000000",
+      terminalBackground: "#000000",
+      messageSurface: "#1e1e1e",
+      text: toCanonicalThemeColor("#ffffff"),
+    });
+    expect(lightVariant?.variants?.light).toEqual({
+      ...getStandardThemeColors("light"),
+      messageSurface: "#ebebed",
+      canvas: toCanonicalThemeColor("#eff1f5"),
+    });
   });
 
   // Routes without the old root sync component (/connect, prompt-link landings) never saw them.

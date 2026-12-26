@@ -21,6 +21,7 @@ import {
   CodexSettings,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -84,6 +85,7 @@ const METADATA_READ_BYTES = 8 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 1024 * 1024;
 const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
+const MAX_CODEX_GLOBAL_STATE_BYTES = 32 * 1024 * 1024;
 
 const MAX_TRANSCRIPTS_PER_SOURCE = 5000;
 const SOURCE_CONCURRENCY = 3;
@@ -113,6 +115,9 @@ const MAX_GIT_FILE_BYTES = 1024 * 1024;
 // Reads run concurrently, so each phase waits one deadline per batch of this
 // many blocked files rather than one per blocked file.
 const GIT_FILE_READ_CONCURRENCY = 16;
+// Files per child process. One blocked file costs its batch a deadline, then each file is read alone.
+const GIT_FILE_BATCH_SIZE = 16;
+const MAX_GIT_FILE_BATCH_BYTES = 4 * MAX_GIT_FILE_BYTES;
 // A blocked path is skipped for a while, then read again in case it was fixed.
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
 const MAX_BLOCKED_GIT_FILE_PATHS = 1024;
@@ -225,8 +230,33 @@ const compareTranscriptsNewestFirst = (
 const COMPRESSED_TRANSCRIPT_SUFFIX = ".jsonl.zst";
 const isCompressedTranscript = (filePath: string) =>
   filePath.endsWith(COMPRESSED_TRANSCRIPT_SUFFIX);
-// Codex records a chat's project only here; moving a chat leaves its rollout cwd unchanged.
+// Codex records a chat's project here, not in the rollout; moving a chat leaves its cwd unchanged.
 const CODEX_STATE_DATABASE = "state_5.sqlite";
+// Codex Desktop records a move into a local project only in its own global state. Older versions
+// used the JSON file; newer ones use SQLite and leave a stale JSON file behind.
+const CODEX_GLOBAL_STATE_DATABASE = ".codex-global-state.sqlite";
+const CODEX_GLOBAL_STATE_JSON = ".codex-global-state.json";
+const CodexGlobalStateEntries = Schema.Record(Schema.String, Schema.Unknown);
+const decodeCodexGlobalStateJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      "thread-project-assignments": CodexGlobalStateEntries,
+      "local-projects": CodexGlobalStateEntries,
+    }),
+  ),
+);
+const decodeCodexGlobalStateRows = Schema.decodeUnknownOption(
+  Schema.Struct({
+    "thread-project-assignments": Schema.fromJsonString(CodexGlobalStateEntries),
+    "local-projects": Schema.fromJsonString(CodexGlobalStateEntries),
+  }),
+);
+const decodeCodexProjectAssignment = Schema.decodeUnknownOption(
+  Schema.Struct({ projectKind: Schema.Literal("local"), projectId: Schema.String }),
+);
+const decodeCodexLocalProject = Schema.decodeUnknownOption(
+  Schema.Struct({ rootPaths: Schema.Array(Schema.String) }),
+);
 const decodeCodexSessionIndexEntry = Schema.decodeUnknownOption(
   Schema.fromJsonString(CodexSessionIndexEntry),
 );
@@ -1263,14 +1293,50 @@ export const make = Effect.gen(function* () {
   ) {
     const unique = Array.from(new Set(filePaths));
     const now = yield* Clock.currentTimeMillis;
+    const isBlocked = (filePath: string) => (blockedGitFilePaths.get(filePath) ?? 0) > now;
+    const batched = new Map<string, string>();
+    if (!isWindows && unique.length > 1) {
+      yield* Effect.forEach(
+        Arr.chunksOf(
+          unique.filter((filePath) => !isBlocked(filePath)),
+          GIT_FILE_BATCH_SIZE,
+        ),
+        (batch) =>
+          processRunner
+            .run({
+              command: "sh",
+              // Text files hold no NUL, so one after each file keeps them apart.
+              args: ["-c", `for f do cat -- "$f" || exit 1; printf '\\0'; done`, "sh", ...batch],
+              timeout: GIT_FILE_READ_DEADLINE,
+              timeoutBehavior: "timedOutResult",
+              maxOutputBytes: MAX_GIT_FILE_BATCH_BYTES,
+              outputMode: "truncate",
+            })
+            .pipe(
+              Effect.map((result) => {
+                if (result.timedOut || result.code !== 0 || result.stdoutTruncated) return;
+                const texts = result.stdout.split("\0");
+                if (texts.length !== batch.length + 1) return;
+                batch.forEach((filePath, index) => {
+                  const text = texts[index]!;
+                  if (Buffer.byteLength(text) <= MAX_GIT_FILE_BYTES) batched.set(filePath, text);
+                });
+              }),
+              Effect.ignore,
+            ),
+        { concurrency: GIT_FILE_READ_CONCURRENCY, discard: true },
+      );
+    }
     const contents = yield* Effect.forEach(
       unique,
       (filePath) => {
+        const text = batched.get(filePath);
+        if (text !== undefined) return Effect.succeed(text);
         // No privacy prompts or FIFOs to block open() here.
         if (isWindows) {
           return fileSystem.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
         }
-        if ((blockedGitFilePaths.get(filePath) ?? 0) > now) return Effect.succeed("");
+        if (isBlocked(filePath)) return Effect.succeed("");
         blockedGitFilePaths.delete(filePath);
         return processRunner
           .run({
@@ -1863,39 +1929,102 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const readCodexProjectRoots = Effect.fn("AgentSessionScanner.readCodexProjectRoots")(function* (
-    homePath: string,
+  const readCodexRows = Effect.fn("AgentSessionScanner.readCodexRows")(function* (
+    databasePath: string,
+    query: string,
+    limit: number,
   ) {
-    const rootsByThread = new Map<string, Array<string>>();
-    const databasePath = path.join(homePath, CODEX_STATE_DATABASE);
     return yield* Effect.try({
       try: () => {
         const database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
         try {
           database.exec("PRAGMA busy_timeout = 100");
-          const rows = database
-            .prepare(
-              `SELECT threads.id AS id, project_roots.path AS path
-               FROM threads JOIN project_roots ON project_roots.project_id = threads.project_id
-               ORDER BY threads.rowid DESC, project_roots.position LIMIT ?`,
-            )
-            .all(MAX_CODEX_PROJECT_ROOT_ROWS);
-          for (const { id, path: root } of rows) {
-            if (typeof id !== "string" || typeof root !== "string" || root.trim().length === 0) {
-              continue;
-            }
-            const roots = rootsByThread.get(id);
-            if (roots === undefined) rootsByThread.set(id, [root]);
-            else roots.push(root);
-          }
-          return rootsByThread;
+          return database.prepare(query).all(limit);
         } finally {
           database.close();
         }
       },
       catch: (cause) => new CodexStateReadError({ databasePath, cause }),
-    }).pipe(Effect.orElseSucceed((): ReadonlyMap<string, ReadonlyArray<string>> => new Map()));
+    }).pipe(Effect.orElseSucceed(() => []));
   });
+
+  const readCodexGlobalStateJson = Effect.fn("AgentSessionScanner.readCodexGlobalStateJson")(
+    function* (homePath: string) {
+      const filePath = path.join(homePath, CODEX_GLOBAL_STATE_JSON);
+      const stats = yield* statOption(filePath);
+      if (
+        Option.isNone(stats) ||
+        stats.value.type !== "File" ||
+        Number(stats.value.size) > MAX_CODEX_GLOBAL_STATE_BYTES
+      ) {
+        return Option.none();
+      }
+      const contents = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
+      return Option.flatMap(contents, decodeCodexGlobalStateJson);
+    },
+  );
+
+  const readCodexProjectRoots = Effect.fn("AgentSessionScanner.readCodexProjectRoots")(function* (
+    homePath: string,
+  ) {
+    const rootsByThread = new Map<string, Array<string>>();
+    const rows = yield* readCodexRows(
+      path.join(homePath, CODEX_STATE_DATABASE),
+      `SELECT threads.id AS id, project_roots.path AS path
+       FROM threads JOIN project_roots ON project_roots.project_id = threads.project_id
+       ORDER BY threads.rowid DESC, project_roots.position LIMIT ?`,
+      MAX_CODEX_PROJECT_ROOT_ROWS,
+    );
+    for (const { id, path: root } of rows) {
+      if (typeof id !== "string" || typeof root !== "string" || root.trim().length === 0) {
+        continue;
+      }
+      const roots = rootsByThread.get(id);
+      if (roots === undefined) rootsByThread.set(id, [root]);
+      else roots.push(root);
+    }
+    return rootsByThread;
+  });
+
+  const readCodexDesktopProjectRoots = Effect.fn(
+    "AgentSessionScanner.readCodexDesktopProjectRoots",
+  )(function* (homePath: string) {
+    const rootsByThread = new Map<string, ReadonlyArray<string>>();
+    const databasePath = path.join(homePath, CODEX_GLOBAL_STATE_DATABASE);
+    // An existing database that cannot be read, such as a locked one, must not revive the stale JSON.
+    const databaseExists = yield* fileSystem
+      .exists(databasePath)
+      .pipe(Effect.orElseSucceed(() => true));
+    const globalState = databaseExists
+      ? decodeCodexGlobalStateRows(
+          Object.fromEntries(
+            (yield* readCodexRows(
+              databasePath,
+              `SELECT key, value FROM settings
+               WHERE scope = 'global' AND key IN ('thread-project-assignments', 'local-projects')
+                 AND length(value) <= ?`,
+              MAX_CODEX_GLOBAL_STATE_BYTES,
+            )).map(({ key, value }) => [key, value]),
+          ),
+        )
+      : yield* readCodexGlobalStateJson(homePath);
+    if (Option.isNone(globalState)) return rootsByThread;
+    const localProjects = new Map(Object.entries(globalState.value["local-projects"]));
+    for (const [threadId, value] of Object.entries(
+      globalState.value["thread-project-assignments"],
+    )) {
+      const roots = decodeCodexProjectAssignment(value).pipe(
+        Option.flatMap(({ projectId }) => decodeCodexLocalProject(localProjects.get(projectId))),
+        Option.map(({ rootPaths }) => rootPaths.filter((root) => root.trim().length > 0)),
+        Option.getOrElse((): Array<string> => []),
+      );
+      if (roots.length > 0) rootsByThread.set(threadId, roots);
+    }
+    return rootsByThread;
+  });
+
+  const isMovableScratchPath = (resolved: string) =>
+    isScratchPath(resolved) && !isT3OwnedPath(resolved);
 
   // Only chats left in a scratch folder, such as Codex's, take their project's root; T3's own stay excluded.
   const projectCwd = Effect.fnUntraced(function* (
@@ -1904,7 +2033,7 @@ export const make = Effect.gen(function* () {
   ) {
     if (projectRoots === undefined) return cwd;
     const resolved = path.resolve(expandHomePath(cwd, homeDir));
-    if (!isScratchPath(resolved) || isT3OwnedPath(resolved)) return cwd;
+    if (!isMovableScratchPath(resolved)) return cwd;
     const realCwd = yield* realPathOf(resolved);
     return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoots[0]!;
   });
@@ -2062,20 +2191,43 @@ export const make = Effect.gen(function* () {
       }
     >();
 
-    for (const transcript of transcripts) {
+    const desktopRootsByHome = new Map<string, ReadonlyMap<string, ReadonlyArray<string>>>();
+    // Read only once a scratch chat has no other project, so most scans never open Desktop's state.
+    const withDesktopProjectRoots = Effect.fnUntraced(function* (
+      transcript: TranscriptCandidate,
+      cwd: string,
+    ) {
+      const threadId = codexThreadId(transcript.filePath);
+      if (
+        source !== "codex" ||
+        transcript.projectRoots !== undefined ||
+        threadId === undefined ||
+        !isMovableScratchPath(path.resolve(expandHomePath(cwd, homeDir)))
+      ) {
+        return transcript;
+      }
+      const desktopRoots =
+        desktopRootsByHome.get(transcript.homePath) ??
+        (yield* readCodexDesktopProjectRoots(transcript.homePath));
+      desktopRootsByHome.set(transcript.homePath, desktopRoots);
+      return { ...transcript, projectRoots: desktopRoots.get(threadId) };
+    });
+
+    for (const candidate of transcripts) {
       // Unchanged imported transcripts keep their import cwd, so they never spend the read budget.
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
       const rolloutCwd =
         (source === "codex"
           ? undefined
-          : importedByFile.get(`${transcript.providerInstanceId}\0${transcript.filePath}`)
+          : importedByFile.get(`${candidate.providerInstanceId}\0${candidate.filePath}`)
         )?.find(
           (imported) =>
             imported.source.provider === source &&
-            sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+            sameTranscriptIdentity(imported.source, candidate.identity),
+        )?.cwd ?? (yield* readCwd(source, candidate, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
+      const transcript = yield* withDesktopProjectRoots(candidate, rolloutCwd);
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
       const existing = byOwnerAndCwd.get(key);

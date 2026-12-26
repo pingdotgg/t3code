@@ -59,6 +59,7 @@ describe("composer attachment files", () => {
 
   it("sends images with any generic MIME type as images typed by their extension", () => {
     for (const type of ["binary/octet-stream", "application/unknown"]) {
+      expect(classifyComposerAttachmentFile({ name: "photo.HEIC", type })).toBe("image");
       const file = new File(["png"], "screenshot.png", { type });
       expect(classifyComposerAttachmentFile(file)).toBe("image");
       expect(normalizeComposerImageFileMimeType(file).type).toBe("image/png");

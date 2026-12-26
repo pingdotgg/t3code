@@ -1,3 +1,4 @@
+import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -63,6 +64,8 @@ export type AddProjectRoutes = {
 export type DetailRoutes = AddProjectRoutes & {
   /** A new-thread draft (`state/newChat.ts`); its first message creates the thread. */
   NewChat: undefined;
+  /** Pushed over the chat that ran `/wrapped`, so Back returns to it. */
+  Wrapped: undefined;
   /** The draft's pickers: branch, the worktree's repository checklist, project and environment. */
   NewChatBranch: undefined;
   NewChatRepositories: undefined;
@@ -90,12 +93,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly path?: string;
     /** A draft line comment written on an older head; the next line pressed moves it there. */
     readonly replacingDraftId?: string;
-    /** Lines of `path` drawn selected, as a review guide excerpt opens them. */
-    readonly focus?: {
-      readonly side: "old" | "new";
-      readonly start: number;
-      readonly end: number;
-    };
+    /** Lines of `path` drawn selected, as a guide excerpt or a comment on a line opens them. */
+    readonly focus?: GuideDiffFocus | undefined;
   };
   /** One stop of the pull request's review guide, from the guide it was opened in. */
   PullRequestGuideStop: DetailRoutes["PullRequest"] & {
@@ -160,6 +159,7 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** An agent's HTML render full screen. */
   HtmlRender: {
+    readonly citeItemId?: TurnItemId;
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly attachmentId: string;
@@ -327,8 +327,10 @@ export type SettingsRoutes = {
   Settings: undefined;
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
-  /** Without an environment, the page lets the user pick one. */
-  Access: { readonly environmentId?: EnvironmentId } | undefined;
+  Access: undefined;
+  AccessPermissions: undefined;
+  /** One client, by its row's key; `everywhere` shows it past the Settings filter. */
+  AccessClient: { readonly clientKey: string; readonly everywhere?: boolean };
   PairingLink: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
   AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
@@ -348,7 +350,21 @@ export type SettingsRoutes = {
   /** One provider account on several environments, by the keys of its row. */
   ProviderEnvironments: { readonly accountKeys: ReadonlyArray<string> };
   Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
+  ProviderModels: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+  };
+  /** The custom model form and its pages, on the draft `startCustomModel` made. */
+  CustomModel: undefined;
+  CustomModelOption: { readonly optionKey: string };
+  CustomModelChoice: { readonly optionKey: string; readonly choiceKey: string };
+  CustomModelCopy: undefined;
   /** Forms over the Provider page, which holds the instance they save to. */
+  ProviderSessions: {
+    readonly environmentId: EnvironmentId;
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId?: ProjectId;
+  };
   ProviderSecret: {
     readonly environmentId: EnvironmentId;
     readonly instanceId: ProviderInstanceId;
@@ -360,7 +376,20 @@ export type SettingsRoutes = {
     /** Null adds one. */
     readonly name: string | null;
   };
-  ClaudeAccount: undefined;
+  /** One place quotas are read from, by its row's key. */
+  UsageSource: { readonly sourceKey: string };
+  UsageSourceForm: undefined;
+  TextGenerator: { readonly generatorKey: string };
+  TextGeneratorForm: undefined;
+  TextGeneratorModels: { readonly generatorKey: string };
+  /** The Add provider sheet and its pages, on the form `startAddProvider` made. */
+  AddProvider: undefined;
+  AddProviderEnvironments: undefined;
+  AddProviderAgent: undefined;
+  AddProviderDetails: undefined;
+  AddProviderSecret: { readonly settingId: string };
+  AddProviderVariable: { readonly variableId: number };
+  AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;
@@ -414,6 +443,7 @@ export type UsageRoutes = {
     readonly windowKind: "session" | "weekly" | "monthly" | "other";
     readonly environmentIds: readonly string[] | null;
   };
+  Wrapped: undefined;
 };
 
 /** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */
