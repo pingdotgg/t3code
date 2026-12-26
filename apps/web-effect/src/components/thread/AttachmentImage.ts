@@ -22,6 +22,7 @@ import { attachmentUrl, ExpandImages, guestAttachmentUrl } from "./attachmentCom
 import { SnapShotDetails } from "./SnapShotDetails.ts";
 import { DecodeImageFallback, decodableImageKind } from "../files/imageDecode.ts";
 import { VoiceNote } from "../media/VoiceNote.ts";
+import { CancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
 
 const NaturalSize = Schema.Struct({ width: Schema.Number, height: Schema.Number });
 
@@ -303,6 +304,7 @@ export const AttachmentImage = Html.component({
           .children(
             h.span.class("truncate text-xs text-muted-foreground").children(name),
             h.audio
+              .onMount(CancelDetachedMedia({}))
               .attr("src", model.url)
               .attr("controls", "")
               .attr("preload", "metadata")

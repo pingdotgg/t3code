@@ -15,7 +15,7 @@ import { MARKDOWN_AUDIO_TAG } from "../../lib/markdown/images.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { LucideIcon } from "../../ui/index.ts";
 import { mergeClasses } from "../../ui/internal.ts";
-import { cancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
+import { cancelDetachedMedia, pauseOtherAudio } from "../../lib/cancelDetachedMedia.ts";
 
 // apps/web InlineAudioPreview and its compact AudioChip: audio in chat markdown is a file chip
 // that plays in place. It loads nothing until it scrolls into view; a host file then asks its
@@ -82,7 +82,13 @@ export const AttachAudio = Mount.makeStream(
         ["canplay", () => report({ _tag: "ready", duration: null })],
         ["durationchange", () => report({ _tag: "duration", duration: finite(audio.duration) })],
         ["timeupdate", () => report({ _tag: "time", elapsed: audio.currentTime })],
-        ["play", () => report({ _tag: "playing", playing: true })],
+        [
+          "play",
+          () => {
+            pauseOtherAudio(audio);
+            report({ _tag: "playing", playing: true });
+          },
+        ],
         ["pause", () => report({ _tag: "playing", playing: false })],
         ["ended", () => report({ _tag: "playing", playing: false })],
         ["error", () => report({ _tag: "error" })],

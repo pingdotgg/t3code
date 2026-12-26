@@ -10,15 +10,39 @@ import * as Stream from "effect/Stream";
 export const cancelDetachedMedia = (media: HTMLMediaElement) =>
   queueMicrotask(() => {
     if (media.isConnected) return;
+    if (playingAudio === media) playingAudio = null;
     media.removeAttribute("src");
     media.load();
   });
 
+let playingAudio: HTMLMediaElement | null = null;
+
+/**
+ * apps/web's pauseOtherAudio: starting an audio file pauses the one already playing. A module
+ * variable, not a document listener: a popped-out thread plays in its own document.
+ */
+export const pauseOtherAudio = (audio: HTMLMediaElement) => {
+  if (playingAudio !== audio) playingAudio?.pause();
+  playingAudio = audio;
+};
+
+/** Cancels a removed element's download; an audio element also plays alone. */
 export const CancelDetachedMedia = Mount.makeStream(
   "CancelDetachedMedia",
   { args: {} },
   (media: HTMLMediaElement) =>
-    Stream.callback<never>(() =>
-      Effect.acquireRelease(Effect.void, () => Effect.sync(() => cancelDetachedMedia(media))),
-    ),
+    Stream.callback<never>(() => {
+      const play = () => pauseOtherAudio(media);
+      const audio = media instanceof HTMLAudioElement;
+      return Effect.acquireRelease(
+        Effect.sync(() => {
+          if (audio) media.addEventListener("play", play);
+        }),
+        () =>
+          Effect.sync(() => {
+            if (audio) media.removeEventListener("play", play);
+            cancelDetachedMedia(media);
+          }),
+      );
+    }),
 );
