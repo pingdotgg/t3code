@@ -882,3 +882,84 @@ it.effect(
     });
   },
 );
+
+it.effect("a pooled reset re-reads its account until the usage drops, then warns", () => {
+  const hub = UsageLimitSourceId.make("hub");
+  // Consumed one per usage read of the redeemed account; the last one repeats.
+  let redeemedReads: number[] = [80];
+  let otherReads = 0;
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => {
+      const reply = (body: unknown) =>
+        HttpClientResponse.fromWeb(request, Response.json(body as object));
+      const { pathname } = new URL(request.url);
+      if (pathname.endsWith("/auth-files")) {
+        return reply({
+          files: ["redeemed", "other"].map((id) => ({ id, auth_index: id, provider: "codex" })),
+        });
+      }
+      if (!pathname.endsWith("/api-call")) return reply({ models: [] });
+      if (request.body._tag !== "Uint8Array") throw new Error("Expected a JSON body");
+      const call = JSON.parse(new TextDecoder().decode(request.body.body));
+      const upstream = (body: unknown) => reply({ status_code: 200, body: JSON.stringify(body) });
+      if (call.url.endsWith("/consume")) return upstream({ code: "reset" });
+      if (call.url.endsWith("/rate-limit-reset-credits")) return upstream({ credits: [] });
+      let usedPercent = 50;
+      if (call.auth_index === "other") otherReads += 1;
+      else usedPercent = redeemedReads.length > 1 ? redeemedReads.shift()! : redeemedReads[0]!;
+      return upstream({
+        rate_limit: {
+          secondary_window: { used_percent: usedPercent, limit_window_seconds: 604_800 },
+        },
+      });
+    }),
+  );
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    const redeem = Effect.fnUntraced(function* (reads: number[]) {
+      redeemedReads = [80];
+      yield* sources.refresh;
+      yield* TestClock.adjust("1 second");
+      redeemedReads = reads;
+      otherReads = 0;
+      const fiber = yield* sources
+        .consumeResetCredit({ sourceId: hub, accountId: "redeemed", creditId: "credit" })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 minute");
+      const result = yield* Fiber.join(fiber);
+      const accounts = (yield* sources.current)[0]!.accounts;
+      return {
+        result,
+        used: accounts.map((account) => account.usageLimits.windows[0]?.usedPercent),
+        otherReads,
+      };
+    });
+
+    expect(yield* redeem([80, 0])).toEqual({
+      result: { outcome: "reset" },
+      used: [0, 50],
+      otherReads: 1,
+    });
+    expect(yield* redeem([80])).toEqual({
+      result: { outcome: "reset", warning: expect.stringContaining("could not confirm") },
+      used: [80, 50],
+      otherReads: 1,
+    });
+  }).pipe(
+    Effect.provide(
+      layerUsageTestEnv(
+        {
+          usageLimitSources: {
+            [hub]: {
+              kind: "cliproxy",
+              url: "http://hub.test:8317",
+              managementKey: "management-secret",
+              enabled: true,
+            },
+          },
+        },
+        client,
+      ),
+    ),
+  );
+});

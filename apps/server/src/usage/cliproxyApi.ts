@@ -535,8 +535,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
     return { id: account.id, driver: provider.driver, ...reading };
   });
 
+  /** Reads every account, or only `accountId` when given. */
   const readAccounts = Effect.fn("CliproxyApi.readAccounts")(function* (
     hub: CliproxyHub,
+    accountId?: string,
   ): Effect.fn.Return<
     {
       readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
@@ -553,7 +555,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
     const readable = accounts.flatMap((account) => {
       const provider = HUB_PROVIDERS.get(account.provider);
-      return provider && !account.disabled ? [{ account, provider }] : [];
+      return provider && !account.disabled && (accountId ?? account.id) === account.id
+        ? [{ account, provider }]
+        : [];
     });
     const unreadProviders = [
       ...new Set(

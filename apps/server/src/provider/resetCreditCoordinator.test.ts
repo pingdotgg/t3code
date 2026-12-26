@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -81,25 +82,42 @@ describe("ResetCreditCoordinator", () => {
 
   it.effect("re-probes after a reset until the limits are fresh, then gives up", () =>
     Effect.gen(function* () {
-      const stale = { usageLimits: { checkedAt: "t0", windows: [] } };
+      const limits = (checkedAt: string, usedPercent: number) => ({
+        usageLimits: {
+          checkedAt,
+          windows: [{ id: "weekly", kind: "weekly" as const, label: "Weekly", usedPercent }],
+        },
+      });
+      const live = limits("live", 40);
+      const duringRetry = {
+        usageLimits: applyUsageLimitsUpdate({
+          previous: live.usageLimits,
+          update: limits("tick", 0).usageLimits,
+          checkedAt: "tick",
+        }),
+      };
       const run = (freshFrom: number) =>
         Effect.gen(function* () {
           const probes = yield* Ref.make(0);
           const refresh = Ref.updateAndGet(probes, (n) => n + 1).pipe(
-            Effect.map((n) =>
-              n >= freshFrom ? { usageLimits: { checkedAt: `t${n}`, windows: [] } } : stale,
-            ),
+            // Failed reads republish a live update, including one received during the retry loop.
+            Effect.map((n) => {
+              if (n === 1) return live;
+              if (n === 2) return duringRetry;
+              return limits(`t${n}`, n >= freshFrom ? 0 : 80);
+            }),
           );
           const fiber = yield* ResetCreditCoordinator.refreshAfterRedemption({
             outcome: "reset",
-            getSnapshot: Effect.succeed(stale),
+            before: limits("t0", 80),
+            getSnapshot: Effect.succeed(live),
             refresh,
           }).pipe(Effect.forkChild);
           yield* TestClock.adjust("1 minute");
           return { confirmed: yield* Fiber.join(fiber), probes: yield* Ref.get(probes) };
         });
 
-      assert.deepStrictEqual(yield* run(3), { confirmed: true, probes: 3 });
+      assert.deepStrictEqual(yield* run(4), { confirmed: true, probes: 4 });
       assert.deepStrictEqual(yield* run(Infinity), { confirmed: false, probes: 4 });
     }),
   );
