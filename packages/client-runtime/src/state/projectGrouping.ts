@@ -319,6 +319,20 @@ export function projectDisplayNamesByKey(
   );
 }
 
+/** Search the same name shown on a thread row, excluding scratch projects. */
+export function projectSearchTitlesByKey(
+  projects: ReadonlyArray<EnvironmentProject>,
+  displayNames: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const titles = new Map<string, string>();
+  for (const project of projects) {
+    if (project.isScratch) continue;
+    const key = `${project.environmentId}:${project.id}`;
+    titles.set(key, displayNames.get(key) ?? project.title);
+  }
+  return titles;
+}
+
 function singleGroupRenameTitle(
   groupKey: string,
   members: ReadonlyArray<

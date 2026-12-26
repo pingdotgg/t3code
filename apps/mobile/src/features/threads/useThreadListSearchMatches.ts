@@ -1,3 +1,4 @@
+import { projectSearchTitlesByKey } from "@t3tools/client-runtime/state/project-grouping";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -31,6 +32,7 @@ const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch & { readonly 
 export function useThreadListSearchMatches(input: {
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly projectDisplayNameByKey: ReadonlyMap<string, string>;
   readonly environmentLabelsById: ReadonlyMap<EnvironmentId, string>;
   readonly environmentIds: ReadonlyArray<EnvironmentId>;
   readonly projectRefs: ReadonlyArray<{
@@ -45,16 +47,8 @@ export function useThreadListSearchMatches(input: {
   const environmentLabelById =
     input.environmentLabelsById.size <= 1 ? undefined : input.environmentLabelsById;
   const projectTitleByKey = useMemo(
-    () =>
-      new Map(
-        input.projects
-          .filter((project) => !project.isScratch)
-          .map(
-            (project) =>
-              [scopedProjectKey(project.environmentId, project.id), project.title] as const,
-          ),
-      ),
-    [input.projects],
+    () => projectSearchTitlesByKey(input.projects, input.projectDisplayNameByKey),
+    [input.projects, input.projectDisplayNameByKey],
   );
   const environmentLabels =
     environmentLabelById === undefined

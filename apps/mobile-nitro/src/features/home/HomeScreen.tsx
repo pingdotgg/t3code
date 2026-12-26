@@ -69,6 +69,7 @@ import {
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
   pickableProjectGroups,
+  projectSearchTitlesByKey,
   sameProjects,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
@@ -852,14 +853,8 @@ function ChatsContent() {
   // several environments, their names. Nothing is built until a search starts.
   const searchProjectTitleByKey = useMemo(
     () =>
-      searching
-        ? new Map(
-            projects
-              .filter((project) => !project.isScratch)
-              .map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
-          )
-        : NO_PROJECT_TITLES,
-    [projects, searching],
+      searching ? projectSearchTitlesByKey(projects, projectDisplayNameByKey) : NO_PROJECT_TITLES,
+    [projects, projectDisplayNameByKey, searching],
   );
   const environmentCount = environments.length;
   const searchEnvironmentLabelById = environmentCount > 1 ? labelByEnvironmentId : undefined;
