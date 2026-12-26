@@ -97,6 +97,8 @@ const REMOTE_SILENT_SOCKET_MIN_NANOS = Duration.toNanosUnsafe("1 second");
 const REMOTE_SILENT_SOCKET_HOST_CHECKS = 5n;
 const REMOTE_SILENT_SOCKET_MAX_NANOS = Duration.toNanosUnsafe("2500 millis");
 const BACKOFF_RESET_AFTER_MS = 30_000;
+// Long enough for a message sent right before leaving the app.
+const CONNECTS_AFTER_LEAVING_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
@@ -401,6 +403,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
+  let leftAtMs: number | null = null;
+  const { appState } = wakeups;
+  if (appState !== undefined) {
+    const clock = yield* Clock.Clock;
+    const track = (current: string | null | undefined) => {
+      leftAtMs = current === "background" ? (leftAtMs ?? clock.currentTimeMillisUnsafe()) : null;
+    };
+    track(appState.current());
+    yield* Effect.acquireRelease(
+      Effect.sync(() => appState.onChange(track)),
+      (stop) => Effect.sync(stop),
+    );
+  }
   const resetRetryState = yield* Ref.make(false);
   const probeUnanswered = yield* Ref.make(false);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
@@ -1836,6 +1851,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (applicationActivated) {
           resetRetryLadder();
         }
+        continue;
+      }
+
+      // The system can cut a closed app's sockets whenever it suspends it, so a new one may not
+      // last and serves nobody. The return is a wakeup, which connects at once. A move to a
+      // better route goes on, since its live session waits for the replacement.
+      if (
+        !retryRequested &&
+        replacement === undefined &&
+        leftAtMs !== null &&
+        (yield* Clock.currentTimeMillis) - leftAtMs >= CONNECTS_AFTER_LEAVING_MS
+      ) {
+        yield* clearLease;
+        yield* setState(
+          connectingState(currentIntent, generation, failureCount + 1, latestFailure),
+        );
+        if (yield* waitForSignal) resetRetryLadder();
         continue;
       }
 
