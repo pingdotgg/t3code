@@ -194,54 +194,58 @@ export function ThreadMarkdownImageView(props: {
           </Pressable>
         </MediaActionsMenu>
       ) : (
-        <GalleryPresentationSource identifier={props.galleryIdentifier}>
-          <PresentationSource identifier={sourceIdentifier} style={{ alignSelf: "flex-start" }}>
-            <MediaActionsMenu media={mediaActions}>
-              <ZoomableImagePressable
-                key={props.sourceKey}
-                accessibilityRole="imagebutton"
-                accessibilityLabel={props.alt ?? gt`Markdown image`}
-                accessibilityHint={
-                  mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
-                }
-                onPress={() =>
-                  props.onPressPreview(
-                    withGallery({
-                      kind: "image",
-                      uri: props.uri!,
-                      name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
-                      sourceIdentifier,
-                      actionsSource: props.actionsSource,
-                    }),
-                  )
-                }
-                className="overflow-hidden rounded-[10px] bg-md-code-bg"
-                style={{ alignSelf: "flex-start", ...frameStyle }}
-              >
-                {props.format === "svg" ? (
-                  <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
-                ) : (
-                  <ThreadMarkdownImageRequest
-                    uri={props.uri}
-                    cacheKey={props.cacheKey}
-                    onLoad={(size) =>
-                      // Only the first decode counts: later loads report the bitmap
-                      // downsampled for the current frame (969 vs 970 wide), so keeping
-                      // them resizes the frame, which reloads the image, and so on.
-                      setDecoded((current) =>
-                        current?.sourceKey === props.sourceKey
-                          ? current
-                          : { sourceKey: props.sourceKey, size },
-                      )
-                    }
-                    onError={() => setFailure({ uri: props.uri, failed: true })}
-                  />
-                )}
-                <MediaSharingIndicator sharing={mediaActions.sharing} />
-              </ZoomableImagePressable>
-            </MediaActionsMenu>
-          </PresentationSource>
-        </GalleryPresentationSource>
+        <View style={{ alignSelf: "flex-start" }}>
+          <GalleryPresentationSource identifier={props.galleryIdentifier}>
+            <PresentationSource identifier={sourceIdentifier} style={{ alignSelf: "flex-start" }}>
+              <MediaActionsMenu media={mediaActions}>
+                <ZoomableImagePressable
+                  key={props.sourceKey}
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel={props.alt ?? gt`Markdown image`}
+                  accessibilityHint={
+                    mediaActions.actions.length > 0
+                      ? gt`Touch and hold for media actions`
+                      : undefined
+                  }
+                  onPress={() =>
+                    props.onPressPreview(
+                      withGallery({
+                        kind: "image",
+                        uri: props.uri!,
+                        name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
+                        sourceIdentifier,
+                        actionsSource: props.actionsSource,
+                      }),
+                    )
+                  }
+                  className="overflow-hidden rounded-[10px] bg-md-code-bg"
+                  style={{ alignSelf: "flex-start", ...frameStyle }}
+                >
+                  {props.format === "svg" ? (
+                    <ThreadMarkdownSvg ast={svgDocument?.ast ?? null} />
+                  ) : (
+                    <ThreadMarkdownImageRequest
+                      uri={props.uri}
+                      cacheKey={props.cacheKey}
+                      onLoad={(size) =>
+                        // Only the first decode counts: later loads report the bitmap
+                        // downsampled for the current frame (969 vs 970 wide), so keeping
+                        // them resizes the frame, which reloads the image, and so on.
+                        setDecoded((current) =>
+                          current?.sourceKey === props.sourceKey
+                            ? current
+                            : { sourceKey: props.sourceKey, size },
+                        )
+                      }
+                      onError={() => setFailure({ uri: props.uri, failed: true })}
+                    />
+                  )}
+                </ZoomableImagePressable>
+              </MediaActionsMenu>
+            </PresentationSource>
+          </GalleryPresentationSource>
+          <MediaSharingIndicator sharing={mediaActions.sharing} />
+        </View>
       )}
       {props.alt ? (
         <Text selectable className="text-xs text-foreground-muted">

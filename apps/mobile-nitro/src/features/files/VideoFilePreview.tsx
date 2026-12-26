@@ -273,7 +273,11 @@ function VideoActionBar(props: {
             alignItems: "center",
             justifyContent: "center",
           }}
-          style={props.dark ? { background, cornerRadius: 22 } : undefined}
+          style={
+            props.dark
+              ? { background: busy === "share" ? theme.screen : background, cornerRadius: 22 }
+              : undefined
+          }
         >
           {busy === "share" ? (
             <ActivityIndicator />
@@ -465,7 +469,8 @@ function VideoFile(
                 alignItems: "center",
                 justifyContent: "center",
               }}
-              style={{ background: MEDIA_SCRIM, cornerRadius: 18 }}
+              // The platform tints the spinner for the screen's background, not for a dark scrim.
+              style={{ background: theme.screen, cornerRadius: 18 }}
             >
               <ActivityIndicator />
             </View>

@@ -77,7 +77,7 @@ export function VideoAttachmentTile(props: {
               </AppText>
             </View>
           ) : null}
-          <MediaSharingIndicator sharing={mediaActions.sharing} />
+          <MediaSharingIndicator sharing={mediaActions.sharing} compact={props.compact} />
         </Pressable>
       </MediaActionsMenu>
     </PresentationSource>
