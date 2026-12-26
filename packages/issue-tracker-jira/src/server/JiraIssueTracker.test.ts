@@ -365,6 +365,43 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("keeps the newest events when the older change history cannot be read", () =>
+    Effect.gen(function* () {
+      const { tracker, requests } = fakeJira({
+        "GET /rest/api/3/issue/ENG-7": () =>
+          issue(
+            "ENG-7",
+            {},
+            {
+              changelog: {
+                total: 105,
+                histories: [
+                  {
+                    id: "h104",
+                    author: THEO,
+                    created: "2026-07-01T10:00:00.000+0000",
+                    items: [{ field: "labels", fromString: "", toString: "newest" }],
+                  },
+                ],
+              },
+            },
+          ),
+        "GET /rest/api/3/issue/ENG-7/changelog": () =>
+          Response.json({ errorMessages: ["Slow down"] }, { status: 429 }),
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ total: 0, comments: [] }),
+      });
+      const api = yield* tracker;
+      const changelogReads = () =>
+        requests.filter((request) => request.path.endsWith("/changelog")).length;
+      // A brief read is not for the issue page, so it leaves the older history unread.
+      yield* api.getIssue({ ...target, key: "ENG-7", brief: true });
+      expect(changelogReads()).toBe(0);
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      expect(changelogReads()).toBeGreaterThan(0);
+      expect(detail.events.map((event) => event.detail)).toEqual(["newest"]);
+    }),
+  );
+
   it.effect("moves an issue by the transition that leads to the named status", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({

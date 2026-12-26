@@ -322,6 +322,25 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           : Effect.succeed(label.trim()),
       );
 
+    /**
+     * The changes an issue read leaves out: Jira embeds only the newest. A failed read leaves
+     * the timeline with those, as the issue itself was read.
+     */
+    const olderHistories = (key: string, issue: JiraApi.JiraIssue) => {
+      const embedded = issue.changelog?.histories ?? [];
+      const missing = (issue.changelog?.total ?? 0) - embedded.length;
+      if (missing <= 0) return Effect.succeed<ReadonlyArray<JiraApi.JiraHistory>>([]);
+      const seen = new Set(embedded.map((entry) => entry.id));
+      return Effect.forEach(
+        Array.from({ length: Math.ceil(missing / JiraApi.PAGE) }, (_, page) => page * JiraApi.PAGE),
+        (startAt) => jira.getChangelog({ key, startAt }),
+        { concurrency: 5 },
+      ).pipe(
+        Effect.map((pages) => pages.flat().filter((entry) => !seen.has(entry.id))),
+        Effect.orElseSucceed((): ReadonlyArray<JiraApi.JiraHistory> => []),
+      );
+    };
+
     const api: StandaloneIssueTrackerApi = {
       kind: JiraApi.KIND,
       capabilities: CAPABILITIES,
@@ -395,10 +414,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
 
       getIssue: Effect.fn("JiraIssueTracker.getIssue")(function* (input) {
         const key = yield* requireKey("getIssue", input.key);
-        const [origin, issue, page, allowed, me] = yield* Effect.all(
+        const [origin, [issue, older], page, allowed, me] = yield* Effect.all(
           [
             jira.origin,
-            jira.getIssue(key),
+            jira.getIssue(key).pipe(
+              Effect.flatMap((issue) =>
+                // Only the issue page shows changes that old.
+                (input.brief === true ? Effect.succeed([]) : olderHistories(key, issue)).pipe(
+                  Effect.map((older) => [issue, older] as const),
+                ),
+              ),
+            ),
             jira.getComments({ key, startAt: 0, limit: COMMENTS_PAGE }),
             jira
               .permissions(key, [
@@ -433,7 +459,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
             ? { commentAudiences: true }
             : {}),
           commentsCursor: page.total > page.comments.length ? String(page.comments.length) : null,
-          events: toEvents(issue.changelog?.histories ?? []),
+          events: toEvents([...older, ...(issue.changelog?.histories ?? [])]),
           linkedPullRequests: [],
         };
       }),

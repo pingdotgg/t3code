@@ -23,7 +23,7 @@ import type { AdfNode } from "./adf.ts";
 
 export const KIND = IssueTrackerKind.make("jira");
 const REQUEST_TIMEOUT = "30 seconds";
-const PAGE = 100;
+export const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */
 const MAX_PAGES = 5;
 
@@ -80,7 +80,10 @@ const Issue = Schema.Struct({
     description: Schema.optional(Schema.Unknown),
   }),
   transitions: Schema.optional(Schema.Array(Transition)),
-  changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
+  /** The newest entries only; `total` counts them all. */
+  changelog: Schema.optional(
+    Schema.Struct({ histories: Schema.Array(History), total: Schema.optional(Schema.Number) }),
+  ),
 });
 export type JiraIssue = typeof Issue.Type;
 
@@ -193,8 +196,13 @@ export class JiraApi extends Context.Service<
       { readonly issues: ReadonlyArray<JiraIssue>; readonly nextPageToken: string | null },
       IssueTrackerError
     >;
-    /** With the description, the transitions the account may make, and the change history. */
+    /** With the description, the transitions the account may make, and the newest changes. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    /** One page of the change history, oldest first, `startAt` counting from the oldest. */
+    readonly getChangelog: (input: {
+      readonly key: string;
+      readonly startAt: number;
+    }) => Effect.Effect<ReadonlyArray<JiraHistory>, IssueTrackerError>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -413,6 +421,13 @@ export const make = Effect.gen(function* () {
       },
     });
 
+  const getChangelog: JiraApi["Service"]["getChangelog"] = (input) =>
+    send("getChangelog", Schema.Struct({ values: Schema.Array(History) }), {
+      method: "GET",
+      path: `/rest/api/3/issue/${encodeURIComponent(input.key)}/changelog`,
+      query: { startAt: input.startAt, maxResults: PAGE },
+    }).pipe(Effect.map((page) => page.values));
+
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {
       method: "GET",
@@ -554,6 +569,7 @@ export const make = Effect.gen(function* () {
     projects,
     search,
     getIssue,
+    getChangelog,
     getComments,
     permissions,
     issueTypes,
