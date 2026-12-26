@@ -152,7 +152,8 @@ function reasonLinks(reason: string) {
       }
     }
     const end = start + (bare === undefined ? match[0].length : link.length);
-    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target };
+    const ticks = ticked === undefined ? 0 : 1;
+    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target, ticks };
   });
 }
 
@@ -175,8 +176,8 @@ export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "
   if (link === null) return { before: reason, link, after: "" };
   const span = links.find(({ href, end }) => href === link.href && !reason.startsWith("](", end));
   if (span === undefined) return { before: reason === "" ? "" : reason + " ", link, after: "" };
-  const after = reason.slice(span.end);
-  const before = reason.slice(0, span.start);
+  const after = reason.slice(span.end - span.ticks);
+  const before = reason.slice(0, span.start + span.ticks);
   if (span.target !== undefined) {
     const open = before.lastIndexOf("[");
     if (open !== -1) {
@@ -221,8 +222,7 @@ export function secretRequestReasonSpans(reason: string | ReasonParts) {
   // units for parsing only, then take the visible text from the original offsets.
   // Keep strikethrough literal so no part of a secret instruction is obscured.
   const source = text.replaceAll("~", "\uFFFC").split("");
-  for (const { start, end } of reasonLinks(text)) {
-    const ticks = text[start] === "`" ? 1 : 0;
+  for (const { start, end, ticks } of reasonLinks(text)) {
     source.fill("\uFFFC", start + ticks, end - ticks);
   }
   for (const { start, end, marks } of parseInlineMarkdownPieces(source.join(""))) {
