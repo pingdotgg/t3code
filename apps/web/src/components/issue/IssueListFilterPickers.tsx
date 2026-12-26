@@ -1,5 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
@@ -25,15 +27,17 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useIssueFilterCandidates } from "~/state/issues";
+import { projectIconFallbacksByKeyAtom } from "~/state/projects";
 import { useDebouncedValue } from "~/state/queries";
 import { textDirection } from "~/textDirection";
 
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+
 import {
-  ProjectFilterIcon,
   PullRequestFilterRadioSubmenu,
   pullRequestProjectKey,
-  type ProjectFilterProject,
   type PullRequestFilterOption,
 } from "../pullRequest/PullRequestListFilters";
 import { pullRequestLabelColor } from "../pullRequest/pullRequestList.logic";
@@ -56,7 +60,7 @@ export function IssueFiltersMenu(props: {
   onLabels: (labels: ReadonlyArray<string>) => void;
   assignee: string | undefined;
   onAssignee: (assignee: string | undefined) => void;
-  projects: ReadonlyArray<ProjectFilterProject>;
+  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hiddenProjects: ReadonlySet<string>;
   onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
@@ -184,11 +188,13 @@ function ProjectsSubmenu(props: { searchable: boolean; children: ReactNode }) {
 }
 
 function ProjectChoices(props: {
-  projects: ReadonlyArray<ProjectFilterProject>;
+  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hidden: ReadonlySet<string>;
   onChange: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
   const gt = useGT();
+  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const iconFallbacksByKey = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings));
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const visible = props.projects.filter((project) =>
@@ -228,7 +234,13 @@ function ProjectChoices(props: {
             }}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <ProjectFilterIcon project={project} />
+              <ProjectFavicon
+                project={project}
+                fallbackProjects={
+                  iconFallbacksByKey.get(`${project.environmentId}:${project.id}`) ?? []
+                }
+                className="size-3.5"
+              />
               <span className="min-w-0 flex-1 truncate" dir={textDirection(project.title)}>
                 {project.title}
               </span>

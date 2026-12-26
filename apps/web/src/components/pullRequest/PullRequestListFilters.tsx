@@ -70,9 +70,9 @@ import { PullRequestGlyph } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
 
-export type ProjectFilterProject = ProjectFaviconProject & { readonly id: ProjectId };
+type ProjectFilterProject = ProjectFaviconProject & { readonly id: ProjectId };
 
-export function ProjectFilterIcon({ project }: { project: ProjectFilterProject }) {
+function ProjectFilterIcon({ project }: { project: ProjectFilterProject }) {
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(project, groupingSettings);
   return <ProjectFavicon project={project} fallbackProjects={iconFallbacks} className="size-3.5" />;
