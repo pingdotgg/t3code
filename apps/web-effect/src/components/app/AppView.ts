@@ -1201,6 +1201,9 @@ export function AppView(
               ...(model.commandPaletteMode === "workspace-folder"
                 ? { workspaceFolder: model.commandPaletteWorkspaceFolder }
                 : {}),
+              ...(model.commandPaletteMode === "move-thread"
+                ? { moveThread: moveThreadOf(model) }
+                : {}),
               ...(model.commandPaletteMode === "add-project" &&
               model.commandPaletteAddProjectGroup !== null
                 ? { addProjectGroup: model.commandPaletteAddProjectGroup }
@@ -1918,24 +1921,30 @@ function threadHandoffDialog(h: Html.H<AppMessage>, model: AppState) {
   });
 }
 
-/** apps/web ThreadWorkspaceDialogHost: keyed by thread and mode, so each open starts fresh. */
-function threadWorkspaceDialog(h: Html.H<AppMessage>, model: AppState) {
-  const request = model.threadWorkspaceDialog;
+/** apps/web ThreadProjectPicker's thread: where it is now, and its machine's projects. */
+function moveThreadOf(model: AppState) {
+  const request = model.commandPaletteMoveThread;
   if (request === null) return null;
   const { thread } = request;
   const shell = [...model.threads, ...model.archivedThreads].find((candidate) =>
     sameThreadRef(threadRefOf(candidate), thread),
   );
+  return {
+    thread,
+    projectId: shell?.projectId ?? null,
+    worktreePath: shell?.worktreePath ?? null,
+    ...(request.droppedOn === undefined ? {} : { droppedOn: request.droppedOn }),
+    projects: model.projects.filter((project) => project.environmentId === thread.environmentId),
+  };
+}
+
+/** apps/web ContinueWithoutProjectDialog: keyed by thread, so each open starts fresh. */
+function threadWorkspaceDialog(h: Html.H<AppMessage>, model: AppState) {
+  const thread = model.threadWorkspaceDialog;
+  if (thread === null) return null;
   return ThreadWorkspaceDialog(h, {
-    key: `thread-workspace:${threadKey(thread)}:${request.mode}`,
-    props: {
-      thread,
-      mode: request.mode,
-      projects: model.projects.filter((project) => project.environmentId === thread.environmentId),
-      projectId: shell?.projectId ?? null,
-      worktreePath: shell?.worktreePath ?? null,
-      ...(request.projectId === undefined ? {} : { preselected: request.projectId }),
-    },
+    key: `thread-workspace:${threadKey(thread)}`,
+    props: { thread },
     onEmit: () => AppMessage.ClosedThreadWorkspaceDialog(),
   });
 }

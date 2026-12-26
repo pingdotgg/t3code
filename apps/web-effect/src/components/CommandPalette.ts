@@ -46,7 +46,7 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import { AuthFilesystemReadScope, AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import { DesktopPortForwardSchema } from "@t3tools/contracts/ipc";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -56,7 +56,13 @@ import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { type FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import { readUiState } from "../lib/appsWebUiState.ts";
-import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
+import {
+  OlderSettledCut,
+  type ProjectItem,
+  projectRefOf,
+  sameProjectRef,
+  sameThreadRef,
+} from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
@@ -231,6 +237,7 @@ import {
   type PaletteGroup,
   type PaletteItem,
   type PalettePin,
+  MOVE_THREAD_SUBMENU,
   submenuTitle,
   type ThreadStatusPill,
   type ThreadSubtitle,
@@ -240,7 +247,12 @@ import {
   SetEnvironmentPinned,
   setEnvironmentPinned,
 } from "./settings/connections/environmentPin.ts";
-import { SidebarProject, SidebarThread, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
+import {
+  SidebarProject,
+  sidebarProjectOf,
+  SidebarThread,
+  sidebarThreadOf,
+} from "./sidebar/sidebarLogic.ts";
 import { projectGroupMembers } from "../lib/projectGroups.ts";
 import { scopeProjectKey } from "./settings/CoreScopeSentence.ts";
 import type { SettingsAvailability } from "./settings/CoreSettingsSearch.ts";
@@ -253,6 +265,7 @@ import {
 } from "./sidebar/sidebarOperations.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import {
+  MoveThreadTarget,
   MoveThreadWorkspace,
   WorkspaceFolderTarget,
   workspaceMoveAccess,
@@ -318,8 +331,11 @@ export const CommandPaletteProps = Schema.Struct({
       "add-project",
       "workspace-folder",
       "change-theme",
+      "move-thread",
     ]),
   ),
+  /** The thread `mode: "move-thread"` moves, as apps/web's ThreadProjectPicker. */
+  moveThread: Schema.optional(Schema.NullOr(MoveThreadTarget)),
   /** `mode: "add-project"` from a group draft: the added project's new thread keeps its group. */
   addProjectGroup: Schema.optional(ThreadGroup),
   /** The thread and kind of folder `mode: "workspace-folder"` picks. */
@@ -487,6 +503,15 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   OpenedInMode: { mode: Schema.Literals(["files", "contents"]) },
   OpenedWithQuery: { query: Schema.String },
   OpenedNewThreadPicker: {},
+  OpenedMoveThread: {},
+  SettledMoveThread: {
+    result: Schema.Union([
+      Schema.TaggedStruct("Moved", {}),
+      Schema.TaggedStruct("Failed", { message: Schema.String }),
+    ]),
+    /** The destination's name for the toast; null is "No project". */
+    title: Schema.NullOr(Schema.String),
+  },
   /** `theme.select`: opened on the Change theme submenu, as apps/web's OpenChangeTheme. */
   OpenedChangeTheme: {},
   /** Opened on the add-project flow: its machine step, or its sources with one machine. */
@@ -1524,6 +1549,8 @@ function browseInputOf(
       props.open &&
       environmentId !== null &&
       !isSearchMode(model.submenu) &&
+      // The move picker searches its projects by folder; a typed path picks no folder there.
+      model.submenu !== MOVE_THREAD_SUBMENU &&
       (model.inputMode === null || !NON_PATH_MODES.has(model.inputMode)),
   };
 }
@@ -1699,6 +1726,7 @@ function buildGroups(
       portForwards: portForwardsOf(props, model, results),
       customFrontend: customFrontendSwitch,
       providerFallbacks: props.providerFallbacks,
+      moveThread: props.mode === "move-thread" ? (props.moveThread ?? null) : null,
       threadGroupEnvironments: results.configs.flatMap(({ args, result }) =>
         AsyncResult.isSuccess(result) && result.value.settings.threadGroupsEnabled === true
           ? [args.environmentId]
@@ -1737,6 +1765,13 @@ type Resolution =
   | { readonly kind: "triage" }
   | { readonly kind: "switch-frontend"; readonly restore: boolean }
   | { readonly kind: "without-project" }
+  | {
+      readonly kind: "move-thread";
+      readonly thread: ScopedThreadRef;
+      readonly projectId: ProjectId | null;
+    }
+  /** Hands the palette to the move picker, which the app opens in its place. */
+  | { readonly kind: "move-workspace"; readonly thread: ScopedThreadRef }
   | { readonly kind: "link-pull-request"; readonly thread: ScopedThreadRef }
   | { readonly kind: "guest-share"; readonly thread: ScopedThreadRef }
   | { readonly kind: "project-settings"; readonly projectKey: string }
@@ -1852,7 +1887,7 @@ function resolveThreadAction(
     case "archive":
       return events(CommandPaletteEvents.RequestedArchiveThread({ thread: ref }));
     case "move-workspace":
-      return events(CommandPaletteEvents.RequestedMoveThreadWorkspace({ thread: ref }));
+      return { kind: "move-workspace", thread: ref };
     case "continue-elsewhere":
       return events(CommandPaletteEvents.RequestedThreadHandoff({ thread: ref }));
     case "group":
@@ -1953,6 +1988,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return { kind: "switch-frontend", restore: action.restore };
     case "StartWithoutProject":
       return { kind: "without-project" };
+    case "MoveThread":
+      return { kind: "move-thread", thread: action.thread, projectId: action.projectId };
     case "ShowLinkedItems":
       return events(CommandPaletteEvents.RequestedShowLinkedItems({ thread: action.thread }));
     case "ShowSubagents":
@@ -2056,6 +2093,7 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "action:link-pull-request": Link2,
   "action:open-thread-pull-requests": Link2,
   "action:new-thread-without-project": MessageSquareDashed,
+  "move-to:no-project": MessageSquareDashed,
   "action:port-forwards": Cable,
   "action:custom-frontend": AppWindow,
   "custom-frontend:use": AppWindow,
@@ -2073,6 +2111,8 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
 interface RowLook {
   readonly pullRequestOf: (thread: SidebarThread) => PullRequestStatus | null;
   readonly projects: ReadonlyArray<SidebarProject>;
+  /** The move picker's projects, which list group members the sidebar folds away. */
+  readonly moveProjects: ReadonlyArray<ProjectItem>;
   readonly favicons: ProjectFaviconUrls;
   readonly configs: PaletteResults["configs"];
   readonly dark: boolean;
@@ -2081,6 +2121,19 @@ interface RowLook {
 /** apps/web's per-row icon: a muted 16px Lucide glyph, or the project's avatar. */
 function rowIcon(h: Html.H<CommandPaletteMessage>, item: PaletteItem, look: RowLook) {
   const action = item.action;
+  if (action._tag === "MoveThread" && action.projectId !== null) {
+    const ref = { environmentId: action.thread.environmentId, projectId: action.projectId };
+    const member = look.moveProjects.find((project) => sameProjectRef(projectRefOf(project), ref));
+    return ProjectAvatar(
+      h,
+      withFavicon(
+        look.projects.find((project) => sameProjectRef(project.ref, ref)) ??
+          (member === undefined ? undefined : sidebarProjectOf(member)),
+        look.favicons,
+      ),
+      16,
+    );
+  }
   if (action._tag === "CreateThread" && item.id !== "action:new-thread") {
     return ProjectAvatar(
       h,
@@ -2351,7 +2404,10 @@ function PaletteRow(
         variant: "palette",
         icon,
         title: [
-          h.span.class(titleClass).children(title),
+          h.span
+            .class(titleClass)
+            .attr("dir", leading ? undefined : textDirection(item.label))
+            .children(title),
           inlineDescription !== null &&
             h.span
               .class("min-w-0 max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
@@ -2827,6 +2883,29 @@ const choose = (item: PaletteItem | undefined) =>
             ),
           )
           .emit(CommandPaletteEvents.RequestedClose());
+      case "move-workspace":
+        return $.evolve(reset).emit(
+          CommandPaletteEvents.RequestedMoveThreadWorkspace({ thread: resolution.thread }),
+        );
+      case "move-thread": {
+        // apps/web closes the picker first; the move's toast reports how it went.
+        const { thread, projectId } = resolution;
+        const title =
+          projectId === null
+            ? null
+            : ($.props.moveThread?.projects.find((project) => project.id === projectId)?.title ??
+              null);
+        return $.evolve(reset)
+          .run(
+            MoveThreadWorkspace.make({
+              thread,
+              target: projectId === null ? { type: "scratch" } : { type: "project", projectId },
+            }).pipe(
+              Command.map((result) => CommandPaletteMessage.SettledMoveThread({ result, title })),
+            ),
+          )
+          .emit(CommandPaletteEvents.RequestedClose());
+      }
       case "link-pull-request":
         return $.evolve({ ...reset, linkPullRequestThread: resolution.thread }).emit(
           CommandPaletteEvents.RequestedClose(),
@@ -3067,22 +3146,24 @@ const errorToast = (id: string, title: string, description: string) =>
   Toast.add({ id, variant: "error", title, description });
 
 const back = CommandPaletteDef.update(($) =>
-  // The folder pick opens on its own, so leaving it closes the palette.
-  $.model.inputMode === "workspace-folder"
-    ? $.model.workspaceFolderPending
-      ? $.model
-      : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose())
-    : $.model.inputMode !== null
-      ? $.evolve({ inputMode: null, query: "", activeIndex: 0, activeItem: null })
-      : $.model.submenu !== null
-        ? $.evolve({
-            submenu: null,
-            query: $.model.parentQuery,
-            parentQuery: "",
-            activeIndex: 0,
-            activeItem: null,
-          })
-        : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
+  // The folder and project picks open on their own, so leaving them closes the palette.
+  $.model.submenu === MOVE_THREAD_SUBMENU
+    ? $.evolve(reset).emit(CommandPaletteEvents.RequestedClose())
+    : $.model.inputMode === "workspace-folder"
+      ? $.model.workspaceFolderPending
+        ? $.model
+        : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose())
+      : $.model.inputMode !== null
+        ? $.evolve({ inputMode: null, query: "", activeIndex: 0, activeItem: null })
+        : $.model.submenu !== null
+          ? $.evolve({
+              submenu: null,
+              query: $.model.parentQuery,
+              parentQuery: "",
+              activeIndex: 0,
+              activeItem: null,
+            })
+          : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
 );
 
 export const CommandPaletteNoDeps = CommandPaletteDef.make({
@@ -3471,6 +3552,29 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.evolve({ ...reset, submenu: "new-thread-in", activeIndex: -1, activeItem: null }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
+    // apps/web's picker highlights its first row, so Enter confirms a drop.
+    OpenedMoveThread: ($) =>
+      $.evolve({ ...reset, submenu: MOVE_THREAD_SUBMENU, activeIndex: 0, activeItem: null }).run(
+        HtmlCommand.focus(PaletteInput, () => Component.noop),
+      ),
+    SettledMoveThread: ($, { result, title }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        result._tag === "Failed"
+          ? errorToast(
+              "thread-workspace",
+              m(msg("Could not change the workspace.")),
+              m(result.message),
+            )
+          : Toast.add({
+              id: "thread-workspace",
+              variant: "success",
+              title: m(msg("Thread moved")),
+              description: title ?? m(msg("No project")),
+            }),
+      );
+    },
     OpenedChangeTheme: ($) =>
       $.evolve({ ...reset, submenu: "theme", activeIndex: -1, activeItem: null }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
@@ -3705,6 +3809,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         props.workspaceFolder
           ? `${threadKey(props.workspaceFolder.thread)}:${props.workspaceFolder.mode}`
           : "",
+        props.mode === "move-thread" && props.moveThread
+          ? `${threadKey(props.moveThread.thread)}:${props.moveThread.droppedOn ?? ""}`
+          : "",
       ],
       ([open, mode]) => {
         const workspaceFolder = props.workspaceFolder ?? null;
@@ -3719,9 +3826,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                   ? [CommandPaletteMessage.OpenedAddProject()]
                   : mode === "change-theme"
                     ? [CommandPaletteMessage.OpenedChangeTheme()]
-                    : mode === "workspace-folder" && workspaceFolder !== null
-                      ? [CommandPaletteMessage.OpenedWorkspaceFolder({ target: workspaceFolder })]
-                      : [],
+                    : mode === "move-thread" && props.moveThread
+                      ? [CommandPaletteMessage.OpenedMoveThread()]
+                      : mode === "workspace-folder" && workspaceFolder !== null
+                        ? [CommandPaletteMessage.OpenedWorkspaceFolder({ target: workspaceFolder })]
+                        : [],
         );
       },
     ),
@@ -3783,6 +3892,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             m,
           }),
           projects: h.props.projects,
+          moveProjects: h.props.moveThread?.projects ?? [],
           favicons: faviconsOf(h.props.projects, h.queries.favicons),
           configs: h.queries.configs,
           dark: h.props.theme === "dark",
@@ -3809,11 +3919,15 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                   ? searchProject === undefined
                     ? m(msg("Search project contents…"))
                     : m(msg`Search in ${{ project: searchProject.title }}`)
-                  : model.submenu !== null
-                    ? m(msg("Search..."))
-                    : m(msg("Search commands, projects, and threads..."));
+                  : model.submenu === MOVE_THREAD_SUBMENU
+                    ? m(msg("Move to project…"))
+                    : model.submenu !== null
+                      ? m(msg("Search..."))
+                      : m(msg("Search commands, projects, and threads..."));
 
-        const inSubview = model.submenu !== null || model.inputMode !== null;
+        const movePicker = model.submenu === MOVE_THREAD_SUBMENU;
+        // The move picker opens on its own, so it has no root to go back to, as apps/web's dialog.
+        const inSubview = !movePicker && (model.submenu !== null || model.inputMode !== null);
         const enterLabel =
           model.inputMode === "workspace-folder"
             ? model.workspaceFolderPending
@@ -3835,7 +3949,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       ? createsFolder
                         ? m(msg("Create & Add"))
                         : m(msg("Add"))
-                      : m(msg("Select"));
+                      : movePicker
+                        ? m(msg("Move"))
+                        : m(msg("Select"));
         const browseEnvironment = model.environments.find(
           (environment) => environment.id === browseEnvironmentOf(h.props, model),
         );
@@ -3950,7 +4066,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                               ? CommandPaletteMessage.PressedEnd()
                               : undefined;
                           case "Escape":
-                            return inSubview ? CommandPaletteMessage.PressedBack() : undefined;
+                            return inSubview || movePicker
+                              ? CommandPaletteMessage.PressedBack()
+                              : undefined;
                           case "Backspace":
                             return model.query.length === 0
                               ? CommandPaletteMessage.PressedBackspaceOnEmpty()
@@ -4045,9 +4163,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                                     ? m(msg("Searching thread messages…"))
                                     : messageSearch.error !== null
                                       ? m(msg("Couldn't search thread messages."))
-                                      : model.query.startsWith(">")
-                                        ? m(msg("No matching actions."))
-                                        : m(msg("No matching commands, projects, or threads.")),
+                                      : movePicker
+                                        ? m(msg("No matching projects."))
+                                        : model.query.startsWith(">")
+                                          ? m(msg("No matching actions."))
+                                          : m(msg("No matching commands, projects, or threads.")),
                               )
                         : groups.map((group, groupIndex) =>
                             h.div
@@ -4093,14 +4213,20 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       ? FooterHint(h, ["Esc"], m(msg("Back")))
                       : FooterHint(h, ["Esc"], m(msg("Close"))),
                   ),
-                  canPickFolder
-                    ? PlainButton(h, { onPress: CommandPaletteMessage.PressedOpenInFileManager() })
-                        .class(
-                          "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-                        )
-                        .children(m(msg`Open in ${{ app: localFileManagerName(m) }}`))
-                    : // In the footer, so the list keeps its height while message results arrive.
-                      messageSearch.pending &&
+                  movePicker
+                    ? h.span
+                        .class("text-xs text-muted-foreground")
+                        .children(m(msg("Files don't move")))
+                    : canPickFolder
+                      ? PlainButton(h, {
+                          onPress: CommandPaletteMessage.PressedOpenInFileManager(),
+                        })
+                          .class(
+                            "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                          )
+                          .children(m(msg`Open in ${{ app: localFileManagerName(m) }}`))
+                      : // In the footer, so the list keeps its height while message results arrive.
+                        messageSearch.pending &&
                         items.length > 0 &&
                         h.span
                           .class("text-xs text-muted-foreground")

@@ -1,27 +1,23 @@
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
-import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ThreadWorkspaceDestination, WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { FolderX, MessageSquareDashed } from "lucide";
+import { FolderX } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { asText, messagesFor, storedMessages } from "../../i18n/messages.ts";
 import { ProjectItem } from "../../model.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
-import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import {
@@ -32,13 +28,9 @@ import {
   Button,
   Dialog,
   LucideIcon,
-  RadioGroup,
-  SearchInput,
   Toast,
 } from "../../ui/index.ts";
 import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
-import { ProjectAvatar } from "../sidebar/sidebarVisuals.ts";
-import { foldSearchText } from "@t3tools/shared/path";
 
 /** What moving a thread's workspace needs from its machine: the server's support and this session's scope. */
 export interface WorkspaceMoveAccess {
@@ -106,6 +98,16 @@ export const workspaceMoveEnvironments = Stream.unwrap(
 export const WorkspaceFolderTarget = Schema.Struct({
   thread: ScopedThreadRef,
   mode: Schema.Literals(["directory", "project-directory"]),
+});
+
+/** apps/web ThreadProjectPicker's request: the thread, where it is, and its machine's projects. */
+export const MoveThreadTarget = Schema.Struct({
+  thread: ScopedThreadRef,
+  projectId: Schema.NullOr(ProjectId),
+  worktreePath: Schema.NullOr(Schema.String),
+  /** Listed first, set when the thread was dropped on a project folder. */
+  droppedOn: Schema.optional(ProjectId),
+  projects: Schema.Array(ProjectItem),
 });
 
 export const ThreadWorkspaceMoveResult = Schema.Union([
@@ -213,41 +215,21 @@ export function MissingWorkspaceWarning<Msg>(
     );
 }
 
-export const ThreadWorkspaceDialogProps = Schema.Struct({
-  thread: ScopedThreadRef,
-  mode: Schema.Literals(["project", "scratch"]),
-  /** The thread's machine's projects. */
-  projects: Schema.Array(ProjectItem),
-  projectId: Schema.NullOr(ProjectId),
-  worktreePath: Schema.NullOr(Schema.String),
-  /** The destination chosen before the dialog opened, as by a drop on a project folder. */
-  preselected: Schema.optional(ProjectId),
-});
+export const ThreadWorkspaceDialogProps = Schema.Struct({ thread: ScopedThreadRef });
 export type ThreadWorkspaceDialogProps = typeof ThreadWorkspaceDialogProps.Type;
 
 const ThreadWorkspaceDialogModel = Schema.Struct({
-  selection: Schema.NullOr(Schema.String),
-  search: Schema.String,
   pending: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  scratchRoot: Schema.NullOr(Schema.String),
-  /** Each project's icon file, by id, as the palette shows them. */
-  favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
 });
 
 const ThreadWorkspaceDialogMessage = UiSchema.TaggedEnum({
-  Selected: { value: Schema.String },
-  ChangedSearch: { value: Schema.String },
   PressedSubmit: {},
   RequestedCloseDialog: {},
-  ReceivedScratchRoot: { root: Schema.NullOr(Schema.String) },
-  ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   Settled: { result: ThreadWorkspaceMoveResult },
 });
 
 export const ThreadWorkspaceDialogEvents = UiSchema.TaggedEnum({ RequestedClose: {} });
-
-const SCRATCH = "scratch";
 
 const ThreadWorkspaceDialogDef = Html.component({
   name: "ThreadWorkspaceDialog",
@@ -258,67 +240,20 @@ const ThreadWorkspaceDialogDef = Html.component({
   reads: { i18n: I18n },
 });
 
-// NFC, so a decomposed accent typed or stored still matches its composed spelling.
-function destinations(
-  props: ThreadWorkspaceDialogProps,
-  model: { readonly scratchRoot: string | null; readonly search: string },
-) {
-  const current = props.projects.find((project) => project.id === props.projectId);
-  const query = foldSearchText(model.search.trim());
-  return {
-    current,
-    projects: props.projects.filter(
-      (project) =>
-        project.archived !== true &&
-        !isScratchProject(project, model.scratchRoot) &&
-        (project.id !== props.projectId || props.worktreePath !== null) &&
-        (query === "" ||
-          foldSearchText(project.title).includes(query) ||
-          foldSearchText(project.workspaceRoot).includes(query)),
-    ),
-    offersScratch:
-      query === "" && (current === undefined || !isScratchProject(current, model.scratchRoot)),
-  };
-}
-
-/** The picked destination while it is still listed. */
-function targetOf(
-  props: ThreadWorkspaceDialogProps,
-  model: typeof ThreadWorkspaceDialogModel.Type,
-): ThreadWorkspaceDestination | null {
-  if (props.mode === "scratch") return { type: "scratch" };
-  const { projects, offersScratch } = destinations(props, model);
-  if (offersScratch && model.selection === SCRATCH) return { type: "scratch" };
-  const project = projects.find((candidate) => candidate.id === model.selection);
-  return project === undefined ? null : { type: "project", projectId: project.id };
-}
-
-/** apps/web ThreadWorkspaceDialog: Move to project… and Continue without project. */
+/** apps/web ContinueWithoutProjectDialog: the thread continues in an empty folder. */
 export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
-  init: ({ props }) => ({
-    selection: props.preselected ?? null,
-    search: "",
-    pending: false,
-    error: null,
-    scratchRoot: null,
-    favicons: {},
-  }),
+  init: () => ({ pending: false, error: null }),
   update: {
-    Selected: ($, { value }) => $.evolve({ selection: value }),
-    ChangedSearch: ($, { value }) => $.evolve({ search: value }),
-    PressedSubmit: ($) => {
-      const target = targetOf($.props, $.model);
-      if (target === null || $.model.pending) return $.model;
-      return $.evolve({ pending: true, error: null }).run(
-        MoveThreadWorkspace.make({ thread: $.props.thread, target }).pipe(
-          Command.map((result) => ThreadWorkspaceDialogMessage.Settled({ result })),
-        ),
-      );
-    },
+    PressedSubmit: ($) =>
+      $.model.pending
+        ? $.model
+        : $.evolve({ pending: true, error: null }).run(
+            MoveThreadWorkspace.make({ thread: $.props.thread, target: { type: "scratch" } }).pipe(
+              Command.map((result) => ThreadWorkspaceDialogMessage.Settled({ result })),
+            ),
+          ),
     RequestedCloseDialog: ($) =>
       $.model.pending ? $.model : $.emit(ThreadWorkspaceDialogEvents.RequestedClose()),
-    ReceivedScratchRoot: ($, { root }) => $.evolve({ scratchRoot: root }),
-    ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
     Settled: ($, { result }) => {
       if (result._tag === "Failed") return $.evolve({ pending: false, error: result.message });
       const m = messagesFor($.reads.i18n.locale);
@@ -334,50 +269,8 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
         .emit(ThreadWorkspaceDialogEvents.RequestedClose());
     },
   },
-  subscriptions: ({ props }) => [
-    Subscription.make("scratchRoot", props.thread.environmentId, (environmentId) =>
-      workspaceMoveAccess(environmentId).pipe(
-        Stream.map((access) =>
-          ThreadWorkspaceDialogMessage.ReceivedScratchRoot({ root: access.scratchRoot }),
-        ),
-      ),
-    ),
-    Subscription.make(
-      "favicons",
-      props.projects.map((p) => `${p.environmentId}:${p.id}:${p.workspaceRoot}`),
-      () =>
-        Stream.unwrap(
-          // Optional: hosts without the favicon service (play tests) show monograms.
-          Effect.map(Effect.serviceOption(ProjectFavicons.ProjectFavicons), (service) =>
-            Option.match(service, {
-              onNone: () => Stream.empty,
-              onSome: (favicons) =>
-                favicons
-                  .stream(
-                    props.projects.map((p) => ({
-                      id: p.id,
-                      environmentId: p.environmentId,
-                      cwd: p.workspaceRoot,
-                      faviconPath: p.faviconPath ?? null,
-                    })),
-                  )
-                  .pipe(
-                    Stream.map((found) =>
-                      ThreadWorkspaceDialogMessage.ReceivedFavicons({ favicons: found }),
-                    ),
-                  ),
-            }),
-          ),
-        ),
-    ),
-  ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const scratch = h.props.mode === "scratch";
-    const { current, projects, offersScratch } = destinations(h.props, model);
-    const target = targetOf(h.props, model);
-    const searchLabel = m(msg("Search projects"));
-    const source = h.props.worktreePath ?? current?.workspaceRoot ?? null;
     return Dialog.Root(h, {
       props: { open: true },
       onEmit: Dialog.events(h, {
@@ -387,92 +280,22 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
         Dialog.Content(h, dialog, {
           resolve: m,
           showClose: !model.pending,
-          capHeight: true,
           children: [
             Dialog.Header(h).children(
-              Dialog.Title(h, dialog).children(
-                scratch ? m(msg("Continue without project")) : m(msg("Move thread to project")),
-              ),
+              Dialog.Title(h, dialog).children(m(msg("Continue without project"))),
               Dialog.Description(h, dialog).children(
-                scratch
-                  ? m(
-                      msg(
-                        "This thread will continue in an empty folder. Its conversation stays here.",
-                      ),
-                    )
-                  : m(
-                      msg(
-                        "The conversation stays with the thread. Files stay in their current folder.",
-                      ),
-                    ),
+                m(
+                  msg("This thread will continue in an empty folder. Its conversation stays here."),
+                ),
               ),
-              !scratch &&
-                SearchInput(h, {
-                  value: model.search,
-                  onUpdate: (value) => ThreadWorkspaceDialogMessage.ChangedSearch({ value }),
-                  label: searchLabel,
-                  placeholder: searchLabel,
-                  disabled: model.pending,
-                  autoFocus: true,
-                  clearOnEscape: true,
-                  resolve: m,
-                }),
             ),
-            Dialog.Panel(h).children(
-              !scratch &&
-                source !== null &&
-                h.div
-                  .class("space-y-1 text-sm")
-                  .children(
-                    h.div.class("font-medium").children(m(msg("Current folder"))),
-                    h.code.class("block break-all text-xs text-muted-foreground").children(source),
-                  ),
-              !scratch &&
-                (projects.length > 0 || offersScratch) &&
-                RadioGroup.List(h, {
-                  key: "destination",
-                  label: m(msg("Destination project")),
-                  value: target === null ? null : model.selection,
-                  disabled: model.pending,
-                  options: [
-                    ...projects.map((project) => ({
-                      value: project.id as string,
-                      label: project.title,
-                      description: project.workspaceRoot,
-                      icon: ProjectAvatar(h, {
-                        title: project.title,
-                        icon: project.icon ?? null,
-                        faviconUrl: model.favicons[project.id] ?? null,
-                      }),
-                    })),
-                    ...(offersScratch
-                      ? [
-                          {
-                            value: SCRATCH,
-                            label: m(msg("No project")),
-                            icon: LucideIcon(h, MessageSquareDashed, { size: 16 }).attr(
-                              "class",
-                              "size-4 shrink-0 text-icon-muted",
-                            ),
-                          },
-                        ]
-                      : []),
-                  ],
-                  onChange: (value) => ThreadWorkspaceDialogMessage.Selected({ value }),
-                }),
-              !scratch &&
-                projects.length === 0 &&
-                !offersScratch &&
-                h.p
-                  .attr("role", "status")
-                  .class("text-sm text-muted-foreground")
-                  .children(m(msg("No matching projects."))),
-              model.error !== null &&
+            model.error !== null &&
+              Dialog.Panel(h).children(
                 h.p
                   .attr("role", "alert")
                   .class("text-sm text-destructive")
                   .children(m(model.error)),
-            ),
+              ),
             Dialog.Footer(h).children(
               Button(h, {
                 variant: "outline",
@@ -480,15 +303,9 @@ export const ThreadWorkspaceDialogNoDeps = ThreadWorkspaceDialogDef.make({
                 onPress: ThreadWorkspaceDialogMessage.RequestedCloseDialog(),
               }).children(m(msg("Cancel"))),
               Button(h, {
-                disabled: model.pending || target === null,
+                disabled: model.pending,
                 onPress: ThreadWorkspaceDialogMessage.PressedSubmit(),
-              }).children(
-                model.pending
-                  ? m(msg("Saving…"))
-                  : scratch
-                    ? m(msg("Continue"))
-                    : m(msg("Move thread")),
-              ),
+              }).children(model.pending ? m(msg("Saving…")) : m(msg("Continue"))),
             ),
           ],
         }),
