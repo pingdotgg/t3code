@@ -112,6 +112,7 @@ import {
   fileQuotePreview,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
+  resolveOwnPromptTitle,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -161,6 +162,7 @@ import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3too
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import type { ThreadPromptNavigation, ThreadPromptSummary } from "./floating-working-control";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
@@ -173,6 +175,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -182,6 +185,7 @@ import {
   type ComponentPropsWithRef,
   type Dispatch,
   type ReactNode,
+  type Ref,
   type RefObject,
   type SetStateAction,
 } from "react";
@@ -552,6 +556,8 @@ export interface ThreadFeedProps {
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
+  readonly promptNavigationRef?: Ref<ThreadPromptNavigation>;
+  readonly onPromptSummaryChange?: (summary: ThreadPromptSummary | null) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly canCiteInThread?: boolean;
@@ -4630,6 +4636,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [promptIndexOpen, setPromptIndexOpen] = useState(false);
+  // The message last jumped to, until that jump lands, so a rapid second tap advances from it.
+  const pendingPromptRef = useRef<MessageId | null>(null);
+  const reportedPromptsRef = useRef("null");
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4645,6 +4655,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    reportPrompts();
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -4718,6 +4729,71 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
+  const prompts = useMemo(
+    () =>
+      presentedFeed.flatMap((entry, index) => {
+        if (entry.type !== "message") return [];
+        const text = resolveOwnPromptTitle(entry.message);
+        return text === null ? [] : [{ index, id: entry.message.id, text }];
+      }),
+    [presentedFeed],
+  );
+  function promptTargets() {
+    const state = listRef.current?.getState();
+    if (!state || state.dataKey !== feedThreadKey || prompts.length === 0) return null;
+    const pending = prompts.findIndex((prompt) => prompt.id === pendingPromptRef.current);
+    if (pending >= 0) {
+      return { current: pending + 1, previous: prompts[pending - 1], next: prompts[pending + 1] };
+    }
+    // LegendList row positions exclude the list header and container padding.
+    const top =
+      state.scroll +
+      anchorTopInset +
+      CHAT_LIST_ANCHOR_OFFSET -
+      headerSizeRef.current -
+      FEED_PADDING_TOP;
+    // How many prompts start at or above the reading top.
+    let low = 0;
+    let high = prompts.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (state.positionAtIndex(prompts[mid]!.index) <= top + 8) low = mid + 1;
+      else high = mid;
+    }
+    const atTop = low > 0 && state.positionAtIndex(prompts[low - 1]!.index) >= top - 8;
+    return {
+      current: Math.max(1, low),
+      previous: prompts[low - (atTop ? 2 : 1)],
+      next: state.distanceFromEnd <= 2 ? undefined : prompts[low],
+    };
+  }
+  function reportPrompts() {
+    const targets = promptTargets();
+    if (!targets && prompts.length > 0) return;
+    const summary = targets && {
+      threadKey: feedThreadKey,
+      current: targets.current,
+      total: prompts.length,
+      hasPrevious: targets.previous !== undefined,
+      hasNext: targets.next !== undefined,
+    };
+    const key = JSON.stringify(summary);
+    if (key === reportedPromptsRef.current) return;
+    reportedPromptsRef.current = key;
+    props.onPromptSummaryChange?.(summary);
+  }
+  function jumpToPrompt(id: MessageId) {
+    pendingPromptRef.current = id;
+    setOpenAnchorMessageId(id);
+    reportPrompts();
+  }
+  useImperativeHandle(props.promptNavigationRef, () => ({
+    jump: (direction) => {
+      const target = promptTargets()?.[direction];
+      if (target) jumpToPrompt(target.id);
+    },
+    openList: () => setPromptIndexOpen(true),
+  }));
   const jumpRunId =
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
@@ -4831,6 +4907,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           );
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
+      if (!jumpsToOpenAnchor || pendingPromptRef.current === jumpToMessageId) {
+        pendingPromptRef.current = null;
+        reportPrompts();
+      }
       if (jumpsToOpenAnchor) {
         setOpenAnchorMessageId(null);
         setLandedListKey(feedThreadKey);
@@ -5646,6 +5726,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              pendingPromptRef.current = null;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y
@@ -5721,6 +5802,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
           />
         </View>
+        {promptIndexOpen ? (
+          <Sheet title={gt`Your messages`} onClose={() => setPromptIndexOpen(false)}>
+            <ScrollView
+              contentInsetAdjustmentBehavior="automatic"
+              contentContainerStyle={{ padding: 16 }}
+            >
+              <ListSection>
+                {prompts.map((prompt) => (
+                  <ListActionRow
+                    key={prompt.id}
+                    label={prompt.text || gt`User message`}
+                    onPress={() => {
+                      setPromptIndexOpen(false);
+                      jumpToPrompt(prompt.id);
+                    }}
+                  />
+                ))}
+              </ListSection>
+            </ScrollView>
+          </Sheet>
+        ) : null}
         {presentedFeed.length === 0 &&
         !props.worktreeSetup &&
         props.activeWorkStartedAt === null &&

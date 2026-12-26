@@ -6,6 +6,7 @@ import type {
   OrchestrationMessageContext,
   ReviewCommentContextRecord,
 } from "@t3tools/contracts/composerContext";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -194,6 +195,21 @@ export function resolveUserMessagePresentation(message: {
           : "agent",
     scheduledTaskId: undefined,
   };
+}
+
+/**
+ * The title of a message the user sent themselves, for jumping between their messages. Null for
+ * anything else, including automated messages and `/compact`; empty without words to show.
+ */
+export function resolveOwnPromptTitle(
+  message: Parameters<typeof resolveUserMessagePresentation>[0] &
+    Parameters<typeof isCompactionCommandMessage>[0],
+): string | null {
+  // A workflow continuing a thread sends its prompt as a user message.
+  if (message.role !== "user" || message.createdBy === "system") return null;
+  if (isCompactionCommandMessage(message)) return null;
+  const { attribution, text } = resolveUserMessagePresentation(message);
+  return attribution === null ? text.trim().slice(0, 140) : null;
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {

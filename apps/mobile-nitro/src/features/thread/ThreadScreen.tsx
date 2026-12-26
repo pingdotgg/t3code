@@ -63,7 +63,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import {
+  resolveOwnPromptTitle,
+  resolveUserMessageGrouping,
+} from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -141,6 +144,7 @@ import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
+import type { KeyboardInsetView } from "app-t3uikit";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -513,6 +517,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const guestShare = useThreadGuestShare(threadRef);
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
+  const keyboardInset = useRef<KeyboardInsetView>(null);
   const confirmedStopRunIds = useRef(new Set<RunId>());
   const stop = async () => {
     const runId = runControls.interruptibleRunId;
@@ -1376,7 +1381,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     >
       {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
-      <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <KeyboardInset
+        ref={keyboardInset}
+        anchorsToEnd
+        layout={{ flex: 1 }}
+        style={{ background: theme.screen }}
+      >
         <NavigationBar
           minimization="automatic"
           title={{
@@ -1439,6 +1449,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               })}
         />
         <ThreadTimelinePane
+          keyboardInset={keyboardInset}
           threadRef={threadRef}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
@@ -1535,6 +1546,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 }
 
 interface ThreadTimelinePaneProps {
+  readonly keyboardInset: React.RefObject<KeyboardInsetView | null>;
   readonly threadRef: ScopedThreadRef;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
@@ -1673,6 +1685,57 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       }),
   );
 
+  const [promptAnchor, setPromptAnchor] = useState<{ key: string; alignment: number } | null>(null);
+  const { keyboardInset } = props;
+  useEffect(() => {
+    const host = keyboardInset.current;
+    if (!host) return;
+    let prompts: { key: string; index: number; title: string }[] = [];
+    const update = () => {
+      const next = rows.getSnapshot().entries.flatMap(({ item }, index) => {
+        if (item.type !== "user-message" || item.data.entry.type !== "message") return [];
+        const title = resolveOwnPromptTitle(item.data.entry.message);
+        return title === null
+          ? []
+          : [{ key: item.key, index, title: title || m(msg`User message`) }];
+      });
+      if (
+        next.length === prompts.length &&
+        next.every(
+          (p, i) =>
+            p.index === prompts[i]?.index &&
+            p.key === prompts[i]?.key &&
+            p.title === prompts[i]?.title,
+        )
+      )
+        return;
+      if (prompts.at(-1)?.key !== next.at(-1)?.key) setPromptAnchor(null);
+      prompts = next;
+      host.setPromptRows(
+        next.map((p) => p.index),
+        next.map((p) => p.title),
+        m(msg`Previous turn`),
+        m(msg`Next turn`),
+        m(msg`Your messages`),
+        m(msg`Scroll to end`),
+        (index) => {
+          const target = next[index];
+          if (target)
+            setPromptAnchor((current) => ({
+              key: target.key,
+              // Nitro ignores identical anchors even after a drag releases the previous jump.
+              alignment: current?.alignment === 0.001 ? 0 : 0.001,
+            }));
+        },
+      );
+    };
+    update();
+    const unsubscribe = rows.subscribe(update);
+    return () => {
+      unsubscribe();
+      host.setPromptRows([], [], "", "", "", "", undefined);
+    };
+  }, [keyboardInset, rows, m]);
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
@@ -1935,6 +1998,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       if (step._tag === "show") {
         const { id: key } = step.entry;
         setOpenAnchorKey(null);
+        setPromptAnchor(null);
         setJumpAnchor((previous) => ({
           type: entryCellType(step.entry),
           key,
@@ -2188,11 +2252,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={140}
-        {...(jumpAnchor
-          ? { anchorItem: jumpAnchor }
-          : openAnchorKey
-            ? { anchorItem: { type: "user-message" as const, key: openAnchorKey } }
-            : {})}
+        {...(promptAnchor
+          ? { anchorItem: { type: "user-message" as const, ...promptAnchor } }
+          : jumpAnchor
+            ? { anchorItem: jumpAnchor }
+            : openAnchorKey
+              ? { anchorItem: { type: "user-message" as const, key: openAnchorKey } }
+              : {})}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
           left: contentSidesLeft,
@@ -2203,7 +2269,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, jumpAnchor, promptAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
   );
 
   const showEmptyPlaceholder =
