@@ -1416,6 +1416,54 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("recovers finished shells once and lets the thread unload when one is missing", () =>
+    Effect.gen(function* () {
+      const id = "sh_gone";
+      const kept = shellInfo("sh_kept", { status: "exited", exit: 0 });
+      const job = { kind: "shell", sessionID: SESSION, status: "completed" };
+      const resume = [
+        ...reqData(
+          "session.get",
+          { sessionID: SESSION },
+          sessionInfo({ permissions: externalT3Rules }),
+        ),
+        ...openRequests(),
+        ...req("rpc.call", "<any>", { output: null }),
+        ...reqData("job.list", { kind: "shell" }, [
+          { ...job, shellID: id, command: "echo done" },
+          { ...job, shellID: kept.id, command: kept.command },
+        ]),
+      ];
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...resume,
+          ...req("shell.get", { id }, { status: 404, body: {} }),
+          ...req("shell.get", { id: kept.id }, dirResp(kept)),
+          ...shellOut("retained", 8, 8, { id: kept.id }),
+          ...resume,
+        ],
+        { version: "2.2.6", external: true },
+      );
+      const { session } = harness;
+      const providerThread = yield* session.resumeThread({
+        providerThread: baseProviderThread(yield* DateTime.now),
+      });
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "retained",
+      );
+      yield* session.unloadThread!({ providerThread });
+      const resumed = yield* session.resumeThread({ providerThread });
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(resumed));
+    }),
+  );
+
   it.effect("recovers and stops shells launched on either side of a missed session move", () =>
     Effect.gen(function* () {
       const id = "sh_moved";

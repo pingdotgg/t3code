@@ -946,6 +946,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   let nativeGoalSupport: boolean | undefined;
   /** Shared by this server's provider sessions: when each stored thread was last loaded. */
   const latestLoads = new Map<string, DateTime.Utc>();
+  type SettledShell = "reported" | { missingIn: string };
+  const settledShells = new Map<string, SettledShell>();
+  const rememberShell = (id: string, result: SettledShell) => {
+    settledShells.set(id, result);
+    if (settledShells.size > 128) settledShells.delete(settledShells.keys().next().value!);
+  };
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
   const mcpServerNameFor = (threadId: string) =>
@@ -1242,6 +1248,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         tool?: { name: string; input: Record<string, unknown> };
         command: string;
         running: boolean;
+        settledStatus?: "completed" | "failed" | "interrupted";
+        finalOutputRead?: boolean;
         awaited?: boolean;
         needsUserAction?: boolean;
         stopping?: boolean;
@@ -2254,6 +2262,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     type TrackedShell = NonNullable<ReturnType<typeof shells.get>>;
 
+    const isMissingShell = (error: unknown) =>
+      P.isTagged(error, "ShellNotFoundError") ||
+      P.isTagged(error, "LocationNotFoundError") ||
+      OpenCode2Server.httpFailureOf(error)?.response?.status === 404;
+
     const lookupShell = Effect.fn("OpenCode2Adapter.lookupShell")(function* (
       id: string,
       shell: TrackedShell,
@@ -2261,15 +2274,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const get = (directory: string) =>
         client.shell.get({ id: Shell.ID.make(id), location: { directory } });
       const found = yield* get(shell.directory).pipe(
-        Effect.catchTags({
+        Effect.catchIf(
+          isMissingShell,
           // Jobs omit the launch directory. The shell may have started on either side of a missed move.
-          ShellNotFoundError: Effect.fnUntraced(function* (error) {
+          Effect.fnUntraced(function* (error) {
             if (!shell.directoryUnconfirmed) return yield* error;
             yield* refreshDirectory(shell.state);
             if (shell.directory === shell.state.directory) return yield* error;
             return yield* get(shell.state.directory);
           }),
-        }),
+        ),
       );
       shell.directory = found.location.directory;
       shell.directoryUnconfirmed = false;
@@ -2325,11 +2339,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return "";
+      shell.finalOutputRead = false;
       const next = yield* fetchShellOutput(
         id,
         { shell, cursor: shell.cursor, output: shell.output },
         settled,
       );
+      if (settled) shell.finalOutputRead = true;
       return commitShellOutput(shell, next);
     });
 
@@ -2411,17 +2427,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(exit === undefined ? {} : { exitCode: exit }),
           },
         });
-        shell.published = true;
-        return;
+      } else {
+        shell.turn.tools.set(shell.toolId, shell.tool);
+        yield* emitTool(shell.state, shell.turn, shell.toolId, status, {
+          output,
+          nativeTaskId: id,
+          metadata: { shellID: id, exit },
+        });
+        shell.turn.tools.delete(shell.toolId);
       }
-      shell.turn.tools.set(shell.toolId, shell.tool);
-      yield* emitTool(shell.state, shell.turn, shell.toolId, status, {
-        output,
-        nativeTaskId: id,
-        metadata: { shellID: id, exit },
-      });
-      shell.turn.tools.delete(shell.toolId);
       shell.published = true;
+      if (status === "running") settledShells.delete(id);
+      else if (shell.finalOutputRead) rememberShell(id, "reported");
     });
 
     const stopScript = Effect.fn("OpenCode2Adapter.stopScript")(function* (
@@ -2456,6 +2473,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.onError(() =>
             Effect.sync(() => {
               shell.stopping = false;
+              shell.finalOutputRead = false;
             }),
           ),
         );
@@ -2482,6 +2500,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 id: Shell.ID.make(job.shellID),
                 command: job.command,
                 metadata: { sessionID: job.sessionID },
+                status: job.status,
               }))
             : [
                 ...(yield* client.shell.list({ location: { directory: state.directory } })).data,
@@ -2502,27 +2521,37 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ownerOf(sessionId) ??
                 (jobs?._tag === "Some" ? state : undefined));
           if (owner === undefined || !sessionsOf(state).includes(owner)) continue;
+          const settled = jobs?._tag === "Some" && info.status !== "running";
           if (!shells.has(info.id)) {
+            const held = wakeLaunchingShell(state, info.id);
+            const startedIn =
+              shellInfo.get(info.id)?.directory ?? held?.shellDirectories.get(info.id);
+            const directory = startedIn ?? owner.directory;
+            const previous = settledShells.get(info.id);
+            if (
+              settled &&
+              (previous === "reported" ||
+                (owner.directoryInvalidation === undefined && previous?.missingIn === directory))
+            )
+              continue;
             if (state.active === undefined && !hasBackground(state)) {
               state.sessionScopedBackground = true;
               delete state.publishedBackgroundWork;
             }
-            const target = requestTurn(owner.sessionId);
+            const target = settled ? undefined : requestTurn(owner.sessionId);
             const marked = state.providerThread.pendingBackgroundTasks?.find(
               (task) => task.taskId === info.id,
             );
-            const held = wakeLaunchingShell(state, info.id);
-            const startedIn =
-              shellInfo.get(info.id)?.directory ?? held?.shellDirectories.get(info.id);
             shells.set(info.id, {
               state: owner,
-              directory: startedIn ?? owner.directory,
+              directory,
               directoryUnconfirmed:
                 startedIn === undefined && owner.directoryInvalidation !== undefined,
               ...(target === undefined
                 ? {
                     recoveredRunId:
-                      owner.providerThread.lastRunOrdinal === null
+                      owner.providerThread.lastRunOrdinal === null ||
+                      (settled && owner.active !== undefined)
                         ? null
                         : idAllocator.derive.run({
                             threadId: owner.providerThread.appThreadId ?? input.threadId,
@@ -2544,20 +2573,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               cursor: 0,
             });
           }
+          if (settled) {
+            shells.get(info.id)!.settledStatus =
+              info.status === "completed"
+                ? "completed"
+                : info.status === "cancelled"
+                  ? "interrupted"
+                  : "failed";
+          }
         }
         for (const [id, shell] of shells) {
           if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
           yield* Effect.gen(function* () {
             const info = yield* lookupShell(id, shell).pipe(
-              Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
+              Effect.catchIf(isMissingShell, () => Effect.undefined),
+              Effect.retry({
+                times: 1,
+                while: (error) =>
+                  shell.settledStatus !== undefined && !isPermanentRecoveryError(error),
+              }),
             );
             if (info === undefined) {
               shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
+              if (shell.settledStatus !== undefined && !shell.directoryUnconfirmed)
+                rememberShell(id, { missingIn: shell.directory });
               shells.delete(id);
               return;
             }
+            if (info.status === "running") delete shell.settledStatus;
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
             const fromStart = shell.cursor === 0;
             const delta = yield* readShellDelta(id, info.status !== "running");
@@ -2577,9 +2622,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }
           }).pipe(
             Effect.catch((cause) =>
-              Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
-                Effect.andThen(shell.published === true ? Effect.void : emitShell(id, "running")),
-              ),
+              Effect.logWarning("Could not recover an OpenCode shell.", cause),
             ),
           );
         }
@@ -2591,12 +2634,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.ensuring(
               Effect.gen(function* () {
                 for (const [id, shell] of shells) {
-                  if (
-                    shell.running &&
-                    shell.published !== true &&
-                    sessionsOf(state).includes(shell.state)
-                  )
+                  if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
+                  if (shell.settledStatus !== undefined) {
+                    if (shell.published) yield* emitShell(id, shell.settledStatus);
+                    shells.delete(id);
+                  } else if (shell.published !== true) {
                     yield* emitShell(id, "running");
+                  }
                 }
                 yield* syncRosterAncestors(state);
               }),
@@ -6440,7 +6484,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           };
           const cwd = threadInput.runtimePolicy?.cwd;
           const loaded = threads.has(sessionId);
-          const state = register(providerThread, native, cwd ?? native.location.directory);
+          const state = register(providerThread, native, native.location.directory);
           if (!loaded) {
             state.loadedAt = providerThread.updatedAt;
             latestLoads.set(sessionId, state.loadedAt);
@@ -6459,6 +6503,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.pendingScriptDiscovery = new Set();
           }
           if (state.pendingScriptDiscovery !== undefined) yield* recoverScripts(state);
+          if (cwd != null && cwd !== native.location.directory) state.directory = cwd;
           yield* writeRules(state, threadInput.runtimePolicy ?? state.policy);
           if (cwd != null && native.location.directory !== cwd) {
             yield* client.session.move({
