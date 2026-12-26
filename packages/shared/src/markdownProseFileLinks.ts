@@ -19,7 +19,10 @@ const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
 export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?: boolean): string {
   // Emphasis marks around a path (`**/tmp/a.md**`) are not path boundaries in the source; the
   // text nodes below no longer hold them.
-  if (absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0)
+  if (
+    absoluteFilePathMatches(markdown, windowsDrivePaths, true).length === 0 &&
+    absoluteFilePathMatches(markdown.replace(/[*_~]+/g, " "), windowsDrivePaths).length === 0
+  )
     return markdown;
   // remark-parse leaves one leading BOM out of its offsets.
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
@@ -33,13 +36,14 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
       if (start === undefined || end === undefined) return;
-      if (math.some((range) => start < range.end && end > range.start)) return;
       const raw = source.slice(start, end);
       for (const { index, path, href } of absoluteFilePathMatches(raw, windowsDrivePaths)) {
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
         // A link destination or HTML attribute still streaming in is not prose yet.
+        const at = start + index;
+        if (math.some((range) => at >= range.start && at < range.end)) continue;
         const before = raw[index - 1];
         const opener = raw[index - 2];
         if (before === "(" ? opener === "]" : (before === '"' || before === "'") && opener === "=")
