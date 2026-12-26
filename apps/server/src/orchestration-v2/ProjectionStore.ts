@@ -13661,7 +13661,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ) THEN ${undeliveredInputCount} ELSE 0 END AS item_count
         FROM json_each(${JSON.stringify(Object.fromEntries(limits))}) AS limits
         CROSS JOIN orchestration_v2_projection_runs r
-          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+          INDEXED BY orchestration_v2_projection_runs_ordinal_range_idx
           ON r.thread_id = limits.key AND r.ordinal <= limits.value
         CROSS JOIN orchestration_v2_projection_turn_item_counts counts
           ON counts.thread_id = r.thread_id AND counts.run_key = r.run_id AND counts.run_key <> ''
