@@ -67,7 +67,10 @@ class T3VoiceTranscriptionModule : Module() {
       ->
       runOperation(id, promise, "transcription-failed") {
         val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use { it.transcribe(uri) }
+        val locale = Locale.forLanguageTag(language)
+        withRecordedPcm(context, uri) { pcm ->
+          transcribeWithBasicFallback(context, locale, mode) { it.transcribePcm(pcm) }
+        }
       }
     }
 
@@ -82,8 +85,13 @@ class T3VoiceTranscriptionModule : Module() {
         val recorder = recorders.values.firstOrNull { it.uri == uri }
           ?: error("The voice recording is no longer available.")
         val context = requireNotNull(appContext.reactContext)
-        MlKitSpeechClient(context, Locale.forLanguageTag(language), mode).use {
-          recorder.transcribe(uri, it)
+        val locale = Locale.forLanguageTag(language)
+        recorder.transcribe(uri) { capture ->
+          try {
+            transcribeWithBasicFallback(context, locale, mode) { it.transcribeLive(capture) }
+          } finally {
+            capture.cancel()
+          }
         }
       }
     }
