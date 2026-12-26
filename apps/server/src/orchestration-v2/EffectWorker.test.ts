@@ -4,6 +4,7 @@ import {
   CheckpointScopeId,
   CommandId,
   MessageId,
+  NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -12,7 +13,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -36,6 +41,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
@@ -53,7 +59,9 @@ const { layerAll: layerPersistence } = makePersistenceLayers();
 function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
-  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
+  readonly control?: Partial<ProviderTurnControlService.ProviderTurnControlServiceV2Shape>;
+  readonly turnStart?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape;
+  readonly getRun?: ProjectionStore.ProjectionStoreV2["Service"]["getRun"];
   readonly decorateThreads: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
@@ -85,7 +93,7 @@ function makeExecutorLayer(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) => ({
         ...control,
-        ...(input.steer === undefined ? {} : { steer: input.steer }),
+        ...input.control,
       })),
     ).pipe(
       Layer.provide(ProviderTurnControlService.layer),
@@ -94,11 +102,20 @@ function makeExecutorLayer(input: {
     ),
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
-      ProviderTurnStartService.ProviderTurnStartServiceV2.of({
-        failStartingRun: () => Effect.void,
-        start: () => Effect.void,
-      }),
+      ProviderTurnStartService.ProviderTurnStartServiceV2.of(
+        input.turnStart ?? {
+          failStartingRun: () => Effect.void,
+          start: () => Effect.void,
+        },
+      ),
     ),
+    Layer.effect(
+      ProjectionStore.ProjectionStoreV2,
+      Effect.map(ProjectionStore.ProjectionStoreV2, (store) => ({
+        ...store,
+        ...(input.getRun === undefined ? {} : { getRun: input.getRun }),
+      })),
+    ).pipe(Layer.provide(baseRuntime)),
     Layer.succeed(
       RunFinalizationService.RunFinalizationService,
       RunFinalizationService.RunFinalizationService.of({ finalize: () => Effect.void }),
@@ -342,7 +359,7 @@ it.effect("a steer never reads every run of the thread", () =>
       }).pipe(
         Effect.provide(
           makeExecutorLayer({
-            steer: () => outcome,
+            control: { steer: () => outcome },
             decorateThreads: (threads) => ({
               ...threads,
               getThreadRecords: (id, fields, filter) =>
@@ -580,4 +597,149 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+const oldProviderSessionId = ProviderSessionId.make("provider-session:effect-worker-old");
+const handoffProviderThread: OrchestrationV2ProviderThread = {
+  id: providerThreadId,
+  driver: ProviderDriverKind.make("codex"),
+  providerInstanceId: ProviderInstanceId.make("codex"),
+  providerSessionId: oldProviderSessionId,
+  appThreadId: threadId,
+  ownerNodeId: null,
+  nativeThreadRef: null,
+  nativeConversationHeadRef: null,
+  status: "idle",
+  firstRunOrdinal: 1,
+  lastRunOrdinal: 1,
+  handoffIds: [],
+  forkedFrom: null,
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
+};
+const interruptRequest = {
+  type: "provider-turn.interrupt",
+  providerSessionId: oldProviderSessionId,
+  providerThreadId,
+  providerTurnId: ProviderTurnId.make("provider-turn:effect-worker-starting"),
+} as const;
+
+it.effect.each<{
+  readonly name: string;
+  readonly request: EffectOutbox.OrchestrationEffectRequestV2;
+  readonly unreleasedSessionId?: ProviderSessionId;
+}>([
+  {
+    name: "a start that fails before it reads its run",
+    request: { type: "provider-turn.start", runId },
+  },
+  {
+    name: "a restart whose interrupt never confirms",
+    request: {
+      ...interruptRequest,
+      type: "provider-turn.restart",
+      interruptedAttemptId: RunAttemptId.make("attempt:effect-worker-interrupted"),
+      runId,
+      sessionTransition: {
+        type: "replace",
+        replacementProviderSessionId: ProviderSessionId.make("provider-session:replacement"),
+        handoffProviderThread,
+      },
+    },
+    unreleasedSessionId: oldProviderSessionId,
+  },
+])(
+  "fails the starting run and frees the thread after the last attempt of $name",
+  ({ request, unreleasedSessionId }) =>
+    Effect.gen(function* () {
+      const run = yield* Ref.make({
+        id: runId,
+        status: "starting",
+        activeAttemptId: RunAttemptId.make("attempt:effect-worker-starting"),
+        rootNodeId: NodeId.make("node:effect-worker-starting"),
+      } as OrchestrationV2Run);
+      const settlements = yield* Ref.make<
+        ReadonlyArray<
+          Parameters<ProviderTurnStartService.ProviderTurnStartServiceV2Shape["failStartingRun"]>[0]
+        >
+      >([]);
+      const executorLayer = makeExecutorLayer({
+        getRun: () => Ref.get(run),
+        control: {
+          interrupt: () => Effect.undefined,
+          interruptAndAwaitTerminal: (input) =>
+            Effect.fail(
+              new ProviderTurnControlService.ProviderTurnControlError({
+                threadId: input.threadId,
+                operation: "restart",
+                providerTurnId: input.providerTurnId,
+              }),
+            ),
+        },
+        turnStart: {
+          start: () =>
+            Effect.fail(
+              new ProviderTurnStartService.ProviderTurnStartError({
+                runId,
+                cause: "unreadable thread",
+              }),
+            ),
+          // The first write fails, so the effect has to stay the run's owner.
+          failStartingRun: (input) =>
+            Effect.gen(function* () {
+              const earlier = yield* Ref.getAndUpdate(settlements, (all) => [...all, input]);
+              if (earlier.length === 0) {
+                return yield* new ProviderTurnStartService.ProviderTurnStartError({
+                  runId,
+                  cause: "database is locked",
+                });
+              }
+              yield* Ref.update(run, (current) => ({ ...current, status: "failed" as const }));
+            }),
+        },
+        decorateThreads: (threads) => ({
+          ...threads,
+          dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+        }),
+      });
+
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const commandId = CommandId.make("command:effect-worker-starting");
+        yield* outbox.enqueue([
+          { id: "effect:owner", commandId, threadId, request },
+          { id: "effect:stop", commandId, threadId, request: interruptRequest },
+        ]);
+        const states = Effect.forEach(["effect:owner", "effect:stop"], (id) =>
+          outbox.get(id).pipe(
+            Effect.map((stored) => {
+              const effect = Option.getOrThrow(stored);
+              return `${effect.status}:${effect.attemptCount}`;
+            }),
+          ),
+        );
+
+        yield* worker.drain();
+        yield* TestClock.adjust("1 second");
+        yield* worker.drain();
+        assert.deepEqual(yield* states, ["pending:2", "pending:0"]);
+        yield* TestClock.adjust("1 second");
+        yield* worker.drain();
+        assert.deepEqual(yield* states, ["succeeded:3", "succeeded:1"]);
+      }).pipe(
+        Effect.provide(
+          EffectWorker.layerWithOptions({ maxAttempts: 2 }).pipe(
+            Layer.provide(executorLayer),
+            Layer.provideMerge(Layer.fresh(layerPersistence)),
+          ),
+        ),
+      );
+
+      assert.equal((yield* Ref.get(run)).status, "failed");
+      assert.equal(
+        (yield* Ref.get(settlements)).at(-1)?.unreleasedProviderThread?.providerSessionId,
+        unreleasedSessionId,
+      );
+    }),
 );

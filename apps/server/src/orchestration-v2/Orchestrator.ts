@@ -17651,6 +17651,64 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  /**
+   * A restart that gives up fails its run while the provider may still be running the old turn.
+   * No live run leads Stop to it.
+   */
+  const interruptFailedRunTurns = Effect.fn("Orchestrator.interruptFailedRunTurns")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const read = <K extends ProjectionRecordField>(
+      fields: ReadonlyArray<K>,
+      filter: ProjectionRecordFilter,
+    ) =>
+      projectionStore
+        .getThreadRecords(command.threadId, fields, filter)
+        .pipe(mapDispatchError(command));
+    const { providerTurns } = yield* read(["providerTurns"], { runningProviderTurnsOnly: true });
+    if (providerTurns.length === 0) return;
+    const { attempts } = yield* read(["attempts"], {
+      attemptIds: providerTurns.flatMap((turn) =>
+        turn.runAttemptId === null ? [] : [turn.runAttemptId],
+      ),
+    });
+    const { runs } = yield* read(["runs"], { runIds: attempts.map((attempt) => attempt.runId) });
+    // Read after the runs: a give-up restores the old binding in the write that fails its run,
+    // and it can land after Stop loaded the thread.
+    const { providerThreads } = yield* read(["providerThreads"], {
+      providerThreadIds: providerTurns.map((turn) => turn.providerThreadId),
+    });
+    for (const turn of providerTurns) {
+      const runId = attempts.find((attempt) => attempt.id === turn.runAttemptId)?.runId;
+      if (runs.find((run) => run.id === runId)?.status !== "failed") continue;
+      const providerThread = providerThreads.find(
+        (candidate) => candidate.id === turn.providerThreadId && candidate.ownerNodeId === null,
+      );
+      const providerSessionId = providerThread?.providerSessionId;
+      if (providerThread === undefined || providerSessionId == null) continue;
+      const id = `effect:${command.commandId}:provider-turn.interrupt:${turn.id}`;
+      yield* Ref.update(effects, (existing) =>
+        existing.some((effect) => effect.id === id)
+          ? existing
+          : [
+              ...existing,
+              {
+                id,
+                commandId: command.commandId,
+                threadId: command.threadId,
+                request: {
+                  type: "provider-turn.interrupt",
+                  providerSessionId,
+                  providerThreadId: providerThread.id,
+                  providerTurnId: turn.id,
+                },
+              } satisfies PendingOrchestrationEffectV2,
+            ],
+      );
+    }
+  });
+
   const dispatchThreadStop = Effect.fn("Orchestrator.dispatchThreadStop")(function* (
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -17719,6 +17777,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(events, (existing) => [...existing, ...written]);
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
+        yield* interruptFailedRunTurns(command, effects);
         yield* stopDelegatedTasks;
         return interrupted.value;
       }
@@ -17785,6 +17844,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
+    yield* interruptFailedRunTurns(command, effects);
     yield* stopDelegatedTasks;
     return undefined;
   });

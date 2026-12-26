@@ -137,8 +137,6 @@ export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStart
   {
     runId: RunId,
     cause: Schema.optional(Schema.Defect()),
-    attemptId: Schema.optional(RunAttemptId),
-    rootNodeId: Schema.optional(NodeId),
   },
 ) {}
 
@@ -159,8 +157,15 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
+/**
+ * A failed run's turn counts on any of the thread's own provider threads: a restart can give up
+ * after the thread already moved to its replacement conversation.
+ */
 function abandonedProviderTurns(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "runs" | "attempts" | "providerTurns" | "providerThreads"
+  >,
   run: Pick<OrchestrationV2Run, "ordinal">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
 ) {
@@ -169,7 +174,7 @@ function abandonedProviderTurns(
   for (const previous of projection.runs) {
     if (
       previous.ordinal >= run.ordinal ||
-      previous.providerThreadId !== providerThreadId ||
+      (previous.providerThreadId !== providerThreadId && previous.status !== "failed") ||
       !NON_COMPLETING_TERMINAL_RUN_STATUSES.has(previous.status)
     ) {
       continue;
@@ -183,11 +188,14 @@ function abandonedProviderTurns(
   }
   return projection.providerTurns.flatMap((turn) => {
     const previous = abandonedRuns.get(turn.runAttemptId);
-    return turn.providerThreadId === providerThreadId &&
-      turn.status === "running" &&
-      previous !== undefined
-      ? [{ turn, run: previous }]
-      : [];
+    if (turn.status !== "running" || previous === undefined) return [];
+    const providerThread = projection.providerThreads.find(
+      (candidate) =>
+        candidate.id === turn.providerThreadId &&
+        (candidate.id === providerThreadId ||
+          (previous.status === "failed" && candidate.ownerNodeId === null)),
+    );
+    return providerThread === undefined ? [] : [{ turn, run: previous, providerThread }];
   });
 }
 
@@ -306,7 +314,7 @@ function unsettledStoppedProviderTurn(
   return undefined;
 }
 
-export const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
+const isProviderTurnStartError = Schema.is(ProviderTurnStartError);
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 const isProviderAdapterTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
 const isProviderAdapterOpenSessionError = Schema.is(
@@ -456,8 +464,12 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly attemptId: RunAttemptId;
     readonly rootNodeId: NodeId;
     readonly message?: string;
-    /** Owner of a native thread that was never released; the next start releases it again. */
-    readonly unreleasedProviderThread?: OrchestrationV2ProviderThread;
+    /** Binding of a provider that was never released; the next start or Stop reaches it again. */
+    readonly unreleasedProviderThread?: Pick<
+      OrchestrationV2ProviderThread,
+      "id" | "providerSessionId"
+    > &
+      Partial<Pick<OrchestrationV2ProviderThread, "providerInstanceId">>;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
 }
 
@@ -1111,7 +1123,6 @@ export const layer: Layer.Layer<
         readonly runId: RunId;
         readonly willRetry?: boolean;
       },
-      captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
     ) {
@@ -1138,7 +1149,6 @@ export const layer: Layer.Layer<
           return { retryCheckout: { thread: projection.thread, policyPaths } };
         }
       }
-      captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1678,18 +1688,22 @@ export const layer: Layer.Layer<
       // of such a run owns a possible abandoned turn, including attempts a steering
       // restart superseded, and the session cannot be reused until those turns stop.
       const abandonedTurns = abandonedProviderTurns(projection, run, providerThread.id);
-      const abandonedTurn = abandonedTurns.at(-1)?.turn;
       let providerTurns = projection.providerTurns;
-      if (abandonedTurn !== undefined) {
-        const liveSession = yield* providerSessions.get(providerSessionId);
-        if (Option.isSome(liveSession)) {
+      if (abandonedTurns.length > 0) {
+        // Each conversation's latest turn is the one its session may still be running.
+        const latest = new Map(abandonedTurns.map((entry) => [entry.providerThread.id, entry]));
+        for (const { turn, providerThread: previousThread } of latest.values()) {
+          const owner = previousThread.id === providerThread.id ? providerThread : previousThread;
+          if (owner.providerSessionId === null) continue;
+          const liveSession = yield* providerSessions.get(owner.providerSessionId);
+          if (Option.isNone(liveSession)) continue;
           // The run already ended without stopping its provider — a failed start, an
           // ignored Stop, or an interrupt that never confirmed. Recover that exact
-          // turn before reusing its native conversation.
+          // turn before reusing the conversation or starting beside it.
           const recovered = yield* Effect.result(
             liveSession.value.interruptTurn({
-              providerThread,
-              providerTurnId: abandonedTurn.id,
+              providerThread: owner,
+              providerTurnId: turn.id,
               requestRuntimeRestart: true,
             }),
           );
@@ -1995,7 +2009,7 @@ export const layer: Layer.Layer<
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
-        abandonedTurn !== undefined ||
+        abandonedTurns.length > 0 ||
         nativeForkTransfer !== undefined ||
         handoffs.length > 0 ||
         sideChatHandoff !== undefined ||
@@ -4042,10 +4056,6 @@ export const layer: Layer.Layer<
       "ProviderTurnStartService.start",
     )(
       function* (input) {
-        let startingRun: OrchestrationV2Run | undefined;
-        const captureStartingRun = (run: OrchestrationV2Run) => {
-          startingRun = run;
-        };
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
@@ -4090,7 +4100,7 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            const startAttempt = start(input, admissionValid, shared?.paths);
             // These outcomes change what a start reads, so it starts again. Each repeat settles a
             // stopped turn, follows an earlier turn's reported end or uses up a prepared
             // compaction, so the thread's turns bound it.
@@ -4148,16 +4158,7 @@ export const layer: Layer.Layer<
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
               Effect.fail(
-                new ProviderTurnStartError({
-                  runId: input.runId,
-                  cause: Cause.squash(cause),
-                  ...(startingRun?.activeAttemptId == null || startingRun.rootNodeId == null
-                    ? {}
-                    : {
-                        attemptId: startingRun.activeAttemptId,
-                        rootNodeId: startingRun.rootNodeId,
-                      }),
-                }),
+                new ProviderTurnStartError({ runId: input.runId, cause: Cause.squash(cause) }),
               ),
           ),
         );
@@ -4175,7 +4176,19 @@ export const layer: Layer.Layer<
       start: startWithWorkspaceLease,
       failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
         function* ({ threadId, runId, attemptId, rootNodeId, message, unreleasedProviderThread }) {
-          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+          // Reads only what the write needs: the turn start context may be what failed.
+          const projection = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["runs", "nodes", "attempts", "turnItems", "providerThreads"],
+            {
+              runIds: [runId],
+              nodeIds: [rootNodeId],
+              attemptIds: [attemptId],
+              turnItemRunIds: [runId],
+              providerThreadIds:
+                unreleasedProviderThread === undefined ? [] : [unreleasedProviderThread.id],
+            },
+          );
           const run = projection.runs.find((candidate) => candidate.id === runId);
           if (
             run === undefined ||
@@ -4198,6 +4211,14 @@ export const layer: Layer.Layer<
               : projection.providerThreads.find(
                   (candidate) => candidate.id === unreleasedProviderThread.id,
                 );
+          // The send that asked for this release already recorded the source session as detached.
+          // Recording it again lets the next account switch release it again.
+          const unreleasedSession =
+            unreleasedProviderThread?.providerSessionId == null
+              ? Option.none()
+              : yield* providerSessions.get(unreleasedProviderThread.providerSessionId, {
+                  touchActivity: false,
+                });
           yield* writeBeforeStart({
             run,
             rootNode,
@@ -4206,12 +4227,29 @@ export const layer: Layer.Layer<
             signal: "provider-turn-start-failure",
             status: "failed",
             now,
+            ...(Option.isNone(unreleasedSession)
+              ? {}
+              : {
+                  additionalEvents: [
+                    {
+                      id: yield* idAllocator.allocate.event({ threadId }),
+                      type: "provider-session.attached",
+                      threadId,
+                      driver: unreleasedSession.value.driver,
+                      providerInstanceId: unreleasedSession.value.instanceId,
+                      occurredAt: now,
+                      payload: unreleasedSession.value.providerSession,
+                    },
+                  ],
+                }),
             ...(unreleasedProviderThread === undefined || providerThread === undefined
               ? {}
               : {
                   providerThreadUpdate: {
                     ...providerThread,
-                    providerInstanceId: unreleasedProviderThread.providerInstanceId,
+                    providerInstanceId:
+                      unreleasedProviderThread.providerInstanceId ??
+                      providerThread.providerInstanceId,
                     providerSessionId: unreleasedProviderThread.providerSessionId,
                     updatedAt: now,
                   },
