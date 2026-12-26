@@ -12,7 +12,6 @@ import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
-  resolveMarkdownFileLinkPosition,
   safeDecodeURIComponent,
 } from "./markdownLinks.ts";
 import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
@@ -297,11 +296,8 @@ interface SpokenFile {
   readonly lines: ReadonlyArray<string>;
 }
 
-function spokenFile(href: string, label?: string): SpokenFile | undefined {
-  const file =
-    label === undefined
-      ? parseMarkdownFileLink(href)
-      : resolveMarkdownFileLinkPosition(href, label);
+function spokenFile(href: string): SpokenFile | undefined {
+  const file = parseMarkdownFileLink(href);
   if (!file) return undefined;
   const lines =
     file.line === undefined
@@ -623,7 +619,7 @@ function speechOf(
           : undefined;
     if (url !== undefined) {
       const label = nodeText(node);
-      const file = isMarkdownFileLinkLabel(label, url) ? spokenFile(url, label) : undefined;
+      const file = isMarkdownFileLinkLabel(label, url) ? spokenFile(url) : undefined;
       if (file) return sayFile(file, node);
       const bare =
         WEB_URL.test(url) && [label, `http://${label}`, `https://${label}`].includes(url);

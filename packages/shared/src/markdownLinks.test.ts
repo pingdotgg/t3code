@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
-  markdownWithFileLinkLabelPositions,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLinkTarget,
@@ -13,8 +12,8 @@ import {
   inlineCodeFilePathCandidate,
   isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
+  markdownWithFileLinkLabelPositions,
   parseMarkdownFileLink,
-  resolveMarkdownFileLinkPosition,
 } from "./markdownLinks.ts";
 
 describe("isMarkdownFileLinkLabel", () => {
@@ -22,34 +21,8 @@ describe("isMarkdownFileLinkLabel", () => {
   it.each([
     ["validates the input", "/repo/src/example.ts:12", false],
     ["example.ts:12", "/repo/src/example.ts:12", true],
-    ["example.ts:12", "/repo/src/example.ts", true],
-    ["example.ts", "/repo/src/example.ts:12", true],
-    ["example.ts:13", "/repo/src/example.ts:12", false],
   ])("classifies %s for %s", (label, href, expected) => {
     expect(isMarkdownFileLinkLabel(label, href)).toBe(expected);
-  });
-});
-
-describe("resolveMarkdownFileLinkPosition", () => {
-  it("uses matching label details while keeping explicit destination positions", () => {
-    expect(
-      resolveMarkdownFileLinkPosition("/repo/src/C%23/Program.cs", "src/C#/Program.cs:141"),
-    ).toEqual({ path: "/repo/src/C#/Program.cs", line: 141 });
-    expect(resolveMarkdownFileLinkPosition("/repo/example.ts:12", "example.ts:12:5")).toEqual({
-      path: "/repo/example.ts",
-      line: 12,
-      column: 5,
-    });
-    expect(resolveMarkdownFileLinkPosition("/repo/example.ts:12", "example.ts:12-15")).toEqual({
-      path: "/repo/example.ts",
-      line: 12,
-      endLine: 15,
-    });
-    expect(resolveMarkdownFileLinkPosition("/repo/example.ts:12:3", "example.ts:12:5")).toEqual({
-      path: "/repo/example.ts",
-      line: 12,
-      column: 3,
-    });
   });
 });
 
@@ -512,37 +485,30 @@ describe("absoluteFilePathMatches", () => {
   });
 });
 
-describe("file link label positions", () => {
-  it.each(["#L141", ":141"])("ignores a position-only label %s", (label) => {
-    expect(isMarkdownFileLinkLabel(label, "/repo/src/example.ts")).toBe(false);
+describe("markdownWithFileLinkLabelPositions", () => {
+  // regression: #65887 a line only the label gives still opens the file there
+  it.each([
+    ["[app.js:141](D:/repo/src/app.js)", "[app.js:141](D:/repo/src/app.js:141)"],
+    [
+      "[`src/app.ts#L12-L15`](</a b/src/app.ts>)",
+      "[`src/app.ts#L12-L15`](</a b/src/app.ts:12-15>)",
+    ],
+    ["[C#/__a__.cs:3:5](/repo/C%23/__a__.cs)", "[C#/__a__.cs:3:5](/repo/C%23/__a__.cs:3:5)"],
+    [
+      "[a.ts:1](/r/a.ts:1), [b\\_c.ts:2](/r/b\\_c.ts) and [d.ts:3](/r/d.ts)",
+      "[a.ts:1](/r/a.ts:1), [b\\_c.ts:2](/r/b\\_c.ts:2) and [d.ts:3](/r/d.ts:3)",
+    ],
+  ])("completes %s", (markdown, expected) => {
+    expect(markdownWithFileLinkLabelPositions(markdown)).toBe(expected);
   });
 
   it.each([
-    [
-      "see [example.ts:141](/repo/src/example.ts).",
-      "see [example.ts:141](/repo/src/example.ts:141).",
-    ],
-    [
-      "[`example.ts#L141`](</repo/a b/example.ts>)",
-      "[`example.ts#L141`](</repo/a b/example.ts:141>)",
-    ],
-    ["[example.ts:141:5](src/example.ts)", "[example.ts:141:5](src/example.ts:141:5)"],
-    ["[example.ts:12-15](src/example.ts)", "[example.ts:12-15](src/example.ts:12-15)"],
-    ["[example.ts#L12-L15](src/example.ts)", "[example.ts#L12-L15](src/example.ts:12-15)"],
-    ["[a(b).ts:141](/tmp/a\\(b\\).ts)", "[a(b).ts:141](/tmp/a\\(b\\).ts:141)"],
-    ["[example.ts:141](</tmp/example.ts >)", "[example.ts:141](</tmp/example.ts:141 >)"],
-  ])("writes the label position into %s", (source, expected) => {
-    expect(markdownWithFileLinkLabelPositions(source)).toBe(expected);
-  });
-
-  it.each([
-    "[example.ts:141](/repo/src/example.ts:7)",
-    "[other.ts:141](/repo/src/example.ts)",
-    "[#L141](/repo/src/example.ts)",
-    "[example.ts:141](https://example.com/example.ts)",
-    "`[example.ts:141](/repo/src/example.ts)`",
-    "```\n[example.ts:141](/repo/src/example.ts)\n```",
-  ])("leaves %s alone", (source) => {
-    expect(markdownWithFileLinkLabelPositions(source)).toBe(source);
+    "[app.ts:141](/repo/app.ts:7)",
+    "[other.ts:141](/repo/app.ts)",
+    "[#L141](/repo/app.ts)",
+    "[example.com:141](https://example.com)",
+    "`[app.ts:141](/repo/app.ts)`",
+  ])("leaves %s alone", (markdown) => {
+    expect(markdownWithFileLinkLabelPositions(markdown)).toBe(markdown);
   });
 });

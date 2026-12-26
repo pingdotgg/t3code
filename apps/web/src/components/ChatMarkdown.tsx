@@ -7,6 +7,7 @@ import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
+  markdownFileLinkLabelSuffix,
   shouldRenderMarkdownImageAsFileLink,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
@@ -147,7 +148,6 @@ import {
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
-  withMarkdownFileLinkLabelPosition,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
 import {
@@ -1719,16 +1719,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
       (parseMarkdownFileLink(normalizedHref) || isLocalEditorFileHref(normalizedHref))
     )
       return children;
-    const resolvedFileLinkMeta =
+    let fileLinkMeta =
       !sourceControlContent && normalizedHref
         ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
           resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
         : null;
-    const label = resolvedFileLinkMeta ? nodeToPlainText(children) : "";
-    const fileLinkMeta =
-      resolvedFileLinkMeta && normalizedHref
-        ? withMarkdownFileLinkLabelPosition(resolvedFileLinkMeta, normalizedHref, label)
-        : resolvedFileLinkMeta;
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
       const hasText = hastHasText(node);
@@ -2023,6 +2018,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return <SharedTooltipTrigger render={link} label={href} />;
     }
 
+    const label = nodeToPlainText(children);
+    const labelSuffix = markdownFileLinkLabelSuffix(label, normalizedHref);
+    if (labelSuffix) {
+      fileLinkMeta =
+        resolveMarkdownFileLinkMeta(
+          `${normalizedHref}${labelSuffix}`,
+          cwd,
+          imageBaseDir ?? cwd,
+          homeDirectory,
+        ) ?? fileLinkMeta;
+    }
     const start = node?.position?.start.offset;
     const end = node?.position?.end.offset;
     const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";

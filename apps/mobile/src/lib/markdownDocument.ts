@@ -7,8 +7,8 @@ import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
-  parseMarkdownFileLink,
   markdownWithFileLinkLabelPositions,
+  parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
   markdownWithNativeAutolinks,
@@ -546,9 +546,7 @@ export function markdownWithInlineFileLinks(
   fileLink: RegExp,
   documentChecks?: FileLinkChecks,
 ): string {
-  return markdownWithFileLinkLabelPositions(
-    transformNativeMarkdown(markdown, fileLink, false, true, documentChecks),
-  );
+  return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks);
 }
 
 function transformNativeMarkdown(
@@ -783,7 +781,9 @@ function markdownWithImageParagraphs(markdown: string): string {
 
 // HTML wrappers can expose Markdown that wasn't in the first AST, so normalize them first.
 function normalizedMarkdown(markdown: string): string {
-  return markdownWithWindowsPathDestinations(markdownWithHtml(markdown));
+  return markdownWithWindowsPathDestinations(
+    markdownWithFileLinkLabelPositions(markdownWithHtml(markdown)),
+  );
 }
 
 export function markdownForNativeParsing(markdown: string): string {
@@ -799,14 +799,12 @@ export function markdownForNativeRendering(
   fileLink: RegExp | undefined,
   documentChecks?: FileLinkChecks,
 ): string {
-  return markdownWithFileLinkLabelPositions(
-    transformNativeMarkdown(
-      markdownForNativeParsing(markdown),
-      fileLink,
-      true,
-      true,
-      documentChecks,
-    ),
+  return transformNativeMarkdown(
+    markdownForNativeParsing(markdown),
+    fileLink,
+    true,
+    true,
+    documentChecks,
   );
 }
 

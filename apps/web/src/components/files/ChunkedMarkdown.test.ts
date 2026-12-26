@@ -35,12 +35,6 @@ it("searches a descriptive file link's label, not its hidden filename", () => {
   );
 });
 
-it("includes a matching label position in file-chip search text", () => {
-  const markdown = "[example.ts:141](/repo/src/example.ts)";
-  expect(shownText(markdown)).toContain("L141");
-  expect(count(markdown, "141")).toBe(1);
-});
-
 it.each([
   { windowsDrivePaths: false, text: "See C:\\ci\\src\\app.ts, c:\\x\\app.ts and app.ts." },
   { windowsDrivePaths: true, text: "See app.ts · ci/src, app.ts · c:/x and app.ts · repo/src." },

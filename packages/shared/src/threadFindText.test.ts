@@ -335,12 +335,6 @@ it.each([
   );
 });
 
-it("searches a file-link label's matching line position", () => {
-  expect(assistantSegments("[example.ts:141](/repo/src/example.ts)")).toEqual([
-    "example.ts · L141",
-  ]);
-});
-
 it.each([
   [
     "[info] build [ok]\n[warn] slow",

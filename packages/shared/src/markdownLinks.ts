@@ -500,12 +500,35 @@ export function shouldRenderMarkdownImageAsFileLink(
   return source._tag === "WorkspaceFile" && mediaKind === null;
 }
 
-function matchingMarkdownFileLinkLabelPosition(
-  label: string,
-  href: string,
-  destination: FilePathPosition | null = parseMarkdownFileLink(href),
-): FilePathPosition | null {
-  if (!destination) return null;
+export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
+  const destination = parseMarkdownFileLink(href);
+  return destination !== null && labelNamesFile(label, destination);
+}
+
+/**
+ * The `:line` suffix a link's destination lacks and its label gives, as in
+ * `[app.ts:12](/repo/app.ts)`, or "". Only a label that names the same file counts.
+ */
+export function markdownFileLinkLabelSuffix(label: string, href: string): string {
+  // A suffix written after a query or an anchor would not be read as a position.
+  if (/[?#]/.test(href)) return "";
+  const text = label.trim();
+  const hashIndex = text.lastIndexOf("#");
+  let labelled = splitFilePathPosition(text);
+  if (labelled.line === undefined && hashIndex >= 0) {
+    labelled = splitFilePathPosition(text.slice(0, hashIndex), text.slice(hashIndex));
+  }
+  const { path, line, column, endLine } = labelled;
+  if (line === undefined || path === "") return "";
+  const destination = parseMarkdownFileLink(href);
+  if (!destination || destination.line !== undefined) return "";
+  if (!labelNamesFile(text, { ...labelled, path: destination.path })) return "";
+  // A destination holds a column or a last line, not both.
+  if (column !== undefined) return `:${line}:${column}`;
+  return endLine === undefined ? `:${line}` : `:${line}-${endLine}`;
+}
+
+function labelNamesFile(label: string, destination: FilePathPosition): boolean {
   const normalize = (path: string) =>
     path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
   const trimmed = label.trim();
@@ -514,12 +537,13 @@ function matchingMarkdownFileLinkLabelPosition(
     ? normalize(destination.path).toLowerCase()
     : normalize(destination.path);
   const matchesLabelPosition = (labelPosition: FilePathPosition): boolean => {
-    // Only a label that names a file may add a detail the destination omits, unlike `#L141`.
-    const agrees = (key: "line" | "column" | "endLine") =>
-      labelPosition[key] === undefined ||
-      labelPosition[key] === destination[key] ||
-      (destination[key] === undefined && labelPosition.path !== "");
-    if (!agrees("line") || !agrees("column") || !agrees("endLine")) return false;
+    if (
+      (labelPosition.line !== undefined && labelPosition.line !== destination.line) ||
+      (labelPosition.column !== undefined && labelPosition.column !== destination.column) ||
+      (labelPosition.endLine !== undefined && labelPosition.endLine !== destination.endLine)
+    ) {
+      return false;
+    }
     let labelPath = normalize(labelPosition.path);
     if (labelPath.length === 0) return true;
     if (isWindowsDestination) {
@@ -533,38 +557,13 @@ function matchingMarkdownFileLinkLabelPosition(
     const anchored = splitFilePathPosition(path, trimmed.slice(hashIndex));
     // A `:line` suffix before the hash wins in splitFilePathPosition; only a position from the anchor counts here.
     if (anchored.line !== undefined && anchored.path === path && matchesLabelPosition(anchored)) {
-      return anchored;
+      return true;
     }
   }
-  const trimmedPosition = splitFilePathPosition(trimmed);
-  if (matchesLabelPosition(trimmedPosition)) return trimmedPosition;
-  const labelPosition = splitFilePathPosition(label);
-  return trimmed.length > 0 && matchesLabelPosition(labelPosition) ? labelPosition : null;
-}
-
-export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
-  return matchingMarkdownFileLinkLabelPosition(label, href) !== null;
-}
-
-/** Resolves the displayed position, falling back to matching label details the destination omits. */
-export function resolveMarkdownFileLinkPosition(
-  href: string,
-  label: string,
-): FilePathPosition | null {
-  const destination = parseMarkdownFileLink(href);
-  if (!destination) return null;
-  const labelPosition = matchingMarkdownFileLinkLabelPosition(label, href, destination);
-  if (!labelPosition) return destination;
-
-  const line = destination.line ?? labelPosition.line;
-  const column = destination.column ?? labelPosition.column;
-  const endLine = destination.endLine ?? labelPosition.endLine;
-  return {
-    path: destination.path,
-    ...(line !== undefined ? { line } : {}),
-    ...(column !== undefined ? { column } : {}),
-    ...(endLine !== undefined ? { endLine } : {}),
-  };
+  return (
+    matchesLabelPosition(splitFilePathPosition(trimmed)) ||
+    (trimmed.length > 0 && matchesLabelPosition(splitFilePathPosition(label)))
+  );
 }
 
 /** Only a label that names its file takes precedence over math inside it, as in `$org-$repo.ts`. */
@@ -1269,51 +1268,30 @@ function visitLinkTails(
   }
 }
 
-// A link label ending in `:12` or `#L12`, the only kind that can add to its destination.
-const POSITIONED_LABEL_END =
-  /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)[`*]*\s*\]\(/i;
+// A label ending in a position whose destination does not end in one, so the common
+// `[app.ts:12](/repo/app.ts:12)` costs no link scan.
+const LABEL_ONLY_POSITION =
+  /(?::\d+(?:[:-]\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)[`*]*\s*\]\((?!<?[^\s<>()]*(?::\d+|#L\d+[-LC\d]*)>?\))/i;
 
-/**
- * Writes a file link label's position into a destination that has none, for renderers that hand
- * the app only the URL, as the mobile clients' native views do.
- */
+/** Writes `markdownFileLinkLabelSuffix` into inline links, for renderers that report only a URL. */
 export function markdownWithFileLinkLabelPositions(markdown: string): string {
-  if (!POSITIONED_LABEL_END.test(markdown)) return markdown;
+  if (!LABEL_ONLY_POSITION.test(markdown)) return markdown;
   const source = normalizeLoneCarriageReturns(markdown);
-  const insertions: Array<{ at: number; suffix: string }> = [];
-  visitLinkTails(source, (href, from, to, start, image) => {
-    if (image || !href || /[?#]/.test(href)) return;
-    const label = source
-      .slice(start + 1, from - 1)
-      .replace(/^[`*]+|[`*]+$/g, "")
-      .replace(/\\([!-/:-@[-`{-~])/g, "$1");
-    // Unescape CommonMark backslash escapes in POSIX-style destinations, keeping Windows paths intact.
-    const resolvedHref =
-      !isWindowsAbsolutePath(href) && !isNetworkPath(href) && href.includes("/")
-        ? href.replace(/\\([!-/:-@[-`{-~])/g, "$1")
-        : href;
-    const position = resolveMarkdownFileLinkPosition(resolvedHref, label);
-    if (position?.line === undefined || parseMarkdownFileLink(resolvedHref)?.line !== undefined) {
-      return;
-    }
-    const suffix =
-      position.column !== undefined
-        ? `:${position.line}:${position.column}`
-        : position.endLine !== undefined
-          ? `:${position.line}-${position.endLine}`
-          : `:${position.line}`;
-    const trimmedHrefLength = href.replace(/[ \t\r\n]+$/, "").length;
-    insertions.push({
-      at: from + source.slice(from, to).indexOf(href) + trimmedHrefLength,
-      suffix,
-    });
+  let result = "";
+  let cursor = 0;
+  visitLinkTails(source, (href, from, _to, start, image) => {
+    if (image || !href) return;
+    const label = decodeString(source.slice(start + 1, from - 1).replace(/^[`*]+|[`*]+$/g, ""));
+    const suffix = markdownFileLinkLabelSuffix(
+      label,
+      isWindowsAbsolutePath(href) ? href : decodeString(href),
+    );
+    if (suffix === "") return;
+    const end = source.indexOf(href, from) + href.trimEnd().length;
+    result += markdown.slice(cursor, end) + suffix;
+    cursor = end;
   });
-  let result = markdown;
-  // From the end, so earlier offsets stay valid.
-  for (const { at, suffix } of insertions.sort((a, b) => b.at - a.at)) {
-    result = result.slice(0, at) + suffix + result.slice(at);
-  }
-  return result;
+  return cursor === 0 ? markdown : result + markdown.slice(cursor);
 }
 
 /** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */

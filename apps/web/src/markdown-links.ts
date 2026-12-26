@@ -5,14 +5,9 @@ import {
   isRelativeFilePath,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
-  resolveMarkdownFileLinkPosition,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import {
-  formatFilePathPosition,
-  parseFileUrlHref,
-  splitFilePathPosition,
-} from "@t3tools/shared/fileLinks";
+import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
@@ -137,30 +132,6 @@ export function resolveMarkdownFileLinkMeta(
     `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${href}`,
     () => resolveMarkdownFileLinkMetaUncached(href, cwd, baseDir, homeDirectory),
   );
-}
-
-export function withMarkdownFileLinkLabelPosition(
-  meta: MarkdownFileLinkMeta,
-  href: string,
-  label: string,
-): MarkdownFileLinkMeta {
-  const position = resolveMarkdownFileLinkPosition(href, label);
-  if (
-    !position ||
-    (position.line === meta.line &&
-      position.column === meta.column &&
-      position.endLine === meta.endLine)
-  ) {
-    return meta;
-  }
-
-  return {
-    ...meta,
-    targetPath: formatFilePathPosition({ ...position, path: meta.filePath }),
-    ...(position.line !== undefined ? { line: position.line } : {}),
-    ...(position.column !== undefined ? { column: position.column } : {}),
-    ...(position.endLine !== undefined ? { endLine: position.endLine } : {}),
-  };
 }
 
 function resolveMarkdownFileLinkMetaUncached(

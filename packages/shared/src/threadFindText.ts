@@ -23,7 +23,6 @@ import {
   extractInlineCodeSpans,
   inlineCodeFilePathCandidate,
   resolveMarkdownFileLink,
-  resolveMarkdownFileLinkPosition,
   shouldRenderMarkdownImageAsFileLink,
 } from "./markdownLinks.ts";
 import { mediaKindFromPath } from "./mediaPreview.ts";
@@ -297,24 +296,12 @@ function markdownThreadFindText(
       }
       if (candidate && resolved) {
         // A descriptive link label is the link itself; path, empty, and image-only labels are chips.
-        const label = labelText(node);
-        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) {
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(labelText(node), candidate)) {
           node.children?.forEach((child) => visit(child, inPre, false, true, rawBreak));
         } else if (node.tagName === "img" && inAnchor) {
           // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
           text += String(node.properties?.alt ?? "") || fileBasename(resolved.position.path);
-        } else {
-          const filePosition = resolveMarkdownFileLinkPosition(candidate, label);
-          const position = filePosition
-            ? {
-                ...resolved.position,
-                ...(filePosition.line !== undefined ? { line: filePosition.line } : {}),
-                ...(filePosition.column !== undefined ? { column: filePosition.column } : {}),
-                ...(filePosition.endLine !== undefined ? { endLine: filePosition.endLine } : {}),
-              }
-            : resolved.position;
-          text += fileLinkLabel(position, parentSuffixes);
-        }
+        } else text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
     }
