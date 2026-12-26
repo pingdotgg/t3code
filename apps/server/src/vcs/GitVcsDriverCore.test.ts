@@ -6614,6 +6614,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("removes an interrupted refresh's files without unlocking another Git writer", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const lock = (yield* Path.Path).join(cwd, ".git", "index.lock");
+        const started = yield* Deferred.make<string>();
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          const copy =
+            ChildProcess.isStandardCommand(command) && command.args.includes("update-index")
+              ? command.options.env?.GIT_INDEX_FILE
+              : undefined;
+          if (typeof copy !== "string") return delegate.spawn(command);
+          return Effect.gen(function* () {
+            yield* fs.writeFileString(`${copy}.lock`, "refresh");
+            yield* fs.writeFileString(lock, "another writer");
+            yield* Deferred.succeed(started, copy);
+            return yield* Effect.never;
+          });
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const refresh = yield* Effect.forkScoped(driver.statusDetailsLocal(cwd));
+        const copy = yield* Deferred.await(started);
+        yield* Fiber.interrupt(refresh);
+
+        assert.isFalse(yield* fs.exists(copy));
+        assert.isFalse(yield* fs.exists(`${copy}.lock`));
+        assert.equal(yield* fs.readFileString(lock), "another writer");
+      }),
+    );
+
     it.effect("saves stale index stats and leaves byte-identical refreshes alone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

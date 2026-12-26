@@ -63,6 +63,7 @@ import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shel
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
 import { gitBool } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
@@ -4903,9 +4904,60 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   };
 
+  // A server crash skips finalizers. Sweep each worktree's own Git directory in the
+  // background on first use, then at most daily. Copies inherit the index's old mtime,
+  // which can also backdate birthtime on macOS. Require an old change time too.
+  const sweepIndexRefreshes = Effect.fnUntraced(function* (directory: string) {
+    const cutoff = (yield* Clock.currentTimeMillis) - Duration.toMillis(Duration.days(1));
+    const entries = yield* fileSystem.readDirectory(directory);
+    for (const entry of entries) {
+      const match = /^index\.t3-refresh(?:-([1-9]\d{0,9})-[1-9]\d*)?(?:\.lock)?$/.exec(entry);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      if (match[1] && (pid > 0x7fffffff || isProcessAlive(pid))) continue;
+      const target = path.join(directory, entry);
+      const stale = yield* Effect.tryPromise({
+        try: async () => {
+          const info = await NodeFS.promises.lstat(target);
+          return info.isFile() && info.ctimeMs < cutoff && info.mtimeMs < cutoff;
+        },
+        catch: () => false,
+      }).pipe(Effect.orElseSucceed(() => false));
+      if (stale) yield* fileSystem.remove(target, { force: true }).pipe(Effect.ignore);
+    }
+  });
+  const indexRefreshSweeps = yield* Cache.make({
+    capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
+    timeToLive: Duration.days(1),
+    lookup: (directory: string) =>
+      sweepIndexRefreshes(directory).pipe(
+        Effect.ignore({ log: "Debug" }),
+        Effect.forkIn(serviceScope, { startImmediately: false, uninterruptible: false }),
+        Effect.asVoid,
+      ),
+  });
+
+  // A unique name keeps overlapping refreshes from removing each other's private locks.
+  let indexRefreshCopies = yield* random.intBetween(1, 2_000_000_000);
+  const copyIndexForRefresh = (indexPath: string, failure: (cause: unknown) => GitCommandError) =>
+    Effect.tryPromise({
+      try: async () => {
+        const original = await indexFileStamp(indexPath);
+        const copyPath = `${indexPath}.t3-refresh-${process.pid}-${++indexRefreshCopies}`;
+        await NodeFS.promises.copyFile(indexPath, copyPath, NodeFS.constants.COPYFILE_EXCL);
+        return { copyPath, original };
+      },
+      catch: failure,
+    });
+  const removeIndexRefresh = ({ copyPath }: { readonly copyPath: string }) =>
+    Effect.forEach(
+      [`${copyPath}.lock`, copyPath],
+      (file) => fileSystem.remove(file, { force: true }).pipe(Effect.ignore),
+      { discard: true },
+    );
+
   // Refresh a private copy so status reads can save stale stat data without holding index.lock
   // while Git re-hashes files. Hard links and byte-identical swaps can both wake the index watcher.
-  let indexRefreshCopies = 0;
   const saveIndexRefresh = Effect.fn("GitVcsDriver.statusDetails.saveIndexRefresh")(function* (
     cwd: string,
     indexPath: string,
@@ -4933,15 +4985,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         cause,
       });
     yield* Effect.acquireUseRelease(
-      Effect.tryPromise({
-        try: async () => {
-          const original = await indexFileStamp(indexPath);
-          const copyPath = `${indexPath}.t3-refresh-${process.pid}-${++indexRefreshCopies}`;
-          await NodeFS.promises.copyFile(indexPath, copyPath, NodeFS.constants.COPYFILE_EXCL);
-          return { copyPath, original };
-        },
-        catch: saveFailed,
-      }),
+      copyIndexForRefresh(indexPath, saveFailed),
       ({ copyPath, original }) =>
         Effect.gen(function* () {
           const copied = yield* Effect.tryPromise({
@@ -5029,7 +5073,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           );
         }),
-      ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
+      removeIndexRefresh,
     ).pipe(Effect.ignore({ log: "Debug" }));
     return false;
   });
@@ -5231,6 +5275,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : yield* resolveRepositoryPaths(cwd).pipe(
             Effect.catchTags({ GitCommandError: () => Effect.succeed(null) }),
           );
+    if (repositoryPaths?.gitDir) yield* Cache.get(indexRefreshSweeps, repositoryPaths.gitDir);
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
@@ -10581,7 +10626,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Waiting here would hold up the thread's agent, and refreshing in place later would hold the
     // index lock while its setup script and agent run Git. So refresh a copy in the background and
     // take the lock only to swap it in, unless Git holds it or the index changed since the copy.
-    const copyPath = `${indexPath}.t3-refresh`;
     const lockPath = `${indexPath}.lock`;
     const swapFailed = (cause: unknown) =>
       new GitCommandError({
@@ -10591,38 +10635,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Failed to swap the refreshed worktree index.",
         cause,
       });
-    yield* Effect.gen(function* () {
-      yield* Effect.sleep(Duration.millis(Math.max(0, delay)));
-      const copied = yield* Effect.tryPromise({
-        try: () => indexFileStamp(indexPath),
-        catch: swapFailed,
-      });
-      yield* fileSystem.copyFile(indexPath, copyPath);
-      // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
-      yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
-      yield* refresh({ GIT_INDEX_FILE: copyPath });
-      // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
-      // link fails when the lock exists; once it is ours, release it on any failure.
-      let heldLock: string | undefined;
-      yield* Effect.try({
-        try: () => {
-          const identity = indexLockIdentity(NodeFS.statSync(copyPath, { bigint: true }));
-          NodeFS.linkSync(copyPath, lockPath);
-          heldLock = identity;
-          if (lockedIndexKey(indexPath) === copied.key) NodeFS.renameSync(lockPath, indexPath);
-          else NodeFS.rmSync(lockPath);
-          heldLock = undefined;
-        },
-        catch: swapFailed,
-      }).pipe(
-        Effect.ensuring(
-          Effect.suspend(() =>
-            heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
-          ),
-        ),
-      );
-    }).pipe(
-      Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
+    yield* Effect.acquireUseRelease(
+      copyIndexForRefresh(indexPath, swapFailed),
+      ({ copyPath, original: copied }) =>
+        Effect.gen(function* () {
+          // Keep the checkout's timestamp so this refresh still re-reads the files stamped in it.
+          yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
+          yield* refresh({ GIT_INDEX_FILE: copyPath });
+          // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
+          // link fails when the lock exists; once it is ours, release it on any failure.
+          let heldLock: string | undefined;
+          yield* Effect.try({
+            try: () => {
+              const identity = indexLockIdentity(NodeFS.statSync(copyPath, { bigint: true }));
+              NodeFS.linkSync(copyPath, lockPath);
+              heldLock = identity;
+              if (lockedIndexKey(indexPath) === copied.key) NodeFS.renameSync(lockPath, indexPath);
+              else NodeFS.rmSync(lockPath);
+              heldLock = undefined;
+            },
+            catch: swapFailed,
+          }).pipe(
+            Effect.ensuring(
+              Effect.suspend(() =>
+                heldLock === undefined ? Effect.void : releaseIndexLock(lockPath, heldLock),
+              ),
+            ),
+          );
+        }),
+      removeIndexRefresh,
+    ).pipe(
+      Effect.delay(Duration.millis(Math.max(0, delay))),
       Effect.ignore({ log: "Debug" }),
       FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
     );
