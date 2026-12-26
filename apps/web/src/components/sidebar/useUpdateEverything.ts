@@ -5,7 +5,6 @@ import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cli
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useEnvironments } from "~/state/environments";
@@ -67,6 +66,7 @@ const noRegistryLookupAtom = Atom.make(AsyncResult.initial<null>());
  * servers get the build this app's download will resolve, not the one its last check found.
  */
 export function useUpdateEverything(
+  currentVersion: string,
   localUpdateVersion: string | null,
   channelSwitch?: ChannelSwitchRelease,
   lookUpNewest = false,
@@ -93,13 +93,13 @@ export function useUpdateEverything(
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
-      cliReleaseChannelOf(APP_VERSION) !== "preview" &&
+      cliReleaseChannelOf(currentVersion) !== "preview" &&
       machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
-      ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
+      ? npmReleaseAtom(desktopUpdateChannelOf(currentVersion))
       : noRegistryLookupAtom,
   );
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? APP_VERSION,
+    localUpdateVersion ?? currentVersion,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const { targets: servers, skipped } = channelSwitch
@@ -305,7 +305,10 @@ export function useUpdateEverything(
               localVersion: null,
             }),
         );
-        showUpdateEverythingResult(result(await Promise.all(outcome.servers)), await getMessages());
+        await showUpdateEverythingResult(
+          result(await Promise.all(outcome.servers)),
+          await getMessages(),
+        );
       } catch (error) {
         setUpdateEverythingRun(() => null);
         throw error;

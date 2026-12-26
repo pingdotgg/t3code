@@ -15,7 +15,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
-import { useDesktopUpdateState } from "../../state/desktopUpdate";
+import { runningAppVersion, useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -329,6 +329,7 @@ function SidebarUpdateControl() {
     state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
   // A ready installer stays on the version the user confirmed. Only a download refreshes the feed.
   const everything = useUpdateEverything(
+    runningAppVersion(state),
     localUpdateVersion,
     undefined,
     isConfirmingEverything && action === "download",

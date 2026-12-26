@@ -821,7 +821,7 @@ export function collectUpdateEverythingResult(
 
 export function getUpdateEverythingToastView(
   result: UpdateEverythingResult,
-  appVersion: string,
+  appVersion: string | null,
   m: MessageResolver,
 ): {
   readonly type: "success" | "error";

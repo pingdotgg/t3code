@@ -9,9 +9,8 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
-import { APP_VERSION } from "~/branding";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
-import { useDesktopUpdateState } from "~/state/desktopUpdate";
+import { runningAppVersion, useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { npmReleaseAtom, npmReleaseFailureMessage } from "~/state/npmRelease";
 import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
@@ -93,12 +92,17 @@ function SwitchPlan({
   const m = useMessages();
   const updateState = useDesktopUpdateState();
   const { environments } = useEnvironments();
-  const crossesLocal = desktopUpdateChannelOf(APP_VERSION) !== release.channel;
+  const currentVersion = runningAppVersion(updateState);
+  const crossesLocal = desktopUpdateChannelOf(currentVersion) !== release.channel;
   const updatesOff = localUpdaterStaysPut(updateState, release.channel);
   // After a partial switch this app may already be on the track; then only remotes move.
   const switchesLocal = crossesLocal && !updatesOff;
   const [checking, setChecking] = useState(false);
-  const everything = useUpdateEverything(switchesLocal ? release.version : null, release);
+  const everything = useUpdateEverything(
+    currentVersion,
+    switchesLocal ? release.version : null,
+    release,
+  );
   const label = channelSwitchLabel(release.channel, m);
   const idle = nothingToMove(
     {
@@ -114,7 +118,7 @@ function SwitchPlan({
   );
   // This app's reinstall restarts every server it hosts, so each of their databases must allow it.
   const localBlocked = localSwitchBlockReason(
-    APP_VERSION,
+    currentVersion,
     release,
     environments.filter(isHostedByThisApp).map((environment) => ({
       connected: environment.connection.phase === "connected",

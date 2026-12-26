@@ -18,7 +18,6 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, mSource, msg } from "gt-react";
 
-import { APP_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
@@ -318,8 +317,16 @@ function formatUpdateEverythingToastDescription(text: string) {
   );
 }
 
-export function showUpdateEverythingResult(result: UpdateEverythingResult, m: M): void {
-  const view = getUpdateEverythingToastView(result, APP_VERSION, m);
+export async function showUpdateEverythingResult(result: UpdateEverythingResult, m: M) {
+  const state =
+    result.localVersion === null
+      ? null
+      : await Effect.runPromise(
+          AtomRegistry.getResult(appAtomRegistry, desktopUpdateStateAtom).pipe(
+            Effect.orElseSucceed(() => null),
+          ),
+        );
+  const view = getUpdateEverythingToastView(result, state?.currentVersion ?? null, m);
   if (!view) return;
   toastManager.add(
     stackedThreadToast({
@@ -389,7 +396,7 @@ function followHandedOffServers(
       else failures.push(m(msg`${{ machine: server.label }}: ${{ failure }}`));
       remaining -= 1;
       if (remaining === 0) {
-        showUpdateEverythingResult(
+        void showUpdateEverythingResult(
           {
             localVersion: null,
             updatedServers,
@@ -457,7 +464,7 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
   const saved = takeSavedUpdateEverythingResult();
   if (saved) {
     const handedOff = saved.handedOff ?? [];
-    showUpdateEverythingResult(
+    void showUpdateEverythingResult(
       { ...saved, restarting: handedOff.map((server) => server.label) },
       m,
     );
@@ -468,16 +475,18 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
   return appAtomRegistry.subscribe(
     desktopUpdateStateAtom,
     (result) => {
-      const notAppliedVersion =
-        AsyncResult.getOrElse(result, () => null)?.notAppliedVersion ?? null;
-      if (notAppliedVersion === null || notifiedNotAppliedVersion === notAppliedVersion) return;
+      const state = AsyncResult.getOrElse(result, () => null);
+      if (!state?.notAppliedVersion || notifiedNotAppliedVersion === state.notAppliedVersion) {
+        return;
+      }
+      const { currentVersion, notAppliedVersion } = state;
       notifiedNotAppliedVersion = notAppliedVersion;
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Update did not apply")),
           description: m(
-            msg`T3 Code is still on ${{ current: APP_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
+            msg`T3 Code is still on ${{ current: currentVersion }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
           ),
         }),
       );

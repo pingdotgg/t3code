@@ -9,6 +9,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-react";
 
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+import { APP_VERSION } from "../branding";
 
 type DesktopUpdateBridge = Pick<DesktopBridge, "getUpdateState" | "onUpdateState">;
 
@@ -74,7 +75,7 @@ function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridge | und
             }).pipe(Effect.as(null)),
         }),
       );
-      if (!receivedUpdate && initialState !== null) {
+      if (!receivedUpdate) {
         Queue.offerUnsafe(queue, initialState);
       }
 
@@ -82,14 +83,15 @@ function createDesktopUpdateStateAtom(getBridge: () => DesktopUpdateBridge | und
     }),
   );
 
-  return Atom.make(updates, { initialValue: null }).pipe(
-    Atom.keepAlive,
-    Atom.withLabel("desktop:update-state"),
-  );
+  return Atom.make(updates).pipe(Atom.keepAlive, Atom.withLabel("desktop:update-state"));
 }
 
 export const desktopUpdateStateAtom = createDesktopUpdateStateAtom(getDesktopUpdateBridge);
 
 export function useDesktopUpdateState(): DesktopUpdateState | null {
   return AsyncResult.getOrElse(useAtomValue(desktopUpdateStateAtom), () => null);
+}
+
+export function runningAppVersion(state: DesktopUpdateState | null): string {
+  return state?.currentVersion ?? APP_VERSION;
 }
