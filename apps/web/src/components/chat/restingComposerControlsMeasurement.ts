@@ -23,20 +23,20 @@ function providerModelPickerNaturalWidth(picker: HTMLElement): number {
   const renderedWidth = picker.getBoundingClientRect().width;
   if (renderedWidth === 0) return 0;
   const style = getComputedStyle(picker);
-  const label = picker.querySelector<HTMLElement>('[data-chat-provider-model-picker-label="true"]');
-  const labelIsCollapsed = label?.clientWidth === 0 && getComputedStyle(label).flexGrow === "0";
-  // A label with its own max width, such as a long model name, never grows past it.
-  const labelMaxWidth = label ? Number.parseFloat(getComputedStyle(label).maxWidth) : Number.NaN;
-  const hiddenLabelWidth =
-    label && !labelIsCollapsed
-      ? Math.max(
-          0,
-          Math.min(
-            label.scrollWidth,
-            Number.isFinite(labelMaxWidth) ? labelMaxWidth : Number.POSITIVE_INFINITY,
-          ) - label.clientWidth,
-        )
-      : 0;
+  let hiddenLabelWidth = 0;
+  for (const label of picker.querySelectorAll<HTMLElement>(
+    "[data-chat-provider-model-picker-label], [data-composer-control-label]",
+  )) {
+    // A label with its own max width, such as a long model name, never grows past it.
+    const labelMaxWidth = Number.parseFloat(getComputedStyle(label).maxWidth);
+    hiddenLabelWidth += Math.max(
+      0,
+      Math.min(
+        label.scrollWidth,
+        Number.isFinite(labelMaxWidth) ? labelMaxWidth : Number.POSITIVE_INFINITY,
+      ) - label.clientWidth,
+    );
+  }
   const maxWidth = Number.parseFloat(style.maxWidth);
   const naturalWidth = Math.min(
     renderedWidth + hiddenLabelWidth,

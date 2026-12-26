@@ -90,6 +90,7 @@ export function ComposerModelControl(props: {
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}
+      suffixShrinksFirst={!providerNameLabel}
       suffix={
         providerNameLabel ? (
           <Text
