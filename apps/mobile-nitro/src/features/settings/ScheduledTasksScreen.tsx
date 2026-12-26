@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
+import { scheduledTaskRuntimeModeCwd } from "@t3tools/client-runtime/scheduled-task-runtime-mode";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
@@ -33,10 +34,7 @@ import {
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { ProjectId, trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  clampManagedRuntimeMode,
-  managedRuntimeModeDenial,
-} from "@t3tools/contracts/managedPolicy";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -73,8 +71,9 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
-import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
+import { openModelPickerForDraft, useTaskRuntimeModes } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
+import { useDebounced } from "../pull-requests/PullRequestCompletions.tsx";
 import { ActionRow, Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
@@ -568,16 +567,19 @@ function ScheduledTaskEditor(props: {
     shownSelection?.model ??
     (modelOptions.length > 0 ? m(msg("Choose model")) : m(msg("No models available")));
 
-  const allowedRuntimeModes = RUNTIME_MODE_CHOICES.filter(
-    (choice) =>
-      managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
-      choice.mode === draft.runtimeMode,
-  );
   const effectiveRuntimeMode =
     clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode;
-  const runtimeModeLabel =
-    RUNTIME_MODE_CHOICES.find((choice) => choice.mode === effectiveRuntimeMode)?.label ??
-    effectiveRuntimeMode;
+  const folder = { ...draft, checkoutPath: useDebounced(draft.checkoutPath, 300) };
+  const cwd = scheduledTaskRuntimeModeCwd(folder, selectedProject?.workspaceRoot);
+  const runtimeModes = useTaskRuntimeModes(
+    environmentId,
+    draft.modelSelection?.instanceId,
+    cwd,
+    effectiveRuntimeMode,
+  );
+  const shownRuntimeMode = runtimeModes.find(({ mode }) => mode === effectiveRuntimeMode);
+  // Bound runs use their thread's permissions.
+  const runtimeModeNotice = draft.threadId === null ? shownRuntimeMode?.notice : undefined;
 
   // Bumped when the form replaces text programmatically (e.g. webhook prompt or project switch).
   const [promptRevision, setPromptRevision] = useState(0);
@@ -864,7 +866,10 @@ function ScheduledTaskEditor(props: {
           onChange={(prompt) => updateDraft((current) => ({ ...current, prompt }))}
         />
       </GroupedSection>
-      <GroupedSection title={m(msg({ context: "section heading: project and model" })`Context`)}>
+      <GroupedSection
+        title={m(msg({ context: "section heading: project and model" })`Context`)}
+        {...(runtimeModeNotice && { footer: runtimeModeNotice })}
+      >
         <ValueRow
           label={m(msg("Project"))}
           value={
@@ -930,6 +935,8 @@ function ScheduledTaskEditor(props: {
               projectId: draft.projectId,
               selection: draft.modelSelection,
               runtimeMode: effectiveRuntimeMode,
+              // `cwd` lags while the path is typed, and the open sheet would keep the old folder.
+              runtimeModeCwd: scheduledTaskRuntimeModeCwd(draft, selectedProject?.workspaceRoot),
               onSelectModel: (modelSelection) =>
                 updateDraft((current) => ({
                   ...current,
@@ -941,26 +948,29 @@ function ScheduledTaskEditor(props: {
             })
           }
         />
-        <ValueRow
-          label={m(msg("Permissions"))}
-          value={m(runtimeModeLabel)}
-          chevron="down"
-          disabled={disabled || allowedRuntimeModes.length <= 1}
-          menu={
-            <MenuOverlay
-              items={allowedRuntimeModes.map((choice) => ({
-                id: choice.mode,
-                title: m(choice.label),
-                group: "runtime",
-                on: choice.mode === effectiveRuntimeMode,
-              }))}
-              onSelect={(id) => {
-                const match = allowedRuntimeModes.find((choice) => choice.mode === id);
-                if (match) updateDraft((current) => ({ ...current, runtimeMode: match.mode }));
-              }}
-            />
-          }
-        />
+        {draft.threadId === null ? (
+          <ValueRow
+            label={m(msg("Permissions"))}
+            value={m(shownRuntimeMode?.label ?? effectiveRuntimeMode)}
+            chevron="down"
+            disabled={disabled || runtimeModes.length <= 1}
+            menu={
+              <MenuOverlay
+                items={runtimeModes.map((choice) => ({
+                  id: choice.mode,
+                  title: m(choice.label),
+                  group: "runtime",
+                  on: choice.mode === effectiveRuntimeMode,
+                  ...(choice.notice && { subtitle: choice.notice, disabled: true }),
+                }))}
+                onSelect={(id) => {
+                  const match = runtimeModes.find((choice) => choice.mode === id);
+                  if (match) updateDraft((current) => ({ ...current, runtimeMode: match.mode }));
+                }}
+              />
+            }
+          />
+        ) : null}
       </GroupedSection>
       {offersThreadModes || draft.threadMode !== "new_thread" ? (
         <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>

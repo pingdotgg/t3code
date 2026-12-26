@@ -154,6 +154,7 @@ import { editDraft } from "./scheduledTaskDraft";
 import {
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
+  updateScheduledTaskEditor,
 } from "./scheduled-task-editor-state";
 import { SettingsScheduledTaskEditRouteScreen } from "./SettingsScheduledTasksRouteScreen";
 
@@ -242,6 +243,25 @@ describe("scheduled task batched edits", () => {
         requireExisting: true,
         schedule: { type: "interval", everyMs: 3_600_000 },
       }),
+    });
+  });
+  it.each([
+    { picked: {}, saved: "auto" },
+    // Picking the mode the form opened with is still a choice.
+    { picked: { runtimeMode: "full-access" as const }, saved: "full-access" },
+  ])("keeps permissions changed elsewhere until you pick a mode: $saved", async (row) => {
+    mocks.tasks = mocks.tasks.map((task) => ({ ...task, runtimeMode: "auto" }));
+    const change = { title: "Renamed", ...row.picked };
+    act(() =>
+      updateScheduledTaskEditor(
+        (editor) => editor && { ...editor, draft: { ...editor.draft, ...change } },
+        null,
+      ),
+    );
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "environment",
+      input: expect.objectContaining({ title: "Renamed", runtimeMode: row.saved }),
     });
   });
   it("keeps a fixed time on a DST spring-forward day in the phone's zone", () => {

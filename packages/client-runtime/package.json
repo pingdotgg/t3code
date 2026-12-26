@@ -110,6 +110,7 @@
     "./scheduled-task-templates": "./src/scheduledTaskTemplates.ts",
     "./scheduled-task-time-zone": "./src/scheduledTaskTimeZone.ts",
     "./scheduled-task-model": "./src/scheduledTaskModel.ts",
+    "./scheduled-task-runtime-mode": "./src/scheduledTaskRuntimeMode.ts",
     "./scheduled-task-worktree": "./src/scheduledTaskWorktree.ts",
     "./connection": "./src/connection/index.ts",
     "./authorization": "./src/authorization/index.ts",

@@ -3265,6 +3265,7 @@
   "ea21c65daf87e2cb": "Escribe un nombre para esta vista.",
   "e904762129dd1de6": ["Usa ", ["max"], " caracteres como máximo."],
   "171d2bd28d10fcc1": "Ya existe una vista con este nombre.",
+  "7d9c4bcf6d2aa5a1": "El proveedor no ofrece este modo ahora mismo. Mientras tanto, las ejecuciones usan Supervisado.",
   "e72bf3694ce42fdd": "es igual a",
   "128f0ff976464016": "no es igual a",
   "5b87f053a6eade85": "es uno de",

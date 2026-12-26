@@ -3,6 +3,10 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
+import {
+  scheduledTaskRuntimeModeCwd,
+  scheduledTaskRuntimeModeNotice,
+} from "@t3tools/client-runtime/scheduled-task-runtime-mode";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -121,7 +125,7 @@ import { useThreadTitle } from "../../state/threadTitles";
 import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
-import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
+import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import { threadFamilies } from "../../state/threads";
@@ -133,6 +137,7 @@ import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionS
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
+import { runtimeModeLimitsTarget, useProviderRuntimeModeLimits } from "~/state/runtimeModeLimits";
 import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -162,6 +167,11 @@ import { ToggleGroup, Toggle } from "../ui/toggle-group";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import {
+  resolveCompatibleRuntimeMode,
+  resolveRuntimeModeOptions,
+  runtimeModeConfig,
+} from "../chat/runtimeModeConfig";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { createModelSelection } from "@t3tools/shared/model";
 import { Badge } from "../ui/badge";
@@ -1813,6 +1823,40 @@ function ScheduledTaskEditorForm({
     shownModel,
     { keepHiddenSelection: true },
   );
+  const taskRuntimeMode = draft.runtimeMode ?? (liveTask ?? task)?.runtimeMode ?? "full-access";
+  // A mode above the administrator's ceiling would fail every run.
+  const runtimeMode = clampManagedRuntimeMode(managedPolicy, taskRuntimeMode) ?? taskRuntimeMode;
+  const { modes: runtimeModes } = resolveCompatibleRuntimeMode(
+    runtimeMode,
+    activeEntry?.snapshot.supportedRuntimeModes,
+  );
+  const RuntimeModeIcon = runtimeModeConfig[runtimeMode].icon;
+  const checkoutPath = useDebouncedValue(draft.existingWorktreePath.trim(), 300);
+  const runtimeModeLimitsFor = runtimeModeLimitsTarget(
+    environmentId,
+    activeEntry?.instanceId,
+    scheduledTaskRuntimeModeCwd(
+      { threadId: draft.threadId, workspace: draft.workspaceMode, checkoutPath },
+      selectedProject?.workspaceRoot,
+    ),
+  );
+  const runtimeModeLimits = useProviderRuntimeModeLimits(runtimeModeLimitsFor);
+  // Opening the menu asks the server again.
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  useProviderRuntimeModeLimits(permissionsOpen ? runtimeModeLimitsFor : null, "picker");
+  const runtimeModeChoices = resolveRuntimeModeOptions(
+    runtimeModes,
+    managedPolicy,
+    messages,
+    runtimeModeLimits,
+  );
+  // A provider can offer the mode again before the next run, so the task keeps it and says so.
+  const runtimeModeNotice = scheduledTaskRuntimeModeNotice(
+    runtimeMode,
+    activeEntry?.snapshot.supportedRuntimeModes,
+    runtimeModeLimits,
+    messages,
+  );
 
   const reportFailure = (title: string, error: unknown) => {
     toastManager.add(
@@ -1920,10 +1964,7 @@ function ScheduledTaskEditorForm({
       ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy,
       modelSelection: selection,
-      // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
-      runtimeMode:
-        clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
-        draft.runtimeMode,
+      runtimeMode,
       interactionMode: draft.interactionMode,
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
@@ -2262,6 +2303,58 @@ function ScheduledTaskEditorForm({
               ) : null}
             </div>
           </Field>
+
+          {/* Bound runs use their thread's permissions. */}
+          {draft.threadId ? null : (
+            <Field label={gt`Permissions`} htmlFor="scheduled-task-permissions">
+              <Select
+                value={runtimeMode}
+                disabled={saving || !connected}
+                onOpenChange={setPermissionsOpen}
+                onValueChange={(value) => {
+                  if (value) setDraft((current) => ({ ...current, runtimeMode: value }));
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  id="scheduled-task-permissions"
+                  aria-describedby={
+                    runtimeModeNotice ? "scheduled-task-permissions-notice" : undefined
+                  }
+                >
+                  <RuntimeModeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <SelectValue>{messages(runtimeModeConfig[runtimeMode].label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  {runtimeModeChoices.map(
+                    ({ mode, label, description, disabledReason, icon: Icon }) => (
+                      <SelectItem
+                        key={mode}
+                        value={mode}
+                        disabled={disabledReason !== undefined}
+                        className="min-w-64"
+                      >
+                        <div className="grid gap-0.5">
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                            {label}
+                          </span>
+                          <span className="text-xs leading-4 text-muted-foreground">
+                            {disabledReason ?? description}
+                          </span>
+                        </div>
+                      </SelectItem>
+                    ),
+                  )}
+                </SelectPopup>
+              </Select>
+              {runtimeModeNotice ? (
+                <p id="scheduled-task-permissions-notice" className="text-xs text-muted-foreground">
+                  {runtimeModeNotice}
+                </p>
+              ) : null}
+            </Field>
+          )}
 
           <div className="space-y-3">
             {task?.schedule.type === "interval" &&

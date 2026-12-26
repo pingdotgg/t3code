@@ -140,7 +140,8 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly startFromOrigin: boolean;
   readonly existingWorktreePath: string;
   readonly modelSelection: ModelSelection | null;
-  readonly runtimeMode: RuntimeMode;
+  /** Null until the user picks one, so the task's latest mode shows and saves. */
+  readonly runtimeMode: RuntimeMode | null;
   readonly interactionMode: ProviderInteractionMode;
   readonly gateScript: string;
   readonly signatureEnabled: boolean;
@@ -347,7 +348,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     sendMode: task.sendMode,
     ...workspaceDraft(task.workspaceStrategy),
     modelSelection: task.modelSelection,
-    runtimeMode: task.runtimeMode,
+    runtimeMode: null,
     interactionMode: task.interactionMode,
     gateScript: task.gateScript ?? "",
     ...(schedule.type === "webhook" && schedule.signature !== null

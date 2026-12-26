@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -70,6 +71,7 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
+  readLimits: vi.fn(),
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
@@ -93,6 +95,7 @@ function setup() {
   state.secondary = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
+  state.readLimits.mockReset().mockReturnValue({});
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   permissions.clear();
   taskLists.clear();
@@ -157,6 +160,7 @@ vi.mock(import("../../state/server"), async (original) => {
       },
       scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
         taskList(environmentId)) as never,
+      providerRuntimeModeLimits: state.readLimits,
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,
         run: state.upsert,
@@ -192,14 +196,16 @@ vi.mock(import("../../state/environments"), async (original) => ({
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useProjects: (() => [{ id: projectId, environmentId, title: "Project" }]) as never,
+  useProjects: (() => [
+    { id: projectId, environmentId, title: "Project", workspaceRoot: "/project" },
+  ]) as never,
 }));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => state.settings) as never,
 }));
 
-function setupEffortTask() {
+function setupEffortTask(provider: Partial<ServerProvider> = {}) {
   setup();
   const selection = {
     ...task.modelSelection,
@@ -242,6 +248,7 @@ function setupEffortTask() {
       ],
       skills: [],
       slashCommands: [],
+      ...provider,
     },
   ]);
   return selection;
@@ -306,6 +313,72 @@ describe("ScheduledTasksSettings", () => {
       );
     },
   );
+
+  it("changes a task's permissions only when you pick a mode", async () => {
+    // The provider does not offer the task's Full access right now.
+    setupEffortTask({ supportedRuntimeModes: ["approval-required", "auto"] });
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const permissionsPicker = page.getByRole("combobox", { name: "Permissions" });
+    const saveTask = async (runtimeMode: RuntimeMode) => {
+      await page.getByRole("button", { name: "Save task" }).click();
+      await vi.waitFor(() =>
+        expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+          environmentId,
+          input: expect.objectContaining({ runtimeMode }),
+        }),
+      );
+    };
+    const notice = /^The provider does not offer this mode right now/;
+    await expect.element(permissionsPicker).toHaveTextContent("Full access");
+    await expect.element(permissionsPicker).toHaveAccessibleDescription(notice);
+    await saveTask("full-access");
+
+    await screen.rerender(<ScheduledTasksSettings />);
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    expect(state.readLimits).not.toHaveBeenCalledWith(expect.anything(), "picker");
+    await permissionsPicker.click();
+    await page.getByRole("option", { name: /^Auto/ }).click();
+    // Opening the menu asks again for the modes the folder blocks.
+    const input = { instanceId: task.modelSelection.instanceId, cwd: "/project" };
+    expect(state.readLimits).toHaveBeenCalledWith({ environmentId, input }, "picker");
+    await expect.element(permissionsPicker).toHaveTextContent("Auto");
+    await expect.element(permissionsPicker).not.toHaveAccessibleDescription(notice);
+    await saveTask("auto");
+  });
+
+  it("keeps permissions changed elsewhere until you pick a mode", async () => {
+    setupEffortTask();
+    const [opened] = state.tasks as [ScheduledTask];
+    await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    const permissionsPicker = page.getByRole("combobox", { name: "Permissions" });
+    const saveTask = async (runtimeMode: RuntimeMode) => {
+      state.upsert.mockClear();
+      await page.getByRole("button", { name: "Save task" }).click();
+      await vi.waitFor(() => expect(state.upsert).toHaveBeenCalled());
+      expect(state.upsert).toHaveBeenLastCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({ title: "Renamed", runtimeMode }),
+      });
+    };
+    const renameAfterRemoteChange = async () => {
+      await expect.element(permissionsPicker).toHaveTextContent("Full access");
+      state.tasks = [{ ...opened, runtimeMode: "auto" }];
+      await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+      await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Renamed");
+    };
+    await renameAfterRemoteChange();
+    await saveTask("auto");
+
+    state.tasks = [opened];
+    await screen.rerender(<ScheduledTasksSettings />);
+    await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
+    await renameAfterRemoteChange();
+    await expect.element(permissionsPicker).toHaveTextContent("Auto");
+    // Picking the mode the form opened with is still a choice.
+    await permissionsPicker.click();
+    await page.getByRole("option", { name: /^Full access/ }).click();
+    await saveTask("full-access");
+  });
 
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();

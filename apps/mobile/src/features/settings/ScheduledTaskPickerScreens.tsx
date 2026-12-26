@@ -7,7 +7,9 @@ import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
+import { scheduledTaskRuntimeModeCwd } from "@t3tools/client-runtime/scheduled-task-runtime-mode";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
@@ -24,10 +26,13 @@ import {
   useProjects,
 } from "../../state/entities";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { BranchPickerScreen } from "../threads/NewTaskContextPickerScreens";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useScheduledTaskDestinationLabel, useScheduledTaskEditor } from "./scheduled-task-editor";
+import { draftRuntimeMode } from "./scheduledTaskDraft";
 
 function MissingTaskDraft() {
   const gt = useGT();
@@ -44,6 +49,11 @@ export function ScheduledTaskModelPickerRouteScreen() {
   const navigation = useNavigation();
   const { editor, setEditor } = useScheduledTaskEditor();
   const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
+  const tasks = useEnvironmentQuery(
+    editor
+      ? serverEnvironment.scheduledTasksLive({ environmentId: editor.environmentId, input: {} })
+      : null,
+  );
   const selectedModel = editor?.draft.modelSelection ?? null;
   const projectId = editor?.draft.projectId ?? null;
   const models = useMemo(
@@ -51,14 +61,21 @@ export function ScheduledTaskModelPickerRouteScreen() {
     [config, selectedModel, projectId],
   );
   const providerGroups = useMemo(() => groupByProvider(models), [models]);
+  const projects = useProjects();
 
   if (!editor) return <MissingTaskDraft />;
+
+  const runtimeMode = draftRuntimeMode(editor.draft, tasks.data?.tasks);
+  const project = projects.find(
+    (entry) => entry.environmentId === editor.environmentId && entry.id === projectId,
+  );
 
   return (
     <ThreadSettingsPickerScreen
       environmentId={editor.environmentId}
       projectId={projectId}
       cwd={null}
+      scheduledTaskCwd={scheduledTaskRuntimeModeCwd(editor.draft, project?.workspaceRoot)}
       providerGroups={providerGroups}
       selectedModel={selectedModel}
       prompt={editor.draft.prompt}
@@ -95,7 +112,7 @@ export function ScheduledTaskModelPickerRouteScreen() {
             : current,
         )
       }
-      runtimeMode={editor.draft.runtimeMode}
+      runtimeMode={clampManagedRuntimeMode(config?.managedPolicy, runtimeMode) ?? runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) =>
         setEditor((current) =>
           current
