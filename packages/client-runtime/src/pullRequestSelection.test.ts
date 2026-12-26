@@ -4,7 +4,9 @@ import {
   emptySelection,
   isSelected,
   matchingPullRequestLabels,
+  onlySelection,
   selectionChanges,
+  toggleOnlySelection,
   toggleSelection,
   type SelectionDraft,
 } from "./pullRequestSelection.ts";
@@ -52,5 +54,34 @@ describe("pull request selection draft", () => {
     expect(names("experience")).toEqual(["ux"]);
     expect(names("ux exp")).toEqual(["ux"]);
     expect(names("  ")).toEqual(["Priorité", "ux", "bug"]);
+  });
+
+  it("keeps one pick where the host keeps one reviewer", () => {
+    const listed = ["bug", "docs", "chore"].map((key) => ({
+      key,
+      item: key,
+      hostSelected: hostSelected(key),
+    }));
+    const only = (draft: SelectionDraft<string>, key: string) =>
+      toggleOnlySelection(draft, key, key, hostSelected(key), listed);
+
+    // A search result outside the listed rows is replaced too.
+    let draft = only(emptySelection(), "search-hit");
+    draft = only(draft, "docs");
+    expect(selectionChanges(draft, hostSelected)).toEqual({ add: ["docs"], remove: ["bug"] });
+
+    // The host's reviewer changed from bug to chore after the pick.
+    const refreshed = listed.map((entry) => ({ ...entry, hostSelected: entry.key === "chore" }));
+    expect(selectionChanges(onlySelection(draft, refreshed), (key) => key === "chore")).toEqual({
+      add: ["docs"],
+      remove: ["chore"],
+    });
+    // Tapping chore, now shown as taken off, keeps it and drops the pick.
+    const kept = toggleOnlySelection(draft, "chore", "chore", true, refreshed);
+    expect(selectionChanges(kept, (key) => key === "chore")).toEqual({ add: [], remove: [] });
+
+    draft = only(draft, "docs");
+    expect(selectionChanges(draft, hostSelected)).toEqual({ add: [], remove: ["bug"] });
+    expect(only(draft, "bug").size).toBe(0);
   });
 });
