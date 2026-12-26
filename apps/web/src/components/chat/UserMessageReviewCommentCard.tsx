@@ -1,7 +1,9 @@
 import { use } from "react";
 import { useMessages } from "gt-react";
 import { FileDiff } from "@pierre/diffs/react";
+import { isAbsolutePath } from "@t3tools/shared/path";
 import {
+  isFileReviewSectionId,
   isUserAuthoredReviewComment,
   resolveReviewCommentSectionTitle,
 } from "@t3tools/shared/reviewCommentFormat";
@@ -35,13 +37,16 @@ export default function UserMessageReviewCommentCard({
   const patch = buildReviewCommentRenderablePatch(comment);
   const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
   const sectionTitle = resolveReviewCommentSectionTitle(comment);
+  // A relative diff path starts at the repository root, which may sit above the project folder.
+  const displayPath =
+    isFileReviewSectionId(comment.sectionId) || isAbsolutePath(comment.filePath)
+      ? formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)
+      : comment.filePath;
 
   return (
     <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
       <div className="space-y-1">
-        <div className="text-xs font-medium text-foreground">
-          {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
-        </div>
+        <div className="text-xs font-medium text-foreground">{displayPath}</div>
         <div className="text-2xs text-muted-foreground">
           {reviewCommentSectionText(sectionTitle, m)} ·{" "}
           {reviewCommentRangeText(comment.rangeLabel, m)}
