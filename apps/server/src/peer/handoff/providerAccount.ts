@@ -17,16 +17,16 @@ export const handoffAccount = Effect.fnUntraced(function* (
     crypto
       .digest(Digest.sha256, new TextEncoder().encode(JSON.stringify([handoffId, ...parts])))
       .pipe(Effect.map(Hex.encode), Effect.orDie);
-  const login = yield* digest([
-    driver,
-    auth.email.trim().toLowerCase(),
-    auth.profileId,
-    auth.endpoint,
-  ]);
-  // Codex can report the login before the first rate-limit probe supplies the workspace.
-  return auth.workspaceId
-    ? { login, workspace: yield* digest([login, auth.workspaceId]) }
-    : { login };
+  const login = yield* digest([driver, auth.email.trim().toLowerCase(), auth.endpoint]);
+  // Managed Codex reports an OAuth client ID that CLI Codex omits. The workspace
+  // can also be missing until the first rate-limit probe completes.
+  return {
+    login,
+    ...(auth.profileId ? { profile: yield* digest([login, "profile", auth.profileId]) } : {}),
+    ...(auth.workspaceId
+      ? { workspace: yield* digest([login, "workspace", auth.workspaceId]) }
+      : {}),
+  };
 });
 
 export const matchHandoffProvider = Effect.fnUntraced(function* (
@@ -43,8 +43,11 @@ export const matchHandoffProvider = Effect.fnUntraced(function* (
   for (const provider of candidates) {
     const local = yield* handoffAccount(crypto, input.source.handoffId, provider);
     if (local?.login !== account.login) continue;
-    if (!account.workspace || !local.workspace) partial.push(provider);
-    else if (local.workspace === account.workspace) exact.push(provider);
+    if (account.profile && local.profile && local.profile !== account.profile) continue;
+    if (account.workspace && local.workspace && local.workspace !== account.workspace) continue;
+    if (account.workspace && local.workspace && account.profile === local.profile)
+      exact.push(provider);
+    else partial.push(provider);
   }
   // A local ID alone cannot disambiguate workspaces on another machine.
   if (!exact.length) return partial.length === 1 ? partial[0] : undefined;

@@ -879,6 +879,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   providerAccount: Schema.optional(
     Schema.Struct({
       login: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+      profile: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
       workspace: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
     }),
   ),

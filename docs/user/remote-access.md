@@ -116,7 +116,7 @@ Open a delegated task or thread link on a linked machine to follow it live (read
 
 ### Continue a thread on another machine
 
-When both machines can identify your signed-in account by email, T3 Code looks for the same provider, account and workspace on the receiving machine. If either machine has yet to report the workspace, T3 Code requires a single matching login. A known workspace match takes priority. If no eligible match exists, enable the account for the receiving project or switch providers before moving.
+When both machines can identify your signed-in account by email, T3 Code looks for the same provider, account and workspace on the receiving machine. T3 Code prefers an exact match. If workspace or profile information is incomplete, only a single compatible login can continue the thread. If no eligible match exists, enable the account for the receiving project or switch providers before moving.
 
 A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
 

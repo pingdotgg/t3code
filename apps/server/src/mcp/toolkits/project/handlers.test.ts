@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Digest from "effect/crypto/Digest";
-import { handoffAccount } from "../../../peer/handoff/providerAccount.ts";
+import { handoffAccount, matchHandoffProvider } from "../../../peer/handoff/providerAccount.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -1192,4 +1192,44 @@ it.effect("a limited link retries a saved mode but cannot set it on a new import
     });
     expect(fresh.at(-1)?.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
   }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
+);
+
+it.effect("managed and CLI Codex match only when the reported account details agree", () =>
+  Effect.gen(function* () {
+    const crypto = yield* Digest.Digest;
+    const source = {
+      environmentId: EnvironmentId.make("other"),
+      threadId: ThreadId.make("remote"),
+      handoffId: "move",
+    };
+    const managed = {
+      ...login,
+      instanceId: ProviderInstanceId.make("managed"),
+      auth: { ...login.auth, profileId: "client" },
+    };
+    const other = { ...managed, auth: { ...managed.auth, profileId: "another" } };
+    const match = (from: ServerProvider, ...to: ServerProvider[]) =>
+      Effect.gen(function* () {
+        const providerAccount = yield* handoffAccount(crypto, source.handoffId, from);
+        return yield* matchHandoffProvider(
+          crypto,
+          {
+            source,
+            providerAccount,
+            title: "Move",
+            messages: [],
+            modelSelection: { instanceId: from.instanceId, model: "gpt-5.4" },
+          },
+          to,
+        );
+      });
+    expect(yield* match(managed, login)).toBe(login);
+    expect(yield* match(login, managed)).toBe(managed);
+    expect(yield* match(managed, other)).toBeUndefined();
+    expect(yield* match(login, managed, other)).toBeUndefined();
+    expect(yield* match(managed, login, managed)).toBe(managed);
+    expect(
+      yield* match(managed, { ...login, auth: { ...login.auth, workspaceId: "another" } }),
+    ).toBeUndefined();
+  }).pipe(Effect.provide(NodeCrypto.layer)),
 );
