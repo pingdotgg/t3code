@@ -509,51 +509,89 @@ export const CodexDriver: ProviderDriver<
         );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
+    // A running app-server can keep using the previous login after auth.json changes.
+    const invalidateLogin = Effect.sync(() => {
+      const previous = login.changed;
+      login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+      Deferred.doneUnsafe(previous, Exit.void);
+    });
     // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
     // is ready: a login written before then produces no event.
-    const authChanges = (
+    const homeFileChanges = (
+      directory: string,
       recheckWhenReady: boolean,
-    ): Stream.Stream<unknown, PlatformError.PlatformError> =>
+    ): Stream.Stream<void, PlatformError.PlatformError> =>
       Stream.unwrap(
         Effect.gen(function* () {
           const ready = yield* Deferred.make<void>();
+          const watchesLogin = directory === accountKey;
           const changes = fileSystem
-            .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
-            .pipe(Stream.filter((event) => pathService.basename(event.path) === "auth.json"));
+            .watch(directory, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+            .pipe(
+              Stream.map((event) => pathService.basename(event.path)),
+              Stream.filter(
+                (name) => name === "config.toml" || (watchesLogin && name === "auth.json"),
+              ),
+              Stream.mapEffect((name) => (name === "auth.json" ? invalidateLogin : Effect.void)),
+            );
           return recheckWhenReady
-            ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+            ? Stream.merge(
+                changes,
+                Stream.fromEffect(
+                  Deferred.await(ready).pipe(
+                    Effect.andThen(watchesLogin ? invalidateLogin : Effect.void),
+                  ),
+                ),
+              )
             : changes;
         }),
       ).pipe(
         Stream.catchReason("PlatformError", "NotFound", () =>
           Stream.fromEffect(
             fileSystem
-              .exists(accountKey)
+              .exists(directory)
               .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
-          ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
+          ).pipe(
+            Stream.drain,
+            Stream.concat(Stream.suspend(() => homeFileChanges(directory, true))),
+          ),
         ),
       );
     const watchHomeParent = yield* CodexHomeParentWatcher;
     // A watch follows the folder it opened, so when the home is replaced, watch the new one.
-    let homeWatched = false;
-    const homeChanges = watchDirectoryReplacements(
-      (ready) => watchHomeParent(pathService.resolve(accountKey), ready),
-      Stream.suspend(() => {
-        const replaced = homeWatched;
-        homeWatched = true;
-        return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
-      }),
-    );
+    const watchHome = (directory: string) => {
+      let homeWatched = false;
+      return watchDirectoryReplacements(
+        (ready) => watchHomeParent(pathService.resolve(directory), ready),
+        Stream.suspend(() => {
+          const replaced = homeWatched;
+          homeWatched = true;
+          return homeFileChanges(directory, replaced).pipe(Stream.ignoreCause({ log: true }));
+        }),
+      );
+    };
     if (effectiveConfig.enabled) {
-      yield* homeChanges.pipe(
-        // A running app-server can keep using the previous login after auth.json changes.
-        Stream.tap(() =>
-          Effect.sync(() => {
-            const previous = login.changed;
-            login = { changed: Deferred.makeUnsafe<void>(), account: "" };
-            Deferred.doneUnsafe(previous, Exit.void);
-          }),
-        ),
+      // A shared config created after overlay setup has no link yet. Only add the
+      // missing file before debouncing both events. Leave local files and live locks alone.
+      const linkSharedConfig = Effect.gen(function* () {
+        const shared = pathService.join(homeLayout.sharedHomePath, "config.toml");
+        const local = pathService.join(accountKey, "config.toml");
+        if ((yield* fileSystem.exists(local)) || !(yield* fileSystem.exists(shared))) return;
+        yield* fileSystem.symlink(shared, local).pipe(
+          Effect.catchIf(
+            (error) => error.reason._tag === "AlreadyExists",
+            () => Effect.void,
+          ),
+        );
+      }).pipe(Effect.ignoreCause({ log: true }));
+      const changes =
+        accountKey === homeLayout.sharedHomePath
+          ? watchHome(accountKey)
+          : Stream.merge(
+              watchHome(accountKey),
+              watchHome(homeLayout.sharedHomePath).pipe(Stream.tap(() => linkSharedConfig)),
+            );
+      yield* changes.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
