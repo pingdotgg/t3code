@@ -37,7 +37,7 @@ it.effect.each([
           getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
           getMergeability: () => Effect.succeed("unknown"),
           listChecks: () => Effect.succeed([]),
-          getRepositoryPermission: () => Effect.succeed(true),
+          getRepositoryPermission: () => Effect.succeed("write" as const),
         }),
       ),
     );
@@ -84,7 +84,7 @@ for (const operation of [
                 getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
                 getMergeability: () => Effect.succeed("unknown" as const),
                 listChecks: () => Effect.succeed([]),
-                getRepositoryPermission: () => Effect.succeed(true),
+                getRepositoryPermission: () => Effect.succeed("write" as const),
                 listComments: () => Effect.succeed({ comments: [], threads: [], truncated: false }),
                 listCommits: () => Effect.succeed([]),
                 [operation]: () =>
@@ -231,7 +231,7 @@ it.effect("reads diffstat and conflicts once per commit pair and retries a faile
           getRepositoryPermission: () =>
             Effect.sync(() => {
               calls.push("permission");
-              return true;
+              return "write" as const;
             }),
         }),
       ),
@@ -288,7 +288,7 @@ it.effect.each([
           getMergeability: () => Effect.succeed("unknown" as const),
           listChecks: () =>
             Effect.succeed([{ name: "build", status, description: null, url: null }]),
-          getRepositoryPermission: () => Effect.succeed(true),
+          getRepositoryPermission: () => Effect.succeed("write" as const),
         }),
       ),
     );
@@ -301,6 +301,69 @@ it.effect.each([
 
     expect(detail.checksState).toBe(checksState);
   }),
+);
+
+it.effect.each([
+  { head: "acme/web", base: "none", fork: "write", mergeability: "conflicting", pushHead: false },
+  { head: "acme/web", base: "unavailable", fork: "write", mergeability: "conflicting" },
+  { head: "fork/web", base: "write", fork: "none", mergeability: "conflicting", pushHead: false },
+  { head: "fork/web", base: "read", fork: "write", mergeability: "conflicting", pushHead: true },
+  // A refused fork read is a closed workspace only once the same token has answered for the base.
+  {
+    head: "fork/web",
+    base: "read",
+    fork: "unavailable",
+    mergeability: "conflicting",
+    pushHead: false,
+  },
+  { head: "fork/web", base: "unavailable", fork: "unavailable", mergeability: "conflicting" },
+  { head: "fork/web", base: "write", fork: "none", mergeability: "mergeable", forkRead: false },
+] as const)(
+  "reports push access to a $mergeability pull request from $head as $pushHead ($base, $fork)",
+  ({ head, base, fork, mergeability, ...expected }) =>
+    Effect.gen(function* () {
+      const pullRequest = Result.getOrThrow(
+        decodePullRequestJson(
+          JSON.stringify({
+            id: 1,
+            title: "Push access",
+            state: "OPEN",
+            source: { branch: { name: "feature" }, repository: { full_name: head } },
+            destination: { branch: { name: "main" }, repository: { full_name: "acme/web" } },
+            created_on: "2026-09-16T00:00:00Z",
+            updated_on: "2026-09-16T00:00:00Z",
+            links: { html: { href: "https://bitbucket.org/acme/web/pull-requests/1" } },
+          }),
+        ),
+      );
+      const read: Array<string> = [];
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+            getPullRequest: () => Effect.succeed(pullRequest),
+            getDiffStat: () => Effect.succeed({ additions: 0, deletions: 0, changedFiles: 0 }),
+            getMergeability: () => Effect.succeed(mergeability),
+            listChecks: () => Effect.succeed([]),
+            getRepositoryPermission: ({ repository }) =>
+              Effect.sync(() => {
+                read.push(repository);
+                return repository === "acme/web" ? base : fork;
+              }),
+          }),
+        ),
+      );
+      const detail = yield* provider.getChangeRequest({
+        cwd: "/repo",
+        repository: "acme/web",
+        host: "bitbucket.org",
+        number: 1,
+      });
+
+      expect(detail.viewerPermissions.pushHead).toBe(
+        "pushHead" in expected ? expected.pushHead : undefined,
+      );
+      expect(read.includes("fork/web")).toBe(head === "fork/web" && !("forkRead" in expected));
+    }),
 );
 
 it.effect("serves only Bitbucket Cloud hosts unless an API base url is configured", () =>

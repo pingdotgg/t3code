@@ -255,9 +255,10 @@ describe("repository permission decoding", () => {
   const permissionPage = (permission: string) =>
     page([{ type: "repository_permission", permission }]);
 
-  it("counts admin and write as write, and read as not", () => {
-    expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("admin")))).toBe(true);
-    expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("write")))).toBe(true);
-    expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("read")))).toBe(false);
+  it("counts admin and write as write, read as read, and an empty list as no grant", () => {
+    expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("admin")))).toBe("write");
+    expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("write")))).toBe("write");
+    expect(expectSuccess(decodeRepositoryPermissionJson(permissionPage("read")))).toBe("read");
+    expect(expectSuccess(decodeRepositoryPermissionJson(page([])))).toBe("none");
   });
 });

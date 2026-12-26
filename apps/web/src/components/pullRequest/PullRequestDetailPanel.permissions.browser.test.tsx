@@ -24,7 +24,10 @@ const { command, executeQuery, newThread, permissions, prepareThread, reads, sho
     permissions: { checkout: true, operate: true },
     prepareThread: vi.fn(),
     reads: { diff: [] as unknown[] },
-    shown: { detail: null as PullRequestDetailView | null },
+    shown: {
+      detail: null as PullRequestDetailView | null,
+      environments: [] as ReadonlyArray<PickableEnvironment>,
+    },
   }),
 );
 
@@ -63,6 +66,9 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
     detail: shown.detail,
   })) as never,
 }));
+vi.mock(import("./pullRequestProjectAssignment.logic"), () => ({
+  resolvePickableEnvironments: () => shown.environments,
+}));
 vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
   ...(await original()),
   usePullRequestStack: (() => ({
@@ -95,6 +101,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useGuideRunStore } from "./guide/guideRunStore";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
+import type { PickableEnvironment } from "./pullRequestProjectAssignment.logic";
 
 const detail: PullRequestDetailView = {
   provider: SourceControlProviderKind.make("github"),
@@ -181,6 +188,7 @@ function setup() {
   permissions.operate = true;
   reads.diff = [];
   shown.detail = detail;
+  shown.environments = [];
   command.mockReset();
   executeQuery.mockReset();
   newThread.mockReset();
@@ -204,6 +212,45 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
     else permissions.operate = false;
     await screen.rerender(panel());
     await expect.element(resolve).toBeDisabled();
+  },
+);
+
+it.each([true, false])(
+  "asks the chosen checkout environment whether it can push before resolving conflicts: %s",
+  async (targetPush) => {
+    setup();
+    const withPush = (pushHead: boolean): PullRequestDetailView => ({
+      ...detail,
+      viewerPermissions: { ...detail.viewerPermissions, pushHead },
+    });
+    shown.detail = withPush(false);
+    shown.environments = [
+      { environmentId, projectId: detail.projectId, workspaceRoot: "/workspace", label: "Shown" },
+      {
+        environmentId: EnvironmentId.make("target"),
+        projectId: ProjectId.make("target-project"),
+        workspaceRoot: "/target",
+        label: "Target",
+      },
+    ];
+    executeQuery.mockResolvedValue({ _tag: "Success", value: withPush(targetPush) });
+    newThread.mockResolvedValue(null);
+    await using screen = await render(panel());
+    const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
+    const conflict = screen.getByRole("img", { name: "Conflicts with main" });
+    await expect.element(conflict).toBeVisible();
+    expect(resolve.elements()).toHaveLength(0);
+    await screen.getByRole("button", { name: "Check out" }).click();
+    await page.getByRole("menuitemradio", { name: "Target" }).click();
+    await userEvent.keyboard("{Escape}");
+    await resolve.click();
+    if (targetPush) {
+      await vi.waitFor(() => expect(newThread).toHaveBeenCalled());
+      return;
+    }
+    await expect.element(conflict).toBeVisible();
+    expect(resolve.elements()).toHaveLength(0);
+    expect(newThread).not.toHaveBeenCalled();
   },
 );
 

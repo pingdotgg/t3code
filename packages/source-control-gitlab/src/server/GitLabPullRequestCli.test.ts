@@ -1540,13 +1540,25 @@ layer("GitLabPullRequestCli.layer", (it) => {
   it.effect.each([
     {
       answer: JSON.stringify({
-        data: { project: { mergeRequest: { userPermissions: { adminMergeRequest: true } } } },
+        data: {
+          project: {
+            mergeRequest: {
+              userPermissions: { adminMergeRequest: true, pushToSourceBranch: false },
+            },
+          },
+        },
       }),
       expected: true,
+      canPushHead: false,
+    },
+    {
+      answer: JSON.stringify({ errors: [{ message: "Permission read failed" }] }),
+      expected: false,
+      canPushHead: undefined,
     },
   ])(
-    "reads merge and label permissions without reading the trigger jobs or fork settings",
-    ({ answer, expected }) =>
+    "reads merge, label and push permissions without reading the trigger jobs or fork settings",
+    ({ answer, expected, canPushHead }) =>
       Effect.gen(function* () {
         mockedExecute.mockImplementation(({ args }) =>
           Effect.succeed(
@@ -1575,6 +1587,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
         expect(detail.viewerCanMerge).toBe(false);
         expect(detail.maintainerCanModify).toBeUndefined();
         expect(detail.viewerCanEditLabels).toBe(expected);
+        expect(detail.viewerCanPushHead).toBe(canPushHead);
         expect(mockedExecute).toHaveBeenCalledTimes(2);
       }),
   );

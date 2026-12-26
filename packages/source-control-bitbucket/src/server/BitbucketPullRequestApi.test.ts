@@ -361,7 +361,7 @@ layer("BitbucketPullRequestApi.layer", (it) => {
       );
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
-      assert.isFalse(yield* api.getRepositoryPermission({ repository: "acme/web" }));
+      assert.strictEqual(yield* api.getRepositoryPermission({ repository: "acme/web" }), "read");
 
       expect(new URL(callAt(0).url, "https://api.bitbucket.org").pathname).toBe(
         "/user/workspaces/acme/permissions/repositories",
@@ -392,7 +392,10 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         mockedRequest.mockReturnValue(permissionFailure(status));
         const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
-        assert.isTrue(yield* api.getRepositoryPermission({ repository: "acme/web" }));
+        assert.strictEqual(
+          yield* api.getRepositoryPermission({ repository: "acme/web" }),
+          "unavailable",
+        );
       }),
   );
 

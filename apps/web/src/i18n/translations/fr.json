@@ -12743,6 +12743,7 @@
   "dfed99393c514126": "Cette session d’environnement a expiré. Actualisez la page ou appairez cet appareil à nouveau.",
   "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
   "34bb5bc6948a02bf": ["Impossible de charger l’activité de la ", ["term", "select", { "cr": "demande de modification", "mr": "merge request", "other": "pull request" }]],
+  "5bfbd750e9cee7b3": ["Le compte de cet environnement ne peut pas pousser vers ", ["branch"]],
   "6e3c8364346c2462": ["Espace disque presque plein · ", ["free"], " libres"],
   "dc7dde9e5aa8c55e": "Les agents échouent une fois le disque plein. Libérez de l’espace ou supprimez les worktrees inutilisés.",
   "58a95270c996a4c9": ["Espace disque faible · ", ["free"], " libres"],

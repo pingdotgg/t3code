@@ -12150,6 +12150,7 @@
   "dfed99393c514126": "This environment session has expired. Refresh the page or pair this device again.",
   "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
   "34bb5bc6948a02bf": ["Could not load ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " activity"],
+  "5bfbd750e9cee7b3": ["The account in this environment cannot push to ", ["branch"]],
   "6e3c8364346c2462": ["Almost out of disk space · ", ["free"], " free"],
   "dc7dde9e5aa8c55e": "Agents fail once the disk is full. Free space or remove unused worktrees.",
   "58a95270c996a4c9": ["Running low on disk space · ", ["free"], " free"],

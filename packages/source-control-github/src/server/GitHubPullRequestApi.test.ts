@@ -2431,6 +2431,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
       headRef: { id: "REF" },
       expected: false,
       actionAllowed: false,
+      maintainerCanModify: true,
+      canPushHead: true,
+    },
+    {
+      description: "base-only write without maintainer edits",
+      basePermission: "WRITE",
+      sourcePermission: "READ",
+      headRef: { id: "REF" },
+      expected: false,
+      actionAllowed: false,
+      maintainerCanModify: false,
+      canPushHead: false,
+    },
+    {
+      description: "read-only access",
+      basePermission: "READ",
+      sourcePermission: "READ",
+      headRef: { id: "REF" },
+      expected: false,
+      actionAllowed: false,
+      maintainerCanModify: true,
+      canPushHead: false,
     },
     {
       description: "source-only write",
@@ -2439,10 +2461,20 @@ layer("GitHubPullRequestApi.layer", (it) => {
       headRef: { id: "REF" },
       expected: true,
       actionAllowed: true,
+      maintainerCanModify: false,
+      canPushHead: true,
     },
   ])(
     "uses source branch access in both permission reads for $description",
-    ({ basePermission, sourcePermission, headRef, expected, actionAllowed }) =>
+    ({
+      basePermission,
+      sourcePermission,
+      headRef,
+      expected,
+      actionAllowed,
+      maintainerCanModify,
+      canPushHead,
+    }) =>
       Effect.gen(function* () {
         const answer = coreResponse({
           headRepository:
@@ -2450,15 +2482,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
               ? null
               : { nameWithOwner: "acme/web", viewerPermission: sourcePermission },
           headRef,
+          maintainerCanModify,
         });
         answer.data.repository.viewerPermission = basePermission;
         mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
         expect((yield* cli.getViewerAccess(input)).canDeleteBranch).toBe(actionAllowed);
-        expect((yield* cli.getPullRequestDetail(input)).viewerAccess.canDeleteBranch).toBe(
-          expected,
-        );
+        const { viewerAccess } = yield* cli.getPullRequestDetail(input);
+        expect(viewerAccess.canDeleteBranch).toBe(expected);
+        expect(viewerAccess.canPushHead).toBe(canPushHead);
         expect(variablesOf("ViewerPermissions")).toHaveLength(1);
         expect(variablesOf("PullRequestOverview")).toHaveLength(1);
       }),

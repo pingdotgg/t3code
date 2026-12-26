@@ -23,7 +23,10 @@ import {
   type ProviderChangeRequestSummary,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
-import type { BitbucketPullRequest } from "./bitbucketPullRequestJson.ts";
+import type {
+  BitbucketPullRequest,
+  BitbucketRepositoryPermission,
+} from "./bitbucketPullRequestJson.ts";
 import { definition } from "../shared/definition.ts";
 
 const CAPABILITIES: PullRequestCapabilities = {
@@ -74,6 +77,7 @@ interface CommitPair extends PullRequestTarget {
  */
 export function bitbucketViewerPermissions(input: {
   readonly canWrite: boolean;
+  readonly pushHead?: boolean | undefined;
 }): PullRequestViewerPermissions {
   return {
     actions: CAPABILITIES.actions.filter((action) => action !== "merge" || input.canWrite),
@@ -81,7 +85,33 @@ export function bitbucketViewerPermissions(input: {
     resolve: true,
     verdicts: CAPABILITIES.review.verdicts,
     requestReviewers: true,
+    ...(input.pushHead === undefined ? {} : { pushHead: input.pushHead }),
   };
+}
+
+type RepositoryPermission = BitbucketRepositoryPermission | "unavailable";
+
+/** Only a named lesser grant withholds merging; Bitbucket refuses the rest at the write. */
+const canMerge = (permission: RepositoryPermission) => permission !== "read";
+
+/**
+ * Whether the viewer may push to the source branch, or undefined when Bitbucket did not say.
+ * `fork` is the source repository's answer when it was read, and null when that read failed.
+ */
+function bitbucketPushHead(input: {
+  readonly sameRepository: boolean;
+  readonly base: RepositoryPermission;
+  readonly fork: RepositoryPermission | null | undefined;
+}): boolean | undefined {
+  if (input.sameRepository) {
+    return input.base === "unavailable" ? undefined : input.base === "write";
+  }
+  if (input.fork === undefined || input.fork === null) return undefined;
+  if (input.fork !== "unavailable") return input.fork === "write";
+  // A refusal can be a token without the scope, which says nothing about access. The base read
+  // answering through the same endpoint rules that out: the fork's workspace is closed to the
+  // viewer.
+  return input.base === "unavailable" ? undefined : false;
 }
 
 function bitbucketProviderFailure(
@@ -304,21 +334,41 @@ export const make = Effect.gen(function* () {
 
     getChangeRequest: (input) => {
       const target = { repository: input.repository, number: input.number };
+      const sameRepository = (pullRequest: BitbucketPullRequest) =>
+        pullRequest.headRepositoryNameWithOwner?.toLowerCase() === input.repository.toLowerCase();
       return Effect.all(
         [
-          pullRequestWithCommitReads(target),
+          pullRequestWithCommitReads(target).pipe(
+            Effect.flatMap((read) => {
+              const [pullRequest, , mergeability] = read;
+              const head = pullRequest.headRepositoryNameWithOwner;
+              // Only resolving conflicts asks who may push to a fork, so the fork's permission
+              // is read for an open conflicting pull request from one and for nothing else.
+              const fork: Effect.Effect<
+                RepositoryPermission | null | undefined,
+                BitbucketPullRequestApi.BitbucketPullRequestApiError
+              > =
+                head !== null &&
+                !sameRepository(pullRequest) &&
+                pullRequest.state === "open" &&
+                mergeability === "conflicting"
+                  ? recoverRead(api.getRepositoryPermission({ repository: head }), null)
+                  : Effect.undefined;
+              return Effect.map(fork, (answer) => [...read, answer] as const);
+            }),
+          ),
           // Null keeps the last known checks state; an empty list would claim no checks exist.
           recoverRead(api.listChecks(target), null),
-          recoverRead(api.getRepositoryPermission(target), true),
+          recoverRead(api.getRepositoryPermission(target), "unavailable" as const),
         ],
         { concurrency: 3 },
       ).pipe(
         Effect.mapError(fail("getChangeRequest")),
         Effect.map(
           ([
-            [pullRequest, diffStat, mergeability],
+            [pullRequest, diffStat, mergeability, fork],
             checks,
-            canWrite,
+            permission,
           ]): ProviderChangeRequestDetail => ({
             ...toChangeRequest(pullRequest),
             mergeability,
@@ -335,7 +385,14 @@ export const make = Effect.gen(function* () {
               : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
             // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
             mergeCapabilities: { merge: true, squash: true, rebase: true },
-            viewerPermissions: bitbucketViewerPermissions({ canWrite }),
+            viewerPermissions: bitbucketViewerPermissions({
+              canWrite: canMerge(permission),
+              pushHead: bitbucketPushHead({
+                sameRepository: sameRepository(pullRequest),
+                base: permission,
+                fork,
+              }),
+            }),
           }),
         ),
       );
@@ -392,7 +449,7 @@ export const make = Effect.gen(function* () {
     getViewerPermissions: (input) =>
       api.getRepositoryPermission({ repository: input.repository }).pipe(
         Effect.mapError(fail("getViewerPermissions")),
-        Effect.map((canWrite) => bitbucketViewerPermissions({ canWrite })),
+        Effect.map((permission) => bitbucketViewerPermissions({ canWrite: canMerge(permission) })),
       ),
 
     // `/diff` returns the whole patch without pagination.

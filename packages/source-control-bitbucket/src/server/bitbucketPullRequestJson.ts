@@ -386,13 +386,24 @@ export function decodeViewerAccountJson(raw: string): Result.Result<string | nul
     : Result.fail(decoded.failure);
 }
 
-export function decodeRepositoryPermissionJson(raw: string): Result.Result<boolean, DecodeFailure> {
+/** Bitbucket lists only explicit grants, so `none` is an answered read that named no grant. */
+export type BitbucketRepositoryPermission = "write" | "read" | "none";
+
+export function decodeRepositoryPermissionJson(
+  raw: string,
+): Result.Result<BitbucketRepositoryPermission, DecodeFailure> {
   const decoded = decodeRepositoryPermissions(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
   const permission = trimmed(decoded.success.values?.[0]?.permission)?.toLowerCase() ?? null;
-  return Result.succeed(permission === null || permission === "admin" || permission === "write");
+  return Result.succeed(
+    permission === null
+      ? "none"
+      : permission === "admin" || permission === "write"
+        ? "write"
+        : "read",
+  );
 }
 
 /** Atlassian's `account_id` is matched but never sent: reviewer writes use the UUID. */

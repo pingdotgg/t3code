@@ -12680,6 +12680,7 @@
   "dfed99393c514126": "Esta sesión del entorno ha caducado. Actualiza la página o empareja este dispositivo de nuevo.",
   "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
   "34bb5bc6948a02bf": ["No se pudo cargar la actividad de la ", ["term", "select", { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }]],
+  "5bfbd750e9cee7b3": ["La cuenta de este entorno no puede hacer push a ", ["branch"]],
   "6e3c8364346c2462": ["Casi sin espacio en disco · ", ["free"], " libres"],
   "dc7dde9e5aa8c55e": "Los agentes fallan cuando el disco se llena. Libera espacio o elimina los worktrees sin usar.",
   "58a95270c996a4c9": ["Poco espacio en disco · ", ["free"], " libres"],

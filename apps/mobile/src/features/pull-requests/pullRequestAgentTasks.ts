@@ -1,3 +1,4 @@
+import { canResolvePullRequestConflicts } from "@t3tools/client-runtime/pull-request-actions";
 import type { PullRequestAgentTask } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -74,7 +75,7 @@ export function pullRequestAgentActions(
       task: "conflicts",
       title: resolve(msg("Resolve conflicts")),
       icon: "arrow.triangle.branch",
-      disabled: pr.state !== "open" || pr.mergeability !== "conflicting",
+      disabled: !canResolvePullRequestConflicts(pr),
     },
     {
       task: "watch",

@@ -44,6 +44,7 @@ import {
   type BitbucketDiffStat,
   type BitbucketPipeline,
   type BitbucketPullRequest,
+  type BitbucketRepositoryPermission,
   type BitbucketRawComment,
 } from "./bitbucketPullRequestJson.ts";
 import {
@@ -185,9 +186,13 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<BitbucketPullRequest, BitbucketPullRequestApiError>;
 
+    /** `unavailable` when Bitbucket refuses the permission read itself. */
     readonly getRepositoryPermission: (input: {
       readonly repository: string;
-    }) => Effect.Effect<boolean, BitbucketPullRequestApiError>;
+    }) => Effect.Effect<
+      BitbucketRepositoryPermission | "unavailable",
+      BitbucketPullRequestApiError
+    >;
 
     readonly getPullRequestDiff: (input: {
       readonly repository: string;
@@ -853,7 +858,11 @@ export const make = Effect.gen(function* () {
             )}`,
             decode: decodeRepositoryPermissionJson,
           }),
-        ).pipe(Effect.catchIf(isRepositoryPermissionUnavailableError, () => Effect.succeed(true)));
+        ).pipe(
+          Effect.catchIf(isRepositoryPermissionUnavailableError, () =>
+            Effect.succeed("unavailable" as const),
+          ),
+        );
       },
     ),
 

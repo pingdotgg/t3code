@@ -150,6 +150,7 @@ import {
   buildPullRequestCommentContext,
   buildPullRequestContext,
   buildResolveConflictsPrompt,
+  isPullRequestConflicting,
   latestPullRequestReviewOutcomes,
   loadingPullRequestCheckoutCommand,
   isPullRequestNotFound,
@@ -184,11 +185,13 @@ import {
 import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
+  canResolvePullRequestConflicts,
 } from "@t3tools/client-runtime/pull-request-actions";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import {
   PullRequestActorLabel,
+  PullRequestConflictGlyph,
   PullRequestMetaLine,
   PullRequestReviewDecisionGlyph,
   PullRequestReviewOutcomeIcon,
@@ -1003,12 +1006,21 @@ export function PullRequestDetailPanel({
   const [actingScope, setActingScope] = useState<{
     readonly pullRequestKey: string;
     readonly environmentId: EnvironmentId;
+    /** Set once this environment's account is found unable to push to the head branch. */
+    readonly cannotPushHead?: true;
   } | null>(null);
   const chosenEnvironmentId =
     actingScope?.pullRequestKey === pullRequestKey ? actingScope.environmentId : environmentId;
   const acting =
     pickableEnvironments.find((entry) => entry.environmentId === chosenEnvironmentId) ?? null;
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
+  // Another environment may push with another account, so the shown detail does not answer for it.
+  const actingElsewhere = actingEnvironmentId !== environmentId;
+  const actingPushHead = actingElsewhere
+    ? actingScope?.cannotPushHead
+      ? false
+      : undefined
+    : detail?.viewerPermissions.pushHead;
   const checkoutRoot =
     acting?.workspaceRoot ?? detail?.workspaceRoot ?? project?.workspaceRoot ?? null;
   const canOperateThread = useEnvironmentScope(actingEnvironmentId, AuthOrchestrationOperateScope);
@@ -1601,8 +1613,8 @@ export function PullRequestDetailPanel({
   };
 
   const startResolveConflicts = () => {
-    if (!handoffSummary) return;
-    void startHandoff("conflicts", {
+    if (!handoffSummary || handoff !== null) return;
+    const task = {
       prompt: buildResolveConflictsPrompt({
         number: handoffSummary.number,
         url: handoffSummary.url,
@@ -1610,7 +1622,45 @@ export function PullRequestDetailPanel({
         baseBranch: handoffSummary.baseBranch,
         inThisThread: attachTarget !== null,
       }),
-    });
+    };
+    if (detail !== null && !actingElsewhere) {
+      void startHandoff("conflicts", task);
+      return;
+    }
+    // Push access is not known yet for this environment. Asking here, once, keeps an idle page
+    // from polling a second environment for an answer only this click needs.
+    setHandoff("conflicts");
+    void (async () => {
+      const read = await executeAtomQuery(
+        appAtomRegistry,
+        pullRequestEnvironment.detail({
+          environmentId: actingEnvironmentId,
+          input: {
+            ...reference,
+            projectId: acting?.projectId ?? reference.projectId,
+            allowStale: false,
+          },
+        }),
+        { reportFailure: false },
+      );
+      if (read._tag === "Success" && read.value.viewerPermissions.pushHead === false) {
+        setHandoff((current) => (current === "conflicts" ? null : current));
+        setActingScope((current) =>
+          current?.pullRequestKey === pullRequestKey &&
+          current.environmentId === actingEnvironmentId
+            ? { ...current, cannotPushHead: true }
+            : current,
+        );
+        toastManager.add({
+          type: "error",
+          title: resolve(
+            msg`The account in this environment cannot push to ${{ branch: handoffSummary.headBranch }}`,
+          ),
+        });
+        return;
+      }
+      await startHandoff("conflicts", task, "worktree", { preclaimed: true });
+    })();
   };
 
   const selectMergeMethod = (method: PullRequestMergeMethod) => {
@@ -1662,6 +1712,11 @@ export function PullRequestDetailPanel({
         mergeability: detail.mergeability,
         checksState,
         autoMergeEnabled: detail.autoMergeEnabled,
+        canResolveConflicts: canResolvePullRequestConflicts({
+          state: detail.state,
+          mergeability: detail.mergeability,
+          viewerPermissions: { pushHead: actingPushHead },
+        }),
         hasMergeMethod: allowedMergeMethods.length > 0,
         canMerge: !stackOwnsMerge && can("merge"),
         canMarkReady: can("ready"),
@@ -1783,7 +1838,11 @@ export function PullRequestDetailPanel({
         actions={
           handoffSummary ? (
             <>
-              {handoffSummary.state === "open" && handoffSummary.mergeability === "conflicting"
+              {canResolvePullRequestConflicts({
+                state: handoffSummary.state,
+                mergeability: handoffSummary.mergeability ?? "unknown",
+                viewerPermissions: { pushHead: actingPushHead },
+              })
                 ? resolveConflictsControl
                 : null}
               {checkoutControl}
@@ -1887,6 +1946,14 @@ export function PullRequestDetailPanel({
                   approvalAdvisory={approvalAdvisory}
                   onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
                   onApproved={refreshDetail}
+                />
+              ) : null}
+              {isPullRequestConflicting(detail) && primaryAction !== "resolve" ? (
+                <PullRequestConflictGlyph
+                  state={detail.state}
+                  isDraft={false}
+                  mergeability={detail.mergeability}
+                  baseBranch={detail.baseBranch}
                 />
               ) : null}
               <PullRequestPrimaryAction

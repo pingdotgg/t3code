@@ -78,6 +78,7 @@ function gitLabViewerPermissions(input: {
   readonly viewerCanEditMaintainerEdits?: boolean | undefined;
   readonly viewerCanDeleteBranch?: boolean;
   readonly viewerCanEditLabels?: boolean | undefined;
+  readonly viewerCanPushHead?: boolean | undefined;
 }): PullRequestViewerPermissions {
   return {
     actions: CAPABILITIES.actions.filter((action) =>
@@ -91,6 +92,7 @@ function gitLabViewerPermissions(input: {
     requestReviewers: true,
     maintainerEdits: input.viewerCanEditMaintainerEdits === true,
     labels: input.viewerCanEditLabels === true,
+    ...(input.viewerCanPushHead === undefined ? {} : { pushHead: input.viewerCanPushHead }),
     ...(input.viewerCanMerge ? { updateMethods: CAPABILITIES.updateMethods } : {}),
   };
 }
