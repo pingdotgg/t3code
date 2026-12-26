@@ -901,3 +901,41 @@ describe("listChangeRequestsAcross", () => {
     }),
   );
 });
+
+it.effect("reads pull request artifacts under the repository's configured account", () =>
+  Effect.gen(function* () {
+    const scopedRepositories: Array<{
+      readonly host: string;
+      readonly repository: string | null;
+    }> = [];
+    const expected = { items: [], hasNextPage: false };
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.merge(
+          mockGitHubPullRequestApi({
+            getPullRequestArtifacts: () => Effect.succeed(expected),
+          }),
+          Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
+            withRepositoryAccount: (repository, effect) =>
+              Effect.sync(() => {
+                scopedRepositories.push(repository);
+              }).pipe(Effect.andThen(effect)),
+          }),
+        ),
+      ),
+    );
+    const readArtifacts = provider.getChangeRequestArtifacts;
+    if (readArtifacts === undefined) {
+      return yield* Effect.die("getChangeRequestArtifacts was not implemented");
+    }
+    const result = yield* readArtifacts({
+      cwd: "/w",
+      host: "github.com",
+      repository: "acme/private-app",
+      number: 7,
+      page: 1,
+    });
+    expect(result).toEqual(expected);
+    expect(scopedRepositories).toEqual([{ host: "github.com", repository: "acme/private-app" }]);
+  }),
+);
