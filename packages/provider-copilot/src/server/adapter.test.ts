@@ -18,7 +18,12 @@ import {
   makeFakeCopilotAdapter,
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
-import { CopilotSdk, copilotInstanceEnvironment, type CopilotMessageOptions } from "./sdk.ts";
+import {
+  CopilotSdk,
+  copilotEnvironmentProvider,
+  copilotInstanceEnvironment,
+  type CopilotMessageOptions,
+} from "./sdk.ts";
 
 const CWD = "/work/project";
 const MODEL = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
@@ -98,6 +103,34 @@ const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.say("The agent found two files");
   session.idle();
 };
+
+describe("copilotEnvironmentProvider", () => {
+  it("takes the provider and model the CLI would, unless a providers file is named", () => {
+    const environment = {
+      COPILOT_PROVIDER_BASE_URL: "https://gateway.test/v1",
+      COPILOT_PROVIDER_BEARER_TOKEN: "secret",
+      COPILOT_PROVIDER_HEADERS: "X-Tenant: a:b\\nX-Team: c",
+      COPILOT_PROVIDER_WIRE_MODEL: "deployment",
+      COPILOT_MODEL: "org/large",
+    };
+    assert.deepEqual(copilotEnvironmentProvider(environment), {
+      providers: [
+        {
+          provider: {
+            name: "custom",
+            baseUrl: "https://gateway.test/v1",
+            bearerToken: "secret",
+            headers: { "X-Tenant": "a:b", "X-Team": "c" },
+          },
+        },
+      ] as never,
+      models: [{ provider: "custom", id: "org/large", name: "org/large", wireModel: "deployment" }],
+    });
+    assert.isUndefined(
+      copilotEnvironmentProvider({ ...environment, COPILOT_PROVIDERS_CONFIG: "/p.json" }),
+    );
+  });
+});
 
 describe("CopilotAdapter", () => {
   it.layer(COPILOT_TEST_LAYER)((it) => {
@@ -807,6 +840,21 @@ describe("CopilotAdapter", () => {
           const { turn, terminal } = yield* thread.turn("Try");
           assert.equal(terminal.status, "completed");
           assert.equal(harness.assistantText(turn), "Recovered");
+        }),
+      ),
+    );
+
+    it.effect("compacts with the instructions after /compact instead of sending them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("hello");
+          yield* thread.turn("/compact keep the schema");
+          assert.include(copilot.session.calls, "compact:keep the schema");
+          assert.lengthOf(
+            copilot.session.calls.filter((call) => call.startsWith("send")),
+            1,
+          );
         }),
       ),
     );
