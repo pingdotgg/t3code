@@ -43,6 +43,8 @@ const RECONNECT_GRACE: Duration.Input = "5 seconds";
 const FINISHED_RETENTION: Duration.Input = "2 minutes";
 // A timings read answers by then even when nothing changed, so a lost client is not held.
 const TIMINGS_WAIT: Duration.Input = "10 seconds";
+// Audio waits this long for its first words, so a slow provider still starts speaking.
+const FIRST_WORDS_WAIT: Duration.Input = "5 seconds";
 
 const round = (seconds: number) => Math.round(seconds * 1000) / 1000;
 
@@ -128,10 +130,11 @@ const make = Effect.gen(function* () {
     provider: SpeechSynthesisProvider,
     request: SpeechSynthesisRequest,
   ) {
+    const alignsWords = provider !== "local" && (yield* local.wordTiming)?.state === "installed";
     const source: Stream.Stream<
       CloudSpeech.SpeechSynthesisPart,
       SpeechSynthesisError | ServerSettingsError
-    > = provider === "local" ? local.stream(request) : cloud.stream(provider, request);
+    > = provider === "local" ? local.stream(request) : cloud.stream(provider, request, alignsWords);
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
     const job: Job = {
       chunks: [],
@@ -190,15 +193,18 @@ const make = Effect.gen(function* () {
     // Speech that starts at a word is made from its sentence's start for context. Its audio is
     // held until that word is timed, then released from the frame it starts in, with the
     // earlier words dropped and later ones shifted to the released audio's clock.
+    // Speech timed from its PCM is held from its start too, so it never plays ahead of its words.
     const from =
       request.from !== undefined && request.from < request.text.length ? request.from : 0;
     const lead =
-      from > 0
+      from > 0 || alignsWords
         ? {
             held: [] as Uint8Array[],
             words: [] as SpeechSynthesisWord[],
             levels: [] as SpeechSynthesisLevel[],
             cut: -1,
+            pcm: false,
+            released: yield* Deferred.make<void>(),
             // The whole synthesis, lead-in included, which its PCM and timings are measured on.
             total: mp3Duration(),
           }
@@ -223,8 +229,8 @@ const make = Effect.gen(function* () {
         if (target === undefined && !force) return Effect.void;
         const bytes = joined(lead.held);
         const frame =
-          (target === undefined ? undefined : mp3FrameAt(bytes, target)) ??
-          (force ? { offset: 0, seconds: 0 } : undefined);
+          (target === undefined || from === 0 ? undefined : mp3FrameAt(bytes, target)) ??
+          (force || from === 0 ? { offset: 0, seconds: 0 } : undefined);
         if (!frame) return Effect.void;
         lead.cut = frame.seconds;
         const words = shifted(lead.words, frame.seconds);
@@ -236,6 +242,7 @@ const make = Effect.gen(function* () {
         return (audio.length ? publishChunk(audio) : Effect.void).pipe(
           Effect.andThen(publishWords(words)),
           Effect.andThen(publishLevels(levels)),
+          Effect.andThen(Deferred.succeed(lead.released, undefined)),
         );
       });
     const addWords = (words: ReadonlyArray<SpeechSynthesisWord>) => {
@@ -256,13 +263,17 @@ const make = Effect.gen(function* () {
       lead.levels.push(...levels);
       return Effect.void;
     };
-    const addChunk = (chunk: Uint8Array) => {
-      if (!lead) return publishChunk(chunk);
+    // Untraced: it runs for every chunk, within the start's span.
+    const addChunk = Effect.fnUntraced(function* (chunk: Uint8Array) {
+      if (!lead) return yield* publishChunk(chunk);
       lead.total.push(chunk);
-      if (lead.cut >= 0) return publishChunk(chunk);
+      if (lead.cut >= 0) return yield* publishChunk(chunk);
       lead.held.push(chunk);
-      return release(false);
-    };
+      // From the start, audio that comes without PCM has no words to wait for.
+      if (from > 0 || !lead.pcm) return yield* release(from === 0);
+      if (lead.held.length === 1)
+        yield* release(true).pipe(Effect.delay(FIRST_WORDS_WAIT), Effect.forkIn(scope));
+    });
     // Audio that comes without word timings is timed from its PCM, off the audio's own path.
     const pcm = yield* Queue.unbounded<SpeechAligner.AlignmentAudio, Cause.Done>();
     job.alignment = yield* Effect.gen(function* () {
@@ -284,26 +295,31 @@ const make = Effect.gen(function* () {
       yield* release(true);
     }).pipe(
       Effect.ensuring(
-        SubscriptionRef.update(job.progress, (progress) => ({ ...progress, timed: true })),
+        SubscriptionRef.update(job.progress, (progress) => ({ ...progress, timed: true })).pipe(
+          Effect.andThen(lead ? Deferred.succeed(lead.released, undefined) : Effect.void),
+        ),
       ),
       Effect.forkIn(scope),
     );
     job.fiber = yield* source.pipe(
       Stream.runForEach((part) => {
-        if ("pcm" in part) return addLevels(part).pipe(Effect.andThen(Queue.offer(pcm, part)));
+        if ("pcm" in part) {
+          if (lead) lead.pcm = true;
+          return addLevels(part).pipe(Effect.andThen(Queue.offer(pcm, part)));
+        }
         if (!(part instanceof Uint8Array)) return addWords(part.words);
         return addChunk(part);
       }),
       Effect.onExit((exit) => {
         job.failed = Exit.isFailure(exit);
         Queue.endUnsafe(pcm);
-        const alignment = job.alignment;
         const failFirst = Exit.isFailure(exit)
           ? Deferred.failCause(first, exit.cause)
           : Effect.void;
-        // Held audio is released by the alignment once it has timed the last of it.
+        // Audio still held ends once released, not once every word is timed, which players that
+        // download it whole would wait for.
         return failFirst.pipe(
-          Effect.andThen(lead && alignment ? Fiber.await(alignment) : Effect.void),
+          Effect.andThen(lead && !job.failed ? Deferred.await(lead.released) : Effect.void),
           Effect.andThen(release(true)),
           Effect.andThen(
             SubscriptionRef.update(job.progress, (progress) => ({
