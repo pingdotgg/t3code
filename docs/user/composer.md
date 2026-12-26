@@ -109,8 +109,10 @@ On web and desktop, press `Cmd+S` (macOS) or `Ctrl+S` (Windows/Linux) to stash t
 
 ## Read replies aloud
 
-Choose a speech provider in **Settings → Voice → Read aloud**, then use **Read aloud**
-beside a completed assistant reply. Select it again to stop playback. Leaving the
+Select the speaker beside a completed assistant reply. On desktop, hover over the reply
+to show its actions. If reading is off, the speaker opens Voice settings. Choose a
+provider under **Read aloud**, then return to the reply and select the speaker to
+listen. Select it again to stop playback. Leaving the
 thread stops it; on mobile, screens opened over the thread, such as a file preview, keep it
 reading. Code blocks are skipped by default.
 
