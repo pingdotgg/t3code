@@ -6834,6 +6834,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const atWork = yield* flavor.outlivingSubagentsAtWork({
                 sessionId: context.nativeThreadId,
               });
+              const readTranscript = batchSubagentReader(
+                atWork.flatMap((child) =>
+                  child.parked === true &&
+                  !tracked.has(child.nativeTaskId) &&
+                  !context.subagentsBySessionId.has(child.childSessionId)
+                    ? [child.nativeTaskId]
+                    : [],
+                ),
+              );
               for (const child of atWork) {
                 if (
                   tracked.has(child.nativeTaskId) ||
@@ -6842,12 +6851,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   continue;
                 }
                 if (!(yield* isTurnActive)) return;
-                yield* emitSubagent(context, {
-                  ...child,
-                  model: null,
-                  status: child.parked === true ? "idle" : "running",
-                  result: null,
-                });
+                yield* emitSubagent(
+                  context,
+                  {
+                    ...child,
+                    model: null,
+                    status: child.parked === true ? "idle" : "running",
+                    result: null,
+                  },
+                  child.parked === true ? readTranscript : undefined,
+                );
               }
             }
             const candidates = new Map<string, OutlivingSubagentCandidate>();

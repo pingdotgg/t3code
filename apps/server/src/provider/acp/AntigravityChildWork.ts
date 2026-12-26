@@ -1228,7 +1228,10 @@ export function makeAntigravitySubagentTranscriptBatch(
         records: findDetachedInvokeRecords(profileRoot, rootSessionId, targetIds),
       };
     }
-    return (await scan.records)?.get(nativeTaskId);
+    const records = await scan.records.catch(() => undefined);
+    // A sibling's inbox can be unreadable for a moment, so the next child of the wave looks again.
+    if (records === undefined) scan = undefined;
+    return records?.get(nativeTaskId);
   };
   return (input) => readAntigravitySubagentTranscript({ ...input, detachedLookup });
 }
@@ -1722,6 +1725,7 @@ async function findDetachedInvokeRecords(
         invalidTaskIds.add(nativeTaskId);
         matchesByTaskId.delete(nativeTaskId);
       }
+      if (invalidTaskIds.size === nativeTaskIds.size) break;
       continue;
     }
     for (const nativeTaskId of activeTaskIds) {

@@ -2110,6 +2110,14 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         ]);
         expect(dup.entries).toEqual([]);
         expect(bad.entries).toEqual([]);
+
+        // A sibling's message can be half written for a moment; only the read that meets it misses.
+        const sibling = "11111111-1111-4111-8111-000000000006";
+        const retried = makeAntigravitySubagentTranscriptBatch(["call_swarm", "call_ok"]);
+        yield* write(sibling, "messages/1.json", '{"sender":');
+        expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toEqual([]);
+        yield* write(sibling, "messages/1.json", JSON.stringify({ sender: "peer" }));
+        expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toHaveLength(1);
       }),
   );
 });
