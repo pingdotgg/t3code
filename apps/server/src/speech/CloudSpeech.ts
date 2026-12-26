@@ -14,6 +14,7 @@ import {
   CloudSpeechError,
   CloudSpeechModel,
   CloudSpeechModelId,
+  type OpenRouterRetention,
   EnvironmentSpeechTranscriptionResult,
   type CloudSpeechKeys,
   type CloudSpeechProvider,
@@ -267,7 +268,13 @@ function audioBody(
   return HttpClientRequest.bodyFormData(form);
 }
 
-function openRouterBody(model: string, audio: Uint8Array, language: string, format: "wav" | "m4a") {
+function openRouterBody(
+  model: string,
+  audio: Uint8Array,
+  language: string,
+  format: "wav" | "m4a",
+  retention: OpenRouterRetention | undefined,
+) {
   return HttpClientRequest.bodyJsonUnsafe({
     model,
     input_audio: {
@@ -275,6 +282,7 @@ function openRouterBody(model: string, audio: Uint8Array, language: string, form
       format,
     },
     ...(language !== "auto" ? { language } : {}),
+    ...(retention === "account" ? {} : { provider: { zdr: true } }),
   });
 }
 
@@ -292,8 +300,13 @@ export class CloudSpeech extends Context.Service<
     readonly configured: (
       warm?: CloudSpeechProvider,
     ) => Effect.Effect<CloudSpeechKeys, ServerSettingsError>;
-    /** OpenRouter's public transcription catalog, cached briefly on this server. */
-    readonly models: Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
+    /**
+     * OpenRouter's public transcription catalog, cached briefly on this server. Without account
+     * retention, only the zero data retention models that older clients can read.
+     */
+    readonly models: (
+      retention?: OpenRouterRetention,
+    ) => Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
     readonly setKey: (
       provider: CloudSpeechProvider,
       key: Redacted.Redacted<string> | SecretReference | null,
@@ -304,6 +317,7 @@ export class CloudSpeech extends Context.Service<
       options: SpeechTranscriptionOptions,
       model?: string | undefined,
       encoding?: SpeechAudioEncoding | "m4a",
+      retention?: OpenRouterRetention,
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
   }
 >()("t3/speech/CloudSpeech") {}
@@ -337,10 +351,10 @@ export const layer = Layer.effect(
           Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
           Effect.provideService(HttpClient.TracerPropagationEnabled, false),
         );
-    const fetchCatalog = Effect.fn("CloudSpeech.catalog")(function* () {
+    const fetchCatalog = Effect.fn("CloudSpeech.catalog")(function* (url: string) {
       const unavailable = () =>
         new CloudSpeechError({ provider: "openrouter", reason: "unavailable" });
-      const response = yield* execute(HttpClientRequest.get(OPENROUTER_CATALOG_URL)).pipe(
+      const response = yield* execute(HttpClientRequest.get(url)).pipe(
         Effect.mapError(unavailable),
       );
       if (response.status < 200 || response.status >= 300) return yield* unavailable();
@@ -352,16 +366,23 @@ export const layer = Layer.effect(
       );
     });
     // The catalog is public, so the cache holds no credential or consent state.
-    const models = yield* Effect.cachedWithTTL(
-      fetchCatalog().pipe(
-        Effect.timeoutOrElse({
-          duration: "10 seconds",
-          orElse: () =>
-            Effect.fail(new CloudSpeechError({ provider: "openrouter", reason: "unavailable" })),
-        }),
-      ),
-      (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+    const cachedCatalog = (url: string) =>
+      Effect.cachedWithTTL(
+        fetchCatalog(url).pipe(
+          Effect.timeoutOrElse({
+            duration: "10 seconds",
+            orElse: () =>
+              Effect.fail(new CloudSpeechError({ provider: "openrouter", reason: "unavailable" })),
+          }),
+        ),
+        (exit) => (Exit.isSuccess(exit) ? "10 minutes" : 0),
+      );
+    const accountModels = yield* cachedCatalog(OPENROUTER_CATALOG_URL);
+    const zeroRetentionModels = (yield* cachedCatalog(`${OPENROUTER_CATALOG_URL}&zdr=true`)).pipe(
+      Effect.map((entries) => entries.filter(({ id }) => !id.includes(":"))),
     );
+    const models = (retention?: OpenRouterRetention) =>
+      retention === "account" ? accountModels : zeroRetentionModels;
     const configured = Effect.fn("CloudSpeech.configured")(function* (warm?: CloudSpeechProvider) {
       const { openai, xai, openrouter, elevenlabs } = yield* credentials;
       const keys: CloudSpeechKeys = {
@@ -372,7 +393,7 @@ export const layer = Layer.effect(
       };
       // Warm the public catalog while the user records so stopping does not wait on a cold fetch.
       if (warm === "openrouter" && keys.openrouter) {
-        yield* models.pipe(Effect.ignore, Effect.forkIn(scope));
+        yield* accountModels.pipe(Effect.ignore, Effect.forkIn(scope));
       }
       return keys;
     });
@@ -799,6 +820,7 @@ export const layer = Layer.effect(
         options: SpeechTranscriptionOptions,
         model?: string,
         encoding: SpeechAudioEncoding | "m4a" = "float32",
+        retention?: OpenRouterRetention,
       ) {
         const source = (yield* credentials)[provider];
         if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
@@ -824,7 +846,11 @@ export const layer = Layer.effect(
                   }),
               });
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
-        if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
+        // Always the prewarmed catalog; OpenRouter itself refuses a model that can't honor `zdr`.
+        if (
+          provider === "openrouter" &&
+          !(yield* accountModels).some((entry) => entry.id === model)
+        )
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const key = yield* resolveKey(
           source,
@@ -844,7 +870,7 @@ export const layer = Layer.effect(
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           authorize(provider, key),
           provider === "openrouter"
-            ? openRouterBody(model!, audio, language, format)
+            ? openRouterBody(model!, audio, language, format, retention)
             : provider === "elevenlabs"
               ? elevenLabsAudioBody(file(), language, options)
               : audioBody(provider, file(), language, options),

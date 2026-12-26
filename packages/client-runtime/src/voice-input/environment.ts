@@ -108,7 +108,7 @@ const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechPro
 export const getCloudSpeechKeys = (prepared: PreparedConnection) => readCloudSpeechKeys(prepared);
 
 export const getCloudSpeechModels = (prepared: PreparedConnection) => {
-  const query = { variants: "1" as const };
+  const query = { retention: "account" as const };
   return request({
     group: "voice",
     prepared,
@@ -218,7 +218,7 @@ export const transcribeCloudPcm = (
   canSend: () => boolean,
   model?: CloudSpeechModelId,
 ) => {
-  const query = model === undefined ? {} : { model };
+  const query = model === undefined ? {} : { model, retention: "account" as const };
   return request({
     group: "voice",
     prepared,

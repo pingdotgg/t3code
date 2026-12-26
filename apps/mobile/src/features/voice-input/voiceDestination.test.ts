@@ -217,6 +217,7 @@ it("keeps local as the default and never reuses consent for an offline or resele
     const upload = new URL(String(mocks.fetch.mock.lastCall![0]));
     expect(upload.pathname).toBe("/api/voice/cloud/openrouter/transcribe");
     expect(upload.searchParams.get("model")).toBe("acme/transcribe-1");
+    expect(upload.searchParams.get("retention")).toBe("account");
     const failWrite = () => {
       throw new Error("Device storage is unavailable");
     };

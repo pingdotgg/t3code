@@ -98,6 +98,13 @@ export const CloudSpeechModelId = Schema.String.check(
   ),
 );
 export type CloudSpeechModelId = typeof CloudSpeechModelId.Type;
+/**
+ * Sent by clients whose disclosure says the OpenRouter account's retention settings apply. Older
+ * clients promise zero data retention and reject model IDs with a variant, so a request without
+ * this keeps both.
+ */
+export const OpenRouterRetention = Schema.Literal("account");
+export type OpenRouterRetention = typeof OpenRouterRetention.Type;
 /** The OpenRouter model dictation starts with; it is changed in voice settings afterwards. */
 export const DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL = "openai/whisper-large-v3-turbo";
 export const CloudSpeechModel = Schema.Struct({ id: CloudSpeechModelId, name: Schema.String });

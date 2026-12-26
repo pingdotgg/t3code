@@ -274,6 +274,8 @@ it.effect("uploads to OpenRouter only for a listed exact model, as JSON WAV", ()
           new Uint8Array(new Float32Array([0, 0.5]).buffer),
           { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
           model,
+          "float32",
+          "account",
         )
         .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
     yield* service.setKey("openrouter", Redacted.make("router-key"));
@@ -309,6 +311,45 @@ it.effect("uploads to OpenRouter only for a listed exact model, as JSON WAV", ()
     const wav = Buffer.from(body.input_audio.data, "base64");
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
+  }),
+);
+
+it.effect("keeps requesting zero data retention for clients that still promise it", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async (input) =>
+      new URL(String(input)).pathname.endsWith("/models")
+        ? Response.json({ data: [{ id: "acme/transcribe-1" }, { id: "acme/transcribe-1:free" }] })
+        : Response.json({ text: "hello" }),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    const fetching = Effect.provideService(FetchHttpClient.Fetch, upstream);
+    expect(yield* service.models().pipe(fetching)).toEqual([
+      { id: "acme/transcribe-1", name: "acme/transcribe-1" },
+    ]);
+    expect(new URL(String(upstream.mock.lastCall![0])).searchParams.get("zdr")).toBe("true");
+    yield* service.setKey("openrouter", Redacted.make("router-key"));
+    yield* service
+      .transcribe(
+        "openrouter",
+        new Uint8Array(new Float32Array([0, 0.5]).buffer),
+        DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        "acme/transcribe-1",
+      )
+      .pipe(fetching);
+    const upload = upstream.mock.lastCall![1]!;
+    expect(JSON.parse(yield* Effect.promise(() => new Response(upload.body).text()))).toMatchObject(
+      { model: "acme/transcribe-1", provider: { zdr: true } },
+    );
   }),
 );
 
