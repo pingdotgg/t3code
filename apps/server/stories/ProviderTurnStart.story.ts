@@ -655,6 +655,37 @@ describe("Regressions: Provider turn startup", () => {
     },
   );
 
+  it.effect("a refused resume leaves a read notice, not an attachment only its prompt had", () => {
+    const thread = Thread.ref("stopped-agent-message");
+    const attached = { threadId: thread, text: /attached above as t3_message_\w+\.$/ };
+    return Story.make({
+      name: "stopped-agent-message",
+      providers: { codex: { prefersMessageReferences: true, attachesMessageText: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "agent update ".repeat(100), {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+        }),
+      ),
+      Story.call(Provider.startTurn, attached),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+      Story.when(Thread.continue(thread)),
+      Story.call(Provider.startTurn, attached),
+      Story.fail(Provider.startTurn, Provider.startError("refused", { refusedBeforePrompt: true })),
+      Story.when(Thread.send(thread, "Do what the worker asked")),
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*attached above)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:[\s\S]*Do what the worker asked$/,
+      ),
+    );
+  });
+
   it.effect.each([
     {
       name: "long message by reference",

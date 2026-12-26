@@ -71,7 +71,7 @@ import {
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
-import { withMessageReferences } from "./NotificationMailbox.ts";
+import { messageReference, withMessageReferences } from "./NotificationMailbox.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
@@ -2057,17 +2057,19 @@ export const layer: Layer.Layer<
         opensThread,
         attempt.id,
       );
-      // Keep the item ID in the handoff so the next turn knows the retry delivered it.
+      const historyReference = messageReference(providerMessage, session, opensThread);
+      // Keep the item ID in the handoff so the next turn knows the retry delivered it. Never the
+      // prompt's attachment line: history outlives the one request that carries the attachment.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
       ) =>
-        promptMessage.text === providerMessage.text
+        historyReference === undefined
           ? items
           : items.map((item) =>
               "type" in item &&
               item.type === "user_message" &&
               item.messageId === providerMessage.id
-                ? { ...item, text: promptMessage.text }
+                ? { ...item, text: historyReference }
                 : item,
             );
       const { promptText, promptAttachments, attachedTexts, carriedSteerMessageIds } =

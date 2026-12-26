@@ -52,6 +52,22 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
   );
 }
 
+/** The notice that stands in for the text and still works in later turns; undefined when it is sent as is. */
+export function messageReference(
+  message: PromptMessage,
+  session: ProviderAdapterSessionRuntime,
+  opensThread: boolean,
+): string | undefined {
+  if (session.prefersMessageReferences !== true) return undefined;
+  if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
+    return delegatedCompletionText(message.delegatedCompletion.taskIds);
+  }
+  if (!isThreadMessage(message, opensThread)) return undefined;
+  const reference = threadMessageReference(message);
+  // Keep short messages in the prompt so the adapter still sees inline skill mentions.
+  return reference.length < message.text.length ? reference : undefined;
+}
+
 /**
  * `deliveryId` names this attempt to deliver the message. Codex skips an attachment whose key and
  * text it still holds, so a resend gets a new key and never depends on what Codex kept.
@@ -62,14 +78,10 @@ export function withMessageReferences<Message extends PromptMessage>(
   opensThread: boolean,
   deliveryId: RunAttemptId | ProviderTurnId,
 ): Message & Pick<ProviderAdapterTurnMessage, "attachedTexts"> {
-  if (session.prefersMessageReferences !== true) return message;
+  const reference = messageReference(message, session, opensThread);
+  if (reference === undefined) return message;
   const taskIds =
     "delegatedCompletion" in message ? message.delegatedCompletion?.taskIds : undefined;
-  if (taskIds === undefined && !isThreadMessage(message, opensThread)) return message;
-  const reference =
-    taskIds === undefined ? threadMessageReference(message) : delegatedCompletionText(taskIds);
-  // Keep short messages in the prompt so the adapter still sees inline skill mentions.
-  if (taskIds === undefined && reference.length >= message.text.length) return message;
   const withText = (text: string, attachedTexts?: ProviderAdapterTurnMessage["attachedTexts"]) => ({
     ...message,
     text,
