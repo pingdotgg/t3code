@@ -2070,10 +2070,19 @@ const make = Effect.gen(function* () {
           activeStateKeys.delete(key);
         }),
       );
+      const resumeState = resume.snapshot?.state;
+      // The sync below refuses a snapshot whose pending question lost its card
+      // (replay cannot restore it); the published ref must not seed it either.
+      const retainedResume =
+        resumeState &&
+        Option.isSome(resumeState.data) &&
+        !hasMissingPendingQuestionCard(resumeState.data.value)
+          ? resumeState
+          : undefined;
       const state = yield* SubscriptionRef.make(
-        resume.snapshot === undefined
+        retainedResume === undefined
           ? EMPTY_ENVIRONMENT_THREAD_STATE
-          : cachedThreadState(resume.snapshot.state),
+          : cachedThreadState(retainedResume),
       );
       yield* followStreamInEnvironment(
         environmentId,
