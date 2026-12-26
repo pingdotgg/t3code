@@ -125,6 +125,7 @@ export default function PreviewImageContent(props: {
           <FileSurfaceAction
             label={gt`Zoom out`}
             disabled={!natural.width || scale <= MIN_ZOOM}
+            focusableWhenDisabled
             onPress={() => changeZoom(1 / 1.25)}
           >
             <MinusIcon className="size-3.5" />
@@ -133,6 +134,7 @@ export default function PreviewImageContent(props: {
           <FileSurfaceAction
             label={gt`Zoom in`}
             disabled={!natural.width || scale >= 8}
+            focusableWhenDisabled
             onPress={() => changeZoom(1.25)}
           >
             <PlusIcon className="size-3.5" />
