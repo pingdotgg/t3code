@@ -8420,6 +8420,16 @@ describe("CodexAdapter voice conversations", () => {
   const delegation = (input: string) =>
     `<realtime_delegation>\n  <input>${input}</input>\n</realtime_delegation>`;
 
+  const closeVoice = (
+    ctrl: Parameters<NonNullable<FakeCodexClientOptions["onRequest"]>>[2],
+    params: unknown,
+  ) =>
+    ctrl
+      .emitNotification("thread/realtime/closed", {
+        threadId: (params as { readonly threadId: string }).threadId,
+      })
+      .pipe(Effect.as({}));
+
   it.effect.each(["request", "realtime"] as const)(
     "only displays intentional voice errors from a %s failure",
     (failure) =>
@@ -8430,6 +8440,7 @@ describe("CodexAdapter voice conversations", () => {
           scenario: `codex-voice-error-${failure}`,
           client: {
             onRequest: (method, params, ctrl, fallback) => {
+              if (method === "thread/realtime/stop") return closeVoice(ctrl, params);
               if (method !== "thread/realtime/start") return fallback();
               if (failure === "request") {
                 return Effect.fail(codexRpcError(method, -32603, detail));
@@ -8510,25 +8521,38 @@ describe("CodexAdapter voice conversations", () => {
             if (options.beforeTerminal !== undefined) yield* options.beforeTerminal;
             yield* ctrl.completeTurn({ threadId, turnId, status });
           });
-        const racedWork = (ctrl: Parameters<Script>[0], threadId: string, turnId: string) =>
+        const racedWork = (
+          ctrl: Parameters<Script>[0],
+          threadId: string,
+          turnId: string,
+          resumed = false,
+        ) =>
           Effect.gen(function* () {
             const childThreadId = `${turnId}-child-thread`;
             yield* ctrl.emitItem({
               phase: "completed",
               threadId,
               turnId,
-              item: {
-                type: "collabAgentToolCall",
-                id: "voice-child-spawn",
-                tool: "spawnAgent",
-                status: "completed",
-                senderThreadId: threadId,
-                receiverThreadIds: [childThreadId],
-                prompt: "Report the child result.",
-                model: "gpt-5.4",
-                reasoningEffort: "low",
-                agentsStates: { [childThreadId]: { status: "running", message: null } },
-              },
+              item: resumed
+                ? {
+                    type: "subAgentActivity",
+                    id: "voice-child-message",
+                    kind: "interacted",
+                    agentThreadId: childThreadId,
+                    agentPath: "/root/worker",
+                  }
+                : {
+                    type: "collabAgentToolCall",
+                    id: "voice-child-spawn",
+                    tool: "spawnAgent",
+                    status: "completed",
+                    senderThreadId: threadId,
+                    receiverThreadIds: [childThreadId],
+                    prompt: "Report the child result.",
+                    model: "gpt-5.4",
+                    reasoningEffort: "low",
+                    agentsStates: { [childThreadId]: { status: "running", message: null } },
+                  },
             });
             yield* ctrl.emitTurnStarted({
               threadId: childThreadId,
@@ -8579,6 +8603,7 @@ describe("CodexAdapter voice conversations", () => {
               const threadId = (params as { readonly threadId: string }).threadId;
               return ctrl.schedule(script(ctrl, threadId)).pipe(Effect.as({}));
             }
+            if (method === "thread/realtime/stop") return closeVoice(ctrl, params);
             if (method === "thread/realtime/appendSpeech") {
               const text = (params as { readonly text: string }).text;
               return Deferred.succeed(spoken, text).pipe(Effect.as({}));
@@ -8663,7 +8688,7 @@ describe("CodexAdapter voice conversations", () => {
           scenario: "codex-voice-completes-after-call-closed",
           client: voiceClient((ctrl, threadId) =>
             voiceTurn(ctrl, threadId, "voice-late", "already done", "completed", {
-              work: racedWork(ctrl, threadId, "voice-late"),
+              work: racedWork(ctrl, threadId, "voice-late", true),
               beforeTerminal: ctrl
                 .emitNotification("thread/realtime/closed", { threadId })
                 .pipe(Effect.andThen(Deferred.await(callClosed))),
@@ -8689,15 +8714,20 @@ describe("CodexAdapter voice conversations", () => {
             .some((event) => event.message.text === "All green."),
         );
 
+        assert.equal(closed.harness.subagents().at(-1)?.result, "VOICE_CHILD_DONE");
+        assert.isFalse(yield* closed.hasPendingBackgroundWork);
+
         // Speech during a T3-started turn steers it instead of starting another run.
         const voiceStarted = yield* Deferred.make<void>();
         const active = yield* openCodexHarness({
           scenario: "codex-voice-active-steer",
           client: {
-            onRequest: (method, _params, _ctrl, fallback) =>
-              method === "thread/realtime/start"
-                ? Deferred.succeed(voiceStarted, undefined).pipe(Effect.as({}))
-                : fallback(),
+            onRequest: (method, params, ctrl, fallback) => {
+              if (method === "thread/realtime/stop") return closeVoice(ctrl, params);
+              if (method === "thread/realtime/start")
+                return Deferred.succeed(voiceStarted, undefined).pipe(Effect.as({}));
+              return fallback();
+            },
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 yield* controller.emitItem({
