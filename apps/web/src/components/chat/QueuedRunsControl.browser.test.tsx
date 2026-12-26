@@ -277,3 +277,40 @@ it("shows model mentions in a queued message as chips", async () => {
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
 });
+
+it("stops offering Send now for a message already waiting for the starting turn", async () => {
+  setup();
+  const { deriveThreadQueueWorkflowState } = await vi.importActual<
+    typeof import("@t3tools/client-runtime/state/thread-workflows")
+  >("@t3tools/client-runtime/state/thread-workflows");
+  const base = makeThreadProjectionFixture();
+  const createdAt = base.updatedAt;
+  state.workflow = deriveThreadQueueWorkflowState({
+    ...base,
+    runs: [
+      { id: "run:active", ordinal: 1, status: "preparing", userMessageId: "message:active" },
+      {
+        id: "run:accepted",
+        ordinal: 2,
+        status: "queued",
+        userMessageId: "message:accepted",
+        steerWhenReadyRunId: "run:active",
+      },
+      { id: "run:waiting", ordinal: 3, status: "queued", userMessageId: "message:waiting" },
+    ],
+    messages: [
+      { id: "message:active", text: "Start the work", attachments: [], createdAt },
+      { id: "message:accepted", text: "Accepted follow up", attachments: [], createdAt },
+      { id: "message:waiting", text: "Waiting follow up", attachments: [], createdAt },
+    ],
+  } as never);
+  await using _screen = await renderQueue();
+
+  const sendNow = (text: string) =>
+    page
+      .getByRole("listitem")
+      .filter({ hasText: text })
+      .getByRole("button", { name: "Send now", disabled: false });
+  await expect.element(sendNow("Waiting follow up")).toBeVisible();
+  await expect.element(sendNow("Accepted follow up")).not.toBeInTheDocument();
+});
