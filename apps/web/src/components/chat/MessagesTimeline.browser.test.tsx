@@ -1830,8 +1830,13 @@ describe("MessagesTimeline agent messages", () => {
     expect(screen.text()).not.toContain("drops the index");
 
     await click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(row.textContent).not.toContain("Review finished");
+    expect(row.getAttribute("aria-label")).toBe("Agent");
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
     await click(row);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(row.textContent).toContain("Review finished");
     expect(screen.text()).not.toContain("drops the index");
   });
 
@@ -1860,7 +1865,9 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await vi.waitFor(() =>
-      expect(screen.button("Checked the next file.").getAttribute("aria-expanded")).toBe("true"),
+      expect(
+        screen.container.querySelector('button[aria-expanded="true"]'),
+      ).not.toBeNull(),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;
