@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { protectDisplayMathOperators } from "@t3tools/shared/markdownMath";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -84,15 +85,16 @@ function preparedForRenderer(
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
-  const preparedText =
+  const markdown =
     variant === "forge"
       ? markdownWithoutFileLinks(text, Platform.OS === "ios")
       : preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+  const mathText = variant === "userBubble" ? markdown : protectDisplayMathOperators(markdown);
   return {
-    preparedText,
-    fileLinks: variant === "forge" ? "" : markdownLinksJson(preparedText, fileLinkColor(theme)),
+    preparedText: Platform.OS === "ios" ? mathText : markdown,
+    fileLinks: variant === "forge" ? "" : markdownLinksJson(markdown, fileLinkColor(theme)),
     mathJson:
-      Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(preparedText) : "",
+      Platform.OS === "android" && variant !== "userBubble" ? androidMathJson(mathText) : "",
   };
 }
 

@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { protectDisplayMathOperators } from "@t3tools/shared/markdownMath";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
@@ -511,6 +512,7 @@ interface MarkdownHtml {
 }
 
 function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
+  const input = options.texDelimiters ? protectDisplayMathOperators(markdown) : markdown;
   return {
     markdown,
     options,
@@ -518,7 +520,7 @@ function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
     render: (respell, escapeHtml) =>
       decoder.decode(
         renderToHtml(
-          respell ? respell(markdown) : markdown,
+          respell ? respell(input) : input,
           { ...options, ...(escapeHtml && { escapeHtml }), sourcePositions: true },
           markdown,
         ),

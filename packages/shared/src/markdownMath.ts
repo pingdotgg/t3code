@@ -86,6 +86,32 @@ export function markdownMathRanges(source: string, tree?: Root) {
   return ranges;
 }
 
+export function protectDisplayMathOperators(markdown: string): string {
+  if (!markdown.includes("$$") && !markdown.includes("\\[")) return markdown;
+  // A standalone = or - can end a Setext heading before the parser sees the closing
+  // delimiter. Mask just the operator to find closed formulas at their original offsets.
+  const probe = markdown.replace(/^([ \t>]*)[=-](?=[ \t]*[\r\n])/gm, "$1x");
+  if (probe === markdown) return markdown;
+
+  let result = "";
+  let from = 0;
+  for (const { start, end } of markdownMathRanges(probe)) {
+    if (!markdown.startsWith("$$", start) && !markdown.startsWith("\\[", start)) continue;
+    // Join forward so a TeX % comment on the previous line still ends there. Pad
+    // before the operator to keep offsets stable and avoid turning "- x" into a list.
+    const math = markdown
+      .slice(start, end)
+      .replace(
+        /^((?:[ \t]*>)*)([ \t]*[=-])([ \t]*(?:\r\n?|\n)\1[ \t]*)(?=\S)/gm,
+        (_, quote: string, operator: string, gap: string) =>
+          quote + " ".repeat(gap.length) + operator,
+      );
+    result += markdown.slice(from, start) + math;
+    from = end;
+  }
+  return result + markdown.slice(from);
+}
+
 /** Messages without these characters skip math parsing entirely. */
 export function mayContainMath(text: string): boolean {
   return (
