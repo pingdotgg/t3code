@@ -17,6 +17,8 @@ export const WrappedFamily = Schema.Literals([
 ]);
 export type WrappedFamily = typeof WrappedFamily.Type;
 
+export const WRAPPED_MODEL_NAMES_VERSION = 1;
+
 export const WrappedModel = Schema.Struct({ name: TrimmedNonEmptyString, family: WrappedFamily });
 export type WrappedModel = typeof WrappedModel.Type;
 
@@ -32,6 +34,8 @@ const WrappedMillis = NonNegativeInt;
 export const WrappedHistory = Schema.Struct({
   threads: Schema.Array(Schema.String),
   models: Schema.Array(WrappedModel),
+  /** A saved year omits unlisted IDs, so new public names require a fresh read. */
+  modelNamesVersion: Schema.optionalKey(NonNegativeInt),
   /** Everything the user sent, oldest first. */
   prompts: Schema.Array(
     Schema.Struct({

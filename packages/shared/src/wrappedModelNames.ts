@@ -1,38 +1,42 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { EVERYONE } from "@t3tools/shared/wrappedEveryone";
-import {
-  retiredVendorName,
-  WRAPPED_VENDOR_NAMES,
-  wrappedModelName,
-} from "@t3tools/shared/wrappedReport";
 
-import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
-import { listsVendorModels, modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
+// This public file also backs manifest updates for installed servers.
+import manifest from "../../../apps/server/src/provider/model-manifest.json" with { type: "json" };
+import { listsVendorModels, modelIdCandidates } from "./model.ts";
+import { EVERYONE } from "./wrappedEveryone.ts";
+import { retiredVendorName, WRAPPED_VENDOR_NAMES, wrappedModelName } from "./wrappedReport.ts";
 
 interface NamedModel {
   readonly slug: string;
   readonly name: string;
 }
 
-const byId = (
-  models: ReadonlyArray<{
-    slug: string;
-    name: string;
-    aliases?: ReadonlyArray<string> | undefined;
-  }>,
-): ReadonlyMap<string, NamedModel> =>
+interface CatalogModel extends NamedModel {
+  readonly aliases?: ReadonlyArray<string> | undefined;
+}
+
+const byId = (models: ReadonlyArray<CatalogModel>): ReadonlyMap<string, NamedModel> =>
   new Map(
     models.flatMap(({ slug, name, aliases = [] }) =>
       [slug, ...aliases].map((id) => [id, { slug, name }] as const),
     ),
   );
 
-const MANIFEST_MODELS = byId(
-  Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) => catalog.models),
-);
+const PUBLIC_MODELS = byId([
+  // OpenCode can list private names. Use only the published Go IDs, including
+  // the previous Flash model available during the Wrapped year.
+  { slug: "opencode-go/deepseek-v4-flash", name: "DeepSeek V4 Flash" },
+  {
+    slug: "opencode-go/deepseek-v4.1-flash",
+    name: "DeepSeek V4.1 Flash",
+    aliases: ["opencode-go/deepseek-v4.1-flash-fast"],
+  },
+  { slug: "opencode-go/deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+  ...Object.values(manifest.providers).flatMap<CatalogModel>((catalog) => catalog.models),
+]);
 
 /**
- * Names a stored model id from the user's own aliases or the manifest. A model only its vendor
+ * Names a stored model id from the user's own aliases or public listings. A model only its vendor
  * lists, or a retired driver ran, goes by the provider's name, and any other id has none: people
  * share Wrapped, and it can be private or unreleased.
  */
@@ -61,7 +65,7 @@ export function makeModelResolver(
     if (known !== undefined) return known;
     const candidates = modelIdCandidates(aliases.get(id) ?? id);
     const found =
-      candidates.map((candidate) => MANIFEST_MODELS.get(candidate)).find(Boolean) ??
+      candidates.map((candidate) => PUBLIC_MODELS.get(candidate)).find(Boolean) ??
       candidates.map((candidate) => listed.get(candidate)).find(Boolean);
     const model = found ? { slug: found.slug, name: wrappedModelName(found.name) } : null;
     resolved.set(id, model);

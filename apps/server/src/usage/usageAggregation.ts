@@ -147,32 +147,7 @@ export function usageTimestampFilter(
   };
 }
 
-export function resolveModelAliases(
-  aliases: Readonly<Record<string, string>>,
-): ReadonlyMap<string, string> {
-  const models = Object.keys(aliases);
-  const memo = new Map<string, string | null>();
-  for (const model of models) {
-    if (memo.has(model)) continue;
-    const path: string[] = [];
-    let target = model;
-    while (Object.hasOwn(aliases, target) && !memo.has(target)) {
-      path.push(target);
-      // Null marks both the active walk and paths that end in a cycle.
-      memo.set(target, null);
-      target = aliases[target]!;
-    }
-    const terminal = Object.hasOwn(aliases, target) ? (memo.get(target) ?? null) : target;
-    for (const alias of path) memo.set(alias, terminal);
-  }
-
-  const resolved = new Map<string, string>();
-  for (const model of models) {
-    const target = memo.get(model);
-    if (target !== null && target !== undefined) resolved.set(model, target);
-  }
-  return resolved;
-}
+export { resolveModelAliases } from "@t3tools/shared/model";
 
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
 function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {

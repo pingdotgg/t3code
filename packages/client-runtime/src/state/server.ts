@@ -33,7 +33,11 @@ import {
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts/workflow";
-import { WrappedHistory, WrappedReadError } from "@t3tools/contracts/wrapped";
+import {
+  WRAPPED_MODEL_NAMES_VERSION,
+  WrappedHistory,
+  WrappedReadError,
+} from "@t3tools/contracts/wrapped";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -70,7 +74,6 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -257,6 +260,9 @@ export function mergeIncrementalDiagnosticsBuckets<
   }
   return merged;
 }
+
+const hasCompleteWrappedSpend = (history: WrappedHistory) =>
+  history.spend?.byDay !== undefined && history.spend.items.every(({ d }) => d !== undefined);
 
 /** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
 export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
@@ -1876,48 +1882,72 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
-    /** A finished year, so a saved answer is never read again. */
+    /** Keep a finished year unless the server can fill in missing names or spend. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
-      execute: (input, _emit, saved) =>
-        Option.isSome(saved) &&
-        saved.value.fromThreads !== 1 &&
-        saved.value.namesRetired === 1 &&
-        saved.value.spend?.byDay !== undefined &&
-        saved.value.spend.items.every(({ d }) => d !== undefined)
-          ? Effect.succeed(saved.value)
-          : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-              Effect.catchCauseIf(
-                (cause) => isUnknownRequestTag(cause),
-                (cause) => {
-                  const rebuilt = readWrappedThreadHistory().pipe(
-                    Effect.mapError((error) =>
-                      isEnvironmentRpcUnavailable(error)
-                        ? error
-                        : new WrappedReadError({ cause: error }),
+      execute: Effect.fn("serverEnvironment.wrappedHistory")(function (
+        input: EnvironmentRpcInput<typeof WS_METHODS.serverGetWrappedHistory>,
+        _emit: (value: WrappedHistory) => Effect.Effect<void>,
+        saved: Option.Option<WrappedHistory>,
+      ) {
+        const old = Option.getOrNull(saved);
+        const refreshNames =
+          old !== null &&
+          (old.namesRetired !== 1 ||
+            ((old.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION &&
+              old.prompts.some(
+                ({ m, f }) => m === undefined && (f === "opencode" || f === "other"),
+              )));
+        if (old !== null && !refreshNames && old.fromThreads !== 1 && hasCompleteWrappedSpend(old))
+          return Effect.succeed(old);
+        const read = request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+          Effect.catchCauseIf(
+            (cause) => isUnknownRequestTag(cause),
+            (cause) =>
+              old !== null && (!refreshNames || old.fromThreads !== 1)
+                ? Effect.succeed(old)
+                : Effect.tryPromise({
+                    try: () => import("./wrappedThreadHistory.ts"),
+                    catch: (cause) => new WrappedReadError({ cause }),
+                  }).pipe(
+                    Effect.flatMap(({ readWrappedThreadHistory }) =>
+                      readWrappedThreadHistory().pipe(
+                        Effect.mapError((error) =>
+                          isEnvironmentRpcUnavailable(error)
+                            ? error
+                            : new WrappedReadError({ cause: error }),
+                        ),
+                      ),
                     ),
                     Effect.filterOrElse(
                       (history) => history !== null,
-                      () => Effect.failCause(cause),
+                      () => (old === null ? Effect.failCause(cause) : Effect.succeed(old)),
                     ),
-                  );
-                  if (Option.isNone(saved)) return rebuilt;
-                  const old = saved.value;
-                  if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
-                  // Threads that cannot be read now may have been when this year was saved.
-                  return rebuilt.pipe(
-                    Effect.map((history) => (history.namesRetired === 1 ? history : old)),
-                    Effect.catchCause(() => Effect.succeed(old)),
-                  );
-                },
-              ),
-              Effect.timeoutOrElse({
-                duration: "2 minutes",
-                orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
-              }),
-            ),
+                    Effect.map((history) =>
+                      old === null || history.namesRetired === 1 ? history : old,
+                    ),
+                  ),
+          ),
+          Effect.timeoutOrElse({
+            duration: "2 minutes",
+            orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
+          }),
+        );
+        if (old === null) return read;
+        const refreshed = read.pipe(
+          // Spend indexes the original threads and models. Keep the whole year when
+          // a retry still lacks rates or a name refresh drops retired names.
+          Effect.map((next) =>
+            (refreshNames && old.namesRetired === 1 && next.namesRetired !== 1) ||
+            (old.spend !== undefined && !hasCompleteWrappedSpend(next))
+              ? old
+              : next,
+          ),
+        );
+        return refreshNames ? refreshed.pipe(Effect.orElseSucceed(() => old)) : refreshed;
+      }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

@@ -145,6 +145,7 @@
     "./usageMerge": "./src/usageMerge.ts",
     "./wrappedEveryone": "./src/wrappedEveryone.ts",
     "./wrappedMachines": "./src/wrappedMachines.ts",
+    "./wrappedModelNames": "./src/wrappedModelNames.ts",
     "./wrappedReport": "./src/wrappedReport.ts",
     "./usageFormat": "./src/usageFormat.ts",
     "./usageLimits": "./src/usageLimits.ts",
