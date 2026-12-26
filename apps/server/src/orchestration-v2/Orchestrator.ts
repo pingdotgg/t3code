@@ -116,6 +116,7 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
@@ -3510,7 +3511,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // Wait outside the lock the rewind needs. Even if the wait fails, starting rechecks the outbox.
         yield* threadReactions.run(
           threadId,
-          effectOutbox.awaitSettled(rollback.id).pipe(
+          quiescence.waiting(effectOutbox.awaitSettled(rollback.id)).pipe(
             Effect.retry({ schedule: Schedule.exponential("100 millis"), times: 3 }),
             Effect.ignore({ log: "Warn" }),
             Effect.andThen((): Effect.Effect<void, unknown> =>
@@ -18002,6 +18003,74 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      // Messages behind a usage limit wait only while the limited run is the latest one, so
+      // discarding it would send them while its prompt is being edited. Held here, not when the
+      // rewind commits, so a send or Resume during the rewind still releases them.
+      const waiting = projection.runs.filter(
+        (run) => run.status === "queued" && run.queueHeld !== true,
+      );
+      // A rewind requested while another is pending takes over that one's holds, so whichever
+      // fails last still releases them.
+      const replaced =
+        projection.thread.rollbackRequestId !== undefined &&
+        projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
+        (yield* pendingRollback(projection.thread).pipe(mapDispatchError(command))) !== undefined
+          ? projection.thread.rollbackRequestId
+          : undefined;
+      if (replaced !== undefined) {
+        const heldByReplaced = new Set<RunId>();
+        yield* eventSink.readByCommandId({ commandId: replaced }).pipe(
+          Stream.runForEach(({ event }) =>
+            Effect.sync(() => {
+              if (event.type === "run.updated" && event.payload.queueHeld === true) {
+                heldByReplaced.add(event.payload.id);
+              }
+            }),
+          ),
+          mapDispatchError(command),
+        );
+        for (const run of projection.runs) {
+          if (run.status !== "queued" || run.queueHeld !== true || !heldByReplaced.has(run.id)) {
+            continue;
+          }
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: run,
+          });
+        }
+      }
+      const latest = latestExecutedRun(projection.runs);
+      if (waiting.length > 0 && latest?.status === "failed" && latest.ordinal > targetOrdinal) {
+        const failure = yield* loadProjectionForCommand(
+          command,
+          ["turnItems", "providerSessions"],
+          { turnItemTypes: ["error"], turnItemStatuses: ["failed"], turnItemRunId: latest.id },
+        );
+        if (
+          usageLimitHoldsQueue({ ...failure, runs: projection.runs }, latest.providerInstanceId)
+        ) {
+          for (const run of waiting) {
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "run.updated",
+              threadId: command.threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...run, queueHeld: true },
+            });
+          }
+        }
+      }
       yield* emit(
         events,
         command,
@@ -18068,6 +18137,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      // The limited run was not discarded, so what the request held waits behind the limit again.
+      const held = yield* projectionStore
+        .getHeldQueuedRuns(command.threadId)
+        .pipe(mapDispatchError(command));
+      if (held.length === 0) return;
+      const heldByRequest = new Set<RunId>();
+      yield* eventSink.readByCommandId({ commandId: command.requestId }).pipe(
+        Stream.runForEach(({ event }) =>
+          Effect.sync(() => {
+            if (event.type === "run.updated" && event.payload.queueHeld === true) {
+              heldByRequest.add(event.payload.id);
+            }
+          }),
+        ),
+        mapDispatchError(command),
+      );
+      if (heldByRequest.size === 0) return;
+      // Stop skips runs that are already held and records itself on the limited run only once,
+      // so any Stop of that run may have been meant for these: they stay paused.
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: [],
+        includeLatestExecutedRun: true,
+      });
+      const limited = latestExecutedRun(runs);
+      if (limited !== null && (yield* stopReachedRun(command, command.threadId, limited.id))) {
+        return;
+      }
+      for (const run of held) {
+        if (!heldByRequest.has(run.id)) continue;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: { ...run, queueHeld: false },
+        });
+      }
     },
   );
 
@@ -21064,6 +21174,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  const quiescence = yield* Quiescence;
   // One thread's reactions run in event order; a reaction waiting on one thread's lock must
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
