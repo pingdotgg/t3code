@@ -699,7 +699,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
       }),
     ),
   ),
-  /** Repositories a completed rewind left as they were: none had a snapshot to go back to. */
+  /** Repositories a completed rewind left as they were: none had a snapshot that was safe to restore. */
   rollbackUnrestored: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -1921,6 +1921,8 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   ordinalWithinScope: NonNegativeInt,
   appRunOrdinal: Schema.NullOr(PositiveInt),
   ref: CheckpointRef,
+  /** How the folder was when the run began, if the thread had moved there since the checkpoint before. */
+  startRef: Schema.optional(CheckpointRef),
   conversationOnly: Schema.optional(Schema.Literal(true)),
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),

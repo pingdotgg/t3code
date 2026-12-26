@@ -157,6 +157,11 @@ export function checkpointStoreTestLayer(
     resolveCleanHead: () => Effect.succeed(null),
     captureHeadCheckpoint: unused("CheckpointStore.captureHeadCheckpoint"),
     hasCheckpointRef: () => Effect.succeed(false),
+    checkpointOrigin: (input) =>
+      (overrides.hasCheckpointRef?.(input) ?? Effect.succeed(false)).pipe(
+        Effect.map((exists) => (exists ? "here" : "none")),
+      ),
+    isCheckpointFromElsewhere: () => Effect.succeed(false),
     copyCheckpointRef: () => Effect.succeed(false),
     copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
     prepareRestore: () => Effect.undefined,

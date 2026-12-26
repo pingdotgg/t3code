@@ -807,7 +807,10 @@ export interface RunExecutionServiceV2StartRootRunInput {
 type RunBaselineInput = Pick<
   RunExecutionServiceV2StartRootRunInput,
   "appThread" | "run" | "checkpointScope"
-> & { readonly sourceOrdinalWithinScope?: number | undefined };
+> & {
+  readonly sourceOrdinalWithinScope?: number | undefined;
+  readonly ranHere?: CheckpointService.RanHere | undefined;
+};
 
 export interface RunExecutionServiceV2Shape {
   readonly startRootRun: (
@@ -1313,6 +1316,7 @@ export const layer: Layer.Layer<
           scope: input.checkpointScope,
           ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
           sourceOrdinalWithinScope: input.sourceOrdinalWithinScope,
+          ranHere: input.ranHere,
           thread: input.appThread,
         })
         .pipe(

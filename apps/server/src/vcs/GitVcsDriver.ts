@@ -3,9 +3,11 @@ import * as NodeBuffer from "node:buffer";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -833,6 +835,8 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
+const FOLDER_TRAILER = "T3-Folder";
+const FOLDER_TRAILER_PATTERN = new RegExp(`^${FOLDER_TRAILER}: (\\S+)$`, "m");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -847,6 +851,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const path = yield* Path.Path;
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const hostPlatform = yield* HostProcess.Platform;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
@@ -1187,6 +1192,30 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }),
     );
 
+  /** The checkpoint's commit and what its message records, in the one process a lookup takes. */
+  const readCheckpoint = Effect.fnUntraced(function* (cwd: string, checkpointRef: string) {
+    const { stdout } = yield* execute({
+      operation: "GitVcsDriver.checkpoints.readCheckpoint",
+      cwd,
+      args: ["cat-file", "--batch"],
+      stdin: `${checkpointRef}\n`,
+    });
+    const commit = /^([0-9a-f]+) commit \d+\n/.exec(stdout)?.[1];
+    if (commit === undefined) return null;
+    return {
+      commit,
+      head: /^parent ([0-9a-f]+)$/m.exec(stdout)?.[1],
+      folder: FOLDER_TRAILER_PATTERN.exec(stdout)?.[1],
+      headMovedAt: HEAD_MARK_TRAILER_PATTERN.exec(stdout)?.[1],
+    };
+  });
+  const originOf = (cwd: string, checkpoint: { readonly folder: string | undefined }) =>
+    checkpoint.folder === undefined
+      ? Effect.succeed("unrecorded" as const)
+      : Effect.map(folderDigest(cwd), (folder) =>
+          folder === checkpoint.folder ? ("here" as const) : ("elsewhere" as const),
+        );
+
   // Git reports relative paths from the physical cwd, which can differ from a symlink.
   const resolveGitCommonDir = Effect.fn("GitVcsDriver.resolveGitCommonDir")(function* (
     cwd: string,
@@ -1348,6 +1377,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ),
       Effect.orElseSucceed(() => []),
     );
+
+  // A digest, so that a folder name never ends up in the repository. Of the path as given: a thread
+  // keeps naming its folder the same way, and every capture would wait for a resolved one.
+  const folderDigest = (cwd: string) =>
+    digest
+      .digest(Digest.sha256, new TextEncoder().encode(path.resolve(cwd)))
+      .pipe(Effect.orDie, Effect.map(Hex.encode));
+  const checkpointMessage = Effect.fnUntraced(function* (
+    input: { readonly cwd: string; readonly checkpointRef: string },
+    headMark: string | undefined,
+  ) {
+    return [
+      `t3 checkpoint ref=${input.checkpointRef}\n`,
+      `${FOLDER_TRAILER}: ${yield* folderDigest(input.cwd)}`,
+      ...(headMark === undefined ? [] : [`${HEAD_MARK_TRAILER}: ${headMark}`]),
+    ].join("\n");
+  });
 
   // A checkpoint taken after a branch switch has a second parent: the checkpoint before it with
   // the switch applied, which is where that turn started. Other ranges start at `from` itself.
@@ -2771,9 +2817,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
-          headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
-        }`;
+        const message = yield* checkpointMessage(input, headMark);
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
           !headExists || head !== undefined
@@ -3091,9 +3135,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-p",
             input.head,
             "-m",
-            `t3 checkpoint ref=${input.checkpointRef}${
-              headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
-            }`,
+            yield* checkpointMessage(input, headMark),
           ],
           env:
             input.seenAt === undefined
@@ -3114,9 +3156,61 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         Effect.map((commit) => commit !== null),
       ),
 
+    checkpointOrigin: Effect.fn("GitVcsDriver.checkpoints.checkpointOrigin")(function* (input) {
+      const checkpoint = yield* readCheckpoint(input.cwd, input.checkpointRef);
+      return checkpoint === null ? "none" : yield* originOf(input.cwd, checkpoint);
+    }),
+
+    isCheckpointFromElsewhere: Effect.fn("GitVcsDriver.checkpoints.isCheckpointFromElsewhere")(
+      function* (input) {
+        const checkpoint = yield* readCheckpoint(input.cwd, input.checkpointRef);
+        if (checkpoint === null) return true;
+        const origin = yield* originOf(input.cwd, checkpoint);
+        if (origin !== "unrecorded") return origin === "elsewhere";
+        // Older checkpoints name no folder, but each worktree keeps its own HEAD reflog: one taken
+        // here left its mark in this one. The oldest have no mark, and the commit they sit on can
+        // have been checked out anywhere.
+        const movedAt = checkpoint.headMovedAt;
+        if (movedAt === undefined) return true;
+        const reflogs = yield* execute({
+          operation: "GitVcsDriver.checkpoints.isCheckpointFromElsewhere",
+          cwd: input.cwd,
+          args: [
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--walk-reflogs",
+            "--date=unix",
+            "--format=%H %gD",
+            // Branches and every worktree's HEAD.
+            "--exclude=refs/[!h]*",
+            "--all",
+            "--",
+          ],
+          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+          outputMode: "error",
+        }).pipe(
+          Effect.map((result) => result.stdout.split("\n")),
+          Effect.orElseSucceed(() => []),
+        );
+        const move = `@{${movedAt}}`;
+        // Worktrees made at once share the move, so it proves nothing when another one has it too.
+        // A second branch with it stands for a removed worktree, whose own reflog is gone.
+        const holders = new Set(
+          reflogs
+            .filter((line) => line.startsWith(`${checkpoint.head} `) && line.endsWith(move))
+            .map((line) => line.slice(line.indexOf(" ") + 1, -move.length)),
+        );
+        const branches = [...holders].filter((holder) => holder.startsWith("refs/heads/"));
+        return !holders.has("HEAD") || branches.length > 1 || holders.size > branches.length + 1;
+      },
+    ),
+
     copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
-      const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
-      if (commit === null || (yield* listSubmodules(input.cwd)).length > 0) return false;
+      const source = yield* readCheckpoint(input.cwd, input.fromCheckpointRef);
+      if (source === null || (yield* originOf(input.cwd, source)) !== "here") return false;
+      const { commit } = source;
+      if ((yield* listSubmodules(input.cwd)).length > 0) return false;
       forgetCapturedRefTree(input.cwd, input.toCheckpointRef);
       return yield* execute({
         operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,

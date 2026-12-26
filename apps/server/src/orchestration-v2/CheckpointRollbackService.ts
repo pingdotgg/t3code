@@ -48,6 +48,9 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 export const ROLLBACK_FAILED_MESSAGE =
   "The provider could not roll back this conversation. Try again; if it keeps failing, check the provider and server logs.";
 
+const FILES_FROM_ELSEWHERE_MESSAGE =
+  "T3 Code cannot confirm that this snapshot was taken in the thread's current folder, so nothing was rewound. Rewind the conversation without restoring files instead.";
+
 export class CheckpointRollbackExecutionError extends Schema.TaggedError<CheckpointRollbackExecutionError>()(
   "CheckpointRollbackExecutionError",
   {
@@ -57,6 +60,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
+      "files-from-elsewhere",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -74,6 +78,8 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
+      case "files-from-elsewhere":
+        return FILES_FROM_ELSEWHERE_MESSAGE;
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -86,12 +92,13 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
+ * The message clients see when a rollback fails. A refused file restore and a held
+ * Git index lock get their own explanation; other reasons carry internal ids or raw Git
  * output, so they fall back to the generic message.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
+  if (error.reason === "files-from-elsewhere") return error.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
@@ -437,11 +444,45 @@ export const layer: Layer.Layer<
           repositories: unrestorable.map((repository) => repository.cwd),
         });
       }
-      const restoreTargets = [
+      const targets = [
         ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
       ];
-      if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      if (restoreFiles && targets.length === 0) return yield* invalidTarget();
+      // Work in the folder a thread moved to is in no snapshot of the folder it left.
+      const ranHere = (ordinal: number) => projections.ranIn(input.threadId, scope.cwd, ordinal);
+      type Target = Parameters<typeof checkpoints.restore>[0]["targets"][number];
+      const isHere = (target: Target) =>
+        Effect.map(checkpoints.isFromElsewhere({ ...target, ranHere }), (elsewhere) => !elsewhere);
+      const restoreTargets: Array<Target> = [];
+      const fromElsewhere: Array<(typeof targets)[number]["scope"]> = [];
+      for (const target of restoreFiles ? targets : []) {
+        if (yield* isHere(target)) {
+          restoreTargets.push(target);
+          continue;
+        }
+        // The first discarded turn may have begun here, just after the thread moved.
+        const startRef = context.staleCheckpoints.find(
+          ({ scopeId, ordinalWithinScope }) =>
+            scopeId === target.scope.id &&
+            ordinalWithinScope > target.checkpoint.ordinalWithinScope,
+        )?.startRef;
+        const start =
+          startRef === undefined
+            ? undefined
+            : { ...target, checkpoint: { ...target.checkpoint, ref: startRef } };
+        if (start !== undefined && (yield* isHere(start))) restoreTargets.push(start);
+        else fromElsewhere.push(target.scope);
+      }
+      if (restoreFiles && restoreTargets.length === 0) {
+        return yield* new CheckpointRollbackExecutionError({
+          reason: "files-from-elsewhere",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+        });
+      }
+      const unrestored = [...fromElsewhere, ...unrestorable];
 
       // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
       const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
@@ -573,7 +614,7 @@ export const layer: Layer.Layer<
             );
           const events: Array<OrchestrationV2DomainEvent> = [];
           // First, so a client that sees the runs rolled back already knows what was left.
-          if (input.requestId !== undefined && unrestorable.length > 0) {
+          if (input.requestId !== undefined && unrestored.length > 0) {
             events.push(
               yield* makeEvent({
                 type: "thread.metadata-updated",
@@ -584,7 +625,7 @@ export const layer: Layer.Layer<
                   ...freshContext.thread,
                   rollbackUnrestored: {
                     requestId: input.requestId,
-                    repositories: unrestorable.map(
+                    repositories: unrestored.map(
                       (repository) => repository.label ?? path.basename(repository.cwd),
                     ),
                   },

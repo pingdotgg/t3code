@@ -375,6 +375,7 @@ const ProjectionCheckpointContext = Schema.Struct({
         appRunOrdinal,
         status,
         ref,
+        startRef: Schema.optionalKey(Schema.NullOr(ref)),
       }),
     ),
   ),
@@ -1293,6 +1294,11 @@ export interface ProjectionStoreV2Shape {
   readonly getCheckpointContext: (
     threadId: ThreadId,
   ) => Effect.Effect<ProjectionCheckpointContext, ProjectionStoreV2Error>;
+  /**
+   * Whether retained events show both run `ordinal` and the one after it in `cwd`. False when they
+   * do not or are gone; a failed read counts as gone.
+   */
+  readonly ranIn: (threadId: ThreadId, cwd: string, ordinal: number) => Effect.Effect<boolean>;
   /** Every thread's checkpoint scope folders, unordered, read at once for restore checks. */
   readonly getCheckpointScopeCwds: () => Effect.Effect<
     ReadonlyMap<ThreadId, ReadonlyArray<{ readonly cwd: string }>>,
@@ -9722,7 +9728,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT scope_id AS "scopeId", run_id AS "runId",
                 ordinal_within_scope AS "ordinalWithinScope",
                 app_run_ordinal AS "appRunOrdinal", status,
-                json_extract(payload_json, '$.ref') AS ref
+                json_extract(payload_json, '$.ref') AS ref,
+                json_extract(payload_json, '$.startRef') AS "startRef"
               FROM orchestration_v2_projection_checkpoints
               WHERE thread_id = ${threadId}
               ORDER BY scope_id ASC, ordinal_within_scope ASC
@@ -15138,6 +15145,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
       );
 
+    const ranIn: ProjectionStoreV2Shape["ranIn"] = (threadId, cwd, ordinal) => {
+      // Nothing ran before the first run, so its start alone places the baseline.
+      const first = Math.max(1, ordinal);
+      return sql<{ readonly ordinal: number; readonly cwd: string | null }>`
+        SELECT run.ordinal, json_extract(event.payload_json, '$.cwd') AS cwd
+        FROM orchestration_v2_projection_runs AS run
+        LEFT JOIN orchestration_events AS event
+          ON event.stream_id = run.thread_id
+            AND event.aggregate_kind = 'thread'
+            AND event.application_event_version = 2
+            AND event.event_type = 'checkpoint-scope.created'
+            AND json_extract(event.payload_json, '$.kind') = 'root_run'
+            AND json_extract(event.payload_json, '$.runId') = run.run_id
+        WHERE run.thread_id = ${threadId} AND run.ordinal BETWEEN ${first} AND ${ordinal + 1}
+      `.pipe(
+        Effect.map(
+          (rows) =>
+            rows.some((row) => row.ordinal === first) && rows.every((row) => row.cwd === cwd),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+    };
+
     const getCheckpointScopeCwds: ProjectionStoreV2Shape["getCheckpointScopeCwds"] = () =>
       sql<{ readonly thread_id: ThreadId; readonly cwd: string }>`
         SELECT thread_id, json_extract(payload_json, '$.cwd') AS cwd
@@ -15246,6 +15276,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProviderContext: readOnReader(getThreadProviderContext),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
       getCheckpointContext: readOnReader(getCheckpointContext),
+      ranIn: readOnReader(ranIn),
       getCheckpointScopeCwds: readOnReader(getCheckpointScopeCwds),
       getRestoreIsolationThreads: readOnReader(getRestoreIsolationThreads),
       getCheckpointRefresh: readOnReader(getCheckpointRefresh),

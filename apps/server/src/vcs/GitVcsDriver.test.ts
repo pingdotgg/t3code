@@ -2643,7 +2643,9 @@ it.effect("prepared targeted restore updates only changed paths and cleans empty
     yield* fileSystem.writeFileString(path.join(cwd, "loose.txt"), "loose\n");
 
     const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/ordinal/0");
-    const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/test/pre-rewind");
+    const preRewindRef = CheckpointRef.make(
+      "refs/t3/orchestration-v2/checkpoints/test/ordinal/pre-rewind",
+    );
     yield* driver.checkpoints.captureCheckpoint({
       cwd,
       checkpointRef: targetRef,
@@ -2773,7 +2775,9 @@ it.effect(
       yield* git(["commit", "-m", "initial"]);
 
       const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/fb/ordinal/0");
-      const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/fb/pre-rewind");
+      const preRewindRef = CheckpointRef.make(
+        "refs/t3/orchestration-v2/checkpoints/fb/ordinal/pre-rewind",
+      );
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
 
       const prepareAndRestore = Effect.gen(function* () {
@@ -2858,7 +2862,7 @@ it.effect(
         "refs/t3/orchestration-v2/checkpoints/fb-nested/ordinal/0",
       );
       const nestedPreRewindRef = CheckpointRef.make(
-        "refs/t3/orchestration-v2/checkpoints/fb-nested/pre-rewind",
+        "refs/t3/orchestration-v2/checkpoints/fb-nested/ordinal/pre-rewind",
       );
       yield* fileSystem.writeFileString(path.join(nestedCwd, "inside.txt"), "keep\n");
       yield* driver.checkpoints.captureCheckpoint({

@@ -130,8 +130,23 @@ export interface VcsCheckpointOps {
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
+   * Which folder the checkpoint was taken in: worktrees of one repository share their refs. Costs
+   * what `hasCheckpointRef` does. Checkpoints from before folders were recorded are `unrecorded`.
+   */
+  readonly checkpointOrigin: (
+    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
+  ) => Effect.Effect<"none" | "here" | "elsewhere" | "unrecorded", VcsError>;
+  /**
+   * Whether restoring the checkpoint in `cwd` could overwrite work it never saw: it was taken in
+   * another folder, nothing proves an unrecorded one was taken in this one, or it does not exist.
+   */
+  readonly isCheckpointFromElsewhere: (
+    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
+  ) => Effect.Effect<boolean, VcsError>;
+  /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
-   * nothing, when the source is absent or the folder holds populated submodules (their own refs).
+   * nothing, when the source is absent or not known to be from this folder, or when the folder holds populated
+   * submodules (their own refs).
    */
   readonly copyCheckpointRef: (
     input: Omit<VcsListAuthoredPathsInput, "range">,

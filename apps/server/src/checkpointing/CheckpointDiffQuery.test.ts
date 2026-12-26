@@ -796,6 +796,22 @@ it.effect(
         [{ from: firstRef, to: nextRef }],
       );
 
+      // The second turn began in a folder the thread had just moved to.
+      const startRef = CheckpointRef.make("refs/t3/test/ordinal/2-start");
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const second = { runId: secondRunId, appRunOrdinal: 2, ref: nextRef };
+      const capture = (id: string, overrides: { readonly startRef?: CheckpointRef }) =>
+        projections.apply(
+          checkpointCapturedEvent(
+            id,
+            makeCheckpoint(threadId, firstScopeId, 2, NOW, { ...second, ...overrides }),
+          ),
+        );
+      yield* capture("moved", { startRef });
+      yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+      assert.strictEqual(calls.at(-1)?.fromCheckpointRef, startRef);
+      yield* capture("not-moved", {});
+
       availableRefs.delete(firstRef);
       const error = yield* query
         .getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })

@@ -5557,11 +5557,14 @@
   "a715ce72da3d53da": "Espera a que terminen de prepararse los adjuntos antes de volver atrás.",
   "980cff31e6185c9d": "Haz sitio en el cuadro de mensaje para los adjuntos de este mensaje antes de volver atrás.",
   "102105bfd68eab6e": "Algunos repositorios no se revirtieron",
-  "e93f78005207c7b9": [
+  "1ed00ce8c957f7b7": [
     [
       "count",
       "plural",
-      { "one": [["repositories"], " no tenía ninguna instantánea anterior a estos turnos, así que conserva los cambios. Revisa allí los cambios sin commit."], "other": [["repositories"], " no tenían ninguna instantánea anterior a estos turnos, así que conservan los cambios. Revisa allí los cambios sin commit."] }
+      {
+        "one": ["T3 Code no encontró ninguna instantánea de ", ["repositories"], " anterior a estos turnos que pueda restaurar de forma segura, así que sus archivos se quedan como están."],
+        "other": ["T3 Code no encontró instantáneas de ", ["repositories"], " anteriores a estos turnos que pueda restaurar de forma segura, así que sus archivos se quedan como están."]
+      }
     ]
   ],
   "9148aa99d92e4736": "No se pudo revertir el estado del hilo.",

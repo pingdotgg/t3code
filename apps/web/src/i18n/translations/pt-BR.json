@@ -5521,8 +5521,15 @@
   "a715ce72da3d53da": "Aguarde a preparação dos anexos antes de voltar.",
   "980cff31e6185c9d": "Abra espaço para os anexos desta mensagem no editor de mensagens antes de voltar.",
   "102105bfd68eab6e": "Alguns repositórios não foram revertidos",
-  "e93f78005207c7b9": [
-    ["count", "plural", { "one": [["repositories"], " não tinha snapshot de antes destes turnos, então mantém as alterações. Verifique as alterações sem commit lá."], "other": [["repositories"], " não tinham snapshot de antes destes turnos, então mantêm as alterações. Verifique as alterações sem commit lá."] }]
+  "1ed00ce8c957f7b7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["O T3 Code não encontrou um snapshot de ", ["repositories"], " de antes destes turnos que possa restaurar com segurança, então seus arquivos ficam como estão."],
+        "other": ["O T3 Code não encontrou snapshots de ", ["repositories"], " de antes destes turnos que possa restaurar com segurança, então seus arquivos ficam como estão."]
+      }
+    ]
   ],
   "9148aa99d92e4736": "Falha ao reverter o estado da thread.",
   "c1432981b7df3abf": ["O provedor de ", ["model"], " não está disponível."],

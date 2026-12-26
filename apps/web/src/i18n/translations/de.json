@@ -5737,11 +5737,14 @@
   "a715ce72da3d53da": "Warte, bis die Anhänge vorbereitet sind, bevor du zurückspulst.",
   "980cff31e6185c9d": "Schaffe im Eingabefeld Platz für die Anhänge dieser Nachricht, bevor du zurückspulst.",
   "102105bfd68eab6e": "Einige Repositorys wurden nicht zurückgespult",
-  "e93f78005207c7b9": [
+  "1ed00ce8c957f7b7": [
     [
       "count",
       "plural",
-      { "one": [["repositories"], " hatte keinen Snapshot von vor diesen Runden und behält daher die Änderungen. Prüfe dort die nicht committeten Änderungen."], "other": [["repositories"], " hatten keinen Snapshot von vor diesen Runden und behalten daher die Änderungen. Prüfe dort die nicht committeten Änderungen."] }
+      {
+        "one": ["T3 Code hat keinen Snapshot von ", ["repositories"], " von vor diesen Runden gefunden, der sich sicher wiederherstellen lässt, daher bleiben die Dateien dort unverändert."],
+        "other": ["T3 Code hat keine Snapshots von ", ["repositories"], " von vor diesen Runden gefunden, die sich sicher wiederherstellen lassen, daher bleiben die Dateien dort unverändert."]
+      }
     ]
   ],
   "9148aa99d92e4736": "Thread-Zustand konnte nicht zurückgesetzt werden.",
