@@ -36,7 +36,7 @@ model.
   When there is no room to save a used DPoP proof, the server remembers it in memory and still
   rejects its reuse, but a restart forgets it, so that proof could be used again until its time
   window ends (about 10 minutes at most). A renewal that cannot extend the session issues a token
-  that ends with the session's existing deadline. Any other write failure still fails the request.
+  that ends no later than the session's existing deadline. Any other write failure still fails the request.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares

@@ -93,6 +93,10 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   arbitrary loads so it can reach these addresses.
 - `access-control-allow-origin: *` on the environment API. Auth is a bearer
   header, so the wildcard grants nothing a caller without a token lacks.
+- A DPoP proof used while the host's disk was full can be used once more after a
+  server restart, until its time window ends (about 10 minutes at most). Its
+  replay marker could only be kept in memory; refusing the proof instead would
+  lock every paired device out. Reuse without a restart is a finding.
 - Rendered Markdown loads remote images and media from the host its author
   names, so that host learns the reader's network address and when the content
   was shown. A page in a preview tab can likewise start a download, as it can
