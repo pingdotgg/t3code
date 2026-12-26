@@ -538,7 +538,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
           >[0]) =>
             Effect.gen(function* () {
               const url = "http://127.0.0.1:4096";
-              const version = verify ? yield* verify(url, 0) : "2.0.18";
+              const version = verify ? yield* verify(url) : "2.0.18";
               return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
             }),
         };
@@ -632,7 +632,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
               serverStartsCount += 1;
               yield* Effect.sleep("4 seconds");
               const url = "http://127.0.0.1:4096";
-              const version = verify ? yield* verify(url, 0) : "2.4.5";
+              const version = verify ? yield* verify(url) : "2.4.5";
               return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
             }),
         };

@@ -127,6 +127,8 @@ export class OpenCode2Client extends Context.Service<
     readonly connect: (input: {
       readonly baseUrl: string;
       readonly password: string | Redacted.Redacted;
+      /** Runs when the server can never load a location again, so only a new process helps. */
+      readonly onStorageLost?: Effect.Effect<void>;
     }) => Effect.Effect<OpenCode2Api, OpenCodeRuntime.OpenCodeRuntimeError>;
   }
 >()("@t3tools/provider-opencode/server/v2/OpenCode2ClientService/OpenCode2Client") {}

@@ -237,15 +237,53 @@ const fillCompactionRecents = HttpClient.transformResponse(
   }),
 );
 
+const STORAGE_IN_USE = "Storage is in use by another process";
+
+const readsLocation = (request: HttpClientRequest.HttpClientRequest) =>
+  request.method === "GET" &&
+  Option.exists(HttpClientRequest.toUrl(request), (url) =>
+    url.searchParams.has("location[directory]"),
+  );
+
+/**
+ * OpenCode 2.6.7 keeps the outcome of its first location load: if that one lost the shared database
+ * lock, every later location request fails too, even once the lock is free. A server that has
+ * loaded a location recovers by itself.
+ */
+const watchStorage = (onStorageLost: Effect.Effect<void>) => {
+  let loaded = false;
+  return HttpClient.transformResponse(
+    Effect.fnUntraced(function* (
+      pending: Effect.Effect<
+        HttpClientResponse.HttpClientResponse,
+        HttpClientError.HttpClientError
+      >,
+    ) {
+      const response = yield* pending;
+      if (loaded || !readsLocation(response.request)) return response;
+      if (response.status === 200) loaded = true;
+      if (response.status !== 500) return response;
+      // The response caches its body, so callers can still read it.
+      const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+      if (!loaded && body.includes(STORAGE_IN_USE)) yield* onStorageLost;
+      return response;
+    }),
+  );
+};
+
 /** @public */
 export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.HttpClient> =
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
     const paths = yield* Path.Path.pipe(Effect.provide(Path.layer));
     return OpenCode2Client.of({
-      connect: Effect.fn("OpenCode2Client.connect")(function ({ baseUrl, password }) {
+      connect: Effect.fn("OpenCode2Client.connect")(function ({
+        baseUrl,
+        password,
+        onStorageLost,
+      }) {
         const authenticated = HttpClient.mapRequest(
-          httpClient,
+          onStorageLost === undefined ? httpClient : watchStorage(onStorageLost)(httpClient),
           HttpClientRequest.setHeader("Authorization", basicAuthorization(password)),
         );
         return OpenCode.make({ baseUrl }).pipe(

@@ -1713,7 +1713,7 @@ it.effect("forceStopThread ends the OpenCode server when no other thread is work
               Effect.sync(() => (running += 1)),
               () => Effect.sync(() => (running -= 1)),
             );
-            const version = yield* verify!(url, 0);
+            const version = yield* verify!(url);
             // A frozen process never exits by itself and still counts as running.
             return { url, version, isRunning: Effect.succeed(true), exitCode: Effect.never };
           }),
