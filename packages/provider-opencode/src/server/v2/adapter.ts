@@ -930,6 +930,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const fileSystem = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
+  // Compared on disk: OpenCode repeats the folder as the model wrote it, through links or in another case.
+  const isAttachmentsFolder = (pattern: string) =>
+    Effect.zipWith(
+      fileSystem.stat(pattern.replace(/\*+$/, "")),
+      fileSystem.stat(host.paths.attachmentsDir),
+      (asked, own) =>
+        asked.dev === own.dev && Option.getOrNull(asked.ino) === Option.getOrNull(own.ino),
+    ).pipe(Effect.orElseSucceed(() => false));
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
@@ -3385,10 +3393,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const onPermissionAsked = Effect.fnUntraced(function* (data: Permission.Request) {
-      const turn = threads.get(data.sessionID)?.active;
-      const toolName =
-        data.source === undefined ? undefined : turn?.tools.get(data.source.id)?.name;
-      const save = data.save ?? [];
+      const asker = threads.get(data.sessionID);
+      const tool = data.source === undefined ? undefined : asker?.active?.tools.get(data.source.id);
+      const toolName = tool?.name;
+      // OpenCode names the folder, not the file, and every thread's attachments are in that folder.
+      const asksForAttachments =
+        data.action === "external_directory" &&
+        (yield* Effect.filter(data.resources, isAttachmentsFolder)).length > 0;
+      const file = toolName === "read" ? stringField(tool?.input, "path") : undefined;
+      // An external server may open a file on another machine.
+      if (asksForAttachments && asker !== undefined && file && !connection.external) {
+        const owner = rootOf(asker).providerThread.appThreadId;
+        const allowed =
+          owner !== null &&
+          data.resources.length === 1 &&
+          (yield* (
+            host.canReadThreadAttachment?.(owner, paths.resolve(asker.directory, file)) ??
+            Effect.succeed(false)
+          )) &&
+          (yield* deliver(
+            client.permission
+              .reply({
+                sessionID: Session.ID.make(data.sessionID),
+                requestID: Permission.ID.make(data.id),
+                decision: "once",
+              })
+              .pipe(Effect.catchTags(permissionGone)),
+          ));
+        if (allowed) return;
+      }
+      const save = asksForAttachments ? [] : (data.save ?? []);
       yield* showRequest(
         data.sessionID,
         { type: "permission", id: data.id, action: data.action, resources: data.resources, save },
