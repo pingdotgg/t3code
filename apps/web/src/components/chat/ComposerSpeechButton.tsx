@@ -220,18 +220,12 @@ export function ComposerSpeechControls(
   );
 }
 
-/** A first-use model download, reported where the mic sits until dictation can start. */
-function ComposerSpeechDownload(props: {
-  progress: NonNullable<DownloadProgress>;
+/** First-use setup, from the press to the end of its model download, with its cancel. */
+function ComposerSpeechSetupProgress(props: {
+  status: string | null;
+  cancelLabel: string;
   onCancel(): void;
 }) {
-  const gt = useGT();
-  const m = useMessages();
-  const { status } = resolveSpeechPresentation(
-    { phase: "preparing", error: null, errorAction: null },
-    props.progress,
-    m,
-  );
   return (
     <VoiceInputPill>
       <SharedTooltipTrigger
@@ -240,19 +234,19 @@ function ComposerSpeechDownload(props: {
             type="button"
             size="icon-sm-pill"
             variant="ghost"
-            aria-label={gt`Cancel download`}
+            aria-label={props.cancelLabel}
             onPointerDown={keepFocus}
             onClick={props.onCancel}
             className="shrink-0"
           />
         }
-        label={gt`Cancel download`}
+        label={props.cancelLabel}
       >
         <XIcon />
       </SharedTooltipTrigger>
       <div role="status" className="flex min-w-0 items-center gap-2 pe-2.5">
         <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
-        <span className="min-w-0 truncate text-sm text-muted-foreground">{status}</span>
+        <span className="min-w-0 truncate text-sm text-muted-foreground">{props.status}</span>
       </div>
     </VoiceInputPill>
   );
@@ -328,6 +322,8 @@ export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void):
 export function ComposerSpeechNotice(props: {
   state: VoiceInputState;
   download: DownloadProgress;
+  /** A first press is still finding out whether this machine needs a model. */
+  starting: boolean;
   disabled?: boolean;
   onStart(): void;
   onCancel(): void;
@@ -340,8 +336,17 @@ export function ComposerSpeechNotice(props: {
   const heardNothing = useQuietNoSpeech(props.state, props.onCancel);
 
   const content =
-    phase === "idle" && props.download ? (
-      <ComposerSpeechDownload progress={props.download} onCancel={props.onCancelDownload} />
+    props.starting || (phase === "idle" && props.download) ? (
+      <ComposerSpeechSetupProgress
+        status={
+          props.starting
+            ? gt`Preparing voice input`
+            : resolveSpeechPresentation({ ...props.state, phase: "preparing" }, props.download, m)
+                .status
+        }
+        cancelLabel={props.starting ? gt`Cancel` : gt`Cancel download`}
+        onCancel={props.starting ? props.onCancel : props.onCancelDownload}
+      />
     ) : heardNothing ? (
       <VoiceInputPill>
         <span role="status" className="px-3 text-sm text-muted-foreground">

@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   primaryEnvironmentId: "primary-env",
   statusRequests: [] as string[],
   statusUnavailable: false,
+  statusGate: null as Promise<void> | null,
   statusTier: "accelerated" as "cpu" | "accelerated",
   modelState: "ready" as "ready" | "missing-model",
   statusModelId: "test-model",
@@ -140,8 +141,8 @@ vi.mock("./runEnvironmentSpeech", () => ({ runEnvironmentSpeech: Effect.runPromi
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/voice-input")>()),
-  getEnvironmentSpeechStatus: (prepared: PreparedConnection) =>
-    Effect.sync(() => {
+  getEnvironmentSpeechStatus: (prepared: PreparedConnection) => {
+    const status = Effect.sync(() => {
       mocks.statusRequests.push(prepared.environmentId);
       if (mocks.statusUnavailable) throw new Error("Temporarily offline");
       return {
@@ -157,7 +158,10 @@ vi.mock("@t3tools/client-runtime/voice-input", async (importOriginal) => ({
         modelUnloadTimeout: "min_15",
         gpuDevices: [],
       };
-    }),
+    });
+    const gate = mocks.statusGate;
+    return gate ? Effect.promise(() => gate).pipe(Effect.andThen(status)) : status;
+  },
   downloadEnvironmentSpeechModel: (_prepared: PreparedConnection, modelId: string) =>
     Effect.promise(async () => {
       const cancelled = await mocks.download(modelId);
@@ -257,6 +261,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.prepared.clear();
   mocks.statusRequests = [];
   mocks.statusUnavailable = false;
+  mocks.statusGate = null;
   mocks.modelState = "ready";
   mocks.statusTier = "accelerated";
   mocks.statusModelId = "test-model";
@@ -578,6 +583,31 @@ it.each([
   expect(mocks.voice.setup.error).toBe(error);
   expect(mocks.voice.setup.downloading).toBe(false);
   expect(mocks.voice.setup.step).toBe(landedState === "installed" && !error ? 1 : 0);
+});
+
+it("shows a cancellable start while a press re-checks speech support, then never records late", async () => {
+  setup({ destination: "env-a" });
+  mocks.modelState = "missing-model";
+  await using _screen = await render(<Probe />);
+  let release = () => {};
+  mocks.statusGate = new Promise((resolve) => {
+    release = resolve;
+  });
+  mocks.modelState = "ready";
+  let started!: Promise<void>;
+  await act(() => {
+    started = mocks.voice.start();
+  });
+  expect(mocks.voice.available).toBe(true);
+  expect(mocks.voice.starting).toBe(true);
+  expect(mocks.voice.state.phase).toBe("preparing");
+  expect(mocks.voice.blocksSubmission).toBe(false);
+  await act(() => mocks.voice.cancel());
+  expect(mocks.voice.starting).toBe(false);
+  release();
+  await act(() => started);
+  expect(mocks.voice.state.phase).toBe("idle");
+  expect(mocks.microphoneRequests).toEqual([]);
 });
 
 it("reopens setup on a running download without abandoning it", async () => {
