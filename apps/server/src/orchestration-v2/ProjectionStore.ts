@@ -268,7 +268,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "limitRecovery"
   | "snoozedUntil"
 > & {
-  /** Set when the latest run is a continuation the provider refused with no later reset. */
+  /** The run whose per-thread resume still applies after a refused continuation. */
   readonly refusedContinuationOfRunId?: RunId;
 };
 
@@ -7587,6 +7587,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
+    // A provider can revise the reset when it refuses a retry. Once work actually resumed,
+    // a new window's limit needs its own per-thread opt-in.
+    const refusedSourceId = sql`CASE
+      WHEN json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
+        AND (NOT ${laterReset} OR NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items work
+          WHERE work.run_id = r.run_id AND work.thread_id = t.thread_id
+            AND work.type IN ('assistant_message', 'command_execution', 'dynamic_tool',
+              'subagent', 'file_change', 'web_search', 'proposed_plan')
+        ))
+      THEN json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+    END`;
     // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
     const refusedSourceOf = (alias: string, from: string) => {
       const run = sql.literal(alias);
@@ -7626,7 +7638,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT t.thread_id, t.payload_json, t.updated_at, r.run_id, r.completed_at, r.requested_at,
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
-            json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
+            ${refusedSourceId} AS continuation_of_run_id,
             CASE WHEN ${refusedContinuation}
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
@@ -7725,9 +7737,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
-                    ${refusedContinuation}
-                    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                    json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                    AND json_extract(t.payload_json, '$.limitRecovery.runId') = ${refusedSourceId}
                   )
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
@@ -7772,15 +7783,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.last_error,
           );
           if (summary.lastErrorClass !== "usage_limit") continue;
-          const refusedSource =
-            !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
+          const refusedSource = options.activeLimitsOnly ? null : row.continuation_of_run_id;
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt:
-              refusedSource !== null
+              refusedSource !== null && row.refusals > 0
                 ? refusedContinuationRetryAt(
                     DateTime.makeUnsafe(row.completed_at ?? row.requested_at),
                     row.refusals,

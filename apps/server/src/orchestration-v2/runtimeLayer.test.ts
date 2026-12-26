@@ -6742,8 +6742,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     },
     // Global auto-resume off: the per-thread resume of the first limit carries over.
     {
-      name: "no-reset under a per-thread resume",
+      name: "a revised reset then no reset under a per-thread resume",
       key: "thread",
+      reset: "none",
+      autoResume: false,
+      manualSnooze: false,
+    },
+    {
+      name: "a later reset after actual work under a one-time resume",
+      key: "worked",
       reset: "none",
       autoResume: false,
       manualSnooze: false,
@@ -6910,6 +6917,32 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       }
       yield* sweep();
       let refused = yield* continuesAt(source.id, Date.parse(resetAt));
+      if (!row.autoResume) {
+        const revised = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 4 }));
+        if (row.key === "worked") {
+          yield* events.write({
+            events: [
+              turnItemUpdatedEvent(
+                "event:resumed-work",
+                makeTurnItem(threadId, TurnItemId.make("item:resumed-work"), yield* DateTime.now, {
+                  type: "command_execution",
+                  runId: refused.id,
+                  input: "npm test",
+                }),
+              ),
+            ],
+          });
+          yield* failRun(refused, revised);
+          assert.isUndefined(
+            yield* candidate(false),
+            "carried a one-time resume into a new window",
+          );
+          return;
+        }
+        yield* failRun(refused, revised);
+        yield* sweep();
+        refused = yield* continuesAt(refused.id, Date.parse(revised));
+      }
 
       // Three refusals in a row retry after 2, 5 and 15 minutes; the fourth gives up.
       for (const minutes of [2, 5, 15, null]) {
