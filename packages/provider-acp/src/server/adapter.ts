@@ -2002,6 +2002,10 @@ interface ActiveTextSegment {
   finalAnswer?: boolean;
 }
 
+const hasReplyAfterTool = (segment: ActiveTextSegment): boolean =>
+  segment.lengthAtLastTool === undefined ||
+  /\S/u.test(segment.text.slice(segment.lengthAtLastTool));
+
 interface ActiveTextStream {
   current: ActiveTextSegment | null;
   nextSegment: number;
@@ -4816,8 +4820,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           const lastTextLength = context.closingAssistantSegments.at(-1)?.text.trim().length ?? 0;
           for (const segment of context.closingAssistantSegments.slice(0, -1)) {
-            if (segment.finalAnswer === true || segment.text.length === segment.lengthAtLastTool)
-              continue;
+            if (segment.finalAnswer === true || !hasReplyAfterTool(segment)) continue;
             const trimmed = segment.text.trim();
             if (trimmed.length === 0) continue;
             if (
@@ -11147,7 +11150,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const reply = settledStatus === "completed" ? lastAssistantReply(context) : null;
           if (
             reply !== null &&
-            reply.text.length !== reply.lengthAtLastTool &&
+            hasReplyAfterTool(reply) &&
             !looksLikeInterimNarration(reply.text)
           ) {
             yield* finalizeAssistantReply(context, reply);

@@ -1752,10 +1752,11 @@ describe("AcpAdapter", () => {
         u.msg("Check `config"),
         u.tc("read", "Read config", "read", "in_progress"),
         u.done("read"),
+        u.msg("\n"),
         u.thought("Found it."),
         u.msg("Done"),
       ],
-      expectedAssistants: ["Check `config", "Done"],
+      expectedAssistants: ["Check `config\n", "Done"],
     },
     {
       label: "an already-tracked background tool reports progress and completion mid-answer",
