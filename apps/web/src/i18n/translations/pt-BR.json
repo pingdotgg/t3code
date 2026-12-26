@@ -9250,7 +9250,7 @@
   "97c143e17621f8a1": "Modelo padrão não salvo",
   "c64ab020a8d1c210": "Modelo",
   "3ff3dc70aa94787d": "Modelo para novas threads neste projeto.",
-  "d7aedaf2fd73c419": "Modelo padrão para novas threads, selecionado automaticamente. Os projetos podem substituí-lo.",
+  "f644a73f0a47810d": "Novas threads usam o modelo da thread atual ou sua última escolha. Se nenhum estiver disponível, usam o modelo exibido aqui. Os projetos podem substituir essa configuração.",
   "da6b32170d640ab8": "Modelo padrão para novas threads. Os projetos podem substituí-lo.",
   "7e128bf076790e29": "Os padrões automáticos diferem. Selecione um ambiente ou escolha um modelo compartilhado para editar o esforço.",
   "fccf8a01b9edab46": "Os padrões diferem. Selecione um ambiente ou escolha um modelo compartilhado para editar o esforço.",

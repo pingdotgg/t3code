@@ -9289,7 +9289,7 @@
   "97c143e17621f8a1": "No se guardó el modelo predeterminado",
   "c64ab020a8d1c210": "Modelo",
   "3ff3dc70aa94787d": "Modelo para los nuevos hilos de este proyecto.",
-  "d7aedaf2fd73c419": "Modelo predeterminado para los nuevos hilos, seleccionado automáticamente. Los proyectos pueden anularlo.",
+  "f644a73f0a47810d": "Los nuevos hilos usan el modelo del hilo actual o tu última elección. Si no hay ninguno, usan el modelo que se muestra aquí. Los proyectos pueden cambiar este ajuste.",
   "da6b32170d640ab8": "Modelo predeterminado para los nuevos hilos. Los proyectos pueden anularlo.",
   "7e128bf076790e29": "Los valores automáticos difieren. Selecciona un entorno o elige un modelo compartido para editar el esfuerzo.",
   "fccf8a01b9edab46": "Los valores predeterminados difieren. Selecciona un entorno o elige un modelo compartido para editar el esfuerzo.",

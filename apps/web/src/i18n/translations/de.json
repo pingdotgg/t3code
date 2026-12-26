@@ -9530,7 +9530,7 @@
   "97c143e17621f8a1": "Standardmodell nicht gespeichert",
   "c64ab020a8d1c210": "Modell",
   "3ff3dc70aa94787d": "Modell für neue Threads in diesem Projekt.",
-  "d7aedaf2fd73c419": "Standardmodell für neue Threads, automatisch ausgewählt. Projekte können es überschreiben.",
+  "f644a73f0a47810d": "Neue Threads verwenden das Modell des aktuellen Threads oder deine letzte Auswahl, sonst das hier angezeigte Modell. Projekte können diese Einstellung überschreiben.",
   "da6b32170d640ab8": "Standardmodell für neue Threads. Projekte können es überschreiben.",
   "7e128bf076790e29": "Die automatischen Standards unterscheiden sich. Wähle eine Umgebung oder ein gemeinsames Modell, um den Aufwand zu bearbeiten.",
   "fccf8a01b9edab46": "Die Standards unterscheiden sich. Wähle eine Umgebung oder ein gemeinsames Modell, um den Aufwand zu bearbeiten.",
