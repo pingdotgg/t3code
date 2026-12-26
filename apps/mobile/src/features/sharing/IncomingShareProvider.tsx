@@ -323,10 +323,12 @@ export function presentPendingIncomingShare(): void {
   });
   presentation = transition.state;
   if (!transition.shareIdToPresent) return;
+  // An interrupted import can only finish in the project it reserved.
+  const destination = snapshot.drafts[0]?.destination;
   rootNavigationRef.dispatch(
     selectWorkspaceDetail({
       name: "Thread",
-      params: { draft: { incomingShareId: transition.shareIdToPresent } },
+      params: { draft: { ...destination, incomingShareId: transition.shareIdToPresent } },
     }),
   );
 }

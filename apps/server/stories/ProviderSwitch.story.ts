@@ -123,6 +123,33 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("[#65699] Send now on a queued answer keeps it for the session that asked", () => {
+    const t = Thread.ref("scheduled-ask-promote");
+    return story(
+      ...scheduledRunAsks(t),
+      Story.when(Thread.send(t, "keep planning")),
+      Story.turnStarts(t, /keep planning$/),
+      Story.when(Thread.queue(t, "then summarize")),
+      Story.when(Thread.respond(t, "ask", { answers: { q: "Yes" } })),
+      // A turn on another session can't take the answer, so Send now only moves it to the front.
+      Story.when(Thread.promoteQueued(t, 1)),
+      Story.when(Thread.promoteQueued(t)),
+      Story.rejected("OrchestratorDispatchError", /An answer to a scheduled task's question/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, /Delete these\?\nYes$/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.turnStarts(t, "then summarize"),
+      Story.projection(t, ({ runs, messages }) => {
+        const sessionOf = (prompt: RegExp) =>
+          runs.find((run) =>
+            prompt.test(messages.find((message) => message.id === run.userMessageId)?.text ?? ""),
+          )?.providerThreadId;
+        assert.equal(sessionOf(/Delete these\?/), runs[1]?.providerThreadId);
+        assert.equal(sessionOf(/^then summarize$/), runs[0]?.providerThreadId);
+      }),
+    );
+  });
+
   it.effect("keeps the scheduled question through a refused reply until acceptance", () => {
     const t = Thread.ref("scheduled-question");
     return story(
@@ -201,6 +228,41 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.runs(t1, ["completed", "completed", "completed"]),
     );
   });
+
+  it.effect(
+    "[#64439] the handoff ends its sources with the model used right before the switch",
+    () => {
+      const t = Thread.ref("model-return-switch");
+      const miniModel = { ...codexModel, model: "gpt-5.4-mini" };
+      return story(
+        Story.runningTurn(t, "first"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, miniModel)),
+        Story.when(Thread.send(t, "second")),
+        Story.turnStarts(t, /second/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, codexModel)),
+        Story.when(Thread.send(t, "third")),
+        Story.turnStarts(t, /third/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, claudeModel)),
+        Story.when(Thread.send(t, "fourth")),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /fourth/, { provider: claude, model: "claude-sonnet-4-6" }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.projection(t, ({ runs, turnItems }) => {
+          assert.deepEqual(
+            runs.map((run) => run.modelSelection.model),
+            ["gpt-5.4", "gpt-5.4-mini", "gpt-5.4", "claude-sonnet-4-6"],
+          );
+          const handoff = turnItems.find((item) => item.type === "handoff");
+          assert(handoff?.type === "handoff");
+          assert.equal(handoff.fromModelSelections?.at(-1)?.model, "gpt-5.4");
+        }),
+      );
+    },
+  );
 
   it.effect("reads only the newest tool items of a long history for the new provider", () => {
     const t1 = Thread.ref("long-history-switch");

@@ -374,7 +374,7 @@ const restNode = (number: number, mergedAt: string | null) => ({
   merged_at: mergedAt,
   closed_at: mergedAt,
   updated_at: "2026-01-02T00:00:00Z",
-  base: { ref: "main", repo: { full_name: "acme/web" } },
+  base: { ref: "main", repo: { full_name: "acme/web", default_branch: "main" } },
   head: {
     ref: "main",
     sha: "f".repeat(40),
@@ -613,43 +613,60 @@ describe("GitHubSourceControlProvider writes", () => {
         draft: true,
       });
       assert.strictEqual((requests[1]!.body as { draft?: unknown }).draft, true);
-      assert.include(opened, { number: 9, url: "https://github.com/acme/web/pull/9" });
+      assert.include(opened, {
+        number: 9,
+        url: "https://github.com/acme/web/pull/9",
+        intoDefaultBranch: true,
+      });
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)));
   });
 
-  it.effect("creates a repository under an organization the viewer is not", () => {
-    const requests: Array<string> = [];
-    const { layer } = harness({
-      remotes: "",
-      api: {
-        rest: (input) =>
-          Effect.sync(() => {
-            requests.push(`${input.method ?? "GET"} ${input.path}`);
-            return input.path === "user"
-              ? restResponse({ login: "me" })
-              : restResponse({
-                  full_name: "acme/new",
-                  html_url: "https://github.com/acme/new",
-                  ssh_url: "git@github.com:acme/new.git",
-                });
+  it.effect(
+    "creates a repository under its organization and refuses an address on another host",
+    () => {
+      const requests: Array<string> = [];
+      const { layer } = harness({
+        remotes: "",
+        api: {
+          rest: (input) =>
+            Effect.sync(() => {
+              requests.push(`${input.method ?? "GET"} ${input.path}`);
+              return input.path === "user"
+                ? restResponse({ login: "me" })
+                : restResponse({
+                    full_name: "acme/new",
+                    html_url: "https://github.com/acme/new",
+                    ssh_url: "git@github.com:acme/new.git",
+                  });
+            }),
+        },
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubSourceControlProvider.make;
+        const urls = yield* gh.createRepository({
+          cwd: "/repo",
+          repository: "acme/new",
+          visibility: "private",
+        });
+        assert.deepStrictEqual(urls, {
+          nameWithOwner: "acme/new",
+          url: "https://github.com/acme/new",
+          sshUrl: "git@github.com:acme/new.git",
+        });
+        assert.deepStrictEqual(requests, ["GET user", "POST orgs/acme/repos"]);
+
+        requests.length = 0;
+        yield* Effect.flip(
+          gh.createRepository({
+            cwd: "/repo",
+            repository: "git@gitlab.com:acme/new.git",
+            visibility: "private",
           }),
-      },
-    });
-    return Effect.gen(function* () {
-      const gh = yield* GitHubSourceControlProvider.make;
-      const urls = yield* gh.createRepository({
-        cwd: "/repo",
-        repository: "acme/new",
-        visibility: "private",
-      });
-      assert.deepStrictEqual(urls, {
-        nameWithOwner: "acme/new",
-        url: "https://github.com/acme/new",
-        sshUrl: "git@github.com:acme/new.git",
-      });
-      assert.deepStrictEqual(requests, ["GET user", "POST orgs/acme/repos"]);
-    }).pipe(Effect.provide(layer));
-  });
+        );
+        assert.deepStrictEqual(requests, []);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
