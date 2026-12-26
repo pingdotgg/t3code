@@ -69,6 +69,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["open 'my dir/a.txt'", ["my dir/a.txt", "dir/a.txt"]],
+    ['"C://My Folder/file.ts"', ["C://My Folder/file.ts", "Folder/file.ts"]],
     ["/My App/src/a.test.ts:3 bad", ["/My App/src/a.test.ts:3", "/My", "App/src/a.test.ts:3"]],
     [
       String.raw`C:\My App\a.ts:3 bad`,
