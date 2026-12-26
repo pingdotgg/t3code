@@ -188,21 +188,17 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
-// Bounds how far spacing beside a mark reads from the caret, so it costs the same in any draft.
-const SPACING_CONTEXT_LENGTH = 256;
-
-// Whether `before` ends inside a bracket that hugs the text before it, as a call or a path segment
-// does (`f(a, b`, `app/[id`). A bracket after a space is prose, so the search goes on outward.
-function endsInsideAttachedBracket(before: string) {
-  let closed = 0;
-  for (let index = before.length - 1; index > 0; index -= 1) {
-    const char = before[index]!;
-    if (/\p{Pe}/u.test(char)) closed += 1;
-    else if (!/\p{Ps}/u.test(char)) continue;
-    else if (closed > 0) closed -= 1;
-    else if (/[^\s\p{Ps}\p{Pi}"']/u.test(before[index - 1]!)) return true;
+// Whether `end` lies inside a bracket that hugs the text before it, as a call or a path segment
+// does (`f(a, b`, `app/[id`). A bracket after a space is prose, so every open bracket is checked.
+// The opener can be any distance back, so this reads the draft up to `end`: call it last.
+function isInsideAttachedBracket(text: string, end: number) {
+  const brackets = /[\p{Ps}\p{Pe}]/gu;
+  const open: number[] = [];
+  for (let match = brackets.exec(text); match && match.index < end; match = brackets.exec(text)) {
+    if (/\p{Ps}/u.test(match[0])) open.push(match.index);
+    else open.pop();
   }
-  return false;
+  return open.some((index) => index > 0 && /[^\s\p{Ps}\p{Pi}"']/u.test(text[index - 1]!));
 }
 
 export function resolveTranscriptCommit(
@@ -254,7 +250,7 @@ export function resolveTranscriptCommit(
     let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
     const left = text.slice(Math.max(0, leftBase - 3), caret);
-    const right = text.slice(caret, caret + SPACING_CONTEXT_LENGTH);
+    const right = text.slice(caret, caret + 3);
     const leftEdge = auto
       ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
@@ -277,18 +273,23 @@ export function resolveTranscriptCommit(
     const joinsWords = (before: string, after: string) =>
       /[\p{L}\p{M}]\)?$/u.test(before) &&
       /^\p{L}/u.test(after) &&
-      !endsInsideAttachedBracket(text.slice(Math.max(0, caret - SPACING_CONTEXT_LENGTH), caret));
+      !isInsideAttachedBracket(text, caret);
+    // Matched in place from the caret, so a long token is read whole without copying the draft.
+    const afterCaret = (pattern: RegExp) => {
+      pattern.lastIndex = caret;
+      return pattern.test(text);
+    };
     // Text right after the marks continues a path, a file name or a number: `file.ts`, `[id]/page`.
-    const closingMark = /^[.!?,;:…“”।॥؟،؛۔\p{Pe}][.!?,;…“”"'\p{Pe}\p{Pf}]*(?:\s|$)/u;
+    const closingMark = /[.!?,;:…“”।॥؟،؛۔\p{Pe}][.!?,;…“”"'\p{Pe}\p{Pf}]*(?:\s|$)/uy;
     const openingMark = /(?:^|\s)[\p{Ps}\p{Pi}]$/u;
-    const continuesPath = /^[^\s\p{Ps}\p{Pe}]+\p{Pe}+\.?[-/\\_\p{L}\p{N}]/u;
+    const continuesPath = /[^\s\p{Ps}\p{Pe}]+\p{Pe}+\.?[-/\\_\p{L}\p{N}]/uy;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
       (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
-      (!right || /^\s/.test(right) || (closingMark.test(right) && joinsWords(left, replacement)));
+      (!right || /^\s/.test(right) || (afterCaret(closingMark) && joinsWords(left, replacement)));
     const rightNeedsBoundary =
       (!auto ||
         /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
@@ -297,7 +298,7 @@ export function resolveTranscriptCommit(
       (rightEdge.test(right) || opensQuote.test(right)) &&
       (!left ||
         /\s$/.test(left) ||
-        (openingMark.test(left) && !continuesPath.test(right) && joinsWords(replacement, right)));
+        (openingMark.test(left) && !afterCaret(continuesPath) && joinsWords(replacement, right)));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
