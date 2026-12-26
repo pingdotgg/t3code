@@ -10146,18 +10146,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
-      // Card answers and fresh task occurrences must not inherit another message's hold.
-      // Stop on the active turn still holds answers, scheduled runs and buffered wakes.
+      // A provider switch can be waiting for a rewind with no active turn. The answer can
+      // follow that switch unless the switch itself is paused.
+      const clientAnswer = sentByUserFromClient && options?.preserveQueueHold === true;
       const skipsInheritedHold =
         !worktreeSetupUnresolved &&
-        activeRun !== undefined &&
         queueIsHeld &&
-        ((sentByUserFromClient && options?.preserveQueueHold) ||
-          (command.createdBy === "agent" && command.creationSource === "provider") ||
-          (freshContext &&
-            command.scheduledTaskId !== undefined &&
-            command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
-        !(yield* stopReachedRun(command, command.threadId, activeRun.id));
+        (activeRun === undefined
+          ? clientAnswer && deferredRun !== undefined && deferredRun.queueHeld !== true
+          : (clientAnswer ||
+              (command.createdBy === "agent" && command.creationSource === "provider") ||
+              (freshContext &&
+                command.scheduledTaskId !== undefined &&
+                command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
+            !(yield* stopReachedRun(command, command.threadId, activeRun.id)));
       const existingItem =
         projection.turnItems.find(
           (item) => item.type === "user_message" && item.messageId === command.messageId,

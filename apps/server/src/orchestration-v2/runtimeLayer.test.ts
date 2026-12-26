@@ -2733,6 +2733,109 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("a card answer can follow a provider switch waiting for rewind", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { threadId, rollback } = yield* seedFailingRollbackThread("card-rewind");
+      const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateProviderInstance({
+        operation: "upsert",
+        instanceId: alternateInstanceId,
+        instance: { driver, enabled: true },
+      });
+      const alternate = { instanceId: alternateInstanceId, model: "gpt-5.5" };
+      for (const [text, createdBy, creationSource, selection] of [
+        ["later", "user", "web", modelSelection],
+        ["switch", "agent", "server", alternate],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${text}`),
+          messageId: MessageId.make(`${threadId}:${text}`),
+          threadId,
+          text,
+          attachments: [],
+          createdBy,
+          creationSource,
+          modelSelection: selection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+      });
+
+      // Completing a later agent turn should release the switch but leave the user's message paused.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:working`),
+        messageId: MessageId.make(`${threadId}:working`),
+        threadId,
+        text: "working",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const next = runs.find((run) => run.userMessageId === `${threadId}:switch`);
+      const working = runs.find((run) => run.userMessageId === `${threadId}:working`);
+      assert.isDefined(next);
+      assert.isTrue(next.queueHeld);
+      assert.isDefined(working);
+      assert.equal(working.status, "starting");
+      assert.isTrue(runs.find((run) => run.userMessageId === `${threadId}:later`)?.queueHeld);
+
+      yield* rollback(CommandId.make(`${threadId}:rewind`));
+      const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:working-completed`),
+            type: "run.updated",
+            threadId,
+            runId: working.id,
+            occurredAt: now,
+            payload: { ...working, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      // Wait for the server to release the switch. The pending rewind still blocks its start.
+      yield* eventSink.stream({ threadId, afterSequence, eventType: "run.updated" }).pipe(
+        Stream.filter(({ event }) => event.type === "run.updated" && event.payload.id === next.id),
+        Stream.runHead,
+      );
+      const released = yield* orchestrator.getThreadProjection(threadId);
+      const switched = released.runs.find((run) => run.id === next.id);
+      assert.equal(switched?.status, "queued");
+      assert.isFalse(switched?.queueHeld);
+
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make(`${threadId}:answer`),
+        createdBy: "user",
+        creationSource: "mobile",
+        threadId,
+        requestId,
+        answers: { color: "Blue", sizes: [], note: "" },
+      });
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      const answer = answered.runs.find((run) => run.userMessageId === `async-answer:${requestId}`);
+      assert.isDefined(answer);
+      assert.equal(answer.status, "queued");
+      assert.isNotTrue(answer.queueHeld);
+      assert.isTrue(
+        answered.runs.find((run) => run.userMessageId === `${threadId}:later`)?.queueHeld,
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("dismisses message-capable questions directly and while settling", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
