@@ -568,6 +568,24 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "side-dock",
+    title: msg("Side Dock"),
+    to: "/settings/general",
+    searchTerms: [msg("social apps TikTok Instagram X Twitter YouTube Shorts Facebook")],
+  },
+  {
+    id: "enable-side-dock",
+    title: msg("Enable Side Dock"),
+    to: "/settings/general",
+    searchTerms: [msg("toggle social dock apps")],
+  },
+  {
+    id: "clear-side-dock-session",
+    title: msg("Clear Side Dock session"),
+    to: "/settings/general",
+    searchTerms: [msg("social dock privacy logins cookies storage")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/general",
