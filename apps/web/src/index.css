@@ -737,6 +737,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility visible-animate-spin {
   animation: var(--animate-spin);
+  /* A linear spin makes the window present a new frame on every display refresh. */
+  animation-timing-function: steps(12);
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 }
