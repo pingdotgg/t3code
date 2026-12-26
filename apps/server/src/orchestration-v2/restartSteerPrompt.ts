@@ -81,6 +81,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       run.threadId,
       waiting.map((queued) => queued.userMessageId),
     );
+    let attachedChars = attachedTexts.reduce((sum, part) => sum + part.text.length, 0);
     let previous = input.providerMessage;
     for (const queued of waiting) {
       const message = messages.get(queued.userMessageId);
@@ -101,8 +102,10 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       const text = promptPartText(part, previous.createdBy);
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
+      // The prompt names each attachment, but Codex receives its body in the same request.
+      for (const entry of part.attachedTexts ?? []) attachedChars += entry.text.length;
       if (
-        joined.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
+        joined.length + attachedChars > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ||
         getProviderAttachmentLimitError(files) !== undefined
       )
         break;

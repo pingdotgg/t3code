@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
@@ -545,8 +546,18 @@ describe("Regressions: Provider turn startup", () => {
     () => {
       const thread = Thread.ref("waiting-steer");
       const body = "agent update ".repeat(100);
+      // Both notices fit, but only one body fits alongside the prompt.
+      const first = "First prompt".padEnd(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 2_000, "x");
+      const steer = (text: string) =>
+        Thread.send(thread, text, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          deliveryIntent: "steer",
+        });
       const keys: string[] = [];
       const refuse = Story.fail(Provider.startTurn, (call) => {
+        assert.lengthOf(call.raw.message.attachedTexts ?? [], 1);
         const [part] = call.raw.message.attachedTexts ?? [];
         assert.equal(part?.text, body);
         assert.isDefined(part);
@@ -564,23 +575,16 @@ describe("Regressions: Provider turn startup", () => {
         },
       })(
         Story.when(Thread.create(thread)),
-        Story.when(Thread.send(thread, "First prompt")),
+        Story.when(Thread.send(thread, first)),
         Story.call(Provider.openSession, { threadId: thread }),
-        Story.when(
-          Thread.send(thread, body, {
-            createdBy: "agent",
-            creationSource: "mcp",
-            senderThreadId: Thread.ref("worker"),
-            deliveryIntent: "steer",
-          }),
-        ),
+        Story.when(steer(body), steer("later update ".repeat(100))),
         Story.succeed(Provider.openSession),
         Story.call(Provider.startTurn, {
           threadId: thread,
           text: /^First prompt[\s\S]*attached above/,
         }),
         refuse,
-        Story.runs(thread, ["failed", "queued:held"]),
+        Story.runs(thread, ["failed", "queued:held", "queued:held"]),
         Story.when(Thread.resumeQueue(thread)),
         Story.call(Provider.startTurn, { threadId: thread, text: /attached above/ }),
         refuse,
