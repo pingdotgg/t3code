@@ -4,6 +4,7 @@ import type { UsageSource } from "@t3tools/contracts/usage";
 
 import {
   formatRelativeHourShort,
+  formatTokenCount,
   formatTokens,
   makeWindow,
   usageSourceMessages,
@@ -42,6 +43,8 @@ describe("usage source messages", () => {
 
 describe("token formatting", () => {
   it("uses the app language's decimal separator and keeps English unchanged", () => {
+    expect(formatTokenCount(1_001, "ru")).toEqual({ tokens: "1K", count: 1_000 });
+    expect(formatTokenCount(2_002, "pl")).toEqual({ tokens: "2K", count: 2_000 });
     expect([1_500, 1_250_000, 12_300, 999_999].map((n) => formatTokens(n))).toEqual([
       "1.50K",
       "1.25M",

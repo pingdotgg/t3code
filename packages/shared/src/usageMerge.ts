@@ -15,7 +15,7 @@ export interface EnvironmentUsage {
   readonly summary: UsageSummary;
 }
 
-interface InstanceTotals {
+export interface InstanceTotals {
   unpricedRecords: number;
   key: string;
   label: string;
@@ -215,21 +215,26 @@ function bucketKey(bucket: UsageBucket): string {
   return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
 }
 
+interface SourceScan {
+  readonly environment: EnvironmentUsage;
+  readonly source: UsageSource;
+}
+
 function claimSources(
   environments: readonly EnvironmentUsage[],
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
-  readonly ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>;
-  readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
+  readonly ownerScanByFingerprint: ReadonlyMap<string, SourceScan>;
+  readonly supplementalBucketsByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    ReadonlyMap<UsageBucket, SourceScan>
+  >;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
 } {
-  const ownerScanByFingerprint = new Map<
-    string,
-    { environment: EnvironmentUsage; source: UsageSource }
-  >();
+  const ownerScanByFingerprint = new Map<string, SourceScan>();
   const seenBucketKeysByFingerprint = new Map<string, Set<string>>();
-  const supplementalBucketsByEnvironment = new Map<EnvironmentId, Set<UsageBucket>>();
+  const supplementalBucketsByEnvironment = new Map<EnvironmentId, Map<UsageBucket, SourceScan>>();
   const sessionsByFingerprint = new Map<string, number>();
   const duplicates: string[] = [];
 
@@ -275,13 +280,14 @@ function claimSources(
         seenBucketKeysByFingerprint.set(key, seen);
       }
       const supplemental =
-        supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
+        supplementalBucketsByEnvironment.get(environment.environmentId) ??
+        new Map<UsageBucket, SourceScan>();
       let added = false;
       for (const bucket of bucketsForSource(environment.summary, source)) {
         const cell = bucketKey(bucket);
         if (seen.has(cell)) continue;
         seen.add(cell);
-        supplemental.add(bucket);
+        supplemental.set(bucket, owner);
         added = true;
       }
       if (!added) continue;
@@ -303,8 +309,8 @@ function claimSources(
 
 function ownedContribution(
   environment: EnvironmentUsage,
-  ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>,
-  supplementalBuckets: ReadonlySet<UsageBucket>,
+  ownerScanByFingerprint: ReadonlyMap<string, SourceScan>,
+  supplementalBuckets: ReadonlyMap<UsageBucket, SourceScan>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
@@ -412,7 +418,7 @@ export function usageByComputer(
     const { buckets } = ownedContribution(
       environment,
       ownerScanByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Map(),
       sessionsByFingerprint,
       sourceKey,
     );
@@ -556,10 +562,11 @@ export function mergeUsage(
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
+    const supplemental = supplementalBucketsByEnvironment.get(environment.environmentId);
     const { buckets, sessionsByProvider } = ownedContribution(
       environment,
       ownerScanByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      supplemental ?? new Map(),
       sessionsByFingerprint,
       sourceKey,
     );
@@ -615,9 +622,11 @@ export function mergeUsage(
       provider.unpricedRecords += bucket.unpricedRecords;
       providerAccumulator.set(bucket.provider, provider);
       if (bucket.provider === "acpRegistry" && bucket.sourcePath) {
-        const id = bucket.sourcePath;
-        const key = JSON.stringify([environment.environmentId, id]);
-        const label = current.length > 1 ? `${environment.label} · ${id}` : id;
+        const owner = supplemental?.get(bucket);
+        const instanceEnvironment = owner?.environment ?? environment;
+        const id = owner?.source.fingerprint.resolvedHomePath ?? bucket.sourcePath;
+        const key = JSON.stringify([instanceEnvironment.environmentId, id]);
+        const label = current.length > 1 ? `${instanceEnvironment.label} · ${id}` : id;
         const instance = acpInstances.get(key) ?? {
           key,
           label,

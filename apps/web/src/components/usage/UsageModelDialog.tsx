@@ -1,6 +1,12 @@
-import { T, useGT, useLocale, Var, plural, part } from "gt-react";
-import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
+import {
+  formatPercent,
+  formatTokenCount,
+  formatTokens,
+  formatUsd,
+} from "@t3tools/shared/usageFormat";
+import { formatUsageCost } from "@t3tools/shared/usageFormatCopy";
+import type { ModelTotals } from "@t3tools/shared/usageMerge";
 
 import {
   mergeAnsweredUsage,
@@ -60,11 +66,14 @@ export function UsageModelDialog({
   );
   const providers = [model.provider];
   const presentation = PROVIDER_PRESENTATION[model.provider];
-  const costUnknown = isModelCostUnknown(model);
+  const m = useMessages();
+  const cost = formatUsageCost(model, m, locale);
+  const costUnknown = cost === null;
+  const unpriced = formatTokenCount(model.unpricedTokens, locale);
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
   const stats = [
-    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatUsd(model.costUsd, locale) },
+    { label: gt`Cost`, value: cost ?? gt`Unpriced` },
     { label: gt`Tokens`, value: formatTokens(model.totalTokens, locale) },
     perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatUsd(perMillion, locale) },
     hitRate === null
@@ -149,10 +158,10 @@ export function UsageModelDialog({
           <DialogFooter variant="bare" className="items-center sm:justify-between">
             <span className="text-xs text-muted-foreground sm:flex-1">
               {gt`${plural(
-                { n: Math.round(model.unpricedTokens) },
+                { n: unpriced.count },
                 {
-                  one: part`${{ tokens: formatTokens(model.unpricedTokens, locale) }} token has no known price`,
-                  other: part`${{ tokens: formatTokens(model.unpricedTokens, locale) }} tokens have no known price`,
+                  one: part`${{ tokens: unpriced.tokens }} token has no known price`,
+                  other: part`${{ tokens: unpriced.tokens }} tokens have no known price`,
                 },
               )}`}
             </span>

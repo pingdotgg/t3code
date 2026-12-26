@@ -11,19 +11,19 @@ import {
   formatDayShort,
   formatHourShort,
   formatPercent,
+  formatTokenCount,
   formatTokens,
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import {
+  formatCacheSavings,
+  formatUsageCost,
+  usageSourceMessages,
+} from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
-import {
-  usageCostStatus,
-  splitOutputTokens,
-  type DailyTotals,
-  type MergedUsage,
-} from "@t3tools/shared/usageMerge";
+import { splitOutputTokens, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import {
   type ReactNode,
@@ -731,31 +731,20 @@ function UsageRows(props: {
       {ordered.map((entry) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const status = usageCostStatus(entry);
-        const amount = formatUsd(entry.costUsd, locale);
-        const price =
-          status === "unpriced"
-            ? m(msg({ context: "model with no known price" })`Unpriced`)
-            : status === "partial"
-              ? m(msg`${{ amount }} (partial)`)
-              : amount;
-        const tokens = formatTokens(entry.totalTokens, locale);
+        const amount = formatUsageCost(entry, m, locale);
+        const price = amount ?? m(msg({ context: "model with no known price" })`Unpriced`);
+        const { tokens, count } = formatTokenCount(entry.totalTokens, locale);
         const share =
-          cost && status === "unpriced"
+          cost && amount === null
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         const breakdown = model
           ? undefined
           : entry.instances
               ?.map((instance) => {
-                const amount =
-                  instance.costUsd === null
-                    ? m(msg({ context: "model with no known price" })`Unpriced`)
-                    : formatUsd(instance.costUsd, locale);
                 const price =
-                  instance.costUsd !== null && instance.unpricedRecords > 0
-                    ? m(msg`${{ amount }} (partial)`)
-                    : amount;
+                  formatUsageCost(instance, m, locale) ??
+                  m(msg({ context: "model with no known price" })`Unpriced`);
                 return `${instance.label} · ${cost ? price : formatTokens(instance.totalTokens, locale)}`;
               })
               .join("\n");
@@ -793,7 +782,7 @@ function UsageRows(props: {
               <Text fontSize={12} color={theme.secondary}>
                 {cost
                   ? m(
-                      msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
+                      msg`${plural({ count }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
                     )
                   : price}
               </Text>
