@@ -19,6 +19,8 @@ import * as OpenCodeServerOwner from "../OpenCodeServerOwner.ts";
 import * as OpenCode2Client from "./OpenCode2ClientService.ts";
 
 const INFO_TIMEOUT_MS = 5_000;
+const STARTUP_TIMEOUT_MS = 20_000;
+const STORAGE_IN_USE = "Storage is in use by another process";
 
 export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
@@ -147,6 +149,38 @@ const verifyServer = (client: OpenCodeClient, environment?: NodeJS.ProcessEnv) =
     Effect.map((info) => info.version),
   );
 
+/**
+ * OpenCode answers server info even after its startup lost the shared database lock, then fails
+ * every other request until it exits. Other failures pass: they may belong to one project.
+ */
+const rejectLockedStartup = (
+  client: OpenCodeClient,
+  directory: string,
+  environment: NodeJS.ProcessEnv,
+) =>
+  client.provider.list({ location: { directory } }).pipe(
+    Effect.catch((cause) =>
+      Effect.gen(function* () {
+        const response = httpFailureOf(cause)?.response;
+        if (response?.status !== 500) return;
+        const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+        if (!body.includes(STORAGE_IN_USE)) return;
+        return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
+          operation: "server.startup",
+          detail: "The OpenCode server could not start because its database is locked.",
+          reason: "databaseLocked",
+          cause,
+        });
+      }),
+    ),
+    // Covers the error body too, which is still being read after the response arrives.
+    Effect.timeoutOrElse({
+      duration: resolveProviderProbeTimeoutMs("opencode", STARTUP_TIMEOUT_MS, environment),
+      orElse: () => Effect.void,
+    }),
+    Effect.asVoid,
+  );
+
 export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly binaryPath: string;
   readonly serverUrl: string;
@@ -210,7 +244,11 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
     environment: Effect.map(input.disableBackgroundCompaction ?? Effect.succeed(false), (disable) =>
       serverEnvironment(input.environment, password, disable),
     ),
-    verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
+    verify: (url) =>
+      connectTo(url, password, false).pipe(
+        Effect.tap(({ client }) => rejectLockedStartup(client, input.directory, input.environment)),
+        Effect.flatMap(remember),
+      ),
   });
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
