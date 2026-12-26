@@ -48,6 +48,7 @@ describe("providerSkillInstructions", () => {
       "Run the relevant checks.",
     ],
     ["\uFEFF---\r\nname: verify\r\n...\r\nRead the diff.\r\n", "Read the diff."],
+    ["---\n\nname: verify\n---\nRun checks.\n", "Run checks."],
     ["Read the diff.\n\n---\n\nRun checks.", "Read the diff.\n\n---\n\nRun checks."],
     ["---\nname: empty\n---\n", null],
   ])("inserts the instruction body from %j", (contents, expected) => {

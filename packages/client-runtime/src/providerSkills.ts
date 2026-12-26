@@ -12,7 +12,7 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 
 import { deadlineStore } from "./clock.ts";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { stripMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
@@ -21,7 +21,7 @@ export function providerSkillInstructions(
   file: Pick<ProjectReadFileResult, "contents" | "exists" | "truncated">,
 ): string | null {
   if (file.exists === false || file.truncated) return null;
-  return maskMarkdownFrontmatter(file.contents).trim() || null;
+  return stripMarkdownFrontmatter(file.contents).trim() || null;
 }
 
 /** A provider names a skill it keeps in memory with a URI (`acp://`, OpenCode's `skill://`). */
