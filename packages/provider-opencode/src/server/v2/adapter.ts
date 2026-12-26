@@ -960,6 +960,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
+  // OpenCode 2.2.6+ keeps listing a finished job after it drops the shell, past a provider session.
+  // Null marks a reported result; a string is the directory whose lookup missed, as a move can
+  // make another one worth trying.
+  const settledShells = new Map<string, string | null>();
+  const rememberSettledShell = (id: string, missingIn: string | null) => {
+    settledShells.delete(id);
+    settledShells.set(id, missingIn);
+    if (settledShells.size > 128) settledShells.delete(settledShells.keys().next().value!);
+  };
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -1265,17 +1274,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         recoveredRunId?: RunId | null;
         published?: boolean;
         outputPublished?: boolean;
+        /** The last output read failed, so a result settled now may lack output. */
+        outputUnread?: boolean;
       }
     >();
-
-    // OpenCode 2.2.6+ keeps listing a finished job after it drops the shell. Null marks a reported
-    // result; a string is the directory whose lookup missed, as a move can make another one worth trying.
-    const settledShells = new Map<string, string | null>();
-    const rememberSettledShell = (id: string, missingIn: string | null) => {
-      settledShells.delete(id);
-      settledShells.set(id, missingIn);
-      if (settledShells.size > 128) settledShells.delete(settledShells.keys().next().value!);
-    };
 
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
@@ -2357,11 +2359,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ) {
       const shell = shells.get(id);
       if (shell === undefined) return "";
+      shell.outputUnread = true;
       const next = yield* fetchShellOutput(
         id,
         { shell, cursor: shell.cursor, output: shell.output },
         settled,
       );
+      shell.outputUnread = false;
       return commitShellOutput(shell, next);
     });
 
@@ -2415,7 +2419,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // flags it fetchable (the fetch reads the live tail); settlement stores the bounded tail.
       const output = status !== "running" || needsOutputRow(shell) ? shell.output : undefined;
       if (output !== undefined) shell.outputPublished = true;
-      if (status !== "running") rememberSettledShell(id, null);
+      // A result settled without its output stays open to the next recovery, which reads it again.
+      if (status !== "running" && shell.outputUnread !== true) rememberSettledShell(id, null);
       if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
         const updatedAt = yield* DateTime.now;
         const { threadId, itemId } = shellOutputTarget(id, shell);

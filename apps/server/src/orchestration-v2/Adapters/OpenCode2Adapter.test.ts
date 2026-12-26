@@ -48,6 +48,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -1417,14 +1418,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each(["ShellNotFoundError", "LocationNotFoundError", "untagged"] as const)(
-    "reports a listed job whose shell is gone once and unloads (%s)",
+    "reports a listed job whose shell is gone once across provider sessions (%s)",
     (miss) =>
       Effect.gen(function* () {
         const id = "sh_evicted";
-        const jobs = reqData(
-          "job.list",
-          { sessionID: SESSION, kind: "shell", descendants: "true" },
-          [
+        const open = [
+          ...opening,
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: externalT3Rules }),
+          ),
+          ...openRequests(),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...reqData("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }, [
             {
               kind: "shell",
               shellID: id,
@@ -1432,13 +1439,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               command: "true",
               status: "completed",
             },
-          ],
-        );
-        const { harness, thread, session } = yield* openResumed([], {
-          version: "2.2.6",
-          external: true,
-          shellRecovery: [
-            ...jobs,
+          ]),
+        ];
+        const adapter = yield* openCode2ReplayAdapter(
+          [
+            ...open,
             ...req(
               "shell.get",
               { id },
@@ -1452,32 +1457,95 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                       : { _tag: miss, location: { directory: WORK }, message: "Not found" },
               },
             ),
-            // The second open lists the job again and must not look its shell up.
-            ...reqData(
-              "session.get",
-              { sessionID: SESSION },
-              sessionInfo({ permissions: externalT3Rules }),
-            ),
-            ...openRequests(),
-            ...req("rpc.call", "<any>", { output: null }),
-            ...jobs,
+            // The next provider session lists the job again and must not look its shell up.
+            ...open,
           ],
-        });
-        yield* harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "command_execution",
+          { version: "2.2.6", external: true },
         );
-        const providerThread = thread.currentProviderThread();
-        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
-        yield* session.unloadThread!({ providerThread });
-        yield* session.resumeThread({ providerThread });
-        assert.deepEqual(
-          harness
+        const reported = Effect.fnUntraced(function* (settles: boolean) {
+          const scope = yield* Scope.make();
+          const harness = yield* AdapterHarness.open(adapter, {
+            threadId,
+            providerSessionId,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+          }).pipe(Effect.provideService(Scope.Scope, scope));
+          const thread = yield* harness.ensureThread({
+            threadId,
+            title: TITLE,
+            modelSelection: bigPickle,
+            runtimePolicy: policy(),
+            existingProviderThread: baseProviderThread(yield* DateTime.now),
+          });
+          if (settles)
+            yield* harness.awaitEventOf(
+              "turn_item.updated",
+              (e) => e.turnItem.type === "command_execution",
+            );
+          assert.isFalse(
+            yield* harness.session.hasPendingBackgroundWorkForThread!(
+              thread.currentProviderThread(),
+            ),
+          );
+          yield* Scope.close(scope, Exit.void);
+          return harness
             .eventsOf("turn_item.updated")
-            .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem.status] : [])),
-          ["interrupted"],
-        );
+            .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem.status] : []));
+        });
+        assert.deepEqual(yield* reported(true), ["interrupted"]);
+        assert.deepEqual(yield* reported(false), []);
       }),
+  );
+
+  it.effect("reads a settled job's output again after its first read failed", () =>
+    Effect.gen(function* () {
+      const id = "sh_settled";
+      const found = [
+        ...reqData("job.list", { sessionID: SESSION, kind: "shell", descendants: "true" }, [
+          { kind: "shell", shellID: id, sessionID: SESSION, command: "true", status: "completed" },
+        ]),
+        ...req("shell.get", { id }, dirResp(shellInfo(id, { status: "exited", exit: 0 }))),
+      ];
+      const { harness, thread, session } = yield* openResumed([], {
+        version: "2.2.6",
+        external: true,
+        shellRecovery: [
+          ...found,
+          ...req("shell.output", { id }, { status: 503, body: {} }),
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: externalT3Rules }),
+          ),
+          ...openRequests(),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...found,
+          ...shellOut("retained", 8, 8, { id, cursor: "0" }),
+        ],
+      });
+      const commands = () =>
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []));
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution",
+      );
+      const providerThread = thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread });
+      yield* session.resumeThread({ providerThread });
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.output === "retained",
+      );
+      assert.deepEqual(
+        commands().map((c) => [c.id, c.status, c.output]),
+        [
+          [commands()[0]!.id, "completed", ""],
+          [commands()[0]!.id, "completed", "retained"],
+        ],
+      );
+    }),
   );
 
   it.effect("recovers and stops shells launched on either side of a missed session move", () =>
