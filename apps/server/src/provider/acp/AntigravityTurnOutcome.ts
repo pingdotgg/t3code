@@ -5,6 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -59,6 +60,8 @@ const decodeVerificationErrorInfo = Schema.decodeUnknownOption(
 );
 // Details arrive as a Go map (`reason:QUOTA_EXHAUSTED`) or as the HTTP JSON body (`"reason": "QUOTA_EXHAUSTED"`).
 const QUOTA_EXHAUSTED = /\breason"?\s*:\s*"?QUOTA_EXHAUSTED\b/;
+// Claude and GPT share an allowance that Gemini models do not draw on.
+const THIRD_PARTY_QUOTA = /Third-party quota reached\b/i;
 // Claude rejects a saved thinking block without a valid signature. It sits in the native
 // history, so every later prompt to that session fails the same way.
 const INVALID_THINKING_SIGNATURE =
@@ -311,6 +314,10 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly modelCooldown?: {
+        readonly resetAt: string | null;
+        readonly windowId?: string | undefined;
+      };
     }
   | undefined {
   const errorText =
@@ -323,8 +330,17 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
+  const usageLimited = (failure: OrchestrationV2ProviderFailure) => ({
+    ...reusable(failure),
+    ...(THIRD_PARTY_QUOTA.test(text) && {
+      modelCooldown: {
+        resetAt: failure.resetAt ?? null,
+        windowId: ANTIGRAVITY_THIRD_PARTY_POOL_WINDOW_ID,
+      },
+    }),
+  });
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
-    return reusable(
+    return usageLimited(
       makeProviderFailure({
         class: "usage_limit",
         message: "You have reached your Antigravity quota for this period.",
@@ -415,6 +431,7 @@ function turnFailure(
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
   });
+  if (rateLimited) return usageLimited(failure);
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
     : reusable(failure);

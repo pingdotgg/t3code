@@ -129,6 +129,12 @@ const STATUS_QUOTA_ERROR = Buffer.concat([
     "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.",
   ),
 ]);
+const THIRD_PARTY_STATUS_QUOTA_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0x8a]),
+  Buffer.from(
+    "RESOURCE_EXHAUSTED (code 429): ⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 1h.",
+  ),
+]);
 // Antigravity 1.5 can attach the quota details only as the HTTP JSON body, pretty-printed or compact.
 const jsonQuotaError = (metadata: Record<string, string>, compact = false) => {
   const response = {
@@ -238,6 +244,22 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure,
         { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
+      // Claude and GPT draw on their own allowance, with or without structured details.
+      for (const payload of [
+        THIRD_PARTY_STATUS_QUOTA_ERROR,
+        Buffer.concat([
+          THIRD_PARTY_STATUS_QUOTA_ERROR,
+          jsonQuotaError({ quotaResetDelay: "3600s" }),
+        ]),
+      ]) {
+        assert.deepInclude(
+          yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, payload],
+          ]),
+          { modelCooldown: { resetAt: "1970-01-01T01:00:00.000Z", windowId: "3p" } },
+        );
+      }
       for (const compact of [false, true]) {
         assert.deepEqual(
           yield* turn([
