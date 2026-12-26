@@ -60,17 +60,22 @@ export function activityAlertHistory(
   };
   const activities = card.activities.map(latest);
   // An active card with a free slot already shows every fresh result.
-  if (card.activeCount > 0 && activities.length < MAX_ACTIVITY_ROWS) return { ...card, activities };
+  const full = activities.length >= MAX_ACTIVITY_ROWS;
+  if (card.activeCount > 0 && !full) return { ...card, activities };
 
   const shown = new Set(activities.map(rowKey));
   for (const state of states) {
     if (!isTerminalPhase(state) || shown.has(rowKey(state))) continue;
     const prior = previous.get(rowKey(state));
-    // Keep delivered results past the freshness window: a rename makes them look fresh again.
-    if (!(prior && isTerminalPhase(prior)) && !isFreshTerminalNotification(state.updatedAt, nowMs))
+    // A rename makes an old result look fresh, so record every one a full card hides as seen.
+    if (
+      !full &&
+      !(prior && isTerminalPhase(prior)) &&
+      !isFreshTerminalNotification(state.updatedAt, nowMs)
+    )
       continue;
     const row = latest(alertHistoryRow(state));
-    // Without a baseline a renamed old result looks new, so judge it by when its run ended.
+    // The rename can also come before the first record, so judge by when the run ended.
     activities.push(prior || !row.runCompletedAt ? row : { ...row, updatedAt: row.runCompletedAt });
   }
   return { ...card, activities };
@@ -240,7 +245,8 @@ export function alertForActivityRows(
 
 /**
  * Without a delivered baseline, only the row that was just published is known to be a new result;
- * the others may have alerted already.
+ * the others may have alerted already. Pass the card alone: a hidden row may be an old result that
+ * was only renamed.
  */
 export function alertForFirstResult(
   input: Omit<TransitionInput, "previousAggregate"> & {

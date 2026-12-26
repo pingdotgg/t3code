@@ -334,7 +334,10 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     );
   });
 
-  it.effect("alerts once on iPhone and Android for a result the full card cannot show", () => {
+  it.effect.each([
+    { host: "a current host", sendsResultTime: true },
+    { host: "a host without result times", sendsResultTime: false },
+  ])("alerts once per phone for a result the full card cannot show, from $host", (testCase) => {
     const alice = Story.User.ref("user_full_card");
     const box = Story.Host.ref("env-full-card");
     const phone = Story.Device.ios("ios-full-card", { label: "iPhone", pushToken: "push-full" });
@@ -342,8 +345,11 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       label: "Pixel",
       pushToken: "fcm-full",
     });
-    const at = (seconds: number) =>
-      DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME + seconds * 1_000));
+    const t1Result = testCase.sendsResultTime
+      ? {
+          runCompletedAt: DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME + 7_000)),
+        }
+      : {};
     const publish = (
       threadId: string,
       phase: "running" | "completed",
@@ -391,19 +397,43 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       Story.External.clearRecorded("apns"),
       Story.External.clearRecorded("fcm"),
 
-      ...publish("t1", "completed", { runCompletedAt: at(7) }),
+      ...publish("t1", "completed", t1Result),
       expectAlerts("the hidden result alerts", ["t1"]),
 
-      // Registering again clears the iPhone's history. A later rename is not a new result.
+      // Registering clears a phone's history. A later rename is not a new result.
       Story.advance("3 minutes"),
+      Story.do("forget the Android history, as on a new device", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db
+            .delete(RelaySchema.relayLiveActivities)
+            .where(eq(RelaySchema.relayLiveActivities.deviceId, "android-full-card")),
+        ),
+      ),
+      Story.User.registerDevice(alice, pixel),
+      Story.ok(),
       Story.User.registerLiveActivity(alice, phone, "la-full-card"),
       Story.ok(),
       Story.drainApns(),
+      Story.drainFcm(),
       Story.External.clearRecorded("apns"),
       Story.External.clearRecorded("fcm"),
-      ...publish("t1", "completed", { threadTitle: "renamed", runCompletedAt: at(7) }),
+      // Past the iPhone's update throttle, so the rename itself reaches the card.
+      Story.advance("20 seconds"),
+      ...publish("t1", "completed", { threadTitle: "renamed", ...t1Result }),
       ...publish("t2", "running"),
       expectAlerts("the rename is silent", []),
+
+      // The same holds when the registration replay is lost.
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      Story.User.registerLiveActivity(alice, phone, "la-full-card"),
+      Story.ok(),
+      Story.do("lose the replay", (state) => {
+        expect(state.ctx.queues.apnsJobs.length).toBeGreaterThan(0);
+        state.ctx.queues.apnsJobs.length = 0;
+      }),
+      ...publish("t1", "completed", { threadTitle: "renamed again", ...t1Result }),
+      expectAlerts("a rename after a lost replay is silent", []),
 
       // A slot opens, so t1 now appears on the card beside the new result.
       Story.External.clearRecorded("apns"),

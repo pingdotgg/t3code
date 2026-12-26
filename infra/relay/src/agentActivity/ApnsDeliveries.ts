@@ -281,7 +281,7 @@ function chooseLiveActivityDelivery(input: {
             ) ??
             (previousAggregate === null && state
               ? alertForFirstResult({
-                  nextAggregate,
+                  nextAggregate: input.aggregate,
                   preferences,
                   nowMs: input.nowMs,
                   isPublished: (row) =>
@@ -738,7 +738,7 @@ const make = Effect.gen(function* () {
           alertForActivityRows(delivery.rows) ??
           (previousAggregate === null
             ? alertForFirstResult({
-                nextAggregate,
+                nextAggregate: aggregate,
                 preferences,
                 nowMs,
                 // The job names no thread, so its alert text identifies the published row.
