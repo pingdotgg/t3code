@@ -1,6 +1,13 @@
 import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { msg } from "gt-i18n";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -266,7 +273,11 @@ function VideoActionBar(props: {
             alignItems: "center",
             justifyContent: "center",
           }}
-          style={props.dark ? { background, cornerRadius: 22 } : undefined}
+          style={
+            props.dark
+              ? { background: busy === "share" ? theme.screen : background, cornerRadius: 22 }
+              : undefined
+          }
         >
           {busy === "share" ? (
             <ActivityIndicator />
@@ -286,12 +297,13 @@ function VideoActionBar(props: {
 function MaybeMediaMenu(props: {
   readonly url: string;
   readonly media: UrlMediaInfo | undefined;
+  readonly videoShare: ComponentProps<typeof MediaMenu>["videoShare"];
   readonly children: ReactNode;
 }) {
   return props.media === undefined ? (
     props.children
   ) : (
-    <MediaMenu url={props.url} media={props.media}>
+    <MediaMenu url={props.url} media={props.media} videoShare={props.videoShare}>
       {props.children}
     </MediaMenu>
   );
@@ -345,6 +357,7 @@ function VideoFile(
     if (width > 0 && height > 0) setSize((current) => current ?? { width, height });
   }, []);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
+  const [sharing, setSharing] = useState(false);
   const radius = props.cornerRadius ?? 12;
 
   if (props.url === null) {
@@ -376,7 +389,11 @@ function VideoFile(
       lone?.height ?? Math.round(Math.max(160, Math.min(360, 320 / Math.max(aspect, 0.5))));
     return (
       // Long press keeps Save, Share and Open in Safari reachable when playback fails too.
-      <MaybeMediaMenu url={props.url} media={props.media}>
+      <MaybeMediaMenu
+        url={props.url}
+        media={props.media}
+        videoShare={{ busy: sharing, onBusyChange: setSharing }}
+      >
         <View layout={{ width: "100%" }}>
           {error !== null ? (
             <View
@@ -440,6 +457,24 @@ function VideoFile(
               )}
             </View>
           )}
+          {sharing ? (
+            <View
+              isUserInteractionEnabled={false}
+              layout={{
+                position: "absolute",
+                top: 8,
+                right: 8,
+                width: 36,
+                height: 36,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+              // The platform tints the spinner for the screen's background, not for a dark scrim.
+              style={{ background: theme.screen, cornerRadius: 18 }}
+            >
+              <ActivityIndicator />
+            </View>
+          ) : null}
         </View>
       </MaybeMediaMenu>
     );

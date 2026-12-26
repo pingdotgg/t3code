@@ -61,7 +61,7 @@ import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { FittedImage, urlMenuItems, useVideoShare } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -247,6 +247,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
     props.threadRef.environmentId,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
   );
+  const { videoShare, bar } = useVideoShare();
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -272,9 +273,11 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               url,
               m,
               props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
+              videoShare,
             ),
           ],
         }}
+        {...bar}
       />
       {props.view === "image" ? (
         <FittedImage url={url} />

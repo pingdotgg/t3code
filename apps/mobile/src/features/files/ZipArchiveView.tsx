@@ -408,6 +408,7 @@ function ZipArchiveHeader(props: {
   readonly name: string;
   readonly subtitle: string;
   readonly onSave: () => void;
+  readonly saving: boolean;
   readonly onRemove: (() => void) | null;
 }) {
   const navigation = useNavigation();
@@ -420,7 +421,12 @@ function ZipArchiveHeader(props: {
         if (navigation.canGoBack()) navigation.goBack();
       }}
       actions={[
-        { accessibilityLabel: gt`Save ZIP`, icon: "square.and.arrow.up", onPress: props.onSave },
+        {
+          accessibilityLabel: props.saving ? gt`Opening share sheet…` : gt`Save ZIP`,
+          icon: "square.and.arrow.up",
+          loading: props.saving,
+          onPress: props.onSave,
+        },
         ...(props.onRemove
           ? [
               {
@@ -481,6 +487,7 @@ function ZipArchiveFailure(props: {
   readonly onLoadAnyway: () => void;
   readonly onRetry: () => void;
   readonly onSave: () => void;
+  readonly saving: boolean;
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
@@ -507,6 +514,7 @@ function ZipArchiveFailure(props: {
             <Button
               tone={props.failure.retry || props.failure.canLoadAnyway ? "secondary" : "primary"}
               label={gt`Save ZIP`}
+              loading={props.saving}
               onPress={props.onSave}
             />
           </View>
@@ -628,6 +636,7 @@ export function ZipArchiveView(props: {
   readonly draftKey: string | null;
   readonly maxAttachmentBytes: number | undefined;
   readonly onSave: () => void;
+  readonly saving: boolean;
   readonly onRemove: (() => void) | null;
 }) {
   const { state, unlock, retry, loadAnyway, cancel } = useZipArchive(props);
@@ -672,6 +681,7 @@ export function ZipArchiveView(props: {
               : props.subtitle
           }
           onSave={props.onSave}
+          saving={props.saving}
           onRemove={props.onRemove}
         />
       )}
@@ -705,6 +715,7 @@ export function ZipArchiveView(props: {
               onLoadAnyway={loadAnyway}
               onRetry={retry}
               onSave={props.onSave}
+              saving={props.saving}
             />
           )}
         </View>

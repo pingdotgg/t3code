@@ -134,19 +134,23 @@ export function AppBar(props: AppBarProps) {
   const trailingMenus = compactSearch ? (menus?.slice(1) ?? []) : (menus ?? []);
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
-  const groupTrailing =
+  const duoBar =
     usesNativeWorkspaceColumns &&
     isDuoDevice(deviceType) &&
     props.onClose === undefined &&
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
-  const actions = groupTrailing ? [] : (props.actions ?? []);
+  // A menu row cannot show progress, so there the subtitle names what is loading.
+  const loadingAction = duoBar ? props.actions?.find((action) => action.loading) : undefined;
+  const barActions = (props.actions ?? []).filter((action) => action !== loadingAction);
+  const groupTrailing = duoBar && barActions.length + trailingMenus.length > 1;
+  const actions = groupTrailing ? [] : barActions;
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
     ? [
         {
           title: gt`More actions`,
           icon: "ellipsis",
           items: [
-            ...(props.actions ?? []).map((action) => ({
+            ...barActions.map((action) => ({
               id: action.accessibilityLabel,
               title: action.accessibilityLabel,
               icon: iosIcon(action.icon),
@@ -201,7 +205,7 @@ export function AppBar(props: AppBarProps) {
           headerTitleMenu: props.titleMenu?.items.length
             ? titleMenu(props.titleMenu.items, headerId)
             : undefined,
-          unstable_headerSubtitle: subtitle || undefined,
+          unstable_headerSubtitle: loadingAction?.accessibilityLabel ?? (subtitle || undefined),
           // Always set, so a header that drops the accent goes back to the system style.
           headerSubtitleStyle: props.subtitleAccent
             ? { color: colors["--color-primary-text"], fontSize: 13 }
