@@ -352,25 +352,27 @@ function appendRetainedOutput(
     if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
   } else {
     const fromCurrent = currentLen - firstRetainedIndex;
-    const tail =
-      fromCurrent === 1 && replacedFirst !== undefined
-        ? replacedFirst
-        : current.chunks[currentLen - 1]!;
-    const firstAppended = appended.chunks[0]!;
-    const joinedTail =
-      firstAppended.byteLength <= MAX_COALESCED_WRITE_BYTES
-        ? joinOutputChunks(tail, firstAppended, maxChunkBytes)
-        : undefined;
-    const joinedCount = joinedTail === undefined ? 0 : 1;
-    retainedChunks = new Array<TerminalOutputChunk>(fromCurrent + appendedLen - joinedCount);
+    retainedChunks = new Array<TerminalOutputChunk>(fromCurrent);
     for (let i = 0; i < fromCurrent; i += 1) {
       retainedChunks[i] = current.chunks[firstRetainedIndex + i]!;
     }
     if (replacedFirst !== undefined) retainedChunks[0] = replacedFirst;
-    if (joinedTail !== undefined) retainedChunks[fromCurrent - 1] = joinedTail;
-    for (let i = joinedCount; i < appendedLen; i += 1) {
-      retainedChunks[fromCurrent + i - joinedCount] = appended.chunks[i]!;
+    // The newest write stays its own chunk: clients read after every write, and slicing it out of a
+    // joined string would copy that whole string each time.
+    const last = retainedChunks[fromCurrent - 1]!;
+    if (fromCurrent > 1 && last.byteLength <= MAX_COALESCED_WRITE_BYTES) {
+      const previous = retainedChunks[fromCurrent - 2]!;
+      const joined = joinOutputChunks(previous, last, maxChunkBytes);
+      if (joined !== undefined) {
+        retainedChunks.pop();
+        retainedChunks[fromCurrent - 2] = joined;
+      } else {
+        // `previous` is full. A regex makes V8 flatten it, which frees the string node kept for every
+        // joined write; an unused charCodeAt would be optimized away.
+        /^/.test(previous.data);
+      }
     }
+    for (const chunk of appended.chunks) retainedChunks.push(chunk);
   }
   if (retainedChunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
     retainedChunks = compactRetainedChunks(retainedChunks);
