@@ -44,7 +44,8 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   expandRunFold,
   INITIAL_RUN_FOLDS,
-  runFoldsAfterLatestRunChange,
+  latestFoldTurn,
+  runFoldsAfterLatestTurnChange,
   toggleRunFold,
 } from "@t3tools/client-runtime/work-log/run-folds";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
@@ -120,6 +121,8 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  lastRunlessFoldRunId,
+  timelineRunFoldIds,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -292,7 +295,7 @@ interface MessagesTimelineProps {
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
-  runlessWorkActive?: boolean;
+  runlessWorkActive: boolean;
   activeTurnStartedAt?: string | null;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
   providerStartingLabel?: string | null;
@@ -437,7 +440,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onReplyToResponse,
   isWorking,
   syncing = false,
-  runlessWorkActive = false,
+  runlessWorkActive,
   activeTurnStartedAt = null,
   providerStartingLabel = null,
   providerStarting = null,
@@ -636,27 +639,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
-  const [observedLatestRun, setObservedLatestRun] = useState({
-    identity: listIdentityKey,
-    runId: latestRun?.runId,
-    status: latestRun?.status,
-  });
-  if (
-    observedLatestRun.identity !== listIdentityKey ||
-    observedLatestRun.runId !== latestRun?.runId ||
-    observedLatestRun.status !== latestRun?.status
-  ) {
-    setObservedLatestRun({
-      identity: listIdentityKey,
-      runId: latestRun?.runId,
-      status: latestRun?.status,
-    });
-    const { runId, status } = observedLatestRun;
-    if (observedLatestRun.identity === listIdentityKey && latestRun && runId && status) {
-      setRunFolds((folds) => runFoldsAfterLatestRunChange(folds, { runId, status }, latestRun));
-    }
-  }
-
   const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
@@ -664,6 +646,42 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
+
+  const [observedTurn, setObservedTurn] = useState({
+    identity: listIdentityKey,
+    turn: latestFoldTurn(latestRun, null, null),
+  });
+  const previousTurn = observedTurn.identity === listIdentityKey ? observedTurn.turn : null;
+  const latestTurn = latestFoldTurn(
+    latestRun,
+    latestRun === null && isWorking && runlessWorkActive
+      ? lastRunlessFoldRunId(timelineEntries)
+      : null,
+    previousTurn,
+  );
+  if (observedTurn.identity !== listIdentityKey || previousTurn !== latestTurn) {
+    setObservedTurn({ identity: listIdentityKey, turn: latestTurn });
+    setRunFolds((folds) =>
+      runFoldsAfterLatestTurnChange(folds, previousTurn, latestTurn, {
+        followsEnd: liveFollowEnabled,
+        endedRunFoldIds: (runId) =>
+          timelineRunFoldIds(
+            {
+              timelineEntries,
+              latestRun,
+              runningRunId,
+              isWorking,
+              runlessWorkActive,
+              toolCallVisibility,
+              revealedMessageId,
+            },
+            runId,
+            m,
+          ),
+      }),
+    );
+  }
+
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId(

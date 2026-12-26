@@ -315,13 +315,16 @@ import {
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
   type WorkRowCopyRequest,
+  lastRunlessFoldRunId,
   messageFoldRunId,
+  runFoldIds,
   threadFeedEntryMatchesSource,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   expandRunFold,
   INITIAL_RUN_FOLDS,
-  runFoldsAfterLatestRunChange,
+  latestFoldTurn,
+  runFoldsAfterLatestTurnChange,
   toggleRunFold,
   type RunFolds,
 } from "@t3tools/client-runtime/work-log/run-folds";
@@ -4630,6 +4633,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [followsEnd, setFollowsEnd] = useState(true);
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4644,7 +4648,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
-    onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    const atEnd = settling || state.isAtEnd || state.isFollowingEnd;
+    setFollowsEnd(atEnd);
+    onIsAtEndChange?.(atEnd);
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -5073,17 +5079,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     historyLeadingItemId,
     historyLoading,
   ]);
-  const [previousLatestRun, setPreviousLatestRun] = useState(props.latestRun);
-  if (previousLatestRun !== props.latestRun) {
-    setPreviousLatestRun(props.latestRun);
-    const latest = props.latestRun;
-    const previous = previousLatestRun;
-    if (latest && previous) {
-      setInteractionState((current) => {
-        const next = runFoldsAfterLatestRunChange(current.runFolds, previous, latest);
-        return next === current.runFolds ? current : { ...current, runFolds: next };
+  const [previousTurn, setPreviousTurn] = useState(() =>
+    latestFoldTurn(props.latestRun, null, null),
+  );
+  const latestTurn = latestFoldTurn(
+    props.latestRun,
+    props.latestRun === null && runlessWorkActive ? lastRunlessFoldRunId(props.feed) : null,
+    previousTurn,
+  );
+  if (previousTurn !== latestTurn) {
+    setPreviousTurn(latestTurn);
+    setInteractionState((current) => {
+      const next = runFoldsAfterLatestTurnChange(current.runFolds, previousTurn, latestTurn, {
+        followsEnd,
+        endedRunFoldIds: (runId) =>
+          runFoldIds(props.feed, runId, props.latestRun, {
+            toolCallVisibility: props.toolCallVisibility ?? "showAll",
+            hasSubagents: props.onOpenAgents !== undefined,
+          }),
       });
-    }
+      return next === current.runFolds ? current : { ...current, runFolds: next };
+    });
   }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears copy feedback, pending copy fetches, disclosure animation timers, and disclosure and reflow frames on unmount

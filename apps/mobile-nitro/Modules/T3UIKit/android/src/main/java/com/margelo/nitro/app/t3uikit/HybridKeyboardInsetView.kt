@@ -12,6 +12,8 @@ import android.widget.ImageView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
+import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.EndAnchoredList
 import com.margelo.nitro.renderer.HybridListView
@@ -39,6 +41,10 @@ private constructor(
       host.contentRise = value.toFloat()
     }
 
+  override fun setOnFollowsEndChange(listener: Callback<(followsEnd: Boolean) -> Unit>?) {
+    host.onFollowsEndChange = listener
+  }
+
   init {
     nativeState.bind(this)
   }
@@ -64,6 +70,8 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
   // How far the riding children currently lift for the keyboard.
   private var imeBottomPx = 0
   private var boundList: EndAnchoredList? = null
+  var onFollowsEndChange: Callback<(followsEnd: Boolean) -> Unit>? = null
+  private var followsEnd = true
 
   var anchorsToEnd: Boolean = false
     set(value) {
@@ -203,6 +211,10 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
         found.anchorsToEnd = anchorsToEnd
         found.setOnScrollDistanceFromEndChanged { distPx ->
           setScrollToEndVisible(anchorsToEnd && distPx > scrollToEndThresholdPx)
+          if (anchorsToEnd && found.isPinnedToEnd != followsEnd) {
+            followsEnd = found.isPinnedToEnd
+            onFollowsEndChange?.callAndForget(followsEnd)
+          }
         }
       }
     }

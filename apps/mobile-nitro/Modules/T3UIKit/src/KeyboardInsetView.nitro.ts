@@ -22,4 +22,9 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /**
+   * Reports whether the pinned list follows its end: false once the user scrolls away, true once they
+   * are back. Content that shrinks under the reader does not count as a return.
+   */
+  setOnFollowsEndChange(listener: ((followsEnd: boolean) => void) | undefined): void;
 }

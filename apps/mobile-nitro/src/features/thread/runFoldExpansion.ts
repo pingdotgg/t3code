@@ -1,14 +1,19 @@
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
+import {
+  INITIAL_RUN_FOLDS,
+  toggleRunFold,
+  type RunFolds,
+} from "@t3tools/client-runtime/work-log/run-folds";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 
 export interface RunFoldExpansionState {
-  readonly expandedRuns: ReadonlySet<RunId>;
+  readonly runFolds: RunFolds;
   /** Maps each failed run fold to the joined anchor IDs key that failed. */
   readonly failedAnchorsByRun: ReadonlyMap<RunId, string>;
 }
 
 export const INITIAL_RUN_FOLD_EXPANSION_STATE: RunFoldExpansionState = {
-  expandedRuns: new Set(),
+  runFolds: INITIAL_RUN_FOLDS,
   failedAnchorsByRun: new Map(),
 };
 
@@ -31,6 +36,8 @@ export function isRunFoldLoadFailed(
 export interface RunFoldExpansionController {
   readonly getState: () => RunFoldExpansionState;
   readonly toggle: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
+  /** Applies client-runtime's fold rules for the pass presenting them, so it notifies nobody. */
+  readonly updateFolds: (update: (folds: RunFolds) => RunFolds) => RunFolds;
   readonly syncPresentedFolds: (presented: ReadonlyArray<ThreadFeedEntry>) => void;
   readonly activate: () => void;
   readonly dispose: () => void;
@@ -65,17 +72,17 @@ export function createRunFoldExpansionController(input: {
     ).then((results) => {
       if (disposed || inFlight.get(runId)?.token !== token) return;
       inFlight.delete(runId);
-      if (!state.expandedRuns.has(runId)) return;
+      if (!state.runFolds.expandedRunIds.has(runId)) return;
       const failed = results.some((ok) => !ok);
       if (failed) {
         if (state.failedAnchorsByRun.get(runId) === anchorsKey) return;
         const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
         failedAnchorsByRun.set(runId, anchorsKey);
-        setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
+        setState({ ...state, failedAnchorsByRun });
       } else if (state.failedAnchorsByRun.has(runId)) {
         const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
         failedAnchorsByRun.delete(runId);
-        setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
+        setState({ ...state, failedAnchorsByRun });
       }
     });
   };
@@ -86,31 +93,32 @@ export function createRunFoldExpansionController(input: {
       if (disposed) return;
       const anchors = deferredWorkItemIds ?? [];
       const anchorsKey = deferredWorkAnchorsKey(anchors);
-      if (state.expandedRuns.has(runId)) {
+      if (state.runFolds.expandedRunIds.has(runId)) {
         if (anchorsKey.length > 0 && state.failedAnchorsByRun.get(runId) === anchorsKey) {
           const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
           failedAnchorsByRun.delete(runId);
-          setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
+          setState({ ...state, failedAnchorsByRun });
           loadAnchors(runId, anchors, true);
           return;
         }
-        const expandedRuns = new Set(state.expandedRuns);
-        expandedRuns.delete(runId);
         const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
         failedAnchorsByRun.delete(runId);
         inFlight.delete(runId);
         attemptedByRun.delete(runId);
-        setState({ expandedRuns, failedAnchorsByRun });
+        setState({ runFolds: toggleRunFold(state.runFolds, runId), failedAnchorsByRun });
         return;
       }
-      const expandedRuns = new Set(state.expandedRuns);
-      expandedRuns.add(runId);
       const failedAnchorsByRun = new Map(state.failedAnchorsByRun);
       failedAnchorsByRun.delete(runId);
-      setState({ expandedRuns, failedAnchorsByRun });
+      setState({ runFolds: toggleRunFold(state.runFolds, runId), failedAnchorsByRun });
       if (anchorsKey.length > 0) {
         loadAnchors(runId, anchors, true);
       }
+    },
+    updateFolds: (update) => {
+      const runFolds = update(state.runFolds);
+      if (runFolds !== state.runFolds) state = { ...state, runFolds };
+      return runFolds;
     },
     syncPresentedFolds: (presented) => {
       if (disposed) return;

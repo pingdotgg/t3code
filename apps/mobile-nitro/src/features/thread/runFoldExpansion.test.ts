@@ -147,7 +147,7 @@ describe("runFoldExpansion", () => {
 
     // First expand fails and keeps the fold expanded in retryable error state.
     controller.toggle(fold!.runId, fold!.deferredWorkItemIds);
-    expect(controller.getState().expandedRuns.has(fold!.runId)).toBe(true);
+    expect(controller.getState().runFolds.expandedRunIds.has(fold!.runId)).toBe(true);
     expect(requested).toEqual(["item-anchor"]);
     await drainPromises();
 
@@ -172,7 +172,7 @@ describe("runFoldExpansion", () => {
     // Tapping a failed expanded fold retries instead of collapsing.
     shouldSucceed = true;
     controller.toggle(fold!.runId, fold!.deferredWorkItemIds);
-    expect(controller.getState().expandedRuns.has(fold!.runId)).toBe(true);
+    expect(controller.getState().runFolds.expandedRunIds.has(fold!.runId)).toBe(true);
     expect(isRunFoldLoadFailed(fold!, controller.getState().failedAnchorsByRun)).toBe(false);
     await drainPromises();
 
@@ -181,7 +181,7 @@ describe("runFoldExpansion", () => {
 
     // Tapping an expanded non-failed fold collapses it.
     controller.toggle(fold!.runId, undefined);
-    expect(controller.getState().expandedRuns.has(fold!.runId)).toBe(false);
+    expect(controller.getState().runFolds.expandedRunIds.has(fold!.runId)).toBe(false);
     controller.dispose();
   });
 
@@ -212,7 +212,7 @@ describe("runFoldExpansion", () => {
     controller.toggle(runId, expandedFold.deferredWorkItemIds);
     pending.splice(0).forEach((resolve) => resolve(false));
     await drainPromises();
-    expect(controller.getState().expandedRuns.has(runId)).toBe(false);
+    expect(controller.getState().runFolds.expandedRunIds.has(runId)).toBe(false);
     expect(controller.getState().failedAnchorsByRun.size).toBe(0);
 
     // Expanding again starts a fresh load; once hydrated and later re-deferred, sync loads again.
@@ -243,7 +243,7 @@ describe("runFoldExpansion", () => {
     controller.dispose();
     controller.activate();
     controller.toggle(runId, ["anchor-1"]);
-    expect(controller.getState().expandedRuns.has(runId)).toBe(true);
+    expect(controller.getState().runFolds.expandedRunIds.has(runId)).toBe(true);
     expect(pending).toHaveLength(2);
 
     pending[0]!(false);

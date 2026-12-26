@@ -26,6 +26,7 @@ import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { INITIAL_RUN_FOLDS, latestFoldTurn, runFoldsAfterLatestTurnChange } from "./runFolds.ts";
 import {
   buildThreadFeed,
   createWorkRowCopyCoordinator,
@@ -36,7 +37,9 @@ import {
   createThreadFeedCache,
   feedReplyIsInProgress,
   deriveThreadFeedPresentation,
+  lastRunlessFoldRunId,
   messageFoldRunId,
+  runFoldIds,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
   type ThreadFeedEntry,
@@ -497,6 +500,95 @@ it("folds settled subagent wakes into the response that launched them", () => {
   const rows = deriveThreadFeedPresentation(separated, latestRun("completed"), new Set());
   expect(rows.some((row) => row.id.includes("unrelated"))).toBe(true);
   expect(rows.some((row) => row.id.includes("final"))).toBe(true);
+});
+
+it("opens the steer fold that holds a subagent wake's rows", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const wakeRunId = RunId.make("wake");
+  const reply = (id: string, second: number, ordinal: number) => ({
+    ...assistantMessage(at(second)),
+    ...base(id, at(second), ordinal),
+    messageId: MessageId.make(id),
+  });
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      { ...command(at(2)), ...base("before-steer", at(2), 1) },
+      {
+        ...base("child", at(2), 2),
+        type: "subagent",
+        subagentId: NodeId.make("review"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: ThreadId.make("thread-review"),
+        prompt: "review",
+        result: null,
+      } satisfies OrchestrationV2TurnItem,
+      {
+        ...userMessage(at(3)),
+        ...base("steer", at(3), 3),
+        messageId: MessageId.make("steer"),
+        inputIntent: "steer" as const,
+      },
+      reply("steered", 4, 4),
+      {
+        ...base("review-done", at(10), 5),
+        runId: wakeRunId,
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("review")] },
+        outcome: "completed",
+        summary: "Subagent finished",
+      } satisfies OrchestrationV2TurnItem,
+      { ...command(at(11)), ...base("wake-work", at(11), 6), runId: wakeRunId },
+      { ...reply("final", 12, 7), runId: wakeRunId },
+    ].map((item, index) => projected(item, index)),
+  );
+  const latestRun = {
+    runId: wakeRunId,
+    status: "completed" as const,
+    startedAt: at(10),
+    completedAt: at(12),
+  };
+  const shown = (expanded: ReadonlySet<RunId>, id: string) =>
+    deriveThreadFeedPresentation(feed, latestRun, expanded).some((row) => row.id.includes(id));
+  const opened = new Set(runFoldIds(feed, wakeRunId, latestRun, { toolCallVisibility: "showAll" }));
+
+  expect(shown(new Set(), "wake-work")).toBe(false);
+  expect(shown(opened, "wake-work")).toBe(true);
+  expect(shown(opened, "before-steer")).toBe(false);
+});
+
+it.each([
+  { followsEnd: false, keepsReplies: true },
+  { followsEnd: true, keepsReplies: false },
+])("a child chat ending with followsEnd $followsEnd keeps its replies: $keepsReplies", (row) => {
+  const at = "2026-06-20T00:00:01.000Z";
+  const items = [
+    userMessage(at),
+    ...["interim-1", "interim-2", "final"].map((id, index) => ({
+      ...assistantMessage(at),
+      ...base(id, at, index + 1),
+      messageId: MessageId.make(id),
+    })),
+  ];
+  const feed = buildThreadFeed(
+    items.map((item, index) => projected({ ...item, runId: null }, index)),
+  );
+  const live = latestFoldTurn(null, lastRunlessFoldRunId(feed), null);
+  const { expandedRunIds } = runFoldsAfterLatestTurnChange(
+    INITIAL_RUN_FOLDS,
+    live,
+    latestFoldTurn(null, null, live),
+    {
+      followsEnd: row.followsEnd,
+      endedRunFoldIds: (id) => runFoldIds(feed, id, null, { toolCallVisibility: "showAll" }),
+    },
+  );
+  const rows = deriveThreadFeedPresentation(feed, null, expandedRunIds);
+
+  expect(rows.some((entry) => entry.id === "final")).toBe(true);
+  expect(rows.some((entry) => entry.id === "interim-1")).toBe(row.keepsReplies);
 });
 
 it("keeps a long answer visible when a delegated task wakes the run after it", () => {
