@@ -2106,6 +2106,47 @@ function isMessageRow(row: MessagesTimelineRow) {
 // moves a native selection's ends onto other rows. Pin the selected rows.
 function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   const [rowIds, setRowIds] = useState<ReadonlyArray<string>>([]);
+  const pendingSelection = useRef<{
+    range: Range;
+    anchor: Node;
+    anchorOffset: number;
+    focus: Node;
+    focusOffset: number;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the native selection after the list mounts newly pinned rows
+  useLayoutEffect(() => {
+    const saved = pendingSelection.current;
+    pendingSelection.current = null;
+    if (!saved || !viewport || rowIds.length === 0) return;
+    // LegendList mounts the new pins in a nested layout update. Restore the endpoints after it.
+    queueMicrotask(() => {
+      if (
+        !viewport.isConnected ||
+        !viewport.contains(saved.anchor) ||
+        !viewport.contains(saved.focus) ||
+        saved.anchorOffset >
+          ((saved.anchor as CharacterData).length ?? saved.anchor.childNodes.length) ||
+        saved.focusOffset > ((saved.focus as CharacterData).length ?? saved.focus.childNodes.length)
+      )
+        return;
+      const selection = viewport.ownerDocument.getSelection();
+      if (
+        selection?.rangeCount === 1 &&
+        selection.getRangeAt(0) === saved.range &&
+        (selection.anchorNode !== saved.anchor ||
+          selection.anchorOffset !== saved.anchorOffset ||
+          selection.focusNode !== saved.focus ||
+          selection.focusOffset !== saved.focusOffset)
+      ) {
+        selection.setBaseAndExtent(
+          saved.anchor,
+          saved.anchorOffset,
+          saved.focus,
+          saved.focusOffset,
+        );
+      }
+    });
+  }, [rowIds, viewport]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
   useEffect(() => {
     if (!viewport) return;
@@ -2116,6 +2157,16 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
       const range =
         selection && !selection.isCollapsed && selection.rangeCount > 0
           ? selection.getRangeAt(0)
+          : null;
+      pendingSelection.current =
+        range && selection?.rangeCount === 1 && selection.anchorNode && selection.focusNode
+          ? {
+              range,
+              anchor: selection.anchorNode,
+              anchorOffset: selection.anchorOffset,
+              focus: selection.focusNode,
+              focusOffset: selection.focusOffset,
+            }
           : null;
       const next: string[] = [];
       if (range?.intersectsNode(viewport)) {
@@ -2131,6 +2182,7 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
     viewportDocument.addEventListener("selectionchange", update);
     return () => {
       viewportDocument.removeEventListener("selectionchange", update);
+      pendingSelection.current = null;
       setRowIds([]);
     };
   }, [viewport]);
