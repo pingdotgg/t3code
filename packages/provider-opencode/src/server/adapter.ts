@@ -4311,10 +4311,16 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               (boundary.sessionId !== sessionId &&
                 openCodeForkContent(retained) !==
                   openCodeForkContent(boundary.messages.slice(0, boundary.index)))
-            )
+            ) {
+              // Nothing uses this fork, and other OpenCode clients would list it.
+              const rejected = { sessionID: fork.id };
+              yield* sdkCall("session.delete", rejected, (signal) =>
+                client.session.delete(rejected, { signal }),
+              ).pipe(Effect.ignore);
               return yield* protocolError(
                 "OpenCode did not preserve the requested fork or rewind boundary.",
               );
+            }
           }
           return fork;
         });
