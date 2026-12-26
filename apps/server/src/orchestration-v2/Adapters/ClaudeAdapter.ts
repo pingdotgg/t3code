@@ -5631,7 +5631,10 @@ export function claudeApprovalPresentation(input: {
   readonly callbackOptions: Pick<
     Parameters<CanUseTool>[2],
     "decisionReason" | "matchedAskRule" | "suppressAlwaysAllowRule"
-  >;
+  > & {
+    /** The SDK forwards this from the CLI without declaring it. */
+    readonly decisionReasonType?: string;
+  };
 }): {
   readonly reason?: string;
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
@@ -5642,18 +5645,22 @@ export function claudeApprovalPresentation(input: {
     input.callbackOptions.decisionReason ?? "",
   ).trim();
   // Bypass auto-allows everything it can, so any ask that still reaches the
-  // callback is one bypass refused. The SDK drops the CLI's decision_reason_type,
-  // leaving the matched ask rule as the only way to tell the two causes apart.
+  // callback is one bypass refused. The matched ask rule tells the two causes apart.
   const fullAccessOverride: ProviderApprovalFullAccessOverride | undefined =
     input.permissionMode !== "bypassPermissions"
       ? undefined
       : input.callbackOptions.matchedAskRule === undefined
         ? "provider_check"
         : "ask_rule";
+  // Claude ranks an ask rule above the session allow rule an approval returns. T3 Code can't keep the
+  // approval itself: the same prompt may also stand for a hook's ask, which Claude doesn't report.
+  const askRule =
+    input.callbackOptions.decisionReasonType === "rule" ||
+    input.callbackOptions.matchedAskRule !== undefined;
   return {
     ...(reason === "" || reason === input.prompt ? {} : { reason }),
     ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
-    ...(input.callbackOptions.suppressAlwaysAllowRule === true
+    ...(input.callbackOptions.suppressAlwaysAllowRule === true || askRule
       ? { options: CLAUDE_NO_STANDING_GRANT_OPTIONS }
       : {}),
   };

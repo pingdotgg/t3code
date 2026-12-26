@@ -1760,6 +1760,27 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     });
   });
 
+  // regression: #52213 Claude ranks an ask rule above the session allow rule an approval returns
+  it("offers no session choice for a prompt an ask rule caused", () => {
+    const present = (
+      callbackOptions: Parameters<
+        typeof ClaudeAdapter.claudeApprovalPresentation
+      >[0]["callbackOptions"],
+    ) =>
+      ClaudeAdapter.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "Create item",
+        callbackOptions,
+      }).options?.map((option) => option.decision);
+    // Recorded from Claude Code 2.1.358: an MCP prompt carries only the reason type.
+    assert.deepEqual(present({ decisionReasonType: "rule" }), ["decline", "accept"]);
+    assert.deepEqual(present({ matchedAskRule: { source: "projectSettings", toolName: "Bash" } }), [
+      "decline",
+      "accept",
+    ]);
+    assert.isUndefined(present({ decisionReasonType: "mode" }));
+  });
+
   // regression: #15892 #27854 explicit refusals stay user_reject and preserve user feedback
   it("keeps explicit user refusals as user_reject and scopes session permission updates", () => {
     const plain = ClaudeAdapter.permissionResultFromDecision({
