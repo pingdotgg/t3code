@@ -1235,8 +1235,11 @@ export const layer: Layer.Layer<
           ],
         } satisfies Parameters<typeof eventSink.writeWithEffects>[0];
         if (input.writeIfRunCurrent !== undefined) {
+          // Work that outlives a failed root still has the Stop to confirm; its request stays open.
           const interruptResultEventId =
-            persistedStatus === "failed" ? yield* allocateEventId() : undefined;
+            persistedStatus === "failed" && !childTurnsContinue(input.terminal)
+              ? yield* allocateEventId()
+              : undefined;
           const result = yield* eventSink.writeIfRunCurrent({
             threadId: input.run.threadId,
             runId: input.run.id,

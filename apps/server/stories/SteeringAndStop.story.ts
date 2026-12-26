@@ -658,6 +658,39 @@ describe("Spec: Thread Stop & Held Queues", () => {
     },
   );
 
+  it.effect(
+    "[#66245] a failed run whose background work continues keeps its unanswered Stop",
+    () => {
+      const t1 = Thread.ref("stop-unresponsive-then-root-fails-with-work");
+      return story(
+        Story.runningTurn(t1, "start a long build"),
+        Story.emit(Provider.commandItem(t1, { id: "bg-build", command: "sleep 60" })),
+        Story.when(Thread.stop(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.fail(
+          Provider.interruptTurn,
+          (call) =>
+            new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+              driver: call.driver,
+              providerThreadId: call.providerThreadId,
+              providerTurnId: call.providerTurnId,
+              timeoutMs: 10_000,
+            }),
+        ),
+        Story.emit(Provider.turnFailed(t1, { message: "root failed", childTurnsContinue: true })),
+        Story.runs(t1, ["failed"]),
+        Story.projection(t1, (p) => {
+          assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_result"));
+          assert.isTrue(
+            p.turnItems.some(
+              (item) => item.type === "run_interrupt_request" && item.unresponsiveAt !== undefined,
+            ),
+          );
+        }),
+      );
+    },
+  );
+
   const claudeStory = Story.make({
     name: "thread-stop-claude",
     providers: { claudeAgent: { driver: "claudeAgent" } },
