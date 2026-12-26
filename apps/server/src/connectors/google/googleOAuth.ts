@@ -47,6 +47,10 @@ export const encodeState = (input: { readonly returnUrl: string; readonly nonce:
 
 export const callbackUrl = (httpBaseUrl: string) => new URL(GOOGLE_CALLBACK_PATH, httpBaseUrl).href;
 
+/** The hosted page that hands a sign-in back to the T4 server its state names. */
+export const relayCallbackUrl = (brokerUrl: string) =>
+  new URL("/api/google/callback", brokerUrl).href;
+
 export const authorizationUrl = (input: {
   readonly brokerUrl: string;
   readonly state: string;
@@ -55,7 +59,7 @@ export const authorizationUrl = (input: {
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id: GOOGLE_CLIENT_ID,
-    redirect_uri: new URL("/api/google/callback", input.brokerUrl).href,
+    redirect_uri: relayCallbackUrl(input.brokerUrl),
     response_type: "code",
     scope: GOOGLE_SCOPES.join(" "),
     access_type: "offline",

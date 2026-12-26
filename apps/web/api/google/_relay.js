@@ -1,7 +1,8 @@
 // @ts-check
 // Shared by the hosted site's /api/google/* functions. T4 servers live at addresses Google cannot
-// pre-register, so Google returns to this site, which hands the reply to the server named in the
-// state. That server alone holds the PKCE verifier, so a forwarded code is useless anywhere else.
+// pre-register, and some MCP services refuse plain HTTP ones, so both return to this site, which
+// hands the reply to the server named in the state. That server alone holds the PKCE verifier, so
+// a forwarded code is useless anywhere else.
 
 const SERVER_CALLBACK_PATH = "/api/connectors/google/callback";
 

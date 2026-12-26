@@ -17,7 +17,7 @@ const html = (body, status) =>
   });
 
 /**
- * Google's redirect for T4 sign-ins: confirms the T4 server, then hands it the reply.
+ * The redirect for Google and for services that refuse a T4 server's plain HTTP address: confirms the T4 server, then hands it the reply.
  * @param {Request} request
  * @returns {Response}
  */
@@ -28,8 +28,8 @@ export function GET(request) {
   if (state === null || target === null) {
     return html(
       relayPage({
-        title: "Google sign-in failed",
-        message: "This link did not come from T4. Start connecting Google again from T4.",
+        title: "Sign-in failed",
+        message: "This link did not come from T4. Start connecting again from T4.",
       }),
       400,
     );
@@ -40,8 +40,8 @@ export function GET(request) {
   if (code === null) return Response.redirect(href, 302);
   return html(
     relayPage({
-      title: "Finish connecting Google",
-      message: `Send this sign-in to your T4 at ${target.host}? If you did not start connecting Google from T4 just now, close this tab.`,
+      title: "Finish connecting",
+      message: `Send this sign-in to your T4 at ${target.host}? If you did not start connecting a service from T4 just now, close this tab.`,
       action: { label: `Continue to ${target.host}`, href },
     }),
     200,

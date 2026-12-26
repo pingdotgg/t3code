@@ -432,6 +432,51 @@ describe("Connectors", () => {
     ),
   );
 
+  it.effect(
+    "signs in through the hosted page when T4 is on another machine's plain HTTP address",
+    () =>
+      withConnectors(({ connectors, oauth }) =>
+        Effect.gen(function* () {
+          const started = yield* connectors.oauthSignInStart({
+            name: "Supabase",
+            url: MCP_URL,
+            httpBaseUrl: "http://100.64.0.1:3773",
+          });
+          const relay = `${GOOGLE_BROKER}/api/google/callback`;
+          expect(oauth.registrations.map((client) => client.redirect_uris)).toEqual([[relay]]);
+          expect(new URL(started.authUrl).searchParams.get("redirect_uri")).toBe(relay);
+          expect(
+            JSON.parse(Buffer.from(started.state, "base64url").toString("utf8")),
+          ).toMatchObject({
+            v: 1,
+            r: "http://100.64.0.1:3773/api/connectors/google/callback",
+          });
+
+          oauth.approve(started.authUrl, "code-1");
+          const finished = yield* connectors.signInFinish({
+            state: started.state,
+            code: "code-1",
+            error: undefined,
+          });
+          expect(finished.name).toBe("Supabase");
+          expect(finished.health).toEqual({ _tag: "ok" });
+        }),
+      ),
+  );
+
+  it.effect.each(["http://localhost:3773", "http://127.0.0.1:3773", "http://[::1]:3773"])(
+    "returns straight to T4 at %s",
+    (httpBaseUrl) =>
+      withConnectors(({ connectors, oauth }) =>
+        Effect.gen(function* () {
+          yield* connectors.oauthSignInStart({ name: "Supabase", url: MCP_URL, httpBaseUrl });
+          expect(oauth.registrations.map((client) => client.redirect_uris)).toEqual([
+            [`${httpBaseUrl}/api/connectors/oauth/callback`],
+          ]);
+        }),
+      ),
+  );
+
   it.effect("keeps the tokens a service rotates, and reports a revoked sign-in", () =>
     withConnectors(({ connectors, oauth, secrets }) =>
       Effect.gen(function* () {

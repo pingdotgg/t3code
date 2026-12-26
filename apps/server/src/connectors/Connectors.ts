@@ -44,6 +44,7 @@ import {
   decodeOAuthCredentials,
   defaultOAuthFetch,
   encodeOAuthCredentials,
+  needsOAuthRelay,
   oauthCallbackUrl,
   type OAuthCredentials,
   type OAuthFetch,
@@ -57,6 +58,7 @@ import {
   exchangeCode,
   type GoogleBroker,
   pkceChallenge,
+  relayCallbackUrl,
   refreshTokens,
 } from "./google/googleOAuth.ts";
 import { GOOGLE_TOOLS, googleAccountEmail, makeGoogleClient } from "./google/googleTools.ts";
@@ -664,10 +666,15 @@ const make = Effect.fn("Connectors.make")(function* (options: ConnectorsOptions)
   ) {
     const existing =
       input.connectorId === undefined ? undefined : yield* findRecord(input.connectorId);
-    const state = yield* randomHex(16);
+    const nonce = yield* randomHex(16);
+    const relayed = needsOAuthRelay(input.httpBaseUrl);
+    // The hosted page only forwards to the Google callback path, which finishes any sign-in.
+    const state = relayed
+      ? encodeState({ returnUrl: callbackUrl(input.httpBaseUrl), nonce })
+      : nonce;
     const signIn = oauthSession({
       credentials: {
-        redirectUrl: oauthCallbackUrl(input.httpBaseUrl),
+        redirectUrl: relayed ? relayCallbackUrl(google.url) : oauthCallbackUrl(input.httpBaseUrl),
         client: undefined,
         tokens: undefined,
       },

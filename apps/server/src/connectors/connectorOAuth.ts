@@ -15,6 +15,14 @@ import {
 
 export const OAUTH_CALLBACK_PATH = "/api/connectors/oauth/callback";
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Services such as Supabase refuse to send a sign-in back over plain HTTP to another machine. */
+export const needsOAuthRelay = (httpBaseUrl: string) => {
+  const { protocol, hostname } = new URL(httpBaseUrl);
+  return protocol === "http:" && !LOOPBACK_HOSTS.has(hostname);
+};
+
 export const oauthCallbackUrl = (httpBaseUrl: string) =>
   new URL(OAUTH_CALLBACK_PATH, httpBaseUrl).href;
 
