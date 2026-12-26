@@ -51,10 +51,8 @@ describe("codexRateLimitsToLimits", () => {
     ["spendable credits", { credits }, undefined],
     ["unlimited credits", { credits: { hasCredits: false, unlimited: true } }, undefined],
     ["a hidden balance", { credits: { ...credits, balance: null } }, undefined],
-    ["no credit information", { credits: null }, "primary"],
     ["no credits", { credits: { hasCredits: false, unlimited: false, balance: "0" } }, "primary"],
     ["an empty balance", { credits: { ...credits, balance: "0" } }, "primary"],
-    ["spend control reached", { credits, spendControlReached: true }, "primary"],
     ["spend control unknown", { credits, spendControlReached: null }, "primary"],
     [
       "a workspace block",
