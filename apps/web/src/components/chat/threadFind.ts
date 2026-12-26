@@ -34,6 +34,7 @@ export function buildThreadFindInput({
     query,
     theme,
     noneSelectedLabel,
+    findSentMessages: true,
     ...(start ? { start } : {}),
     ...(offset !== 0 ? { offset } : {}),
     ...(serverSkills
