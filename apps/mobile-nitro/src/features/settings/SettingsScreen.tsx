@@ -531,6 +531,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`delete project`,
             msg({ context: "settings search keyword" })`pin`,
             msg({ context: "settings search keyword" })`archive`,
+            msg("Archive project"),
           ],
           open: openPage("Projects"),
         },
