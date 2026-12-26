@@ -157,7 +157,7 @@ const grantsToContract = (
   { grants, nextGrantId }: UsableGrants,
   nowMs: number,
   retained = false,
-): ServerProviderResetCredits => {
+): { readonly credits: ServerProviderResetCredits; readonly validUntilMs: number } => {
   const live = grants.filter(
     (grant) => grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs),
   );
@@ -194,10 +194,16 @@ const grantsToContract = (
   );
   const nextExpiresAt = expiresAt(next);
   return {
-    availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
-    ...(nextExpiresAt ? { nextExpiresAt } : {}),
-    ...(next ? { nextCreditId: next.id } : {}),
-    ...(next ? { options } : {}),
+    credits: {
+      availableCount: next ? live.reduce((sum, grant) => sum + grant.resets_left, 0) : 0,
+      ...(nextExpiresAt ? { nextExpiresAt } : {}),
+      ...(next ? { nextCreditId: next.id } : {}),
+      ...(next ? { options } : {}),
+    },
+    validUntilMs: live.reduce(
+      (soonest, grant) => (grant.ends_at ? Math.min(soonest, Date.parse(grant.ends_at)) : soonest),
+      Infinity,
+    ),
   };
 };
 
@@ -233,27 +239,39 @@ const withClaudeHeaders = (token: string, version: string) =>
 
 // Covers reading the sign-in and the request together.
 const READ_BUDGET = Duration.seconds(10);
+const MIN_RATE_LIMIT_WAIT_MS = 5 * 60_000;
+const MAX_RATE_LIMIT_WAIT_MS = 60 * 60_000;
 
 export type ClaudeResetCreditsReading = Pick<
   ServerProviderUsageLimits,
-  "resetCredits" | "noResetCredits"
+  "resetCredits" | "noResetCredits" | "resetCreditsReadAt"
 >;
+
+/** Claude's answer for one sign-in. `credits` holds until `validUntilMs`, when a grant expires. */
+interface KeptAnswer {
+  readonly token: string;
+  readonly attempts: number;
+  readonly checkedAt: string;
+  readonly answer:
+    | "ineligible"
+    | (UsableGrants & {
+        readonly credits: ServerProviderResetCredits;
+        readonly validUntilMs: number;
+      });
+}
 
 /**
  * Reads the account's reset credits. When Claude does not answer (rate limit, outage, timeout),
  * its last answer to the same sign-in stands, minus what has expired, until a redemption starts.
+ * A rate-limited sign-in is not asked again for as long as Claude says, five minutes to an hour.
  */
 export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsReader")(function* (
   configDir: string,
   redemptionAttempts: Effect.Effect<number>,
 ) {
-  const lastAnswer = yield* Ref.make<
-    | (UsableGrants & {
-        readonly token: string;
-        readonly attempts: number;
-        readonly checkedAt: string;
-      })
-    | undefined
+  const lastAnswer = yield* Ref.make<KeptAnswer | undefined>(undefined);
+  const rateLimit = yield* Ref.make<
+    { readonly token: string; readonly untilMs: number } | undefined
   >(undefined);
 
   /** `checkedAt` is that of the limits the reading is published with. */
@@ -266,45 +284,72 @@ export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsRea
     if (!token) return undefined;
     const attempts = yield* redemptionAttempts;
     const client = yield* HttpClient.HttpClient;
-    const spent = (yield* Clock.currentTimeMillis) - startedAt;
-    const fetched = yield* Effect.gen(function* () {
-      const response = yield* client.execute(
-        HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
-          urlParams: { cedar_ember: "1", skip_spend: "1" },
-        }).pipe(withClaudeHeaders(token, version)),
-      );
-      if (response.status === 429 || response.status >= 500) return "unanswered" as const;
-      // Any other refusal, such as a revoked sign-in, ends what the last answer offered.
-      return yield* HttpClientResponse.filterStatusOk(response).pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(UsageResponse)),
-        Effect.map((body) => usableGrants(body.cedar_ember)),
-        Effect.orElseSucceed(() => undefined),
-      );
-    }).pipe(
-      Effect.timeout(Duration.subtract(READ_BUDGET, Duration.millis(spent))),
-      Effect.orElseSucceed(() => "unanswered" as const),
-    );
+    const sentAt = yield* Clock.currentTimeMillis;
+    const limited = yield* Ref.get(rateLimit);
+    const fetched =
+      limited?.token === token && sentAt < limited.untilMs
+        ? ("unanswered" as const)
+        : yield* Effect.gen(function* () {
+            const response = yield* client.execute(
+              HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
+                urlParams: { cedar_ember: "1", skip_spend: "1" },
+              }).pipe(withClaudeHeaders(token, version)),
+            );
+            if (response.status === 429) {
+              const retryAfterMs = Number(response.headers["retry-after"]) * 1000;
+              yield* Ref.set(rateLimit, {
+                token,
+                untilMs:
+                  sentAt +
+                  Math.min(
+                    Math.max(retryAfterMs || 0, MIN_RATE_LIMIT_WAIT_MS),
+                    MAX_RATE_LIMIT_WAIT_MS,
+                  ),
+              });
+              return "unanswered" as const;
+            }
+            if (response.status >= 500) return "unanswered" as const;
+            // Any other refusal, such as a revoked sign-in, ends what the last answer offered.
+            return yield* HttpClientResponse.filterStatusOk(response).pipe(
+              Effect.flatMap(HttpClientResponse.schemaBodyJson(UsageResponse)),
+              Effect.map((body) => usableGrants(body.cedar_ember)),
+              Effect.orElseSucceed(() => undefined),
+            );
+          }).pipe(
+            Effect.timeout(Duration.subtract(READ_BUDGET, Duration.millis(sentAt - startedAt))),
+            Effect.orElseSucceed(() => "unanswered" as const),
+          );
     const nowMs = yield* Clock.currentTimeMillis;
     if (fetched === "unanswered") {
       const last = yield* Ref.get(lastAnswer);
       if (!last || last.token !== token || last.attempts !== (yield* redemptionAttempts)) {
         return undefined;
       }
+      if (last.answer === "ineligible") {
+        return {
+          noResetCredits: true,
+          resetCreditsReadAt: last.checkedAt,
+        } satisfies ClaudeResetCreditsReading;
+      }
+      let answer = last.answer;
+      if (nowMs >= answer.validUntilMs) {
+        answer = { ...answer, ...grantsToContract(answer, nowMs, true) };
+        yield* Ref.set(lastAnswer, { ...last, answer });
+      }
       return {
-        resetCredits: { ...grantsToContract(last, nowMs, true), confirmedAt: last.checkedAt },
+        resetCredits: answer.credits,
+        resetCreditsReadAt: last.checkedAt,
       } satisfies ClaudeResetCreditsReading;
     }
-    yield* Ref.set(
-      lastAnswer,
-      fetched === undefined || fetched === "ineligible"
-        ? undefined
-        : { ...fetched, token, attempts, checkedAt },
-    );
-    if (fetched === undefined) return undefined;
+    if (fetched === undefined) {
+      yield* Ref.set(lastAnswer, undefined);
+      return undefined;
+    }
+    const answer =
+      fetched === "ineligible" ? fetched : { ...fetched, ...grantsToContract(fetched, nowMs) };
+    yield* Ref.set(lastAnswer, { token, attempts, checkedAt, answer });
     return (
-      fetched === "ineligible"
-        ? { noResetCredits: true }
-        : { resetCredits: grantsToContract(fetched, nowMs) }
+      answer === "ineligible" ? { noResetCredits: true } : { resetCredits: answer.credits }
     ) satisfies ClaudeResetCreditsReading;
   });
 });

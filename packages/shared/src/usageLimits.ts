@@ -434,8 +434,9 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
 
 /** When the provider last answered about reset credits for these limits, if it has. */
 function resetCreditsReadAt(limits: ServerProviderUsageLimits): number | null {
-  if (limits.resetCredits) return Date.parse(limits.resetCredits.confirmedAt ?? limits.checkedAt);
-  return limits.noResetCredits ? Date.parse(limits.checkedAt) : null;
+  return limits.resetCredits || limits.noResetCredits
+    ? Date.parse(limits.resetCreditsReadAt ?? limits.checkedAt)
+    : null;
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {

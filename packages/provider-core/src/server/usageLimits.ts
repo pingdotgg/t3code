@@ -94,6 +94,16 @@ export function usageReports(provider: ServerProvider): UsageReport[] {
   return reports;
 }
 
+/** Limits about to take a later `checkedAt` keep the time their reset credits were read. */
+function resetCreditsReading(limits: ServerProviderUsageLimits | undefined) {
+  if (!limits || (limits.resetCredits === undefined && !limits.noResetCredits)) return {};
+  return {
+    ...(limits.resetCredits !== undefined ? { resetCredits: limits.resetCredits } : {}),
+    ...(limits.noResetCredits ? { noResetCredits: true as const } : {}),
+    resetCreditsReadAt: limits.resetCreditsReadAt ?? limits.checkedAt,
+  };
+}
+
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
@@ -134,8 +144,7 @@ export function applyUsageLimitsUpdate(input: {
   probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
     ...limits,
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-    ...(previous?.noResetCredits ? { noResetCredits: true } : {}),
+    ...resetCreditsReading(previous),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
@@ -200,9 +209,19 @@ export function resolveUsageLimitsAfterProbe(input: {
       }
       const windows = sortWindows(merged.values());
       probes.set(windows, probed);
-      return { ...probed, checkedAt: published.checkedAt, windows };
+      return {
+        ...probed,
+        ...resetCreditsReading(probed),
+        checkedAt: published.checkedAt,
+        windows,
+      };
     }
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return {
+      ...probed,
+      ...resetCreditsReading(probed),
+      checkedAt: published.checkedAt,
+      windows: published.windows,
+    };
   }
   return probed;
 }

@@ -442,7 +442,8 @@ describe("pools", () => {
       usageLimits: {
         checkedAt: "2026-09-03T12:00:00.000Z",
         windows: [window],
-        resetCredits: { availableCount: 1, confirmedAt: "2026-09-03T11:00:00.000Z" },
+        resetCredits: { availableCount: 1 },
+        resetCreditsReadAt: "2026-09-03T11:00:00.000Z",
       },
     });
     const none = {
@@ -471,6 +472,29 @@ describe("pools", () => {
       collectProviderUsageLimits(kept.instanceId, providers, [], now)?.accounts[0];
     expect(composer([kept, other])?.limits.resetCredits).toBeUndefined();
     expect(composer([other, kept])?.limits.resetCredits).toBeUndefined();
+
+    // An answer of none read at 10:00 whose windows moved at 12:00 is still older than 11:00.
+    const staleNone = {
+      ...none,
+      usageLimits: {
+        ...none.usageLimits,
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        resetCreditsReadAt: "2026-09-03T10:00:00.000Z",
+      },
+    };
+    const granted = {
+      ...kept,
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [window],
+        resetCredits: { availableCount: 1 },
+      },
+    };
+    expect(pooled(staleNone, granted)?.limits.resetCredits?.availableCount).toBe(1);
+    expect(pooled(granted, staleNone)?.limits.resetCredits?.availableCount).toBe(1);
+    const staleOther = { ...staleNone, instanceId: ProviderInstanceId.make("codex-other") };
+    expect(composer([granted, staleOther])?.limits.resetCredits?.availableCount).toBe(1);
+    expect(composer([staleOther, granted])?.limits.resetCredits?.availableCount).toBe(1);
   });
 
   it("redeems on the environment whose snapshot supplied the credits on show", () => {

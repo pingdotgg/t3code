@@ -21,6 +21,32 @@ const weekly = {
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
+  it("keeps the time reset credits were read when a window moves", () => {
+    const moved = (previous: Parameters<typeof applyUsageLimitsUpdate>[0]["previous"]) =>
+      applyUsageLimitsUpdate({
+        previous,
+        checkedAt: "2026-09-03T13:00:00.000Z",
+        update: { windows: [{ ...session, usedPercent: 60 }] },
+      });
+    expect(moved({ ...published, noResetCredits: true })).toMatchObject({
+      checkedAt: "2026-09-03T13:00:00.000Z",
+      noResetCredits: true,
+      resetCreditsReadAt: checkedAt,
+    });
+    const twice = moved(
+      moved({
+        ...published,
+        resetCredits: { availableCount: 1 },
+        resetCreditsReadAt: "2026-09-03T11:00:00.000Z",
+      }),
+    );
+    expect(twice).toMatchObject({
+      resetCredits: { availableCount: 1 },
+      resetCreditsReadAt: "2026-09-03T11:00:00.000Z",
+    });
+    expect(moved(published)).not.toHaveProperty("resetCreditsReadAt");
+  });
+
   it("returns the published object itself when no window moved", () => {
     const next = applyUsageLimitsUpdate({
       previous: published,
@@ -101,6 +127,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
 
     expect(resolveUsageLimitsAfterProbe({ published: live, probed })).toEqual({
       ...probed,
+      resetCreditsReadAt: probed.checkedAt,
       checkedAt: live.checkedAt,
       windows: live.windows,
     });

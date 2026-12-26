@@ -42,8 +42,6 @@ export const ServerProviderResetCredits = Schema.Struct({
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */
   options: Schema.optional(ForwardCompatibleArray(ServerProviderResetCreditOption)),
-  /** Set while a failed read keeps an earlier balance: the limits' `checkedAt` of that read. */
-  confirmedAt: Schema.optional(IsoDateTime),
 });
 export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 
@@ -57,6 +55,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
   resetCredits: Schema.optional(ServerProviderResetCredits),
   /** The provider answered that the account has none, which outranks an older balance elsewhere. */
   noResetCredits: Schema.optional(Schema.Literal(true)),
+  /** When the provider answered about reset credits, once `checkedAt` has moved on without it. */
+  resetCreditsReadAt: Schema.optional(IsoDateTime),
   externalUsage: Schema.optional(
     Schema.Struct({
       label: TrimmedNonEmptyString,
