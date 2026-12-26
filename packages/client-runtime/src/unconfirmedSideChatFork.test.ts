@@ -70,3 +70,31 @@ it("keeps cleared forks cleared across a restart when the first removal fails", 
   const afterRestart = makeUnconfirmedSideChatForks(() => storage);
   expect(afterRestart.readReusable(parent, () => null)).toBeNull();
 });
+
+it("stores a new fork before it is sent while the old fork's removal is pending", async () => {
+  const stored = new Map<string, string>();
+  const removal = Promise.withResolvers<void>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => removal.promise.then(() => void stored.delete(key)),
+  };
+  const parent = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("parent"),
+  };
+  const started = { targetThreadId: ThreadId.make("old"), commandId: CommandId.make("old-fork") };
+  const fork = { targetThreadId: ThreadId.make("new"), commandId: CommandId.make("new-fork") };
+  const readShell = (threadId: ThreadId) =>
+    threadId === started.targetThreadId ? { latestRun: {}, latestUserMessageAt: null } : null;
+
+  const forks = makeUnconfirmedSideChatForks(() => storage);
+  forks.write(parent, started);
+  forks.readReusable(parent, readShell);
+  const written = forks.write(parent, fork);
+  removal.resolve();
+  await written;
+
+  const afterRestart = makeUnconfirmedSideChatForks(() => storage);
+  expect(afterRestart.readReusable(parent, readShell)).toEqual(fork);
+});
