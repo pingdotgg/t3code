@@ -140,6 +140,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     },
   };
 });
+import { RightPanelSheet } from "../RightPanelSheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -202,6 +203,67 @@ describe("IssueDetailPanel", () => {
     await expect.element(input).not.toBeInTheDocument();
     await expect.element(editDescriptionButton).toHaveFocus();
   });
+
+  it.each([
+    {
+      name: "isComposing",
+      keydown: { isComposing: true, keyCode: 27 },
+      compositionEndFirst: false,
+    },
+    {
+      name: "keyCode 229",
+      keydown: { isComposing: false, keyCode: 229 },
+      compositionEndFirst: true,
+    },
+  ])(
+    "an IME Escape ($name) keeps the title draft and the right panel sheet",
+    async ({ keydown, compositionEndFirst }) => {
+      setComments([]);
+      const onCloseSheet = vi.fn();
+      await using _screen = await render(
+        <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
+          <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+        </RightPanelSheet>,
+      );
+      const editTitleButton = page.getByRole("button", { name: "Edit title" });
+      await act(() => (editTitleButton.element() as HTMLElement).click());
+      const input = page.getByRole("textbox", { name: "Issue title" });
+      await userEvent.fill(input, "Edited title");
+
+      const imeEscape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        ...keydown,
+        bubbles: true,
+        cancelable: true,
+      });
+      const reachedWindow = vi.fn();
+      window.addEventListener("keydown", reachedWindow);
+      try {
+        await act(() => {
+          const element = input.element();
+          const end = () =>
+            element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+          if (compositionEndFirst) end();
+          element.dispatchEvent(imeEscape);
+          if (!compositionEndFirst) end();
+        });
+      } finally {
+        window.removeEventListener("keydown", reachedWindow);
+      }
+      expect(imeEscape.defaultPrevented).toBe(false);
+      expect(reachedWindow).toHaveBeenCalledExactlyOnceWith(imeEscape);
+      await expect.element(input).toHaveValue("Edited title");
+      expect(onCloseSheet).not.toHaveBeenCalled();
+
+      await userEvent.keyboard("{Escape}");
+      await expect.element(input).not.toBeInTheDocument();
+      await expect.element(editTitleButton).toHaveFocus();
+      expect(onCloseSheet).not.toHaveBeenCalled();
+
+      await userEvent.keyboard("{Escape}");
+      expect(onCloseSheet).toHaveBeenCalledOnce();
+    },
+  );
 
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
     state.comment.mockClear();
