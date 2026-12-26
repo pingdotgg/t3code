@@ -102,6 +102,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly command?: string;
+  readonly fishSyntaxCheckExitCode?: number;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSessionHistory?: string;
   readonly shell?: string;
@@ -282,6 +283,19 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectionStore,
           layerSettings,
           layerNode,
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: () =>
+              Effect.succeed({
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(options.fishSyntaxCheckExitCode ?? 0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              }),
+          }),
         ),
       ),
     ),
@@ -362,6 +376,7 @@ const setup = Effect.fn(function* (
   options: {
     readonly canWriteCommand?: Effect.Effect<boolean>;
     readonly command?: string;
+    readonly fishSyntaxCheckExitCode?: number;
     readonly previousSessionHistory?: string;
     readonly shell?: string;
   } = {},
@@ -440,6 +455,30 @@ describe("ProjectSetupScriptRunner", () => {
       const submitted = yield* Queue.take(writes);
       expect(submitted).toContain("skillshare sync -p");
       expect(submitted.startsWith("\x1b[200~")).toBe(true);
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "types a script fish accepts as it is, so abbreviations expand",
+      fishSyntaxCheckExitCode: 0,
+      typed: " begin\rnode \"${HOME:-.}/it's\\x.mjs\"\r\tzzp install\rend; printf '\\n",
+    },
+    {
+      name: "quotes a script fish rejects, so its error still reaches the completion sentinel",
+      fishSyntaxCheckExitCode: 127,
+      typed:
+        " begin; eval 'node \"${HOME:-.}/it\\'s\\\\x.mjs\"\r'\\x09'zzp install'; end; printf '\\n",
+    },
+  ])("$name", ({ fishSyntaxCheckExitCode, typed }) =>
+    Effect.gen(function* () {
+      const { writes, emitOutput } = yield* setup({
+        shell: "/usr/bin/fish",
+        command: 'node "${HOME:-.}/it\'s\\x.mjs"\n\tzzp install',
+        fishSyntaxCheckExitCode,
+      });
+      yield* emitOutput("> \x1b[?2004h");
+      expect((yield* Queue.take(writes)).startsWith(typed)).toBe(true);
     }),
   );
 

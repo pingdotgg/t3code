@@ -22,6 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -240,10 +241,21 @@ function wrapPosixCommand(command: string, sentinel: string): string {
   return lines.join("\r ");
 }
 
+// Enter inside the open quote starts a new line; any other control character would act as a key.
+function quoteFishScript(script: string): string {
+  return `'${script
+    .replace(/[\\']/g, "\\$&")
+    .replace(
+      /[\x00-\x0c\x0e-\x1f\x7f]/g,
+      (char) => `'\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}'`,
+    )}'`;
+}
+
 function wrapCommandForCompletion(
   command: string,
   shell: CompletionShell,
   sentinel: string,
+  options: { readonly fishRejectsScript?: boolean } = {},
 ): string {
   const body = command.replace(/\r?\n/g, "\r");
   switch (shell) {
@@ -264,7 +276,11 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish":
-      return `begin\r${body}\rend; printf '\\n${sentinel}%s\\n' $status`;
+      // fish expands abbreviations only in a script typed as it is, but keeps one it cannot parse
+      // in the editor and never reaches the sentinel. `eval` reports that script's error instead.
+      return `begin${
+        options.fishRejectsScript ? `; eval ${quoteFishScript(body)}; ` : `\r${body}\r`
+      }end; printf '\\n${sentinel}%s\\n' $status`;
     case "nushell": {
       const escaped = command.replace(/["\\\x00-\x1f]/g, (char) =>
         char === '"' || char === "\\" ? `\\${char}` : `\\u{${char.charCodeAt(0).toString(16)}}`,
@@ -290,6 +306,7 @@ export const make = Effect.gen(function* () {
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const terminalManager = yield* TerminalManager.TerminalManager;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
   const random = yield* SecureRandom.SecureRandom;
   const serviceScope = yield* Effect.scope;
 
@@ -411,6 +428,25 @@ export const make = Effect.gen(function* () {
       return { completion, unsubscribe, flushPartialLine, abandon, expectLineEditor };
     },
   );
+
+  // A check that cannot run leaves the script typed as it is, as fish would have got it anyway.
+  const fishRejectsScript = Effect.fn("ProjectSetupScriptRunner.fishRejectsScript")(function* (
+    shell: string,
+    script: string,
+  ) {
+    return yield* processRunner
+      .run({
+        command: shell,
+        args: ["--no-execute"],
+        stdin: `begin\n${script.replace(/\r\n/g, "\n")}\nend\n`,
+        timeout: "5 seconds",
+        outputMode: "truncate",
+      })
+      .pipe(
+        Effect.map((result) => result.code !== 0),
+        Effect.orElseSucceed(() => false),
+      );
+  });
 
   // Input typed during shell startup can be read by an rc-file prompt (fnm, nvm) instead of the
   // shell, which loses the command. Subscribe before the terminal opens so no activity is missed.
@@ -591,56 +627,75 @@ export const make = Effect.gen(function* () {
       terminalId,
       onStartupPrompt: observed?.flushPartialLine ?? Effect.void,
     });
-    const { completionShell, commandLine, shellPid } = yield* Effect.gen(function* () {
-      const opened = yield* terminalManager
-        .open(
-          {
-            threadId: input.threadId,
-            terminalId,
-            stopOnSettle: script.stopOnSettle ?? false,
-            cwd,
-            worktreePath: input.worktreePath,
-            env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
-          },
-          { closeOnInterrupt: true },
-        )
-        .pipe(
-          Effect.zipWith(
-            terminalManager
-              .getShell({ threadId: input.threadId, terminalId })
-              .pipe(Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) })),
-            (snapshot, shell) => ({ shell, pid: snapshot.pid }),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new ProjectSetupScriptOperationError({
-                ...errorContext,
-                operation: "openTerminal",
-                cause,
-              }),
-          ),
-        );
-      const { shell } = opened;
-      if (shell === null) {
-        yield* observed?.abandon() ?? Effect.void;
-        return { completionShell: null, commandLine: null, shellPid: null };
-      }
-      const completionShell = resolveCompletionShell(shell);
-      let commandLine = script.command;
-      if (observe && completionToken) {
-        if (completionShell === null) {
-          yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
-          return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
+    const { completionShell, commandLine, quotedFishLine, shellPid } = yield* Effect.gen(
+      function* () {
+        const opened = yield* terminalManager
+          .open(
+            {
+              threadId: input.threadId,
+              terminalId,
+              stopOnSettle: script.stopOnSettle ?? false,
+              cwd,
+              worktreePath: input.worktreePath,
+              env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
+            },
+            { closeOnInterrupt: true },
+          )
+          .pipe(
+            Effect.zipWith(
+              terminalManager
+                .getShell({ threadId: input.threadId, terminalId })
+                .pipe(Effect.catchTags({ TerminalNotRunningError: () => Effect.succeed(null) })),
+              (snapshot, shell) => ({ shell, pid: snapshot.pid }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProjectSetupScriptOperationError({
+                  ...errorContext,
+                  operation: "openTerminal",
+                  cause,
+                }),
+            ),
+          );
+        const { shell } = opened;
+        if (shell === null) {
+          yield* observed?.abandon() ?? Effect.void;
+          return { completionShell: null, commandLine: null, quotedFishLine: null, shellPid: null };
         }
-        commandLine = wrapCommandForCompletion(
-          script.command,
-          completionShell,
-          completionSentinel(completionToken),
-        );
-      }
-      echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
-      return { completionShell, commandLine, shellPid: opened.pid };
-    }).pipe(
+        const completionShell = resolveCompletionShell(shell);
+        let commandLine = script.command;
+        if (observe && completionToken) {
+          if (completionShell === null) {
+            yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
+            return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
+          }
+          commandLine = wrapCommandForCompletion(
+            script.command,
+            completionShell,
+            completionSentinel(completionToken),
+          );
+        }
+        echoedWrapperLines.push(...commandLine.split("\r").filter((line) => line.length > 0));
+        // The syntax check runs while fish starts, so the command is not typed any later for it.
+        const quotedFishLine =
+          completionShell === "fish" && completionToken
+            ? yield* fishRejectsScript(shell, script.command).pipe(
+                Effect.map((rejected) =>
+                  rejected
+                    ? wrapCommandForCompletion(
+                        script.command,
+                        completionShell,
+                        completionSentinel(completionToken),
+                        { fishRejectsScript: true },
+                      )
+                    : null,
+                ),
+                Effect.forkIn(serviceScope),
+              )
+            : null;
+        return { completionShell, commandLine, quotedFishLine, shellPid: opened.pid };
+      },
+    ).pipe(
       Effect.onError(() =>
         Effect.sync(() => {
           observed?.unsubscribe();
@@ -663,6 +718,14 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
+          const quoted = quotedFishLine === null ? null : yield* Fiber.join(quotedFishLine);
+          if (quoted !== null) {
+            echoedWrapperLines.splice(
+              0,
+              echoedWrapperLines.length,
+              ...quoted.split("\r").filter((line) => line.length > 0),
+            );
+          }
           const writeInput = {
             threadId: input.threadId,
             terminalId,
@@ -673,7 +736,7 @@ export const make = Effect.gen(function* () {
             data:
               shell === "ready" && completionShell === "posix"
                 ? `\x1b[200~ ${commandLine.replaceAll("\r", "\n")}\x1b[201~\r`
-                : projectScriptTerminalInput(commandLine),
+                : projectScriptTerminalInput(quoted ?? commandLine),
           };
           if (input.canWriteCommand === undefined) {
             yield* terminalManager.write(writeInput);
