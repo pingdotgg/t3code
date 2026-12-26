@@ -2,6 +2,9 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
 
+import { sourceControlClients } from "./sourceControlClients.ts";
+import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
+
 export interface T3ToolSummaryCall {
   readonly input: unknown;
   readonly output: unknown;
@@ -108,6 +111,32 @@ function countEntities(ids: ReadonlyArray<string | undefined>): number {
   );
 }
 
+// Results drop the PR or issue they name, so calls are told apart by their input, ignoring
+// case as the server does. A call whose target is unknown has no identity.
+function pullRequestTargetId(input: Record<string, unknown>): string | undefined {
+  const url = id(input.url);
+  if (url !== undefined) {
+    const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+    return JSON.stringify(link ? normalizeThreadPullRequestKey(link) : url).toLowerCase();
+  }
+  const { environmentId, number, threadId } = input;
+  // Without a number the server reads the branch's PR anew on each call, or cut the input down.
+  if (typeof number !== "number") return undefined;
+  const host = id(input.host);
+  const repository = id(input.repository);
+  // The thread's project fills in a missing host or repository, or completes a bare name.
+  return JSON.stringify(
+    host !== undefined && repository?.includes("/")
+      ? normalizeThreadPullRequestKey({ host, repository, number })
+      : [environmentId, host, repository, number, threadId],
+  ).toLowerCase();
+}
+
+function issueTargetId({ url, projectId, key }: Record<string, unknown>): string | undefined {
+  const named = id(url) ?? (key === undefined ? undefined : [projectId, key]);
+  return named && JSON.stringify(named).toLowerCase();
+}
+
 /** One PR per single call; a batch counts what its result reports. Null when a count was lost. */
 function pullRequestCount(
   calls: ReadonlyArray<{
@@ -162,6 +191,11 @@ export function summarizeT3ToolCalls(
       ? undefined
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
+  // One call is one target, so only a group that can repeat one works out identities.
+  const countTargets = (targetId: (input: Record<string, unknown>) => string | undefined) =>
+    selected.length < 2
+      ? selected.length
+      : countEntities(selected.map(({ input }) => input && targetId(input)));
   let label: string;
   switch (action) {
     case "delegate": {
@@ -832,7 +866,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "watch-pr": {
-      const count = selected.length;
+      const count = countTargets(pullRequestTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -855,7 +889,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "unwatch-pr": {
-      const count = selected.length;
+      const count = countTargets(pullRequestTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -878,7 +912,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr-guide": {
-      const count = selected.length;
+      const count = countTargets(pullRequestTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -924,7 +958,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-issue": {
-      const count = selected.length;
+      const count = countTargets(issueTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -970,7 +1004,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "comment-issue": {
-      const count = selected.length;
+      const count = countTargets(issueTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -993,7 +1027,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "set-issue-state": {
-      const count = selected.length;
+      const count = countTargets(issueTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -2396,7 +2430,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr": {
-      const count = selected.length;
+      const count = countTargets(pullRequestTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -2510,7 +2544,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "update-pr": {
-      const count = selected.length;
+      const count = countTargets(pullRequestTargetId);
       label = done
         ? resolve(
             msg`${plural(
@@ -2694,7 +2728,7 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "review-pr": {
-      const count = selected.length;
+      const count = countTargets(pullRequestTargetId);
       label = done
         ? resolve(
             msg`${plural(

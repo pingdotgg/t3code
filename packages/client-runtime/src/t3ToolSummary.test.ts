@@ -29,6 +29,36 @@ describe("summarizeT3ToolCalls", () => {
     });
   });
 
+  it("counts a pull request or issue once however many calls name it", () => {
+    const label = (action: Parameters<typeof summarizeT3ToolCalls>[0], inputs: unknown[]) =>
+      summarizeT3ToolCalls(
+        action,
+        inputs.map((input) => completed(input)),
+      ).label;
+    expect(
+      label("read-pr", [{ number: 42 }, { number: 42, include: ["diff"] }, { number: 7 }]),
+    ).toBe("Read 2 pull requests");
+    expect(
+      label("read-pr-guide", [
+        { url: "https://github.com/pingdotgg/t3code/pull/42" },
+        { host: "github.com", repository: "pingdotgg/t3code", number: 42 },
+      ]),
+    ).toBe("Read 1 review guide");
+    // Each thread's project says which repository a bare number is in.
+    expect(
+      label("watch-pr", [
+        { threadId: "thread-1", number: 7 },
+        { threadId: "thread-2", number: 7 },
+      ]),
+    ).toBe("Watching 2 pull requests");
+    expect(
+      label("comment-issue", [
+        { key: "ENG-7", body: "a" },
+        { key: "eng-7", body: "b" },
+      ]),
+    ).toBe("Commented on 1 issue");
+  });
+
   it("does not confuse a child's failure or wait timeout with failure of the orchestration call", () => {
     const failedChild = { taskId: "task-1", status: "failed", summary: "command not found" };
     expect(
