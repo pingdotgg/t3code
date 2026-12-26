@@ -491,16 +491,23 @@ describe("openCodeUsageReader", () => {
       const temp = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-instances-test-" });
       const home = yield* fileSystem.realPath(temp);
       const defaultRoot = path.join(home, ".local", "share", "opencode");
+      const otherHome = path.join(home, "other");
+      const otherRoot = path.join(otherHome, ".local", "share", "opencode");
       const instanceRoot = path.join(home, "instance");
       const dataHome = path.join(home, "xdg");
       const xdgRoot = path.join(dataHome, "opencode");
       const alias = path.join(home, "default-alias");
-      for (const root of [defaultRoot, instanceRoot, xdgRoot]) {
+      for (const root of [defaultRoot, otherRoot, instanceRoot, xdgRoot]) {
         yield* fileSystem.makeDirectory(root, { recursive: true });
       }
       yield* fileSystem.symlink(defaultRoot, alias);
       const instances = [
         { id: "opencode", environment: {}, configured: false },
+        {
+          id: "opencode-other",
+          environment: { HOME: otherHome, USERPROFILE: otherHome },
+          configured: true,
+        },
         {
           id: "opencode-list",
           environment: { OPENCODE_DATA_DIR: ` ${instanceRoot}, ${alias}, ${defaultRoot}, , ` },
@@ -532,7 +539,7 @@ describe("openCodeUsageReader", () => {
         );
       assert.deepStrictEqual(
         sources.map((source) => source.dir).sort(),
-        [defaultRoot, instanceRoot, xdgRoot].sort(),
+        [defaultRoot, otherRoot, instanceRoot, xdgRoot].sort(),
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

@@ -16,6 +16,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { beforeEach } from "vite-plus/test";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { OpenCodeSettings } from "../settings.ts";
 import type { ProviderCompatibilityLookup } from "@t3tools/provider-core/server/compatibility";
@@ -40,19 +41,23 @@ const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DEFAULT_VERSION_STDOUT = "opencode 1.14.19\n";
 
-it.effect("reads Go limits with the instance's XDG credentials and preserves reset times", () =>
+it.effect("reads Go limits from the Windows profile and preserves reset times", () =>
   Effect.gen(function* () {
     const resetsAt = "2026-09-17T12:00:00.000Z";
     const limits = yield* readOpenCodeGoUsageLimits({
       enabled: true,
       serverUrl: "",
-      environment: { XDG_DATA_HOME: "/instance/data", OPENCODE_API_KEY: "env-key" },
+      environment: { HOME: "/host", USERPROFILE: "/instance", OPENCODE_API_KEY: "env-key" },
     }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
       Effect.provideService(
         FileSystem.FileSystem,
         FileSystem.makeNoop({
           readFileString: (path) => {
-            NodeAssert.equal(path, "/instance/data/opencode/auth.json");
+            NodeAssert.equal(
+              path.replaceAll("\\", "/"),
+              "/instance/.local/share/opencode/auth.json",
+            );
             return Effect.succeed(
               JSON.stringify({ "opencode-go": { type: "api", key: "instance-key" } }),
             );
