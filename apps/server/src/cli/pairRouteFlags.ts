@@ -19,6 +19,12 @@ const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
 export const pairRouteFlags = {
   tailscale: tailscaleFlag,
   tailscaleServePort: tailscaleServePortFlag,
+  discover: Flag.Boolean("discover").pipe(
+    Flag.withDescription(
+      "Advertise the verified Tailscale host on the local network while this command is open (up to five minutes).",
+    ),
+    Flag.withDefault(false),
+  ),
   devices: Flag.Int("devices").pipe(
     Flag.withSchema(PairingDeviceLimit),
     Flag.withDescription(

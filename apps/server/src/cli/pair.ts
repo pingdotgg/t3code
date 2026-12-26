@@ -53,6 +53,7 @@ import {
 } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { pairRouteFlags } from "./pairRouteFlags.ts";
+import { announcePairing } from "./pairDiscovery.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
 
@@ -487,7 +488,12 @@ const inspectTailscalePairingRoute = Effect.fn("pair.inspectTailscalePairingRout
       }
       // A dev backend also answers /.well-known, but /pair needs the web origin.
       if (input.target.state.devUrl === undefined) {
-        return { baseUrl, running: status.running, localTarget: null };
+        return {
+          baseUrl,
+          running: status.running,
+          address: status.tailnetIpv4Addresses[0],
+          localTarget: null,
+        };
       }
     }
     if (existing._tag === "not-a-t3-server") {
@@ -507,7 +513,12 @@ const inspectTailscalePairingRoute = Effect.fn("pair.inspectTailscalePairingRout
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
-    return { baseUrl, running: status.running, localTarget };
+    return {
+      baseUrl,
+      running: status.running,
+      address: status.tailnetIpv4Addresses[0],
+      localTarget,
+    };
   },
 );
 
@@ -584,6 +595,7 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
 });
 
 interface PairRouteFlags {
+  readonly discover?: boolean;
   readonly baseDir: Option.Option<string>;
   readonly tailscale: boolean;
   readonly tailscaleServePort: number;
@@ -593,6 +605,12 @@ interface PairRouteFlags {
 }
 
 const preparePairing = Effect.fn("pair.preparePairing")(function* (flags: PairRouteFlags) {
+  if (flags.discover && !flags.tailscale) {
+    return yield* new CliError.UserError({
+      cause: "discover",
+      userMessage: "Use --tailscale with --discover to advertise a verified HTTPS host.",
+    });
+  }
   if (Option.getOrElse(flags.devices, () => 1) > 1 && Option.isSome(flags.ttl)) {
     const ttlMs = Duration.toMillis(flags.ttl.value);
     if (ttlMs <= 0 || ttlMs > Duration.toMillis(Duration.hours(1))) {
@@ -783,6 +801,9 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (
           notes,
         }),
   );
+  if (flags.discover) {
+    yield* announcePairing(baseUrl, verified ? route?.address : undefined, issued.expiresAt);
+  }
   return { baseUrl, verified, expiresAt: issued.expiresAt, id: issued.id };
 });
 

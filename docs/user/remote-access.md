@@ -66,6 +66,12 @@ Ask a coding agent on the host to run `t3 pair --tailscale --check --json` first
 
 For a private script, `t3 pair --tailscale --json` creates a one-time link and returns its expiration time. Both `pairingUrl` and `appLink` contain a secret. Keep the output out of agent transcripts and logs.
 
+#### Find a nearby host
+
+Add `--discover` to `t3 pair --tailscale` or `t3 service install --tailscale` on a trusted network. In **Add environment**, select **Tailscale**. On mobile, allow local network access and confirm the computer’s full address. Desktop can also list online peers from your tailnet. Enter the HTTPS address manually if a network blocks discovery.
+
+The host advertises its Tailscale name, address and port over local multicast DNS for up to five minutes. The announcement never includes a pairing code. Press Ctrl+C to stop advertising. The service and any unexpired invitation stay active.
+
 #### Pair several devices with one invitation
 
 Run `t3 service install --tailscale --devices 3` in a private terminal on the host to start the service and show one QR code. If the service is already running, use `t3 pair --tailscale --devices 3`. Scan the code on each device. Anyone who can reach the host and has the code can use it, so keep it private.

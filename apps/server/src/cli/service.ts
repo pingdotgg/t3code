@@ -279,6 +279,12 @@ const serviceInstallCommand = Command.make("install", {
     runServiceCommand(
       flags,
       Effect.gen(function* () {
+        if (flags.discover && !flags.tailscale) {
+          return yield* new CliError.UserError({
+            cause: "discover",
+            userMessage: "Use --tailscale with --discover to advertise a verified HTTPS host.",
+          });
+        }
         if (Option.isSome(flags.devices) && !flags.tailscale) {
           return yield* new CliError.UserError({
             cause: "devices",

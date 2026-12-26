@@ -41,6 +41,7 @@ import {
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { ServePortOccupiedError } from "./pair.ts";
+import { pairingAdvertisement } from "./pairDiscovery.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -143,6 +144,23 @@ function tailscaleStatusSpawner(status: unknown, calls: Array<ReadonlyArray<stri
 }
 
 describe("t3 pair", () => {
+  it("announces only the verified tailnet host, address and port without invitation data", () => {
+    const host = "https://pc.tail.ts.net:8443/";
+    const ip = "100.101.102.103";
+    const records = pairingAdvertisement(host, ip);
+    expect(records?.map((record) => record.type)).toEqual(["PTR", "SRV", "TXT", "A"]);
+    expect(records?.[1]?.data).toMatchObject({
+      port: 8443,
+      target: "t3code-100-101-102-103.local",
+    });
+    expect(records?.[2]?.data).toEqual([Buffer.from("v=1"), Buffer.from("host=pc.tail.ts.net")]);
+    expect(pairingAdvertisement(host + "pair#token=secret", ip)).toBeNull();
+    expect(pairingAdvertisement(host, undefined)).toBeNull();
+    expect(pairingAdvertisement(host, "192.168.1.12")).toBeNull();
+    expect(pairingAdvertisement("https://pc.example.org", ip)).toBeNull();
+    expect(pairingAdvertisement("http://pc.tail.ts.net", ip)).toBeNull();
+  });
+
   it.effect("checks Tailscale readiness without publishing a route or creating credentials", () =>
     Effect.gen(function* () {
       const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-check-"));
