@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, NetworkIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 
 import { cn } from "../../lib/utils";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
+import { TailscalePairing } from "./TailscalePairing";
 import { Input } from "../ui/input";
 import { CommandShortcut } from "../ui/command";
 import {
@@ -66,6 +67,8 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const SSH_PROTOCOL_NAME = "SSH";
+const TAILSCALE_NAME = "Tailscale";
+type ConnectionMode = "remote" | "tailscale" | "ssh";
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
 // known_hosts can list one host on several ports. Its own bracketed form keeps an IPv6
 // host's port separate from the address; no portless known_hosts entry has that form.
@@ -119,7 +122,7 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
+  const [savedBackendMode, setSavedBackendMode] = useState<ConnectionMode>("remote");
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
@@ -203,7 +206,7 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(false);
   };
 
-  const handleAddSavedBackend = async () => {
+  const handleAddSavedBackend = async (peer?: { host: string; pairingCode: string }) => {
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
@@ -230,7 +233,7 @@ export function AddEnvironmentDialog({
     let remotePairingInput: ReturnType<typeof parseRemotePairingFields>;
     try {
       remotePairingInput = parseRemotePairingFields(
-        {
+        peer ?? {
           host: savedBackendHost,
           pairingCode: savedBackendPairingCode,
         },
@@ -383,7 +386,7 @@ export function AddEnvironmentDialog({
     setSavedBackendHost(value);
   };
   const renderConnectionModeCard = (input: {
-    readonly mode: "remote" | "ssh";
+    readonly mode: ConnectionMode;
     readonly title: string;
     readonly description: string;
     readonly icon?: ReactNode;
@@ -710,13 +713,26 @@ export function AddEnvironmentDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div
+              className={cn(
+                "grid gap-3",
+                desktopBridge?.discoverTailscalePeers ? "sm:grid-cols-3" : "sm:grid-cols-2",
+              )}
+            >
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt`Remote link`,
                 description: gt`Paste a pairing link or enter a host and code.`,
                 icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
               })}
+              {desktopBridge?.discoverTailscalePeers
+                ? renderConnectionModeCard({
+                    mode: "tailscale",
+                    title: TAILSCALE_NAME,
+                    description: gt`Find online devices on your tailnet.`,
+                    icon: <NetworkIcon aria-hidden className="size-4" />,
+                  })
+                : null}
               {desktopBridge
                 ? renderConnectionModeCard({
                     mode: "ssh",
@@ -727,7 +743,27 @@ export function AddEnvironmentDialog({
                 : null}
             </div>
             <AnimatedHeight>
-              {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}
+              {savedBackendMode === "ssh" ? (
+                renderSshFields()
+              ) : savedBackendMode === "tailscale" && open ? (
+                <TailscalePairing
+                  key={(routeTarget ?? prefill)?.environmentId}
+                  expectedEnvironmentId={(routeTarget ?? prefill)?.environmentId ?? null}
+                  busy={isAddingSavedBackend}
+                  submitLabel={
+                    isAddingSavedBackend
+                      ? gt`Adding…`
+                      : routeTarget
+                        ? gt`Add route`
+                        : gt`Add environment`
+                  }
+                  error={error}
+                  clearError={() => onErrorChange(null)}
+                  onPair={handleAddSavedBackend}
+                />
+              ) : (
+                renderRemoteModeBody()
+              )}
             </AnimatedHeight>
           </div>
         </DialogPanel>

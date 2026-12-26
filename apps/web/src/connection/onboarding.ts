@@ -3,7 +3,6 @@ import {
   createAtomCommandScheduler,
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 
@@ -39,7 +38,7 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
 
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
+  execute: (input: ConnectionOnboarding.PairingAddressCheck) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
     ),

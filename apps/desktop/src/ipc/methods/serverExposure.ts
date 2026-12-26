@@ -1,6 +1,7 @@
 import {
   DesktopServerExposureModeSchema,
   DesktopServerExposureStateSchema,
+  DesktopTailscalePeers,
 } from "@t3tools/contracts/ipc";
 import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import * as Effect from "effect/Effect";
@@ -8,12 +9,22 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopServerExposure from "../../backend/DesktopServerExposure.ts";
+import { readTailscalePeers } from "../../backend/tailscalePeerDiscovery.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 
 const SetTailscaleServeEnabledInput = Schema.Struct({
   enabled: Schema.Boolean,
   port: Schema.optionalKey(Schema.Number),
+});
+
+export const discoverTailscalePeers = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.DISCOVER_TAILSCALE_PEERS_CHANNEL,
+  payload: Schema.Void,
+  result: DesktopTailscalePeers,
+  handler: Effect.fn("desktop.ipc.serverExposure.discoverTailscalePeers")(function* () {
+    return yield* readTailscalePeers;
+  }),
 });
 
 export const getServerExposureState = DesktopIpc.makeIpcMethod({

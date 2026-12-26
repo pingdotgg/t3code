@@ -34,6 +34,18 @@ class DesktopNetworkAccessUnavailableError extends Schema.TaggedError<DesktopNet
   }
 }
 
+export const desktopTailscalePeersAtom = Atom.make(
+  Effect.gen(function* () {
+    const discover =
+      typeof window === "undefined" ? undefined : window.desktopBridge?.discoverTailscalePeers;
+    if (!discover) return yield* new DesktopNetworkAccessUnavailableError();
+    return yield* Effect.tryPromise({
+      try: () => discover(),
+      catch: () => new DesktopNetworkAccessUnavailableError(),
+    });
+  }),
+).pipe(Atom.setIdleTTL(0), Atom.withLabel("desktop:tailscale-peers"));
+
 class DesktopServerExposureStateLoadError extends Schema.TaggedError<DesktopServerExposureStateLoadError>()(
   "DesktopServerExposureStateLoadError",
   { cause: Schema.Defect() },

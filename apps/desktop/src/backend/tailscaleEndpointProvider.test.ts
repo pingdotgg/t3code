@@ -6,6 +6,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
+import { parseTailscalePeers } from "./tailscalePeerDiscovery.ts";
 
 const layerUnusedTailscaleExternalServices = Layer.mergeAll(
   Layer.succeed(
@@ -22,6 +23,54 @@ const protonAndTailscaleInterfaces = {
   pvpnksintrf1: [{ address: "100.85.0.1", family: "IPv4", internal: false }],
   tailscale0: [{ address: "100.74.126.34", family: "IPv4", internal: false }],
 };
+
+describe("Tailscale peer discovery", () => {
+  const status = {
+    BackendState: "Running",
+    Self: { ID: "local", DNSName: "desktop.tail.ts.net." },
+    Peer: {
+      laptop: {
+        Online: true,
+        InNetworkMap: true,
+        DNSName: "Laptop.tail.ts.net.",
+        TailscaleIPs: ["100.102.103.104"],
+        UserID: 42,
+      },
+      duplicate: { Online: true, DNSName: "laptop.tail.ts.net" },
+      another: { Online: true, DNSName: "build-01.tail.ts.net." },
+      self: { Online: true, DNSName: "DESKTOP.tail.ts.net" },
+      oldName: { Online: true, ID: "local", DNSName: "old.tail.ts.net." },
+      offline: { Online: false, DNSName: "offline.tail.ts.net." },
+      expired: { Online: true, Expired: true, DNSName: "expired.tail.ts.net." },
+      stale: { Online: true, InNetworkMap: false, DNSName: "stale.tail.ts.net." },
+      unknown: { DNSName: "unknown.tail.ts.net." },
+      invalid: { Online: true, DNSName: "localhost:777/path.tail.ts.net." },
+      userinfo: { Online: true, DNSName: "device@other.tail.ts.net." },
+      unrelated: { Online: true, DNSName: "other.example.com." },
+      noDnsName: { Online: true, HostName: "backup" },
+      malformed: null,
+    },
+  };
+
+  it("returns only unique online MagicDNS names without leaking peer metadata", () => {
+    assert.deepEqual(parseTailscalePeers(JSON.stringify(status)), {
+      status: "running",
+      hosts: ["build-01.tail.ts.net", "laptop.tail.ts.net"],
+    });
+  });
+
+  it("never suggests cached peers while disconnected or when status is unavailable", () => {
+    assert.deepEqual(parseTailscalePeers(JSON.stringify({ ...status, BackendState: "Stopped" })), {
+      status: "off",
+      hosts: [],
+    });
+    assert.deepEqual(parseTailscalePeers("unavailable"), { status: "unknown", hosts: [] });
+    assert.deepEqual(parseTailscalePeers('{"BackendState":"Running","Peer":null}'), {
+      status: "running",
+      hosts: [],
+    });
+  });
+});
 
 describe("tailscale endpoint provider", () => {
   it.effect(
