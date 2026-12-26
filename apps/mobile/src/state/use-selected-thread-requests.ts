@@ -51,13 +51,17 @@ import {
   buildPendingUserInputAnswers,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
-  type PendingUserInputDraftAnswer,
+  type PendingUserInputDraftAnswer as SharedPendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
 import { readEnvironmentScope } from "./session";
+
+export interface PendingUserInputDraftAnswer extends SharedPendingUserInputDraftAnswer {
+  readonly customAnswerResetVersion?: number;
+}
 
 const EMPTY_PENDING_REQUESTS: PendingThreadRequests = { approvals: [], userInputs: [] };
 
@@ -84,7 +88,13 @@ function setUserInputDraftOption(
   const next = togglePendingUserInputOptionSelection(question, draft, value);
   appAtomRegistry.set(userInputDraftsByRequestKeyAtom, {
     ...current,
-    [requestKey]: { ...current[requestKey], [question.id]: next },
+    [requestKey]: {
+      ...current[requestKey],
+      [question.id]: {
+        ...next,
+        customAnswerResetVersion: (draft?.customAnswerResetVersion ?? 0) + 1,
+      },
+    },
   });
   return displacedCustomAnswer(draft, next);
 }
@@ -99,11 +109,14 @@ function setUserInputDraftCustomAnswer(
     ...current,
     [requestKey]: {
       ...current[requestKey],
-      [question.id]: setPendingUserInputCustomAnswer(
-        question,
-        seededDraft(current[requestKey], question),
-        customAnswer,
-      ),
+      [question.id]: {
+        ...setPendingUserInputCustomAnswer(
+          question,
+          seededDraft(current[requestKey], question),
+          customAnswer,
+        ),
+        customAnswerResetVersion: current[requestKey]?.[question.id]?.customAnswerResetVersion ?? 0,
+      },
     },
   });
 }
@@ -250,7 +263,7 @@ export function useSelectedThreadRequests() {
   const preparationCounts = useAtomValue(questionAttachmentPreparationAtom);
   const uploadStates = useAtomValue(composerAttachmentUploadsAtom);
   // Suggested answers are shown until the user edits them; only edits are stored.
-  const activePendingUserInputAnswerDrafts =
+  const activePendingUserInputAnswerDrafts: Record<string, PendingUserInputDraftAnswer> =
     activePendingUserInput && selectedThreadShell
       ? seedUserInputDraftAnswers(
           activePendingUserInput.questions,
@@ -411,7 +424,6 @@ export function useSelectedThreadRequests() {
       !selectedThreadShell ||
       !activePendingUserInput ||
       activePendingUserInput.responseCapability === "not_resumable" ||
-      !activePendingUserInputAnswers ||
       !readEnvironmentScope(selectedThreadShell.environmentId, AuthOrchestrationOperateScope)
     ) {
       return;
@@ -424,6 +436,22 @@ export function useSelectedThreadRequests() {
       "",
     );
     if (userInputResponsesInFlight.current.has(responseKey)) return;
+    const latestDrafts: Record<string, PendingUserInputDraftAnswer> = {
+      ...seedUserInputDraftAnswers(
+        activePendingUserInput.questions,
+        appAtomRegistry.get(userInputDraftsByRequestKeyAtom)[
+          userInputDraftKey(
+            selectedThreadShell.environmentId,
+            selectedThreadShell.id,
+            activePendingUserInput.requestId,
+          )
+        ] ?? {},
+      ),
+    };
+    const serverConfig = questionServerConfig;
+    const uploadStates = appAtomRegistry.get(composerAttachmentUploadsAtom);
+    const attachmentDrafts = appAtomRegistry.get(composerDraftsAtom);
+    const preparationCounts = appAtomRegistry.get(questionAttachmentPreparationAtom);
     const attachmentsByQuestionId = new Map<
       string,
       import("@t3tools/contracts/providerPolicy").UserInputAttachments[string]
@@ -435,9 +463,19 @@ export function useSelectedThreadRequests() {
         activePendingUserInput.requestId,
         question.id,
       );
-      if ((appAtomRegistry.get(questionAttachmentPreparationAtom)[key] ?? 0) > 0) return;
-      const attachments = appAtomRegistry.get(composerDraftsAtom)[key]?.attachments ?? [];
+      if ((preparationCounts[key] ?? 0) > 0) return;
+      const attachments = attachmentDrafts[key]?.attachments ?? [];
+      latestDrafts[question.id] = {
+        ...latestDrafts[question.id],
+        attachmentCount: attachments.length,
+      };
       if (attachments.length === 0) continue;
+      const uploadInput = {
+        environmentId: selectedThreadShell.environmentId,
+        attachments,
+        serverConfig,
+        states: uploadStates,
+      };
       if (
         attachments.some(
           (attachment) =>
@@ -451,6 +489,12 @@ export function useSelectedThreadRequests() {
         );
         return;
       }
+      if (
+        !serverConfig ||
+        composerAttachmentsStillUploading(uploadInput) ||
+        composerAttachmentUploadBlockReason({ ...uploadInput, connected: true }) !== null
+      )
+        return;
       attachmentsByQuestionId.set(
         question.id,
         attachments.map((attachment) => ({
@@ -462,6 +506,8 @@ export function useSelectedThreadRequests() {
         })),
       );
     }
+    const answers = buildPendingUserInputAnswers(activePendingUserInput.questions, latestDrafts);
+    if (!answers) return;
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
@@ -471,7 +517,7 @@ export function useSelectedThreadRequests() {
       input: {
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
-        answers: activePendingUserInputAnswers,
+        answers,
         ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
