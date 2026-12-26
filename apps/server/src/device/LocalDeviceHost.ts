@@ -210,7 +210,13 @@ const deviceHostEnvironment = (
 const hubEnvironment = Effect.fn("LocalDeviceHost.hubEnvironment")(function* (
   environment: NodeJS.ProcessEnv,
 ) {
-  const env: NodeJS.ProcessEnv = { ...environment, FORCE_COLOR: "0", NO_COLOR: "1" };
+  const env: NodeJS.ProcessEnv = {
+    // The emulator kills itself 20 s into saving its quick boot snapshot, so the next boot is cold.
+    ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL: "60",
+    ...environment,
+    FORCE_COLOR: "0",
+    NO_COLOR: "1",
+  };
   const platform = yield* HostProcess.Platform;
   const uid = yield* HostProcess.UserId;
   if (env.ANDROID_HOME) {
