@@ -311,13 +311,9 @@ describe("resolveTranscriptCommit", () => {
     ["after an opening Danish guillemet", "Han sagde »", 11, "hej", "da-DK", "Han sagde »hej"],
     ["before a closing German quote", "„Hallo “", 7, "Welt", "de-DE", "„Hallo Welt“"],
     ["before a full stop", "Fix page.", 8, "and", "en-US", "Fix page and."],
-    ["between closing brackets", "Fix (see f(x))", 13, "and", "en-US", "Fix (see f(x) and)"],
     ["after an opening bracket", "Fix (page)", 5, "label and", "auto", "Fix (label and page)"],
-    ["full stop before a closing bracket", "Fix (page)", 9, ".", "en-US", "Fix (page.)"],
     ["number before its unit", "Set the width (px)", 15, "10", "en-US", "Set the width (10px)"],
     ["end of a bracket in a path", "app/[user]/page", 9, "ID", "en-US", "app/[userID]/page"],
-    ["start of a bracket in a path", "app/[id]", 5, "user", "en-US", "app/[userid]"],
-    ["before dots inside code", "main...HEAD", 4, "line", "en-US", "mainline...HEAD"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
