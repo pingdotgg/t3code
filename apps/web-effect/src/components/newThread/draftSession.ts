@@ -69,6 +69,14 @@ export type DraftSession = typeof DraftSession.Type;
 /** The composer draft (text, attachments) of a draft session, under ComposerApi's draft store. */
 export const draftComposerKey = (draftId: DraftId) => `draft:${draftId}`;
 
+const DRAFT_NOT_SENT_TOAST_PREFIX = "chat-send-draft-not-sent:";
+/** apps/web's "Message not sent" toast for a draft whose send stopped because the user left. */
+export const draftNotSentToastId = (draftId: DraftId) => `${DRAFT_NOT_SENT_TOAST_PREFIX}${draftId}`;
+export const parseDraftNotSentToastId = (id: string) =>
+  id.startsWith(DRAFT_NOT_SENT_TOAST_PREFIX)
+    ? DraftId.make(id.slice(DRAFT_NOT_SENT_TOAST_PREFIX.length))
+    : null;
+
 const decodeSession = Schema.decodeUnknownOption(DraftSession);
 const ClearDraftSession = Command.make(
   "t3/newThread/ClearDraftSession",

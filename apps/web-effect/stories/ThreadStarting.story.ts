@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import { AppNoDeps } from "../src/components/App.ts";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { AppRoute } from "../src/routes.ts";
-import { edited } from "../testkit/ComposerHost.ts";
+import { edited, editorValue } from "../testkit/ComposerHost.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { refusal } from "../testkit/server/Commands.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
@@ -258,3 +258,49 @@ it.effect("an empty thread's first send shows its starting row, not the empty st
     ),
   );
 });
+
+it.effect(
+  "a first send that waits on git status stops when the user leaves, and keeps the draft [#65041]",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const router = yield* Router.Router;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("What should we build in", { exact: false })).toExist();
+      const draftUrl = router.location().url;
+      assert.match(draftUrl, /^\/draft\//);
+      // Two models start in worktrees, which wait for the checkout's status that never comes.
+      yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      yield* play.type(HtmlLocator.label("Search models"), "show");
+      yield* play.keydown(HtmlLocator.label("Search models"), "Enter", { shift: true });
+      yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
+      yield* play.mounted(MountPromptEditor, edited("send after leaving"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.mounted(MountPromptEditor, edited(""));
+
+      yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
+      yield* play.expect(Locator.text("Message not sent")).toExist();
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      assert.deepStrictEqual(server.commands.launches, []);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Open draft" }));
+      assert.strictEqual(router.location().url, draftUrl);
+      yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
+      assert.strictEqual(yield* editorValue, "send after leaving");
+      // Sending again closes the notice.
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      // The notice closes: it is left only in its ending transition.
+      yield* play.expect(Locator.attr("data-ending-style", "")).toHaveCount(1);
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: "/new",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+          },
+        }),
+      ),
+    ),
+);

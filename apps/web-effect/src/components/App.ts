@@ -82,7 +82,7 @@ import {
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
-import { draftComposerKey } from "./newThread/draftSession.ts";
+import { draftComposerKey, parseDraftNotSentToastId } from "./newThread/draftSession.ts";
 import { scopedNewThreadProject } from "./sidebar/appsWebSidebar.ts";
 import { newThreadRoute } from "./app/newThreadProject.ts";
 import { readTabProjectScopeKeys, readUiState } from "../lib/appsWebUiState.ts";
@@ -1897,6 +1897,8 @@ export const AppNoDeps = Html.component({
         }
       },
       PressedToastLink: ($, { toastId }) => $.run(OpenToastLink.make({ toastId })),
+      PressedOpenDraftToast: ($, { draftId }) =>
+        $.run(Router.push(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop)),
       // The device's toast closes once the access list drops the request.
       PressedReplaceLinkedDraft: ($, { threadKey }) =>
         $.evolve(
@@ -2548,6 +2550,13 @@ export const AppNoDeps = Html.component({
                     return {
                       label: messagesFor(model.locale)(msg("Replace draft")),
                       onPress: AppMessage.PressedReplaceLinkedDraft({ threadKey: linkedThreadKey }),
+                    };
+                  }
+                  const notSentDraft = parseDraftNotSentToastId(toast.id);
+                  if (notSentDraft !== null) {
+                    return {
+                      label: messagesFor(model.locale)(msg("Open draft")),
+                      onPress: AppMessage.PressedOpenDraftToast({ draftId: notSentDraft }),
                     };
                   }
                   if (parseOpenLinkToastId(toast.id) !== null) {

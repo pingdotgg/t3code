@@ -107,12 +107,14 @@ import {
 } from "../lib/keybindings.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
+import { writeDraftContext } from "./composer/draftContext.ts";
 import { AddHandoff } from "./composer/reviewComments.ts";
 import { PullRequestHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import {
   DraftCheckoutPullRequest,
   DraftSession,
   draftComposerKey,
+  draftNotSentToastId,
   draftSessionStore,
   EnvironmentSelection,
   EnvMode,
@@ -526,6 +528,10 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   },
   /** The held send's machine has loaded what a send reads for the draft's project. */
   LoadedHeldSendMachine: {},
+  /** The user tried to leave while a send waits, which stops it (apps/web's "Message not sent"). */
+  TriedLeavingWithHeldSend: { attempt: Router.Attempt },
+  /** The held prompt is back in the draft's storage, so the user can leave. */
+  KeptHeldDraft: { attempt: Router.Attempt },
   PickedAddToMachine: { targetEnvironmentId: Schema.NullOr(EnvironmentId) },
   ClosedAddToMachine: {},
   StartedCloneToMachine: { project: ScopedProjectRef },
@@ -690,6 +696,39 @@ export class ReadDraftAttachments extends Command.Service<ReadDraftAttachments>(
         });
       }),
     ),
+  );
+}
+
+/** apps/web keeps the draft until a send starts; here the composer cleared it, so it goes back. */
+class KeepHeldDraft extends Command.Service<KeepHeldDraft>()("t3/NewThreadKeepHeldDraft", {
+  args: {
+    key: Schema.String,
+    text: Schema.String,
+    attachments: Schema.Array(UploadedAttachment),
+    threadMentions: Schema.Array(ThreadMention),
+    attempt: Router.Attempt,
+  },
+  success: NewThreadMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ key, text, attachments, threadMentions, attempt }) =>
+        api
+          .saveDraft(key, { text, attachments: [...attachments], previews: {}, imageBytes: {} })
+          .pipe(
+            Effect.tap(() =>
+              Effect.sync(() =>
+                writeDraftContext(key, {
+                  annotations: [],
+                  threadMentions: [...threadMentions],
+                  replyTo: null,
+                }),
+              ),
+            ),
+            Effect.as(NewThreadMessage.KeptHeldDraft({ attempt })),
+          );
+    }),
   );
 }
 
@@ -2598,6 +2637,40 @@ export const NewThreadViewNoDeps = Html.component({
       );
       return $.evolve({ heldSend: null, ...step.patch }).run(...step.commands);
     },
+    TriedLeavingWithHeldSend: ($, { attempt }) => {
+      const held = $.model.heldSend;
+      const draftId = $.model.draftId;
+      if (held === null || draftId === null)
+        return $.run(Router.Retry.make({ attempt }).pipe(Command.asNoop));
+      return $.run(
+        KeepHeldDraft.make({
+          key: draftComposerKey(draftId),
+          text: held.submission.text,
+          attachments: held.submission.attachments,
+          threadMentions: held.submission.threadMentions,
+          attempt,
+        }),
+      );
+    },
+    KeptHeldDraft: ($, { attempt }) => {
+      const draftId = $.model.draftId;
+      // Releasing the block and retrying in one update lets the navigation through.
+      const left = $.evolve({ heldSend: null }).run(
+        Router.Retry.make({ attempt }).pipe(Command.asNoop),
+      );
+      if (draftId === null) return left;
+      const m = messagesFor($.reads.i18n.locale);
+      return left.send(
+        Toast.Owner,
+        Toast.add({
+          id: draftNotSentToastId(draftId),
+          variant: "warning",
+          title: m(msg("Message not sent")),
+          description: m(msg("Your new draft was kept.")),
+          timeout: 0,
+        }),
+      );
+    },
     PickedAddToMachine: ($, { targetEnvironmentId }) =>
       $.evolve({ picker: "none", addToMachine: { targetEnvironmentId } }),
     ClosedAddToMachine: ($) => $.evolve({ addToMachine: null }),
@@ -2877,6 +2950,10 @@ export const NewThreadViewNoDeps = Html.component({
         threadMentions,
         background,
       };
+      const sending =
+        $.model.draftId === null
+          ? $
+          : $.send(Toast.Owner, Toast.close(draftNotSentToastId($.model.draftId)));
       const facts = environmentFactsOf($.queries);
       const balancing = loadBalancingOf($.queries);
       const unbalanced = needsLoadBalancingOf(
@@ -2895,7 +2972,7 @@ export const NewThreadViewNoDeps = Html.component({
         const threads = mentionedEnvironments($.model, threadMentions);
         const m = messagesFor($.reads.i18n.locale);
         const handBack = (pending: boolean, unreadableThreads: boolean) =>
-          $.evolve(promptHandedBack($.model, text, attachments)).send(
+          sending.evolve(promptHandedBack($.model, text, attachments)).send(
             Toast.Owner,
             Toast.add({
               id: "load-balancing-send",
@@ -2923,9 +3000,9 @@ export const NewThreadViewNoDeps = Html.component({
             reading.includes(candidate.environmentId),
           );
           if (candidates.length === 0) return handBack(false, threads.length > 0);
-          return $.evolve({ heldSend: { submission, moving: false }, error: null }).run(
-            CheckMachines.make({ ...args, candidates }),
-          );
+          return sending
+            .evolve({ heldSend: { submission, moving: false }, error: null })
+            .run(CheckMachines.make({ ...args, candidates }));
         }
       }
       const step = launchStep(
@@ -2936,7 +3013,7 @@ export const NewThreadViewNoDeps = Html.component({
         submission,
         $.reads.i18n.locale,
       );
-      return $.evolve(step.patch).run(...step.commands);
+      return sending.evolve(step.patch).run(...step.commands);
     },
     SucceededLaunchThread: ($, { threadId, background }) => {
       const thread = { environmentId: $.model.selectedEnvironmentId, threadId };
@@ -3251,6 +3328,7 @@ export const NewThreadViewNoDeps = Html.component({
     const balancing = loadBalancingOf(queries);
     const balances = needsLoadBalancingOf(model, props, facts, balancing);
     const held = model.heldSend;
+    const draftId = model.draftId;
     const thread =
       model.draftThreadId === null
         ? null
@@ -3258,6 +3336,12 @@ export const NewThreadViewNoDeps = Html.component({
     const selectedRefLookup = selectedRefLookupOf(model, project, queries);
     const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
     return [
+      // Leaving stops a waiting send, so the prompt goes back into the draft first.
+      held !== null &&
+        draftId !== null &&
+        Router.blocked(`held-send:${draftId}`, (attempt) =>
+          NewThreadMessage.TriedLeavingWithHeldSend({ attempt }),
+        ),
       Subscription.make("thread", thread === null ? "" : scopedThreadKey(thread), () =>
         Stream.succeed(NewThreadMessage.ReportedThread({ thread })),
       ),
@@ -5419,6 +5503,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       LaunchThreads.layer,
       EnsureScratch.layer,
       MintDraft.layer,
+      KeepHeldDraft.layer,
       CreateRef.layer,
       CheckWorktreeLayout.layer,
       ApproveWorktreeLayout.layer,
