@@ -2,6 +2,11 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  resolveThreadOutboxStaleness,
+  type QueuedThreadMessagePlace,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-execution";
 import * as Dialog from "../components/ui/Dialog";
 import {
@@ -27,10 +32,12 @@ import {
 } from "@t3tools/contracts/providerPolicy";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -108,6 +115,9 @@ import { clearThreadComposerError, setThreadComposerError } from "./thread-compo
 import { workspaceConnections } from "./workspace";
 
 const threadOutboxDebug = createDebugLogger("thread-outbox");
+
+// A live socket can leave the question unanswered; the send would wait out the same socket.
+const MOVED_ON_ANSWER_WAIT = "15 seconds";
 
 function isRpcClientDecodeDefect(error: unknown): boolean {
   if (
@@ -232,6 +242,7 @@ class ThreadOutboxStorageError extends Schema.TaggedError<ThreadOutboxStorageErr
       "flush-drafts",
       "remove-recovered",
       "remove-restored",
+      "record-delivery",
     ]),
     messageId: Schema.String,
     cause: Schema.Defect(),
@@ -835,6 +846,9 @@ export function createThreadOutboxDelivery(): {
     MessageId,
     { readonly message: QueuedThreadMessage; readonly unsubscribe: () => void }
   >();
+  // Messages whose last attempt failed. The socket may have been dead for hours under a
+  // "connected" environment, so their thread's shell row proves nothing until the host answers.
+  const failedMessageIds = new Set<MessageId>();
 
   const retryNotBefore = (messageId: MessageId): number => retries.get(messageId)?.notBefore ?? 0;
 
@@ -895,6 +909,82 @@ export function createThreadOutboxDelivery(): {
     blockedRecoveries.set(queuedMessage.messageId, { message: queuedMessage, unsubscribe });
   });
 
+  /** Whether someone else wrote in the thread after this message was; it then goes back unsent. */
+  const threadMovedOn = Effect.fn("ThreadOutbox.threadMovedOn")(function* (
+    queuedMessage: QueuedThreadMessage,
+  ) {
+    const { environmentId, threadId, messageId, deliveredBehind } = queuedMessage;
+    const place: QueuedThreadMessagePlace = {
+      messageId,
+      writtenAtMs: toServerClock(environmentId, Date.parse(queuedMessage.createdAt)),
+      ...(deliveredBehind === undefined
+        ? {}
+        : {
+            behind: {
+              messageId: deliveredBehind.messageId,
+              atMs: Date.parse(deliveredBehind.at),
+            },
+          }),
+    };
+    const staleness = resolveThreadOutboxStaleness({
+      ...place,
+      rowCurrent:
+        appAtomRegistry.get(threadOutboxShellStatusesAtom).get(environmentId) === "live" &&
+        !failedMessageIds.has(messageId),
+      latestUserAuthoredMessageAt: findThread(
+        appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+        queuedMessage,
+      )?.latestUserAuthoredMessageAt,
+    });
+    if (staleness !== "ask") return staleness === "moved-on";
+    const answer = yield* deliveryCommand(threadEnvironment.movedOnSince, {
+      environmentId,
+      input: { threadId, place },
+    }).pipe(Effect.timeoutOption(MOVED_ON_ANSWER_WAIT));
+    if (Option.isNone(answer)) return yield* retryDelivery;
+    if (AsyncResult.isSuccess(answer.value)) return answer.value.value;
+    if (!AsyncResult.isFailure(answer.value)) return yield* retryDelivery;
+    const error = Cause.squash(answer.value.cause);
+    if (Cause.hasInterruptsOnly(answer.value.cause) || shouldRetryThreadOutboxDelivery(error)) {
+      return yield* retryDelivery;
+    }
+    // A host that cannot answer still decides the send itself, as it did before this check.
+    threadOutboxDebug.log("could not ask whether the thread moved on", { messageId, error });
+    return false;
+  });
+
+  /** Records a delivery on the messages still queued behind it, before its own record goes. */
+  const markDeliveredBehind = Effect.fn("ThreadOutbox.markDeliveredBehind")(function* (
+    delivered: QueuedThreadMessage,
+  ) {
+    const queue =
+      appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
+        scopedThreadKey(delivered.environmentId, delivered.threadId)
+      ] ?? [];
+    const deliveredBehind = {
+      messageId: delivered.messageId,
+      at: DateTime.formatIso(
+        DateTime.makeUnsafe(toServerClock(delivered.environmentId, yield* Clock.currentTimeMillis)),
+      ),
+    };
+    for (const follower of queue) {
+      if (follower.messageId === delivered.messageId) continue;
+      yield* storage("record-delivery", follower.messageId, () =>
+        threadOutboxManager.modify(follower.messageId, (current) => ({
+          ...current,
+          deliveredBehind,
+        })),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("[thread-outbox] could not record a delivery on a queued message", {
+            messageId: follower.messageId,
+            error: error.cause,
+          }),
+        ),
+      );
+    }
+  });
+
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
@@ -907,6 +997,17 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
+    if (yield* threadMovedOn(queuedMessage)) {
+      if (!hasAccess()) return;
+      return yield* restoreQueuedMessage(
+        queuedMessage,
+        initialMessages(
+          msg(
+            "Newer messages were sent in this thread before this one could be delivered. Send it again if it still applies.",
+          ),
+        ),
+      );
+    }
     const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
@@ -1109,6 +1210,7 @@ export function createThreadOutboxDelivery(): {
       );
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
+    yield* markDeliveredBehind(persistedMessage);
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
       deliveryRevision,
@@ -1599,8 +1701,13 @@ export function createThreadOutboxDelivery(): {
           Effect.ensuring(Effect.sync(() => finishDispatchingQueuedMessage(step.messageId))),
           Effect.uninterruptible,
         );
-        if (sent) clearRetry(step.messageId);
-        else scheduleRetry(step.messageId);
+        if (sent) {
+          failedMessageIds.delete(step.messageId);
+          clearRetry(step.messageId);
+        } else {
+          failedMessageIds.add(step.messageId);
+          scheduleRetry(step.messageId);
+        }
       }),
     );
 
@@ -1638,6 +1745,9 @@ export function createThreadOutboxDelivery(): {
     }
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);
+    }
+    for (const messageId of failedMessageIds) {
+      if (!queuedMessageIds.has(messageId)) failedMessageIds.delete(messageId);
     }
     for (const [messageId, release] of familyMounts) {
       if (!queuedMessageIds.has(messageId)) {

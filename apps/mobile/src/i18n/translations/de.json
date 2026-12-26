@@ -6069,6 +6069,7 @@
   "7c2deafa0f649acf": ["Entferne Anhänge aus dem Entwurf, bevor du diese Nachricht wiederherstellst. Nachrichten können höchstens ", ["max"], " Anhänge enthalten."],
   "4cbc877d12a5a1c1": "Die nicht gesendete Nachricht konnte nicht wiederhergestellt werden.",
   "ef1c884368ed50a4": "Die Nachricht konnte nicht gesendet werden.",
+  "a92b135796dc1fd3": "In diesem Thread wurden neuere Nachrichten gesendet, bevor diese zugestellt werden konnte. Sende sie erneut, wenn sie noch zutrifft.",
   "c47a7c5b9dbf582f": "Ein Anhang konnte nicht hochgeladen werden.",
   "a4ef3b14c4cb1d21": [
     [

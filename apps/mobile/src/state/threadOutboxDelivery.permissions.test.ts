@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
     readonly dispose: () => void;
   } | null,
   start: vi.fn(),
+  movedOn: vi.fn(),
   metadata: vi.fn(),
   runtime: vi.fn(),
   interaction: vi.fn(),
@@ -109,6 +110,7 @@ vi.mock("./threads", async () => {
   return {
     threadEnvironment: {
       startTurn: state.command(Effect, state.start),
+      movedOnSince: state.command(Effect, state.movedOn),
       updateMetadata: state.command(Effect, state.metadata),
       setRuntimeMode: state.command(Effect, state.runtime),
       setInteractionMode: state.command(Effect, state.interaction),
@@ -177,7 +179,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -283,6 +285,7 @@ beforeEach(() => {
     command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   }
   state.start.mockResolvedValue(AsyncResult.success({}));
+  state.movedOn.mockReset().mockResolvedValue(AsyncResult.success(false));
   state.prepare.mockReset().mockImplementation(({ attachments }) =>
     Effect.succeed({
       status: "ready",
@@ -682,6 +685,60 @@ describe("queued delivery timing", () => {
     await state.manager.enqueue(message({ createdAt: "2026-09-05T00:00:00.000Z" }));
     await runDrain();
     expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain("Keep this queued");
+  });
+
+  it("sends the next queued message after delivering the one ahead of it", async () => {
+    setOperateGrant("secondary", true);
+    const second = message({
+      messageId: MessageId.make("second"),
+      commandId: CommandId.make("second-command"),
+      createdAt: "2026-09-05T00:00:01.000Z",
+    });
+    await state.manager.enqueue(message());
+    await state.manager.enqueue(second);
+    const recorded: Array<unknown> = [];
+    state.start.mockImplementation(async () => {
+      recorded.push(remaining().find((queued) => queued.messageId === "second")?.deliveredBehind);
+      // The first delivery is now the thread's newest user message.
+      const delivered = "2026-09-05T03:00:00.000Z";
+      appAtomRegistry.set(state.threadShells, [
+        { ...state.thread, latestUserAuthoredMessageAt: delivered },
+      ]);
+      return AsyncResult.success({});
+    });
+    const delivered = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
+      if (remaining().length === 0) delivered.resolve();
+    });
+    startDelivery();
+    await delivered.promise.finally(release);
+    expect(state.start).toHaveBeenCalledTimes(2);
+    expect(state.movedOn).not.toHaveBeenCalled();
+    expect(recorded).toEqual([undefined, expect.objectContaining({ messageId: "message" })]);
+  });
+
+  it("asks the host before resending a message whose send failed", async () => {
+    setOperateGrant("secondary", true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    state.cleanups.push(() => vi.useRealTimers());
+    const connected = [{ environmentId: "secondary", connectionState: "connected" }];
+    state.cleanups.push(() => appAtomRegistry.set(environments, connected));
+    await state.manager.enqueue(message());
+    state.start.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Socket is not connected"))),
+    );
+    await runDrain();
+    expect(state.movedOn).not.toHaveBeenCalled();
+
+    state.movedOn.mockResolvedValue(AsyncResult.success(true));
+    appAtomRegistry.set(environments, [
+      { environmentId: "secondary", connectionState: "disconnected" },
+    ]);
+    await deliveryAfter(() => appAtomRegistry.set(environments, connected));
+    expect(state.movedOn).toHaveBeenCalledOnce();
+    expect(state.start).toHaveBeenCalledOnce();
     expect(remaining()).toEqual([]);
     expect(state.draftText).toContain("Keep this queued");
   });

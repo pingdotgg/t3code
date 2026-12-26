@@ -5891,6 +5891,7 @@
   "7c2deafa0f649acf": ["Remova os anexos do rascunho antes de restaurar esta mensagem. As mensagens podem conter no máximo ", ["max"], " anexos."],
   "4cbc877d12a5a1c1": "Não foi possível restaurar a mensagem não enviada.",
   "ef1c884368ed50a4": "Não foi possível enviar a mensagem.",
+  "a92b135796dc1fd3": "Mensagens mais recentes foram enviadas nesta conversa antes que esta pudesse ser entregue. Envie-a novamente se ainda fizer sentido.",
   "c47a7c5b9dbf582f": "Não foi possível enviar um anexo.",
   "a4ef3b14c4cb1d21": [
     [

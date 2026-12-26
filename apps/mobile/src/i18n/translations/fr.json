@@ -5953,6 +5953,7 @@
   "7c2deafa0f649acf": ["Retirez des pièces jointes du brouillon avant de restaurer ce message. Un message peut contenir au maximum ", ["max"], " pièces jointes."],
   "4cbc877d12a5a1c1": "Le message non envoyé n’a pas pu être restauré.",
   "ef1c884368ed50a4": "Le message n’a pas pu être envoyé.",
+  "a92b135796dc1fd3": "Des messages plus récents ont été envoyés dans ce fil avant que celui-ci puisse être remis. Renvoyez-le s’il est toujours d’actualité.",
   "c47a7c5b9dbf582f": "Une pièce jointe n’a pas pu être envoyée.",
   "a4ef3b14c4cb1d21": [
     [

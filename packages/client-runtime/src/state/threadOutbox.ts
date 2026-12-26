@@ -1,5 +1,9 @@
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  idleCompactionOf,
+  type OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -46,6 +50,71 @@ export function resolveThreadOutboxDeliveryAction(input: {
       : "wait";
   }
   return input.environmentConnected ? "send" : "wait";
+}
+
+/** Where a message this client still holds stands in its thread. Times are in the host's clock. */
+export interface QueuedThreadMessagePlace {
+  readonly messageId: MessageId;
+  readonly writtenAtMs: number;
+  /** The last message this client delivered ahead of it, and when the host confirmed that one. */
+  readonly behind?: { readonly messageId: MessageId; readonly atMs: number };
+}
+
+export type ThreadOutboxStaleness = "current" | "moved-on" | "ask";
+
+/**
+ * Whether someone wrote in the thread after a queued message, as far as its shell row can tell.
+ * "ask" when only the thread's messages can: the row is not synchronized, or it may show the
+ * message this client delivered ahead of the queued one.
+ */
+export function resolveThreadOutboxStaleness(
+  input: QueuedThreadMessagePlace & {
+    readonly rowCurrent: boolean;
+    readonly latestUserAuthoredMessageAt: string | null | undefined;
+  },
+): ThreadOutboxStaleness {
+  if (!input.rowCurrent) return "ask";
+  const latestMs = Date.parse(input.latestUserAuthoredMessageAt ?? "");
+  if (!(latestMs > input.writtenAtMs)) return "current";
+  if (input.behind === undefined) return "moved-on";
+  return latestMs > input.behind.atMs ? "ask" : "current";
+}
+
+/** The same question answered from the thread's messages, which name their authors. */
+export function threadMessagesMovedOn(
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      | "id"
+      | "role"
+      | "text"
+      | "createdBy"
+      | "creationSource"
+      | "scheduledTaskId"
+      | "idleCompaction"
+      | "createdAt"
+    >
+  >,
+  place: QueuedThreadMessagePlace,
+): boolean {
+  const behindId = place.behind?.messageId;
+  const behindMessage = messages.find((message) => message.id === behindId);
+  const sinceMs = Math.max(
+    place.writtenAtMs,
+    behindMessage === undefined
+      ? (place.behind?.atMs ?? place.writtenAtMs)
+      : DateTime.toEpochMillis(behindMessage.createdAt),
+  );
+  return messages.some(
+    (message) =>
+      message.role === "user" &&
+      message.createdBy === "user" &&
+      message.scheduledTaskId === undefined &&
+      idleCompactionOf(message) === undefined &&
+      message.id !== place.messageId &&
+      message.id !== behindId &&
+      DateTime.toEpochMillis(message.createdAt) > sinceMs,
+  );
 }
 
 function errorMessage(error: unknown): string | null {

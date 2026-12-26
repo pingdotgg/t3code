@@ -5927,6 +5927,7 @@
   "7c2deafa0f649acf": ["Quita adjuntos del borrador antes de restaurar este mensaje. Los mensajes pueden tener como máximo ", ["max"], " adjuntos."],
   "4cbc877d12a5a1c1": "No se pudo restaurar el mensaje sin enviar.",
   "ef1c884368ed50a4": "No se pudo enviar el mensaje.",
+  "a92b135796dc1fd3": "Se enviaron mensajes más recientes en este hilo antes de que este pudiera entregarse. Envíalo de nuevo si aún corresponde.",
   "c47a7c5b9dbf582f": "No se pudo subir un adjunto.",
   "a4ef3b14c4cb1d21": [
     [

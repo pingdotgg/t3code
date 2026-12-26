@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import { threadMessagesMovedOn, type QueuedThreadMessagePlace } from "../state/threadOutbox.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -461,6 +462,14 @@ const getProjection = (
     acceptPrunedOffWindowMessages: true,
     ...options,
   });
+
+/** Asks the host whether someone else wrote in the thread after a message this client still holds. */
+export const threadMovedOnSince = Effect.fn("EnvironmentCommands.threadMovedOnSince")(function* (
+  input: ThreadCommandInput & { readonly place: QueuedThreadMessagePlace },
+) {
+  const { messages } = yield* getProjection(input.threadId, { fields: ["messages"] });
+  return threadMessagesMovedOn(messages, input.place);
+});
 
 // A dispatch uses the mode at commit time. Replaying after a lost reply could start a
 // new run under permissions another client raised, so recovery only reads the original run.

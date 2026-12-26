@@ -6346,6 +6346,7 @@
   "7c2deafa0f649acf": ["Usuń załączniki ze szkicu przed przywróceniem tej wiadomości. Wiadomości mogą zawierać co najwyżej ", ["max"], " załączników."],
   "4cbc877d12a5a1c1": "Nie udało się przywrócić niewysłanej wiadomości.",
   "ef1c884368ed50a4": "Nie udało się wysłać wiadomości.",
+  "a92b135796dc1fd3": "Zanim ta wiadomość mogła zostać dostarczona, w tym wątku wysłano nowsze wiadomości. Wyślij ją ponownie, jeśli nadal jest aktualna.",
   "c47a7c5b9dbf582f": "Załącznika nie udało się wysłać.",
   "a4ef3b14c4cb1d21": [
     [
