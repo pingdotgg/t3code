@@ -132,7 +132,7 @@ import {
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   pullRequestEnvironment,
-  withObservedMergeability,
+  withObservedStatus,
   usePullRequestHostList,
   usePullRequestListStats,
   restoredPullRequestList,
@@ -189,7 +189,9 @@ function usePendingListEntries(
   const key = JSON.stringify(input);
   return useAtomValue(
     Atom.make((get) =>
-      (entries ?? []).flatMap((entry) => {
+      (entries ?? []).flatMap((held) => {
+        // Observed status comes first, so the listing's draft filter judges what the row shows.
+        const entry = withObservedStatus(get, held.environmentId, held);
         let readers = heldRowReaders.get(entry);
         if (readers === undefined) {
           readers = new Map();
@@ -200,8 +202,7 @@ function usePendingListEntries(
           reader = heldPullRequestListEntriesAtom(entry.environmentId, input, [entry]);
           readers.set(key, reader);
         }
-        const [row] = AsyncResult.getOrElse(get(reader), () => []);
-        return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
+        return AsyncResult.getOrElse(get(reader), () => []);
       }),
     ).pipe(
       // A detail answer records an observation for its row; unchanged rows must not re-render the page.

@@ -20,6 +20,8 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import {
   pullRequestArtifactPage,
+  pullRequestDraftEditedFor,
+  withKnownPullRequestDraft,
   type PullRequestArtifactPage,
   type PullRequestArtifactSelection,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -812,10 +814,7 @@ export function PullRequestScreen() {
   const liveChecksSupported = pullRequestChecksSupported && baseDetail !== null;
   const checksResult = useAtomValue(liveChecksSupported ? pullRequests.checks(target) : NO_CHECKS);
   const checks = AsyncResult.getOrElse(checksResult, () => null);
-  const pr = useMemo(
-    () => resolvePullRequestDetailChecks(baseDetail, checks, true),
-    [baseDetail, checks],
-  );
+  const draftEdited = useAtomValue(pullRequestDraftEditedFor(target.environmentId, target.input));
   const summary = useMemo(
     () =>
       params.initialSummary ??
@@ -834,6 +833,15 @@ export function PullRequestScreen() {
       params.projectId,
       params.repository,
     ],
+  );
+  const pr = useMemo(
+    () =>
+      withKnownPullRequestDraft(
+        resolvePullRequestDetailChecks(baseDetail, checks, true),
+        summary,
+        draftEdited,
+      ),
+    [baseDetail, checks, summary, draftEdited],
   );
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));

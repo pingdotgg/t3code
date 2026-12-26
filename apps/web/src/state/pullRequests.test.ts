@@ -57,7 +57,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 import { environmentProjects } from "./projects";
 import {
   deriveSavedPullRequestSummaries,
-  withObservedMergeability,
+  withObservedStatus,
   newestPullRequestObservation,
   observedPullRequestSummary,
   observePullRequestChecks,
@@ -67,6 +67,7 @@ import {
   rememberPullRequestListAnswer,
   restorePullRequestList,
   threadPullRequestLinkToSummary,
+  withLaterObservedChecks,
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";
@@ -144,6 +145,17 @@ describe("pull request summary cache", () => {
     expect(newestPullRequestSummary(saved, draftBefore)).toBe(saved);
     expect(newestPullRequestSummary(saved, draftAfter)).toBe(draftAfter);
     expect(newestPullRequestSummary(saved, draftUnstamped)).toBe(draftUnstamped);
+  });
+
+  it("keeps a checks read made after the saved link that outranks older metadata", () => {
+    const saved = summary({ checksState: "pending", observedAt: 100 });
+    const later = { checksState: "passing" as const, readAt: 120, observedAt: 0 };
+
+    expect(withLaterObservedChecks(saved, later)?.checksState).toBe("passing");
+    expect(withLaterObservedChecks(saved, { ...later, state: "closed" })?.state).toBe("closed");
+    expect(withLaterObservedChecks(saved, { ...later, readAt: 80 })).toBe(saved);
+    const merged = summary({ state: "merged", observedAt: 100 });
+    expect(withLaterObservedChecks(merged, { ...later, state: "open" })?.state).toBe("merged");
   });
 
   it("keeps known status when a newer snapshot omits it, and clears it when told to", () => {
@@ -336,7 +348,7 @@ describe("pull request list answers across a reload", () => {
     Effect.gen(function* () {
       const row = { ...listEntry(42), mergeability: "unknown" as const, observedAt: 10 };
       const read = (entry: PullRequestListEntry) =>
-        withObservedMergeability((atom) => registry.get(atom), local, entry);
+        withObservedStatus((atom) => registry.get(atom), local, entry);
       const detail = observations.handlers!.detail!;
       const target = { environmentId: local, input: row };
       yield* detail(
@@ -356,6 +368,21 @@ describe("pull request list answers across a reload", () => {
         registry,
       );
       expect(read(conflicting).mergeability).toBe("mergeable");
+    }),
+  );
+
+  effectIt.effect("a held draft row shows a later detail read that found it published", () =>
+    Effect.gen(function* () {
+      const row = { ...listEntry(44), isDraft: true, observedAt: 10 };
+      const read = (entry: PullRequestListEntry) =>
+        withObservedStatus((atom) => registry.get(atom), local, entry);
+      yield* observations.handlers!.detail!(
+        { environmentId: local, input: row },
+        { ...openMergeRequest, ...row, isDraft: false, observedAt: 20 },
+        registry,
+      );
+      expect(read(row).isDraft).toBe(false);
+      expect(read({ ...row, observedAt: 30 }).isDraft).toBe(true);
     }),
   );
 
@@ -389,9 +416,9 @@ describe("pull request list answers across a reload", () => {
           { ...openMergeRequest, ...row, repository, mergeability: "conflicting" },
           registry,
         );
-        expect(
-          withObservedMergeability((atom) => registry.get(atom), local, row).mergeability,
-        ).toBe("conflicting");
+        expect(withObservedStatus((atom) => registry.get(atom), local, row).mergeability).toBe(
+          "conflicting",
+        );
       } finally {
         projectLookup.mockRestore();
       }

@@ -4,7 +4,7 @@ import {
   createPullRequestStackAtomFamily,
   patchPullRequestListEntries,
   pullRequestPendingEditsAtom,
-  withObservedPullRequestMergeability,
+  withObservedPullRequestStatus,
 } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestListInput, PullRequestRef } from "@t3tools/contracts/pullRequest";
@@ -118,7 +118,13 @@ export const composerPullRequests = createPullRequestEnvironmentAtoms(connection
         if (listing === undefined || listing[0] !== target.environmentId) continue;
         registry.update(atom as Atom.Writable<PullRequestListPages | null>, (pages) => {
           if (pages === null) return pages;
-          const entries = withObservedPullRequestMergeability(pages.entries, target.input, value);
+          const entries = withObservedPullRequestStatus(
+            listing[1],
+            pages.entries,
+            target.input,
+            value,
+            registry.get(pullRequestPendingEditsAtom(target.environmentId)),
+          );
           return entries === pages.entries ? pages : { ...pages, entries };
         });
       }

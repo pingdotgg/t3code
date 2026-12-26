@@ -425,6 +425,7 @@ export const make = Effect.gen(function* () {
           state: pullRequest.state,
           isDraft: pullRequest.isDraft,
           createdAt: pullRequest.createdAt,
+          updatedAt: pullRequest.updatedAt,
         })),
       ),
 

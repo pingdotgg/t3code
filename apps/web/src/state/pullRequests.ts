@@ -11,6 +11,7 @@ import {
   applyPullRequestSummaryEdits,
   acceptsObservedMergeability,
   comparePullRequestSummaries,
+  withNewerPullRequestDraft,
   createLinkedPullRequestSummaryAtomFamily,
   newestPullRequestSummary,
   createPullRequestEnvironmentAtoms,
@@ -36,6 +37,7 @@ import {
   type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestRef,
+  type PullRequestState,
   type PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -205,6 +207,8 @@ export function newestPullRequestObservation(
 
 export interface ObservedPullRequestChecks {
   readonly checksState: PullRequestChecksState | null;
+  /** The pull request's state as the checks read saw it; a summary's own checks carry none. */
+  readonly state?: PullRequestState;
   /** Server read time, when the server reports one. */
   readonly readAt: number | undefined;
   /** Client arrival time. */
@@ -235,13 +239,14 @@ const observedMetadataAtom = Atom.family((key: string) =>
   Atom.make((get) => get(pullRequestObservationsAtom(key)).metadata?.summary),
 );
 
-const observedMergeabilityRows = new WeakMap<
+const observedStatusRows = new WeakMap<
   PullRequestListEntry,
   WeakMap<PullRequestSummary, PullRequestListEntry>
 >();
 
-// A detail read can settle a conflict while the page still holds an older list or continuation.
-export function withObservedMergeability<Entry extends PullRequestListEntry>(
+// A detail read can settle a conflict or publish a draft while the page still holds an older list
+// or continuation.
+export function withObservedStatus<Entry extends PullRequestListEntry>(
   get: <A>(atom: Atom.Atom<A>) => A,
   environmentId: EnvironmentId,
   entry: Entry,
@@ -251,18 +256,22 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
     ? entry
     : pullRequestObservationReference(entry, projectRepositoryIdentity(get, environmentId, entry));
   const summary = get(observedMetadataAtom(pullRequestSummaryKey(environmentId, reference)));
-  if (summary?.mergeability === undefined || !acceptsObservedMergeability(entry, summary)) {
-    return entry;
-  }
+  if (summary === undefined) return entry;
+  const mergeability =
+    summary.mergeability !== undefined && acceptsObservedMergeability(entry, summary)
+      ? summary.mergeability
+      : entry.mergeability;
+  const { isDraft } = withNewerPullRequestDraft(entry, summary);
+  if (mergeability === entry.mergeability && isDraft === entry.isDraft) return entry;
   // The same row for the same observation, so list readers can compare rows by identity.
-  let bySummary = observedMergeabilityRows.get(entry);
+  let bySummary = observedStatusRows.get(entry);
   if (bySummary === undefined) {
     bySummary = new WeakMap();
-    observedMergeabilityRows.set(entry, bySummary);
+    observedStatusRows.set(entry, bySummary);
   }
   let row = bySummary.get(summary) as Entry | undefined;
   if (row === undefined) {
-    row = { ...entry, mergeability: summary.mergeability };
+    row = { ...entry, mergeability, isDraft };
     bySummary.set(summary, row);
   }
   return row;
@@ -586,6 +595,7 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
         (current) =>
           observePullRequestChecks(current, {
             checksState: pullRequestChecksState(checks.checks),
+            state: checks.state,
             readAt: checks.observedAt,
             observedAt,
           }),
@@ -796,6 +806,24 @@ function restoreSharedPullRequestDetail(
   return detail;
 }
 
+/**
+ * Checks are reread more often than the rest, so a saved link or stored detail that outranks the
+ * observed metadata still takes a checks read made after it, and the state that read saw.
+ */
+export function withLaterObservedChecks(
+  summary: PullRequestSummary | null,
+  checks: ObservedPullRequestChecks | null,
+): PullRequestSummary | null {
+  if (summary === null || checks === null) return summary;
+  const readAt = checks.readAt ?? checks.observedAt;
+  if (summary.observedAt === undefined || readAt <= summary.observedAt) return summary;
+  const state =
+    checks.state === undefined || summary.state === "merged" ? summary.state : checks.state;
+  return state === summary.state && checks.checksState === summary.checksState
+    ? summary
+    : { ...summary, state, checksState: checks.checksState };
+}
+
 const emptyPullRequestSummaryAtom = Atom.make(null);
 
 const sharedPullRequestSummaries = Atom.family((key: string) => {
@@ -807,9 +835,10 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
   return Atom.make((get) => {
     const identity = projectRepositoryIdentity(get, environmentId, reference);
     const observationReference = pullRequestObservationReference(reference, identity);
-    const observed = observedPullRequestSummary(
-      get(pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference))),
+    const observations = get(
+      pullRequestObservationsAtom(pullRequestSummaryKey(environmentId, observationReference)),
     );
+    const observed = observedPullRequestSummary(observations);
     const saved = get(
       savedPullRequestSummaryAtom(savedPullRequestKey(environmentId, observationReference)),
     );
@@ -817,7 +846,9 @@ const sharedPullRequestSummaries = Atom.family((key: string) => {
       ? restoreSharedPullRequestDetail(environmentId, reference, observationReference, identity)
       : null;
     const remembered = newestPullRequestSummary(saved, cached);
-    const summary = newestPullRequestSummary(remembered, observed);
+    const newest = newestPullRequestSummary(remembered, observed);
+    const summary =
+      newest === observed ? newest : withLaterObservedChecks(newest, observations.checks);
     const withDraft =
       summary !== null && summary.isDraft === undefined && remembered?.isDraft !== undefined
         ? { ...summary, isDraft: remembered.isDraft }

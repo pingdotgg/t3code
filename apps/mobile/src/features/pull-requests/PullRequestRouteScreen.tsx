@@ -63,6 +63,8 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   pullRequestArtifactPage,
+  pullRequestDraftEditedFor,
+  withKnownPullRequestDraft,
   type PullRequestArtifactPage,
   type PullRequestArtifactSelection,
 } from "@t3tools/client-runtime/state/pull-requests";
@@ -610,8 +612,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
-  const pr = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
+  const pr = withKnownPullRequestDraft(
+    usePullRequestLiveChecks(params, result.data),
+    summary,
+    useAtomValue(pullRequestDraftEditedFor(target.environmentId, target.input)),
+  );
   const identity = pr ?? summary;
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
   const artifacts = useMemo(

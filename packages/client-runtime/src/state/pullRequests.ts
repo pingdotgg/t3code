@@ -599,26 +599,69 @@ export function reconcileThreadPullRequestSnapshots(
   return changed ? next : links;
 }
 
+type PullRequestDraftReading = Pick<PullRequestSummary, "state" | "observedAt"> & {
+  readonly isDraft?: boolean | undefined;
+  readonly updatedAt?: string | undefined;
+};
+
 /**
  * `shown` with the draft flag of `known` when that is the later reading of the same open pull
  * request. Readings that cannot be ordered leave `shown` as it is.
  */
-export function withNewerPullRequestDraft<
-  T extends PullRequestStatusOrder & { readonly isDraft?: boolean | undefined },
->(
+export function withNewerPullRequestDraft<T extends PullRequestDraftReading>(
   shown: T,
-  known: (PullRequestStatusOrder & { readonly isDraft?: boolean | undefined }) | null,
+  known: PullRequestDraftReading | null | undefined,
 ): T {
   if (
-    known === null ||
+    known == null ||
     known.isDraft === undefined ||
     known.isDraft === shown.isDraft ||
     known.state !== "open" ||
     shown.state !== "open" ||
-    comparePullRequestSummaries(shown, known) <= 0
+    known.updatedAt === undefined ||
+    shown.updatedAt === undefined ||
+    comparePullRequestSummaries(
+      { ...shown, updatedAt: shown.updatedAt },
+      { ...known, updatedAt: known.updatedAt },
+    ) <= 0
   )
     return shown;
   return { ...shown, isDraft: known.isDraft };
+}
+
+const draftEditedByPullRequest = Atom.family((key: string) => {
+  const pending = pendingEditsByPullRequest(key);
+  return Atom.make(
+    (get): boolean =>
+      get(pending).some((edit) => edit.isDraft !== undefined || edit.state !== undefined) ||
+      Option.getOrElse(get.self<boolean>(), () => false),
+  );
+});
+const neverDraftEdited = Atom.make(false);
+
+/**
+ * Whether the user changed this pull request's draft flag or state while a reader was mounted.
+ * A reading taken before that write must then no longer overrule what the reader shows.
+ */
+export function pullRequestDraftEditedFor(
+  environmentId: EnvironmentId | null,
+  reference: PullRequestRef | null,
+): Atom.Atom<boolean> {
+  return environmentId === null || reference === null
+    ? neverDraftEdited
+    : draftEditedByPullRequest(JSON.stringify([environmentId, pullRequestReference(reference)]));
+}
+
+/**
+ * A stored detail with the draft flag known when its screen opened, for as long as the host has
+ * not answered and the user has not changed it.
+ */
+export function withKnownPullRequestDraft<T extends PullRequestDraftReading>(
+  shown: T | null,
+  known: PullRequestDraftReading | null | undefined,
+  edited: boolean,
+): T | null {
+  return shown === null || edited ? shown : withNewerPullRequestDraft(shown, known);
 }
 
 export function applyPullRequestSummaryEdits(
@@ -740,22 +783,28 @@ export function acceptsObservedMergeability(
   return order > 0 || (order === 0 && entry.observedAt === undefined);
 }
 
-/** Listing rows with a detail read's newer merge verdict; the same array when none change. */
-export function withObservedPullRequestMergeability<Entry extends PullRequestListEntry>(
+/**
+ * Listing rows with a detail read's newer merge verdict and draft flag, without the rows the
+ * listing's draft filter then leaves out. The same array when none change.
+ */
+export function withObservedPullRequestStatus<Entry extends PullRequestListEntry>(
+  input: PullRequestListInput,
   entries: ReadonlyArray<Entry>,
   reference: PullRequestRef,
   observed: PullRequestSummary,
+  pending: ReadonlyArray<PullRequestPendingEdit> = [],
 ): ReadonlyArray<Entry> {
   let changed = false;
-  const next = entries.map((entry) => {
-    if (
-      !samePullRequest(entry, reference) ||
-      observed.mergeability === undefined ||
-      !acceptsObservedMergeability(entry, observed)
-    )
-      return entry;
+  const next = entries.flatMap((entry): Entry[] => {
+    if (!samePullRequest(entry, reference)) return [entry];
+    const merged =
+      observed.mergeability !== undefined && acceptsObservedMergeability(entry, observed)
+        ? { ...entry, mergeability: observed.mergeability }
+        : entry;
+    const row = withNewerPullRequestDraft(merged, observed);
+    if (row === entry) return [entry];
     changed = true;
-    return { ...entry, mergeability: observed.mergeability };
+    return row === merged || listKeeps(input, row, pending) ? [row] : [];
   });
   return changed ? next : entries;
 }
@@ -847,7 +896,13 @@ function actionPatchedQuery<Input, A, E>(
       pending: ReadonlyArray<PullRequestPendingEdit>,
     ) => A | "refresh";
     /** Applies a server detail answer of a pull request this reader concerns. */
-    readonly observeDetail?: (value: A, reference: PullRequestRef, detail: PullRequestSummary) => A;
+    readonly observeDetail?: (
+      input: Input,
+      value: A,
+      reference: PullRequestRef,
+      detail: PullRequestSummary,
+      pending: ReadonlyArray<PullRequestPendingEdit>,
+    ) => A;
     /** Fields the reply lacks also changed, so the patched value shows while a read fetches them. */
     readonly rereads?: (value: A, reply: PullRequestSummary) => boolean;
     /** Re-read when the host's reply did not carry the pull request. */
@@ -890,7 +945,13 @@ function actionPatchedQuery<Input, A, E>(
           return;
         const shown = loadedValue<A>(registry, atom);
         if (Option.isNone(shown)) return;
-        const next = observeDetail(shown.value, reference, detail);
+        const next = observeDetail(
+          target.input,
+          shown.value,
+          reference,
+          detail,
+          registry.get(pullRequestPendingEditsAtom(environmentId)),
+        );
         if (next !== shown.value)
           registry.update(
             atom,
@@ -2048,8 +2109,14 @@ export function createPullRequestEnvironmentAtoms<R, E>(
             input.host.toLowerCase() === reference.host.toLowerCase()),
         refreshedByServer: (input) => input.cursors === undefined,
         patch: patchListWithReply,
-        observeDetail: (value, reference, detail) => {
-          const entries = withObservedPullRequestMergeability(value.entries, reference, detail);
+        observeDetail: (input, value, reference, detail, pending) => {
+          const entries = withObservedPullRequestStatus(
+            input,
+            value.entries,
+            reference,
+            detail,
+            pending,
+          );
           return entries === value.entries ? value : { ...value, entries };
         },
         edit: (input, value, edits, pending) => {

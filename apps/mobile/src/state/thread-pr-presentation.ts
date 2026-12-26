@@ -443,6 +443,7 @@ export function knownPullRequestSummary(
           repository: link.repository,
           number: link.number,
           url: link.url,
+          observedAt: Date.parse(snapshot.syncedAt),
         },
         Date.parse(snapshot.syncedAt),
       );

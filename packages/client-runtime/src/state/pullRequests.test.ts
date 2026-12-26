@@ -1,4 +1,5 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import { expect, it } from "@effect/vitest";
 
 import {
@@ -11,7 +12,9 @@ import {
   pullRequestRefreshMatchesStack,
   reconcileThreadPullRequestSnapshots,
   recordPullRequestObservation,
+  withKnownPullRequestDraft,
   withNewerPullRequestDraft,
+  withObservedPullRequestStatus,
 } from "./pullRequests.ts";
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
@@ -673,4 +676,39 @@ it("takes the draft flag of a later reading of the same open pull request, and n
   expect(withNewerPullRequestDraft(stored, { ...answered(false, 200), state: "closed" })).toBe(
     stored,
   );
+});
+
+it("leaves a stored detail alone once the user has changed its draft flag", () => {
+  const stored = answered(true, 100);
+  const known = answered(false, 200);
+  expect(withKnownPullRequestDraft(stored, known, false)?.isDraft).toBe(false);
+  expect(withKnownPullRequestDraft(stored, known, true)).toBe(stored);
+});
+
+it("gives a held list row a later detail's draft flag and applies the draft filter to it", () => {
+  const projectId = ProjectId.make("project-1");
+  const reference = { projectId, host: "dev.azure.com", repository: "acme/web/widget", number: 42 };
+  const row = {
+    ...reference,
+    ...answered(true, 100),
+    mergeability: "mergeable",
+    headBranch: "improve-widget",
+    baseBranch: "main",
+  } as unknown as PullRequestListEntry;
+  const detail = { ...row, ...answered(false, 200) } as unknown as PullRequestSummary;
+
+  expect(
+    withObservedPullRequestStatus({ state: "open" }, [row], reference, detail)[0]?.isDraft,
+  ).toBe(false);
+  expect(
+    withObservedPullRequestStatus(
+      { state: "open", filters: { draft: "only" } },
+      [row],
+      reference,
+      detail,
+    ),
+  ).toEqual([]);
+  const older = { ...detail, observedAt: 50 };
+  const rows = [row];
+  expect(withObservedPullRequestStatus({ state: "open" }, rows, reference, older)).toBe(rows);
 });
