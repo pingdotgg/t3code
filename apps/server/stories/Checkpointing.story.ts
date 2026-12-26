@@ -57,6 +57,47 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
     },
   );
 
+  it.effect("shows, protects and stops background work that a rewind kept running", () => {
+    const keeps = Story.make({
+      name: "rollback-kept-work",
+      providers: { codex: { driver: "codex", rollbackKeepsBackgroundWork: true } },
+    });
+    const t1 = Thread.ref("rollback-kept-work");
+    return keeps(
+      Story.runningTurn(t1, "start a review in the background"),
+      Story.emit(Provider.backgroundTasks(t1, [{ taskId: "review", kind: "subagent" }])),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "discarded")),
+      Story.turnStarts(t1, "discarded"),
+      Story.emit(Provider.turnCompleted(t1)),
+
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.succeed(Provider.rollbackThread),
+      Story.runs(t1, ["completed", "rolled_back"]),
+      Story.shell(t1, (shell) => {
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.map((task) => task.taskId),
+          ["review"],
+        );
+      }),
+
+      Story.when(Thread.settle(t1)),
+      Story.rejected("OrchestratorDispatchError", /is still running background agents/),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["completed", "rolled_back"]),
+
+      Story.when(Thread.send(t1, "next")),
+      Story.turnStarts(t1, "next"),
+      Story.projection(t1, (p) => {
+        assert.isUndefined(p.providerThreads[0]?.rollbackKeptBackgroundWork);
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("forgets context usage measured before a rewind to the thread start", () => {
     const t1 = Thread.ref("rollback-context-usage");
     return story(
