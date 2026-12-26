@@ -26,6 +26,9 @@ interface MediaVideoPlayerProps {
   readonly stateClassName?: string | undefined;
   readonly style?: CSSProperties | undefined;
   readonly copyMarkdown?: string | undefined;
+  readonly onNaturalDimensions?:
+    | ((dimensions: { readonly width: number; readonly height: number }) => void)
+    | undefined;
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly actionsSource?: MediaActionSource | undefined;
 }
@@ -45,6 +48,7 @@ export function MediaVideoPlayer({
   stateClassName,
   style,
   copyMarkdown,
+  onNaturalDimensions,
   onRetry,
   actionsSource,
 }: MediaVideoPlayerProps) {
@@ -204,6 +208,9 @@ export function MediaVideoPlayer({
             // Chromium can play just the audio of an unsupported video without firing an error.
             setAudioOnlySrc(video.videoWidth === 0 && video.videoHeight === 0 ? src : null);
             prepareVideoFirstFrame(video);
+            if (video.videoWidth > 0 && video.videoHeight > 0) {
+              onNaturalDimensions?.({ width: video.videoWidth, height: video.videoHeight });
+            }
             if (sourceRevision !== null) setPlaybackSource({ src, revision: sourceRevision });
           }}
           onResize={(event) => {

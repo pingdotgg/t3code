@@ -19,7 +19,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
 const PILL = {
@@ -61,7 +61,9 @@ export function ReactionPills(props: {
           <View
             layout={PILL}
             style={{
-              background: reaction.viewerHasReacted ? `${theme.primary}1a` : theme.groupedCard,
+              background: reaction.viewerHasReacted
+                ? colorWithAlpha(theme.primary, 0x1a / 255)
+                : theme.groupedCard,
               cornerRadius: 16,
               borderColor: reaction.viewerHasReacted ? theme.primary : theme.borderSubtle,
             }}
