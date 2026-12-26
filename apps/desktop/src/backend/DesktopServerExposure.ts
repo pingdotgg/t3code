@@ -41,8 +41,7 @@ interface ResolvedDesktopServerExposure {
   readonly bindHost: string;
   readonly localHttpUrl: string;
   readonly localWsUrl: string;
-  readonly endpointUrl: string | null;
-  readonly advertisedHost: string | null;
+  readonly lanEndpoints: readonly { readonly host: string; readonly url: string }[];
 }
 
 interface DesktopAdvertisedEndpointInput {
@@ -94,29 +93,34 @@ const isHttpsEndpointUrl = (value: string): boolean => {
   }
 };
 
-const resolveLanAdvertisedHost = (
+// An isolated br-* bridge may precede the NIC in the OS interface list.
+const lanInterfacePriority = (name: string) => {
+  if (isHostOnlyInterface(name)) return 2;
+  return name.startsWith("br-") ? 1 : 0;
+};
+
+const resolveLanEndpoints = (
   networkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces,
+  port: number,
   explicitHost: string | undefined,
-): string | null => {
+): ResolvedDesktopServerExposure["lanEndpoints"] => {
+  const hosts = new Set<string>();
   const normalizedExplicitHost = normalizeOptionalHost(explicitHost);
   if (normalizedExplicitHost) {
-    return normalizedExplicitHost;
+    hosts.add(normalizedExplicitHost);
   }
 
-  const lanAddresses = Object.entries(networkInterfaces).flatMap(([name, addresses]) =>
-    (addresses ?? [])
-      .filter(
-        (address) =>
-          !address.internal && address.family === "IPv4" && isUsableLanIpv4Address(address.address),
-      )
-      .map((address) => ({ name, address: address.address })),
+  const interfaces = Object.entries(networkInterfaces).toSorted(
+    ([left], [right]) => lanInterfacePriority(left) - lanInterfacePriority(right),
   );
-  // An isolated `br-*` bridge can be listed before the NIC, so `br-*` is the last real choice.
-  const preferred =
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name) && !name.startsWith("br-")) ??
-    lanAddresses.find(({ name }) => !isHostOnlyInterface(name)) ??
-    lanAddresses[0];
-  return preferred?.address ?? null;
+  for (const [, addresses] of interfaces) {
+    for (const { address, family, internal } of addresses ?? []) {
+      if (!internal && family === "IPv4" && isUsableLanIpv4Address(address)) {
+        hosts.add(address);
+      }
+    }
+  }
+  return Array.from(hosts, (host) => ({ host, url: `http://${host}:${port}` }));
 };
 
 const resolveDesktopServerExposure = (input: {
@@ -134,23 +138,20 @@ const resolveDesktopServerExposure = (input: {
       bindHost: DESKTOP_LOOPBACK_HOST,
       localHttpUrl,
       localWsUrl,
-      endpointUrl: null,
-      advertisedHost: null,
+      lanEndpoints: [],
     };
   }
-
-  const advertisedHost = resolveLanAdvertisedHost(
-    input.networkInterfaces,
-    input.advertisedHostOverride,
-  );
 
   return {
     mode: input.mode,
     bindHost: DESKTOP_LAN_BIND_HOST,
     localHttpUrl,
     localWsUrl,
-    endpointUrl: advertisedHost ? `http://${advertisedHost}:${input.port}` : null,
-    advertisedHost,
+    lanEndpoints: resolveLanEndpoints(
+      input.networkInterfaces,
+      input.port,
+      input.advertisedHostOverride,
+    ),
   };
 };
 
@@ -186,15 +187,15 @@ const resolveDesktopCoreAdvertisedEndpoints = (
     }),
   ];
 
-  if (input.exposure.endpointUrl) {
+  for (const [index, endpoint] of input.exposure.lanEndpoints.entries()) {
     endpoints.push(
       createDesktopEndpoint({
-        id: `desktop-lan:${input.exposure.endpointUrl}`,
+        id: `desktop-lan:${endpoint.url}`,
         label: "Local network",
-        httpBaseUrl: input.exposure.endpointUrl,
+        httpBaseUrl: endpoint.url,
         reachability: "lan",
         status: "available",
-        isDefault: true,
+        isDefault: index === 0,
         description: "Reachable from devices on the same network.",
       }),
     );
@@ -296,16 +297,10 @@ export class DesktopServerExposure extends Context.Service<
   }
 >()("@t3tools/desktop/backend/DesktopServerExposure") {}
 
-interface RuntimeState {
+interface RuntimeState extends ResolvedDesktopServerExposure {
   readonly requestedMode: DesktopServerExposureMode;
-  readonly mode: DesktopServerExposureMode;
   readonly port: number;
-  readonly bindHost: string;
-  readonly localHttpUrl: string;
-  readonly localWsUrl: string;
   readonly httpBaseUrl: URL;
-  readonly endpointUrl: Option.Option<string>;
-  readonly advertisedHost: Option.Option<string>;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
 }
@@ -329,8 +324,8 @@ const initialRuntimeState = (): RuntimeState =>
 
 const toContractState = (state: RuntimeState): DesktopServerExposureState => ({
   mode: state.mode,
-  endpointUrl: Option.getOrNull(state.endpointUrl),
-  advertisedHost: Option.getOrNull(state.advertisedHost),
+  endpointUrl: state.lanEndpoints[0]?.url ?? null,
+  advertisedHost: state.lanEndpoints[0]?.host ?? null,
   tailscaleServeEnabled: state.tailscaleServeEnabled,
   tailscaleServePort: state.tailscaleServePort,
 });
@@ -343,15 +338,6 @@ const toBackendConfig = (state: RuntimeState): DesktopServerExposureBackendConfi
   tailscaleServePort: state.tailscaleServePort,
 });
 
-const toResolvedExposure = (state: RuntimeState): ResolvedDesktopServerExposure => ({
-  mode: state.mode,
-  bindHost: state.bindHost,
-  localHttpUrl: state.localHttpUrl,
-  localWsUrl: state.localWsUrl,
-  endpointUrl: Option.getOrNull(state.endpointUrl),
-  advertisedHost: Option.getOrNull(state.advertisedHost),
-});
-
 function runtimeStateFromResolvedExposure(input: {
   readonly requestedMode: DesktopServerExposureMode;
   readonly settings: DesktopAppSettings.DesktopSettings;
@@ -360,14 +346,9 @@ function runtimeStateFromResolvedExposure(input: {
 }): RuntimeState {
   return {
     requestedMode: input.requestedMode,
-    mode: input.exposure.mode,
+    ...input.exposure,
     port: input.port,
-    bindHost: input.exposure.bindHost,
-    localHttpUrl: input.exposure.localHttpUrl,
-    localWsUrl: input.exposure.localWsUrl,
     httpBaseUrl: new URL(input.exposure.localHttpUrl),
-    endpointUrl: Option.fromNullishOr(input.exposure.endpointUrl),
-    advertisedHost: Option.fromNullishOr(input.exposure.advertisedHost),
     tailscaleServeEnabled: input.settings.tailscaleServeEnabled,
     tailscaleServePort: input.settings.tailscaleServePort,
   };
@@ -389,7 +370,7 @@ function resolveRuntimeState(input: {
   });
   const unavailable =
     input.requestedMode === "network-accessible" &&
-    exposure.endpointUrl === null &&
+    exposure.lanEndpoints.length === 0 &&
     !Object.values(input.networkInterfaces).some((addresses) =>
       addresses?.some(
         (address) =>
@@ -410,7 +391,7 @@ function resolveRuntimeState(input: {
 
 // A network-accessible backend binds every interface, so a new Wi-Fi network
 // or DHCP lease changes only the address worth advertising, not the binding.
-const withCurrentAdvertisedHost = (
+const withCurrentLanEndpoints = (
   state: RuntimeState,
   networkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces,
   advertisedHostOverride: Option.Option<string>,
@@ -418,17 +399,13 @@ const withCurrentAdvertisedHost = (
   if (state.mode !== "network-accessible") {
     return state;
   }
-  const override = Option.getOrUndefined(advertisedHostOverride);
-  const exposure = resolveDesktopServerExposure({
-    mode: state.mode,
-    port: state.port,
-    networkInterfaces,
-    ...(override ? { advertisedHostOverride: override } : {}),
-  });
   return {
     ...state,
-    endpointUrl: Option.fromNullishOr(exposure.endpointUrl),
-    advertisedHost: Option.fromNullishOr(exposure.advertisedHost),
+    lanEndpoints: resolveLanEndpoints(
+      networkInterfaces,
+      state.port,
+      Option.getOrUndefined(advertisedHostOverride),
+    ),
   };
 };
 
@@ -496,7 +473,7 @@ export const make = Effect.gen(function* () {
   const readCurrentState = (currentNetworkInterfaces: DesktopNetworkInterfaces.NetworkInterfaces) =>
     Ref.get(stateRef).pipe(
       Effect.map((state) =>
-        withCurrentAdvertisedHost(state, currentNetworkInterfaces, config.desktopLanHostOverride),
+        withCurrentLanEndpoints(state, currentNetworkInterfaces, config.desktopLanHostOverride),
       ),
     );
 
@@ -607,7 +584,7 @@ export const make = Effect.gen(function* () {
     const state = yield* readCurrentState(currentNetworkInterfaces);
     const coreEndpoints = resolveDesktopCoreAdvertisedEndpoints({
       port: state.port,
-      exposure: toResolvedExposure(state),
+      exposure: state,
       customHttpsEndpointUrls: config.desktopHttpsEndpointUrls,
     });
 

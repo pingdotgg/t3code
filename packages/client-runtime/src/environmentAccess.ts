@@ -415,7 +415,7 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
     return "desktop-core:loopback:http";
   }
   if (endpoint.id.startsWith("desktop-lan:")) {
-    return "desktop-core:lan:http";
+    return `desktop-core:lan:http:${new URL(endpoint.httpBaseUrl).hostname}`;
   }
   if (endpoint.id.startsWith("tailscale-ip:")) {
     return "tailscale:ip:http";
@@ -529,7 +529,7 @@ function endpointShareHint(endpoint: AdvertisedEndpoint, url: string, resolve: M
   }
   switch (endpoint.reachability) {
     case "lan":
-      return resolve(msg("Devices on the same network"));
+      return `${new URL(endpoint.httpBaseUrl).hostname} · ${resolve(msg("Devices on the same network"))}`;
     case "private-network":
       return resolve(msg("Devices on your private network"));
     case "public":
@@ -541,7 +541,7 @@ function endpointShareHint(endpoint: AdvertisedEndpoint, url: string, resolve: M
 
 export interface PairingShareOption {
   readonly id: string;
-  /** Unique for VPN addresses, shared by type otherwise; used only to match the saved default. */
+  /** Unique for desktop LAN and VPN addresses, shared by type otherwise; used only to match the saved default. */
   readonly preferenceKey: string;
   readonly label: string;
   /** Carries the credential. */
