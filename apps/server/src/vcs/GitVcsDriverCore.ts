@@ -6538,6 +6538,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "-c",
             "i18n.commitEncoding=UTF-8",
             "commit",
+            "--cleanup=whitespace",
             "-m",
             subject,
           ];
