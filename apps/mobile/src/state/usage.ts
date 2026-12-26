@@ -8,6 +8,7 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
 import {
+  decodeUsageEnvironments,
   refreshUsage,
   usageSummaryInput,
   withoutUsageProviders,
@@ -25,6 +26,7 @@ import { use, useCallback, useMemo } from "react";
 import { useAtomValueWhileVisible } from "../features/home/home-route-visibility";
 import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-context";
 import { appAtomRegistry } from "./atom-registry";
+import { mobilePreferencesAtom } from "./preferences";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
@@ -40,6 +42,15 @@ export interface EnvironmentUsageStatus {
   readonly error: string | null;
   readonly summary: UsageSummary | null;
 }
+
+const savedUsageEnvironmentsAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences) ? preferences.value.usageEnvironments : null;
+});
+export const usageEnvironmentIdsAtom = Atom.map(
+  savedUsageEnvironmentsAtom,
+  decodeUsageEnvironments,
+);
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  decodeUsageEnvironments,
   refreshUsage,
   usageSummaryInput,
   withoutUsageProviders,
@@ -26,6 +27,7 @@ import { useMemo } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
 import { environmentPresentations } from "./environments.ts";
+import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   environmentSession,
@@ -45,6 +47,11 @@ export interface EnvironmentUsageStatus {
   readonly error: string | null;
   readonly summary: UsageSummary | null;
 }
+
+export const usageEnvironmentIdsAtom = Atom.map(
+  Atom.map(preferencesAtom, (preferences) => preferences.usageEnvironments),
+  decodeUsageEnvironments,
+);
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
