@@ -56,8 +56,7 @@ ${widgetRouting ? WIDGET_ROUTING : ""}${themeRouting ? THEME_ROUTING : ""}- ${
 - T3 tools may load late. Try the name once before calling it absent.`,
   `### Visuals and preview
 
-- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.
-- Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.`,
+- Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.`,
 ];
 
 export const t3CodeOrchestrationInstructions = (options: T3CodeOrchestrationOptions = {}) => `
@@ -70,6 +69,8 @@ export const T3_CODE_ORCHESTRATION_INSTRUCTIONS = t3CodeOrchestrationInstruction
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## T3 Code browser
+
+Never use \`preview_*\` unasked to verify or show your own edit. Use them when the current request asks for browser work, including recording edits, or names a page or tab. Don't repeat preview calls from an earlier turn. Public pages: web fetch or search unless browser work was asked; then preview tools only, no web fetch. Close a tab you opened before you reply, unless the user asked for it or uses it.
 
 When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
@@ -93,8 +94,8 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
   ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__t3-code__${tool}`).join(",")}\`.`,
 );
 
-const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+const acpDeferredProxyInstructions = ({ hasBrowserTools, hasDeviceTools }: T3AcpInstructionState) =>
+  `Deferred T3 tools: only core orchestration tools, \`tool_search\`, and \`tool_call\` are declared directly. For any T3 tool not declared directly (including \`delegate_task\` if omitted, or optional tools like ${hasBrowserTools ? "`preview_*`, " : ""}${hasDeviceTools ? "`device_*`, " : ""}\`html_preview\`, \`html_render\`, \`t3_thread_*\`, \`t3_project_*\`, \`t3_worktree_*\`, pull requests, \`schedule_task\`, \`request_secret\`, etc.), call \`tool_search\` to get its schema and \`tool_call({ name, arguments })\` to run it.`;
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -126,9 +127,7 @@ export function t3AcpInstructions(state: T3AcpInstructionState): string {
           ...(state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-          ...(state.toolExposure === "deferred-proxy"
-            ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
-            : []),
+          ...(state.toolExposure === "deferred-proxy" ? [acpDeferredProxyInstructions(state)] : []),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),

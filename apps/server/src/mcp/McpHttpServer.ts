@@ -112,6 +112,7 @@ import {
   PreviewSnapshotTool,
   PreviewSnapshotToolkit,
   PreviewStandardToolkit,
+  PreviewToolkit,
 } from "./toolkits/preview/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
@@ -127,6 +128,7 @@ import {
   DeviceScreenshotTool,
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
+  DeviceToolkit,
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
@@ -1810,6 +1812,25 @@ const isToolRegistrationEnabled = (
   return enabledWhen(client?.initializePayload ?? enabledWhenFallbackClient);
 };
 
+const CAPABILITY_BY_TOOL: ReadonlyMap<string, McpInvocationContext.McpCapability> = new Map([
+  ...Object.keys({ ...PreviewToolkit.tools, ...PreviewControlsToolkit.tools }).map(
+    (name) => [name, "preview"] as const,
+  ),
+  ...Object.keys(DeviceToolkit.tools).map((name) => [name, "device"] as const),
+]);
+
+/**
+ * Whether the calling credential may use this tool. Not an `EnabledWhen`, which would also answer
+ * calls with "not found" instead of the refusal that names the setting to turn on.
+ */
+const isToolGranted = (name: string): boolean => {
+  const capability = CAPABILITY_BY_TOOL.get(name);
+  const fiber = Fiber.getCurrent();
+  const scope =
+    fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext);
+  return capability === undefined || scope === undefined || scope.capabilities.has(capability);
+};
+
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
@@ -1820,7 +1841,7 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
+          isEnabled: () => isToolRegistrationEnabled(annotations) && isToolGranted(tool.name),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
@@ -1991,7 +2012,8 @@ const registerToolCall = Effect.fn("McpHttpServer.registerToolCall")(function* (
 /**
  * A provider session sending `MCP_TOOL_EXPOSURE_HEADER` (`deferred` or `deferred-proxy`)
  * lists only its core set (plus any tools dynamically loaded in `deferred` mode).
- * Calls are never gated, and every other client lists everything except `tool_search`/`tool_call`.
+ * Every other client lists everything except `tool_search`/`tool_call`. No client lists a tool its
+ * credential does not grant. Calls are never gated.
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
@@ -1999,6 +2021,7 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
+      if (!isToolGranted(target)) return false;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (
