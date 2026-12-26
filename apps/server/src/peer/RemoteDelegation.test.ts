@@ -2158,6 +2158,54 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a parent's Stop reaches its finished tasks there one at a time", () =>
+  Effect.gen(function* () {
+    const nativeFetch = yield* FetchHttpClient.Fetch;
+    let open = 0;
+    let mostOpen = 0;
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
+      if (!body.includes("t3_thread_interrupt")) return nativeFetch(input, init);
+      open += 1;
+      mostOpen = Math.max(mostOpen, open);
+      return nativeFetch(input, init).finally(() => {
+        open -= 1;
+      });
+    };
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const { thread, a } = yield* setupDelegation({ startRemote: true });
+        const delegated = yield* delegateToBox(a);
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        const task = yield* taskResult(a, delegated.taskId);
+        const now = yield* DateTime.now;
+        const taskIds = [delegated.taskId, NodeId.make("task-2"), NodeId.make("task-3")];
+        yield* a.sink.write({
+          commandId: CommandId.make("command:seed:finished-tasks"),
+          events: taskIds.slice(1).map((id) => ({
+            id: EventId.make(`event:seed:${id}`),
+            type: "subagent.updated" as const,
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: { ...task!, id },
+          })),
+        });
+
+        yield* a.threads.stopDelegatedTasks({
+          threadId: parentThreadId,
+          commandId: CommandId.make("command:stop:finished-tasks"),
+        });
+        for (const taskId of taskIds) yield* stoppedThere(a, taskId);
+        expect(mostOpen).toBe(1);
+      }),
+    ).pipe(
+      Effect.provide(NodeHttpServer.layerTest),
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+    );
+  }),
+);
+
 it.effect("a follow-up sent after the parent's own run ended is still a task", () =>
   Effect.scoped(
     Effect.gen(function* () {

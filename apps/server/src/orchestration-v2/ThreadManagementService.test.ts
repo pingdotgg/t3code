@@ -18,6 +18,7 @@ import {
 import type {
   OrchestrationV2Command,
   OrchestrationV2Run,
+  OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -1428,6 +1429,91 @@ it.effect("stopDelegatedTasks reads no finished child on its own", () =>
     const one = yield* stopFamily(1);
     expect(one).toBeGreaterThan(0);
     expect(yield* stopFamily(20)).toBe(one);
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("stopDelegatedTasks stops a running child before finished remote tasks", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const parentId = ThreadId.make("thread:stop-remote-history");
+    const childId = ThreadId.make("thread:stop-remote-history:child");
+    const task = (id: string, fields: Partial<OrchestrationV2Subagent>) => ({
+      id: EventId.make(`task:${id}`),
+      type: "subagent.updated" as const,
+      threadId: parentId,
+      occurredAt: now,
+      payload: {
+        id: NodeId.make(id),
+        threadId: parentId,
+        runId: null,
+        parentNodeId: NodeId.make("parent-node"),
+        origin: "app_owned" as const,
+        createdBy: "agent" as const,
+        driver,
+        providerInstanceId: codexInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Do child work",
+        title: null,
+        model: null,
+        status: "completed" as const,
+        result: "Done",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        ...fields,
+      },
+    });
+    const remoteChild = {
+      environmentId: EnvironmentId.make("environment:box"),
+      threadId: ThreadId.make("thread:there"),
+      label: "Box",
+      stoppedThere: true,
+    };
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("parent", makeThread(parentId, now)),
+        threadCreatedEvent("child", makeThread(childId, now)),
+        runEvent("child-run", "run.created", makeRun(childId, RunId.make("child-run"), now)),
+        task("remote-old", { remoteChild }),
+        task("remote-new", { remoteChild, startedAt: DateTime.add(now, { seconds: 1 }) }),
+        task("running", {
+          childThreadId: childId,
+          status: "running",
+          result: null,
+          startedAt: DateTime.add(now, { seconds: 2 }),
+          completedAt: null,
+        }),
+      ],
+    });
+    const sent: Array<unknown> = [];
+    yield* threads.stopDelegatedTasks({
+      threadId: parentId,
+      commandId: CommandId.make("stop"),
+      remoteDispatch: (command) =>
+        Effect.gen(function* () {
+          const childStop = yield* receipts.getByCommandId(CommandId.make(`stop:stop:${childId}`));
+          sent.push({ command, childStopped: Option.isSome(childStop) });
+          return yield* orchestrator.dispatch(command);
+        }).pipe(Effect.orDie),
+    });
+    expect(sent).toMatchObject([
+      {
+        command: { type: "delegated_task.remote.stop", taskIds: ["remote-new", "remote-old"] },
+        childStopped: true,
+      },
+    ]);
+    const { subagents } = yield* threads.getThreadRecords(parentId, ["subagents"]);
+    expect(subagents.map((task) => task.remoteChild?.stoppedThere)).toEqual([
+      false,
+      false,
+      undefined,
+    ]);
   }).pipe(Effect.provide(makeLayer())),
 );
 

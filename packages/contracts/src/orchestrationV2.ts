@@ -4427,15 +4427,16 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stopCount: Schema.optional(NonNegativeInt),
   }),
   /**
-   * Owes a stop to the thread there of a remote task that already has its result, as Stop on
-   * a parent stops a finished child here. The task keeps its status, result and completion
-   * delivery; its follower sends the stop and reports it with `delegated_task.remote.complete`.
+   * Owes a stop to the threads there of remote tasks that already have their results, as Stop
+   * on a parent stops its finished children here. Each task keeps its status, result and
+   * completion delivery; its follower sends the stop and reports it with
+   * `delegated_task.remote.complete`.
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.stop"),
     commandId: CommandId,
     parentThreadId: ThreadId,
-    taskId: NodeId,
+    taskIds: Schema.Array(NodeId),
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback.fail"),
