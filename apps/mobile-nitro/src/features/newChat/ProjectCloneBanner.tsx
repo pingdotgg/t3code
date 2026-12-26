@@ -11,13 +11,14 @@ import {
   type ProjectCloneSnapshot,
 } from "@t3tools/contracts/projectClone";
 import { msg } from "gt-i18n";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { leaveNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";

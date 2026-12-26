@@ -65,6 +65,7 @@ import { workspaceConnections } from "./state/threadList.ts";
 import { installMovedThreadDrafts } from "./state/threadRun.ts";
 import { onAppStateChange } from "./platform/deviceSignals.ts";
 import { flushComposerDrafts } from "./state/composerDrafts.ts";
+import { TextScaleProvider } from "./ui/AppText.tsx";
 import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
@@ -201,25 +202,27 @@ export function App() {
 
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <ConnectDeviceApprovalCoordinator />
-      <WidgetSyncCoordinator />
-      <NavigationContainer
-        ref={attachRootNavigation}
-        onReady={flushRootNavigation}
-        // Compact stacks hide the tab bar over pushed screens; expanded split views keep it beside
-        // the sidebar (hiding on iOS only when the user collapses the sidebar into detail-only).
-        onStateChange={() => {
-          syncComposeTabVisibility();
-          recordRootNavigationState();
-        }}
-      >
-        <RootStack.Navigator initialRouteName="Tabs">
-          <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
-        </RootStack.Navigator>
-      </NavigationContainer>
-      <WelcomeCoordinator />
-      <GlobalVoiceInputControl />
-      <HardwareKeyboardCommandProvider />
+      <TextScaleProvider>
+        <ConnectDeviceApprovalCoordinator />
+        <WidgetSyncCoordinator />
+        <NavigationContainer
+          ref={attachRootNavigation}
+          onReady={flushRootNavigation}
+          // Compact stacks hide the tab bar over pushed screens; expanded split views keep it beside
+          // the sidebar (hiding on iOS only when the user collapses the sidebar into detail-only).
+          onStateChange={() => {
+            syncComposeTabVisibility();
+            recordRootNavigationState();
+          }}
+        >
+          <RootStack.Navigator initialRouteName="Tabs">
+            <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
+          </RootStack.Navigator>
+        </NavigationContainer>
+        <WelcomeCoordinator />
+        <GlobalVoiceInputControl />
+        <HardwareKeyboardCommandProvider />
+      </TextScaleProvider>
     </RegistryContext.Provider>
   );
 }

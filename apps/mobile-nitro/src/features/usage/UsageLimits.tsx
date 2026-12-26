@@ -32,10 +32,12 @@ import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { AppText } from "../../ui/AppText.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
   accountHue,
@@ -177,12 +179,13 @@ function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: 
 
 function CreditCount(props: { readonly account: LimitAccount }) {
   const theme = useTheme();
+  const size = useTextScale();
   const credits = props.account.limits.resetCredits?.availableCount ?? 0;
   if (!credits) return null;
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
       <Icon name="ticket" size={13} color={theme.foreground} />
-      <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+      <Text fontSize={size(12)} fontWeight="medium" color={theme.foreground}>
         {String(credits)}
       </Text>
     </View>
@@ -201,6 +204,7 @@ function PoolWindowRow(props: {
   const { pool, now } = props;
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
@@ -222,11 +226,16 @@ function PoolWindowRow(props: {
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {props.heading ??
           (props.label !== null ? (
-            <Text fontSize={14} color={theme.foreground} layout={{ flex: 1 }} numberOfLines={0}>
+            <Text
+              fontSize={size(14)}
+              color={theme.foreground}
+              layout={{ flex: 1 }}
+              numberOfLines={0}
+            >
               {props.label ?? pool.label}
             </Text>
           ) : null)}
-        <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+        <Text fontSize={size(14)} fontWeight="medium" color={theme.foreground}>
           {showUsed
             ? m(msg`${{ used: usageLimitDisplayPercent(pool.remainingPercent, true) }}% used`)
             : m(msg`${{ remaining: pool.remainingPercent }}% left`)}
@@ -234,7 +243,7 @@ function PoolWindowRow(props: {
         {single ? <Icon name="chevron.right" size={12} color={theme.tertiary} /> : null}
       </View>
       {props.description ? (
-        <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+        <Text fontSize={size(12)} color={theme.secondary} numberOfLines={0}>
           {props.description}
         </Text>
       ) : null}
@@ -315,7 +324,7 @@ function PoolWindowRow(props: {
                 layout={{ ...FILL, justifyContent: "center", alignItems: "center" }}
                 isUserInteractionEnabled={false}
               >
-                <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+                <Text fontSize={size(12)} fontWeight="medium" color={theme.foreground}>
                   {String(index + 1)}
                 </Text>
               </View>
@@ -328,11 +337,11 @@ function PoolWindowRow(props: {
           {refill === null ? null : (
             <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
           )}
-          <Text fontSize={12} color={theme.secondary} layout={{ flex: 1 }} numberOfLines={0}>
+          <Text fontSize={size(12)} color={theme.secondary} layout={{ flex: 1 }} numberOfLines={0}>
             {resetDetail ?? ""}
           </Text>
           {pool.pace ? (
-            <Text fontSize={12} color={theme.secondary}>
+            <Text fontSize={size(12)} color={theme.secondary}>
               {m(PACE_LABEL[pool.pace])}
             </Text>
           ) : null}
@@ -374,13 +383,13 @@ function PoolWindowRow(props: {
                 style={{ background: theme.subtle, cornerRadius: 6 }}
               >
                 <View layout={FILL} style={{ background: color, opacity: 0.35 }} />
-                <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+                <Text fontSize={size(12)} fontWeight="medium" color={theme.foreground}>
                   {String(index + 1)}
                 </Text>
               </View>
               {account.email ? <AccountChip email={account.email} /> : null}
               <Text
-                fontSize={14}
+                fontSize={size(14)}
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
@@ -389,13 +398,13 @@ function PoolWindowRow(props: {
               >
                 {accountName(account, m)}
               </Text>
-              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+              <Text fontSize={size(14)} fontWeight="medium" color={theme.foreground}>
                 {`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
               </Text>
               {reset ? (
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                   <Icon name="arrow.clockwise" size={12} color={theme.secondary} />
-                  <Text fontSize={12} color={theme.secondary}>
+                  <Text fontSize={size(12)} color={theme.secondary}>
                     {reset.compact}
                   </Text>
                 </View>
@@ -421,6 +430,7 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
 }) {
   const { pool, now, environmentIds } = props;
   const theme = useTheme();
+  const size = useTextScale();
   const colors = useProviderColors();
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
@@ -429,11 +439,11 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ProviderIcon driver={pool.driver} size={20} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+        <Text fontSize={size(16)} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {label}
         </Text>
         {single?.displayName && single.displayName !== label ? (
-          <Text fontSize={13} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={size(13)} color={theme.secondary} numberOfLines={1}>
             {single.displayName}
           </Text>
         ) : null}
@@ -478,6 +488,7 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
   const { source, now } = props;
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   return (
     <View layout={CARD_SLOT_LAYOUT}>
@@ -485,12 +496,12 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
         layout={{ gap: 12, padding: 16 }}
         style={{ background: theme.groupedCard, cornerRadius: 24 }}
       >
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+        <Text fontSize={size(16)} fontWeight="medium" color={theme.foreground}>
           {source.label}
         </Text>
         {source.quotaAccounts?.map((account) => (
           <View key={account.id} layout={{ gap: 4 }}>
-            <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            <Text fontSize={size(14)} fontWeight="medium" color={theme.foreground}>
               {account.label}
             </Text>
             {account.windows.map((window) => {
@@ -501,10 +512,10 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
                   key={window.id}
                   layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
                 >
-                  <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
+                  <Text fontSize={size(14)} color={theme.secondary} layout={{ flexShrink: 1 }}>
                     {window.label}
                   </Text>
-                  <Text fontSize={14} color={theme.secondary}>
+                  <Text fontSize={size(14)} color={theme.secondary}>
                     {`${
                       showUsed
                         ? m(msg`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`)
@@ -526,20 +537,21 @@ const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
 }) {
   const { link } = props;
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View layout={CARD_SLOT_LAYOUT}>
       <View
         layout={{ gap: 8, padding: 16, borderWidth: 1 }}
         style={{ borderColor: theme.border, cornerRadius: 12 }}
       >
-        <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+        <Text fontSize={size(16)} fontWeight="medium" color={theme.foreground}>
           {link.label}
         </Text>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+        <Text fontSize={size(12)} color={theme.secondary} numberOfLines={0}>
           {link.accounts.join(", ")}
         </Text>
         {link.message ? (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+          <Text fontSize={size(14)} color={theme.secondary} numberOfLines={0}>
             {link.message}
           </Text>
         ) : null}
@@ -555,6 +567,7 @@ const LimitNoticesCard = memo(function LimitNoticesCard(props: {
 }) {
   const { notices, failedLabels } = props;
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   return (
     <View layout={CARD_SLOT_LAYOUT}>
@@ -580,7 +593,7 @@ const LimitNoticesCard = memo(function LimitNoticesCard(props: {
           {notices.map((notice) => (
             <Text
               key={notice}
-              fontSize={14}
+              fontSize={size(14)}
               fontWeight="medium"
               color={theme.warningForeground}
               numberOfLines={0}
@@ -590,7 +603,7 @@ const LimitNoticesCard = memo(function LimitNoticesCard(props: {
           ))}
           {failedLabels.length > 0 ? (
             <Text
-              fontSize={14}
+              fontSize={size(14)}
               fontWeight="medium"
               color={theme.warningForeground}
               numberOfLines={0}
@@ -651,7 +664,8 @@ export function useUsageLimitBlocks(props: {
         signature: `empty:${emptyText}`,
         node: (
           <View layout={CARD_SLOT_LAYOUT}>
-            <Text
+            {/* Reads the text size itself: the list redraws this only when its signature changes. */}
+            <AppText
               fontSize={16}
               color={theme.secondary}
               textAlign="center"
@@ -659,7 +673,7 @@ export function useUsageLimitBlocks(props: {
               layout={{ paddingTop: 48, paddingBottom: 48 }}
             >
               {emptyText}
-            </Text>
+            </AppText>
           </View>
         ),
       });

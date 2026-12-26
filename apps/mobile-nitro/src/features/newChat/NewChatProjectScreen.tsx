@@ -22,7 +22,7 @@ import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -33,6 +33,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";

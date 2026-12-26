@@ -35,6 +35,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
@@ -143,6 +144,7 @@ function ForgeInlineImage(props: {
   readonly galleryIndex: number | undefined;
 }) {
   const theme = useTheme();
+  const textSize = useTextScale();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const maxWidth = Math.max(160, useTimelineEmbedWidth() - 16);
@@ -184,7 +186,7 @@ function ForgeInlineImage(props: {
         layout={{ ...size, alignItems: "center", justifyContent: "center", padding: 12 }}
         style={{ background: theme.subtle, cornerRadius: 10 }}
       >
-        <Text fontSize={12} color={theme.muted} textAlign="center">
+        <Text fontSize={textSize(12)} color={theme.muted} textAlign="center">
           {m(msg("Image unavailable"))}
         </Text>
       </View>
@@ -223,6 +225,7 @@ function ForgeMediaAttachment(props: {
   readonly galleryIndex: number | undefined;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const media = useForgeMediaUrl(props.url, props.location);
   const [knownKind, setKnownKind] = useState<"image" | "video" | null>(null);
@@ -239,7 +242,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={size(14)} color={theme.primary} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>

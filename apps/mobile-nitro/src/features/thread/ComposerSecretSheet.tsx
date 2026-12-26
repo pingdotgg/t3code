@@ -28,6 +28,7 @@ import { renderRoot, Text, TextInput, View, ViewController } from "nitro-ui-rend
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { TextScaleProvider } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
@@ -62,7 +63,9 @@ export function openComposerSecretSheet(input: Omit<SheetTarget, "session">): vo
     sheet = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <SheetHost />
+        <TextScaleProvider>
+          <SheetHost />
+        </TextScaleProvider>
       </RegistryContext.Provider>,
       sheet,
     );

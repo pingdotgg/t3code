@@ -22,6 +22,7 @@ import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { TextScaleProvider } from "../../ui/AppText.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -170,7 +171,9 @@ export function openWorktreeSetupDetails(props: WorktreeSetupCardProps) {
     detailsSheet = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <WorktreeSetupDetailsHost />
+        <TextScaleProvider>
+          <WorktreeSetupDetailsHost />
+        </TextScaleProvider>
       </RegistryContext.Provider>,
       detailsSheet,
     );

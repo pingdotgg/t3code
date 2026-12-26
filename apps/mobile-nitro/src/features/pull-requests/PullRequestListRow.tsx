@@ -3,6 +3,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { ForgeListRow } from "../forge/ForgeListRow.tsx";
 import type { EnvironmentPullRequestListEntry } from "./pullRequestList.ts";
 import {
@@ -48,15 +49,16 @@ const DiffStats = memo(function DiffStats(props: {
   readonly deletions: number;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const hasAdd = props.additions > 0;
   const hasDel = props.deletions > 0;
   return (
     <View layout={hasAdd || hasDel ? DIFF_STATS_LAYOUT : COLLAPSED_LAYOUT}>
-      <Text fontSize={11} fontWeight="medium" color={theme.online}>
+      <Text fontSize={size(11)} fontWeight="medium" color={theme.online}>
         {hasAdd ? `+${formatCount(props.additions)}` : ""}
       </Text>
       <Text
-        fontSize={11}
+        fontSize={size(11)}
         fontWeight="medium"
         color={theme.danger}
         layout={hasAdd && hasDel ? MARGIN_LEFT_8_LAYOUT : undefined}
@@ -75,6 +77,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const { entry } = props;
   const status = pullRequestStatus(entry);
   const checks = pullRequestListChecks(entry.checksState);
@@ -109,7 +112,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
           {entry.stack ? (
             <View layout={STACK_ROW_LAYOUT}>
               <Icon name="square.3.layers.3d" size={12} color={theme.secondary} />
-              <Text fontSize={11} color={theme.secondary}>
+              <Text fontSize={size(11)} color={theme.secondary}>
                 {`${entry.stack.position}/${entry.stack.size}`}
               </Text>
             </View>

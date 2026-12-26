@@ -20,6 +20,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
 const PILL = {
@@ -43,6 +44,7 @@ export function ReactionPills(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const values = retainPendingPullRequestReactions(props.reactions, pending);
   if (values.size !== pending.size) setPending(values);
@@ -68,8 +70,8 @@ export function ReactionPills(props: {
               borderColor: reaction.viewerHasReacted ? theme.primary : theme.borderSubtle,
             }}
           >
-            <Text fontSize={14}>{pullRequestReactionEmoji(reaction.content)}</Text>
-            <Text fontSize={12} fontWeight="medium" color={theme.muted}>
+            <Text fontSize={size(14)}>{pullRequestReactionEmoji(reaction.content)}</Text>
+            <Text fontSize={size(12)} fontWeight="medium" color={theme.muted}>
               {String(reaction.count)}
             </Text>
           </View>

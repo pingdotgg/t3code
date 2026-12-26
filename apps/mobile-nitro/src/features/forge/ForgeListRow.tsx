@@ -9,6 +9,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { TextButton } from "./ForgeUI.tsx";
 
@@ -168,6 +169,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
   readonly gapBefore?: boolean;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const label = props.label;
   const color = label ? pullRequestLabelColor(label.color) : null;
   const styles = color ? labelStyles(color) : null;
@@ -184,7 +186,7 @@ const ListRowLabelSlot = memo(function ListRowLabelSlot(props: {
         style={visible && styles ? styles.dot : undefined}
       />
       <Text
-        fontSize={11}
+        fontSize={size(11)}
         fontWeight="medium"
         color={theme.secondary}
         numberOfLines={1}
@@ -225,6 +227,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const rowStyles = themeRowStyles(theme);
   const { labels } = props;
@@ -247,7 +250,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
           <PullRequestAvatar actor={props.author} size={16} />
           <View layout={SCOPE_ROW_LAYOUT}>
             <Text
-              fontSize={12}
+              fontSize={size(12)}
               color={theme.secondary}
               numberOfLines={1}
               iosRenderer="core-text"
@@ -256,18 +259,18 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
               {props.scope}
             </Text>
             {props.number === undefined ? null : (
-              <Text fontSize={12} color={theme.tertiary}>
+              <Text fontSize={size(12)} color={theme.tertiary}>
                 {props.number}
               </Text>
             )}
           </View>
           {props.meta}
-          <Text fontSize={11} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
+          <Text fontSize={size(11)} color={theme.tertiary} layout={AGE_TEXT_LAYOUT}>
             {formatCompactRelativeTime(props.updatedAt, m, props.nowMs)}
           </Text>
         </View>
         <Text
-          fontSize={16}
+          fontSize={size(16)}
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={2}
@@ -280,7 +283,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
             <ListRowLabelSlot label={labels[0]} />
             <ListRowLabelSlot label={labels[1]} gapBefore />
             <Text
-              fontSize={11}
+              fontSize={size(11)}
               color={theme.tertiary}
               layout={labels.length > 2 ? MARGIN_LEFT_4_LAYOUT : COLLAPSED_LAYOUT}
             >
@@ -345,6 +348,7 @@ export const FORGE_LIST_SKELETON_ROWS = Array.from({ length: 8 }, (_, index) => 
 /** A failure above the rows: an environment or tracker whose items are missing from the list. */
 export function ForgeListNotice(props: { readonly message: string }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View
       layout={{
@@ -357,7 +361,7 @@ export function ForgeListNotice(props: { readonly message: string }) {
       }}
     >
       <Icon name="exclamationmark.triangle" size={14} color={theme.iconMuted} />
-      <Text fontSize={13} color={theme.muted} numberOfLines={3} layout={{ flex: 1 }}>
+      <Text fontSize={size(13)} color={theme.muted} numberOfLines={3} layout={{ flex: 1 }}>
         {props.message}
       </Text>
     </View>
@@ -376,6 +380,7 @@ export function ForgeListMoreRow(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const idle = !props.loading && props.error === null;
   // The native List mounts this cell as it nears the viewport; give it a new key per page.
   useEffect(() => {
@@ -387,7 +392,7 @@ export function ForgeListMoreRow(props: {
       <View
         layout={{ alignItems: "center", gap: 4, paddingLeft: 32, paddingRight: 32, paddingTop: 12 }}
       >
-        <Text fontSize={12} color={theme.secondary} numberOfLines={3} textAlign="center">
+        <Text fontSize={size(12)} color={theme.secondary} numberOfLines={3} textAlign="center">
           {props.error}
         </Text>
         <TextButton label={m(msg("Try again"))} onPress={props.onRetry} />

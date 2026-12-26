@@ -43,6 +43,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { RemoteImage } from "../../ui/RemoteImage.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
@@ -113,8 +114,9 @@ function Avatar(props: { readonly actor: IssueActor | null; readonly size: numbe
 
 function SectionHeading(props: { readonly title: string }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
-    <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
+    <Text fontSize={size(16)} fontWeight="semibold" color={theme.foreground}>
       {props.title}
     </Text>
   );
@@ -127,6 +129,7 @@ function SmallChip(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <Pressable
       onPress={props.onPress}
@@ -141,7 +144,7 @@ function SmallChip(props: {
       style={{ background: theme.groupedCard, cornerRadius: 13 }}
     >
       <Icon name={props.icon} size={12} color={theme.secondary} />
-      <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+      <Text fontSize={size(12)} fontWeight="medium" color={theme.secondary}>
         {props.label}
       </Text>
     </Pressable>
@@ -155,6 +158,7 @@ function StateControl(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const { moveTo } = useIssueContext();
   const status = issueStatus(props.state);
   const color = toneColor(theme, status.tone);
@@ -170,7 +174,7 @@ function StateControl(props: {
       }}
     >
       <Icon name={status.icon} size={14} color={color} />
-      <Text fontSize={12} fontWeight="medium" color={color}>
+      <Text fontSize={size(12)} fontWeight="medium" color={color}>
         {status.label}
       </Text>
       {moves.length > 0 ? <Icon name="chevron.down" size={9} color={theme.iconMuted} /> : null}
@@ -194,6 +198,7 @@ function StateControl(props: {
 function Identity(props: Rows["identity"]) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = useIssueContext();
   const { detail, access } = props;
@@ -205,18 +210,18 @@ function Identity(props: Rows["identity"]) {
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
       <Text
-        fontSize={20}
+        fontSize={size(20)}
         fontWeight="bold"
         color={theme.foreground}
         numberOfLines={0}
-        lineHeight={28}
+        lineHeight={size(28)}
       >
         {detail.title}
       </Text>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Avatar actor={detail.author} size={20} />
         <Text
-          fontSize={12}
+          fontSize={size(12)}
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
@@ -226,7 +231,7 @@ function Identity(props: Rows["identity"]) {
           {detail.author?.login ?? m(msg("Unknown author"))}
         </Text>
         {age ? (
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+          <Text fontSize={size(11)} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {age}
           </Text>
         ) : null}
@@ -248,18 +253,18 @@ function Identity(props: Rows["identity"]) {
         </View>
       ) : null}
       <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <Text fontSize={12} color={theme.secondary}>
+        <Text fontSize={size(12)} color={theme.secondary}>
           {m(msg("Assignees"))}
         </Text>
         {detail.assignees.length === 0 ? (
-          <Text fontSize={12} color={theme.secondary}>
+          <Text fontSize={size(12)} color={theme.secondary}>
             {m(msg({ context: "no assignees" })`none`)}
           </Text>
         ) : null}
         {detail.assignees.map((actor) => (
           <View key={actor.login} layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Avatar actor={actor} size={18} />
-            <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
+            <Text fontSize={size(12)} fontWeight="medium" color={theme.foreground}>
               {actor.login}
             </Text>
           </View>
@@ -282,8 +287,9 @@ function Identity(props: Rows["identity"]) {
 
 function ErrorRow(props: Rows["error"]) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
-    <Text fontSize={14} color={theme.danger} numberOfLines={0} layout={{ paddingBottom: 20 }}>
+    <Text fontSize={size(14)} color={theme.danger} numberOfLines={0} layout={{ paddingBottom: 20 }}>
       {props.message}
     </Text>
   );
@@ -381,12 +387,13 @@ function Reactions(props: {
 function Description(props: Rows["description"]) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const { detail } = props;
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Description"))} />
       {detail.body.trim() === "" ? (
-        <Text fontSize={15} color={theme.secondary}>
+        <Text fontSize={size(15)} color={theme.secondary}>
           {m(msg("No description provided."))}
         </Text>
       ) : (
@@ -407,6 +414,7 @@ function LinkCard(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <Pressable
       onPress={props.onPress}
@@ -415,11 +423,11 @@ function LinkCard(props: {
     >
       <Icon name={props.icon} size={15} color={props.iconColor} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={14} color={theme.foreground} numberOfLines={2}>
+        <Text fontSize={size(14)} color={theme.foreground} numberOfLines={2}>
           {props.title}
         </Text>
         {props.subtitle === null ? null : (
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+          <Text fontSize={size(11)} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {props.subtitle}
           </Text>
         )}
@@ -568,8 +576,9 @@ function OlderRow(props: Rows["older"]) {
 function EmptyRow() {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   return (
-    <Text fontSize={14} color={theme.secondary}>
+    <Text fontSize={size(14)} color={theme.secondary}>
       {m(msg("Nothing has happened here yet."))}
     </Text>
   );
@@ -578,6 +587,7 @@ function EmptyRow() {
 function CommentRow(props: Rows["comment"]) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const { comment } = props;
   return (
     <View layout={{ paddingBottom: 12 }}>
@@ -588,7 +598,7 @@ function CommentRow(props: Rows["comment"]) {
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Avatar actor={comment.author} size={22} />
           <Text
-            fontSize={14}
+            fontSize={size(14)}
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
@@ -597,7 +607,7 @@ function CommentRow(props: Rows["comment"]) {
           >
             {comment.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.tertiary}>
+          <Text fontSize={size(11)} color={theme.tertiary}>
             {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
           </Text>
         </View>
@@ -617,6 +627,7 @@ function CommentRow(props: Rows["comment"]) {
 function EventRow(props: Rows["event"]) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = useIssueContext();
   const { event } = props;
@@ -659,13 +670,13 @@ function EventRow(props: Rows["event"]) {
       }}
     >
       <Avatar actor={event.actor} size={18} />
-      <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
+      <Text fontSize={size(12)} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
         {`${event.actor?.login ?? m(msg({ context: "an unknown person" })`Someone`)} ${props.sentence}`}
       </Text>
       {source === undefined ? null : (
         <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
       )}
-      <Text fontSize={11} color={theme.tertiary}>
+      <Text fontSize={size(11)} color={theme.tertiary}>
         {formatCompactRelativeTime(event.createdAt, m, props.nowMs)}
       </Text>
     </View>

@@ -5,6 +5,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 
 export function PullRequestBody(props: {
@@ -50,6 +51,7 @@ export function PullRequestBodyToggle(props: {
   readonly onToggle: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   return (
     <Pressable
@@ -84,7 +86,7 @@ export function PullRequestBodyToggle(props: {
           size={12}
           color={theme.foreground}
         />
-        <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+        <Text fontSize={size(14)} fontWeight="medium" color={theme.foreground}>
           {props.expanded ? m(msg("Show less")) : m(msg("Show more"))}
         </Text>
       </View>

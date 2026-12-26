@@ -27,6 +27,7 @@ import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
 import { tokenizeCode, type HighlightedToken } from "../../lib/highlights.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { TextScaleProvider } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -94,7 +95,9 @@ function presentCitationSheet(target: CitationSheetTarget, title: string) {
     sheet = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <CitationSheetHost />
+        <TextScaleProvider>
+          <CitationSheetHost />
+        </TextScaleProvider>
       </RegistryContext.Provider>,
       sheet,
     );

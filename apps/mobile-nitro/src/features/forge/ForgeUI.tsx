@@ -2,12 +2,13 @@ import { msg } from "gt-i18n";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
-import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
+import { TextInput, type TextInputRef, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -17,6 +18,7 @@ export function LabelPills(props: {
   readonly limit?: number;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const shown = props.limit === undefined ? props.labels : props.labels.slice(0, props.limit);
   if (shown.length === 0) return null;
   return (
@@ -46,7 +48,7 @@ export function LabelPills(props: {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+            <Text fontSize={size(12)} color={theme.secondary} numberOfLines={1} iosRenderer="label">
               {label.name}
             </Text>
           </View>
@@ -70,16 +72,22 @@ export function ListMessage(props: {
   readonly onAction?: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <View
       layout={{ paddingTop: 96, paddingLeft: 32, paddingRight: 32, alignItems: "center", gap: 8 }}
     >
       <Icon name={props.icon} size={32} color={theme.tertiary} />
-      <Text fontSize={17} fontWeight="semibold" color={theme.foreground} layout={{ marginTop: 8 }}>
+      <Text
+        fontSize={size(17)}
+        fontWeight="semibold"
+        color={theme.foreground}
+        layout={{ marginTop: 8 }}
+      >
         {props.title}
       </Text>
       {props.detail ? (
-        <Text fontSize={15} color={theme.secondary} numberOfLines={0} textAlign="center">
+        <Text fontSize={size(15)} color={theme.secondary} numberOfLines={0} textAlign="center">
           {props.detail}
         </Text>
       ) : null}
@@ -99,6 +107,7 @@ export function TextButton(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <Pressable
       onPress={props.onPress}
@@ -106,7 +115,7 @@ export function TextButton(props: {
       layout={{ alignItems: "center", paddingTop: 14, paddingBottom: 14 }}
     >
       <Text
-        fontSize={15}
+        fontSize={size(15)}
         fontWeight="semibold"
         color={
           props.busy === true ? theme.tertiary : (props.color ?? theme.secondaryButtonForeground)
@@ -137,6 +146,7 @@ export function CommentComposer(props: {
   readonly onSend: (body: string) => Promise<string | null>;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
@@ -197,7 +207,7 @@ export function CommentComposer(props: {
     >
       {error === null ? null : (
         <Text
-          fontSize={13}
+          fontSize={size(13)}
           color={theme.danger}
           numberOfLines={0}
           layout={{ paddingLeft: 16, paddingRight: 16 }}

@@ -49,6 +49,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { TextScaleProvider } from "../../ui/AppText.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -406,7 +407,9 @@ export function openQueueSheet(target: QueueTarget): void {
     sheet = new ViewController();
     renderRoot(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <QueueContent />
+        <TextScaleProvider>
+          <QueueContent />
+        </TextScaleProvider>
       </RegistryContext.Provider>,
       sheet,
     );

@@ -19,6 +19,7 @@ import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import type { ReviewRenderableFile } from "../review/reviewModel.ts";
 import {
@@ -60,6 +61,7 @@ function fileDirectory(path: string) {
 
 function FileRow(props: Rows["file"]) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const actions = useContext(ActionsContext);
   const { file } = props;
@@ -86,17 +88,25 @@ function FileRow(props: Rows["file"]) {
     >
       <Icon name={fileIconName(file.path)} size={20} color={theme.iconMuted} />
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
+        <Text fontSize={size(15)} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {file.path.split("/").at(-1) ?? file.path}
         </Text>
         {file.previousPath ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+          <Text fontSize={size(12)} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {m(msg`Renamed from ${{ path: file.previousPath }}`)}
           </Text>
         ) : null}
       </View>
-      <Text fontSize={13} fontWeight="semibold" color={theme.online}>{`+${file.additions}`}</Text>
-      <Text fontSize={13} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
+      <Text
+        fontSize={size(13)}
+        fontWeight="semibold"
+        color={theme.online}
+      >{`+${file.additions}`}</Text>
+      <Text
+        fontSize={size(13)}
+        fontWeight="semibold"
+        color={theme.danger}
+      >{`−${file.deletions}`}</Text>
       {props.viewed ? <Icon name="checkmark.circle.fill" size={17} color={theme.online} /> : null}
       <Icon name="chevron.right" size={12} color={theme.tertiary} />
     </Pressable>
@@ -105,6 +115,7 @@ function FileRow(props: Rows["file"]) {
 
 function DirectoryRow(props: Rows["directory"]) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const actions = useContext(ActionsContext);
   return (
@@ -126,7 +137,7 @@ function DirectoryRow(props: Rows["directory"]) {
         color={theme.tertiary}
       />
       <Icon name="folder" size={15} color={theme.secondary} />
-      <Text fontSize={13} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
+      <Text fontSize={size(13)} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
         {props.directory || m(msg("Repository root"))}
       </Text>
     </Pressable>
@@ -151,9 +162,10 @@ const renderers: ListRenderers<Rows> = {
 
 function Summary(props: { readonly text: string }) {
   const theme = useTheme();
+  const size = useTextScale();
   return (
     <Text
-      fontSize={13}
+      fontSize={size(13)}
       color={theme.secondary}
       numberOfLines={0}
       layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 8 }}

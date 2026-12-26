@@ -26,6 +26,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
+import { useTextScale } from "../../ui/typography.ts";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
@@ -167,6 +168,7 @@ export function CommentFooter(props: {
   readonly permissions: PullRequestPermissions;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { comment } = props;
@@ -205,7 +207,7 @@ export function CommentFooter(props: {
           layout={EDIT_BUTTON_LAYOUT}
         >
           <Icon name="pencil" size={13} color={theme.iconMuted} />
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+          <Text fontSize={size(12)} fontWeight="medium" color={theme.secondary}>
             {m(msg({ context: "verb, edit a comment" })`Edit`)}
           </Text>
         </Pressable>
@@ -252,13 +254,14 @@ function EventHeader(props: {
   readonly nowMs: number;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   return (
     <View layout={EVENT_HEADER_LAYOUT}>
       <Avatar actor={props.author} size={22} />
       <View layout={EVENT_HEADER_TEXT_LAYOUT}>
         <Text
-          fontSize={14}
+          fontSize={size(14)}
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
@@ -267,11 +270,11 @@ function EventHeader(props: {
         >
           {props.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+        <Text fontSize={size(14)} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {props.verb}
         </Text>
       </View>
-      <Text fontSize={11} color={theme.tertiary}>
+      <Text fontSize={size(11)} color={theme.tertiary}>
         {formatCompactRelativeTime(props.date, m, props.nowMs)}
       </Text>
     </View>
@@ -299,6 +302,7 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
   readonly onToggleExpanded: () => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const styles = timelineStyles(theme);
   const { comment, expanded } = props;
@@ -343,7 +347,7 @@ export const TimelineCommentRow = memo(function TimelineCommentRow(props: {
         nowMs={props.nowMs}
       />
       {comment.path ? (
-        <Text fontSize={11} color={theme.secondary} numberOfLines={2}>
+        <Text fontSize={size(11)} color={theme.secondary} numberOfLines={2}>
           {comment.path}
         </Text>
       ) : null}
@@ -377,6 +381,7 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
   readonly nowMs: number;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const styles = timelineStyles(theme);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -402,20 +407,20 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
       >
         <View layout={DISCUSSION_ROW_LAYOUT}>
           {thread.path === null ? (
-            <Text fontSize={12} color={theme.foreground} layout={FLEX_1}>
+            <Text fontSize={size(12)} color={theme.foreground} layout={FLEX_1}>
               {m(msg("Overview"))}
             </Text>
           ) : (
             <>
               <Icon name={fileIconName(thread.path)} size={14} color={theme.iconMuted} />
-              <Text fontSize={12} color={theme.foreground} numberOfLines={2} layout={FLEX_1}>
+              <Text fontSize={size(12)} color={theme.foreground} numberOfLines={2} layout={FLEX_1}>
                 {`${thread.path}${thread.line ? `:${thread.line}` : ""}`}
               </Text>
             </>
           )}
           <Icon name="chevron.right" size={12} color={theme.iconMuted} />
         </View>
-        <Text fontSize={12} color={theme.secondary}>
+        <Text fontSize={size(12)} color={theme.secondary}>
           {[
             thread.isResolved
               ? m(msg({ context: "review thread state" })`Resolved`)
@@ -437,13 +442,14 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
   readonly commit: PullRequestCommit;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const { commit } = props;
   return (
     <TimelineEvent icon="smallcircle.filled.circle">
       <View layout={COMMIT_ROW_LAYOUT}>
         <Avatar actor={commit.authors?.[0] ?? null} size={22} />
         <Text
-          fontSize={14}
+          fontSize={size(14)}
           color={theme.foreground}
           numberOfLines={1}
           iosRenderer="core-text"
@@ -451,7 +457,7 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
         >
           {commit.messageHeadline}
         </Text>
-        <Text fontSize={11} color={theme.secondary}>
+        <Text fontSize={size(11)} color={theme.secondary}>
           {commit.oid.slice(0, 7)}
         </Text>
       </View>
@@ -472,6 +478,7 @@ export function ActivityFilters(props: {
   readonly onChange: (value: ActivityFilter) => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const { value } = props;
   const kindTitle = KINDS.find((entry) => entry.id === value.kind)?.title;
@@ -489,7 +496,7 @@ export function ActivityFilters(props: {
       }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
-        <Text fontSize={14} fontWeight="semibold" color={theme.foreground}>
+        <Text fontSize={size(14)} fontWeight="semibold" color={theme.foreground}>
           {kind}
         </Text>
         <Icon name="chevron.down" size={11} color={theme.iconMuted} />
@@ -510,7 +517,7 @@ export function ActivityFilters(props: {
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 }}>
           {props.hiddenCount > 0 ? (
-            <Text fontSize={12} color={theme.secondary}>
+            <Text fontSize={size(12)} color={theme.secondary}>
               {m(
                 msg`${plural({ count: props.hiddenCount }, { one: part`${{ count: props.hiddenCount }} hidden`, other: part`${{ count: props.hiddenCount }} hidden` })}`,
               )}
@@ -550,7 +557,7 @@ export function ActivityFilters(props: {
             size={18}
             color={theme.iconMuted}
           />
-          <Text fontSize={12} color={theme.secondary}>
+          <Text fontSize={size(12)} color={theme.secondary}>
             {value.newestFirst
               ? m(msg({ context: "sort order" })`Newest`)
               : m(msg({ context: "sort order" })`Oldest`)}

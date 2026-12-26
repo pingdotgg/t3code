@@ -4,17 +4,18 @@ import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matr
 import type { ScopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
+import { type RefreshControl, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
+import { AppText as Text } from "../../ui/AppText.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { Switch } from "../../ui/Switch.tsx";
-import { rem } from "../../ui/typography.ts";
+import { rem, useTextScale } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 
@@ -412,6 +413,7 @@ export function FieldRow(props: {
   readonly onChange: (text: string) => void;
 }) {
   const theme = useTheme();
+  const size = useTextScale();
   const m = useMessages();
   const focus = useRef<(() => void) | null>(null);
   const autoFocus = props.autoFocus === true;
@@ -487,7 +489,7 @@ export function FieldRow(props: {
         disabled={disabled}
         onPress={() => focus.current?.()}
         layout={{
-          width: 134,
+          width: 30 + size(104),
           minHeight: 48,
           justifyContent: "center",
           paddingLeft: 18,
