@@ -395,15 +395,18 @@ const make = Effect.gen(function* () {
 
   const platform = yield* HostProcess.Platform;
   const isWindows = platform === "win32";
+  const nativeRealPath = (target: string) =>
+    Effect.tryPromise({
+      try: () => NodeFSP.realpath(target),
+      catch: (cause) => new WorktreeDirectoryReadError({ cause }),
+    }).pipe(Effect.catch(() => fs.realPath(target)));
   // Node's callback realpath lstats every ancestor on each call; on Linux the native one does
   // a single lookup. Other platforms keep the adapter, whose case handling the walk relies on.
   const canonicalDirectory = (target: string) =>
-    platform === "linux"
-      ? Effect.tryPromise({
-          try: () => NodeFSP.realpath(target),
-          catch: (cause) => new WorktreeDirectoryReadError({ cause }),
-        }).pipe(Effect.catch(() => fs.realPath(target)))
-      : fs.realPath(target);
+    platform === "linux" ? nativeRealPath(target) : fs.realPath(target);
+  // The adapter keeps the letter case it is given, so on macOS one folder has several spellings.
+  // Native realpath returns the one on disk. On Windows pathKey folds case instead.
+  const comparableRealPath = platform === "darwin" ? nativeRealPath : fs.realPath;
   const pathKey = (target: string) => {
     const resolved = path.resolve(target);
     return isWindows ? resolved.toLowerCase() : resolved;
@@ -415,9 +418,12 @@ const make = Effect.gen(function* () {
   const inside = (root: string, target: string) => insideKey(pathKey(root), pathKey(target));
   // Most stored worktree paths are long gone, and off Windows realPath lstats every ancestor
   // before it fails, so one lookup settles those first. Untraced: it runs for every thread.
-  const realPathIfPresent = Effect.fnUntraced(function* (target: string) {
+  const realPathIfPresent = Effect.fnUntraced(function* (
+    target: string,
+    realPath: typeof fs.realPath,
+  ) {
     if (!(yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true)))) return null;
-    return yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    return yield* realPath(target).pipe(Effect.orElseSucceed(() => target));
   });
   // pnpm imports packages by clone or reflink when its store shares a device
   // with the worktree. Those files have one link but share blocks with the
@@ -709,7 +715,9 @@ const make = Effect.gen(function* () {
       if (isWslSharePath(project.workspaceRoot)) continue;
       let realPath = cachedRealPaths?.get(projectPath);
       if (realPath === undefined) {
-        realPath = yield* fs.realPath(projectPath).pipe(Effect.orElseSucceed(() => projectPath));
+        realPath = yield* comparableRealPath(projectPath).pipe(
+          Effect.orElseSucceed(() => projectPath),
+        );
         cachedRealPaths?.set(projectPath, realPath);
       }
       if (contains(realPath)) return true;
@@ -740,7 +748,7 @@ const make = Effect.gen(function* () {
         const resolved = path.resolve(row.worktreePath);
         referenced.add(pathKey(resolved));
         if (isWslSharePath(row.worktreePath)) return;
-        const realPath = yield* realPathIfPresent(resolved);
+        const realPath = yield* realPathIfPresent(resolved, fs.realPath);
         if (realPath !== null) referenced.add(pathKey(realPath));
       }),
       { concurrency: 8, discard: true },
@@ -1862,12 +1870,20 @@ const make = Effect.gen(function* () {
       const resolved = path.resolve(target);
       const cached = canonicalPaths.get(resolved);
       if (cached !== undefined) return cached;
-      const realPath = yield* realPathIfPresent(resolved);
+      const realPath = yield* realPathIfPresent(resolved, comparableRealPath);
       if (realPath === null) missingPaths.add(resolved);
       const key = pathKey(realPath ?? resolved);
       canonicalPaths.set(resolved, key);
       return key;
     });
+    // A path inside the folder that is gone or links elsewhere has no spelling on disk to compare,
+    // so on macOS keep the adapter's spelling too.
+    const spellings = Effect.fnUntraced(function* (target: string) {
+      const key = yield* canonical(target);
+      if (platform !== "darwin" || key === target) return [target, key];
+      return [target, key, yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target))];
+    });
+    const scratchKey = scratchRoot === null ? null : yield* canonical(scratchRoot);
     const deletedRows = yield* sql<{ payload_json: string; workspaceRoot: string }>`
           SELECT t.payload_json, p.workspace_root AS "workspaceRoot"
           FROM orchestration_v2_projection_threads t
@@ -1890,10 +1906,7 @@ const make = Effect.gen(function* () {
           : thread.branch !== null
             ? Effect.succeed(true)
             : canonical(thread.worktreePath).pipe(
-                Effect.map(
-                  (key) =>
-                    scratchRoot !== null && pathKey(path.dirname(key)) === pathKey(scratchRoot),
-                ),
+                Effect.map((key) => path.dirname(key) === scratchKey),
               ),
     );
     const snapshot = yield* readThreads();
@@ -2014,13 +2027,10 @@ const make = Effect.gen(function* () {
       if (!worktreeCleanupEnabled(settings) || isWslSharePath(thread.worktreePath!)) continue;
       const worktreePath = path.resolve(thread.worktreePath!);
       const worktreeKey = yield* canonical(worktreePath);
-      const worktreePaths = [worktreePath, worktreeKey];
+      const worktreePaths = yield* spellings(worktreePath);
       const group = groups.get(worktreeKey) ?? [];
       // No project threads have no branch; their folders sit directly in the scratch root.
-      const scratch =
-        thread.branch === null &&
-        scratchRoot !== null &&
-        pathKey(path.dirname(worktreeKey)) === pathKey(scratchRoot);
+      const scratch = thread.branch === null && path.dirname(worktreeKey) === scratchKey;
       const activityAt = Math.max(...group.map(storageCleanupActivityAt));
       const deleted = "workspaceRoot" in thread;
       const settlementChain = deleted
@@ -2056,8 +2066,7 @@ const make = Effect.gen(function* () {
         // Terminals, sessions and project folders anywhere in a task folder protect all of it.
         const guardedPath = taskFolder?.root ?? worktreePath;
         if (missingPaths.has(guardedPath)) return;
-        const guardedPaths =
-          taskFolder === null ? worktreePaths : [guardedPath, yield* canonical(guardedPath)];
+        const guardedPaths = taskFolder === null ? worktreePaths : yield* spellings(guardedPath);
         const exists = yield* fs.exists(guardedPath).pipe(
           // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
           Effect.catchIf(
