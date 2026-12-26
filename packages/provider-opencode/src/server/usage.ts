@@ -842,7 +842,9 @@ const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const homeDirectory =
+    ((yield* HostProcess.Platform) === "win32" ? environment.USERPROFILE : environment.HOME) ||
+    (yield* HostProcess.HomeDirectory);
   const roots = environment["OPENCODE_DATA_DIR"]
     ?.split(",")
     .map((value) => value.trim())
