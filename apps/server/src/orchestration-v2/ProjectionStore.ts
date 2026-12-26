@@ -9788,24 +9788,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND json_extract(t.payload_json, '$.settledOverride') IS NULL
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
-              -- Lifecycle guards refuse writes below an archived or deleted ancestor, so its settle
-              -- would fail on every sweep.
-              AND NOT EXISTS (
-                WITH RECURSIVE ancestor(thread_id) AS (
-                  SELECT json_extract(t.payload_json, '$.lineage.parentThreadId')
-                  WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                  UNION
-                  SELECT json_extract(a.payload_json, '$.lineage.parentThreadId')
-                  FROM ancestor JOIN orchestration_v2_projection_threads a
-                    ON a.thread_id = ancestor.thread_id
-                  WHERE json_extract(a.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                )
-                SELECT 1 FROM ancestor
-                JOIN orchestration_v2_projection_threads a ON a.thread_id = ancestor.thread_id
-                WHERE a.archived_at IS NOT NULL OR a.deleted_at IS NOT NULL
-                  OR EXISTS (
-                    SELECT 1 FROM orchestration_v2_thread_deletions d WHERE d.thread_id = a.thread_id
+              -- Only subagents need a complete, live ownership path. An independent fork ends it.
+              AND (
+                json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                OR EXISTS (
+                  WITH RECURSIVE ownership(thread_id, parent_id, is_root) AS (
+                    SELECT t.thread_id, json_extract(t.payload_json, '$.lineage.parentThreadId'), 0
+                    UNION
+                    SELECT a.thread_id, json_extract(a.payload_json, '$.lineage.parentThreadId'),
+                      json_extract(a.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                    FROM ownership JOIN orchestration_v2_projection_threads a ON a.thread_id = ownership.parent_id
+                    WHERE NOT ownership.is_root AND a.project_id = t.project_id
+                      AND a.archived_at IS NULL AND a.deleted_at IS NULL
+                      AND NOT EXISTS (
+                        SELECT 1 FROM orchestration_v2_thread_deletions d WHERE d.thread_id = a.thread_id
+                      )
                   )
+                  SELECT 1 FROM ownership WHERE is_root
+                )
               )
               AND (
                 json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'

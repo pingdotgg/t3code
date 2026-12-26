@@ -46,6 +46,16 @@ it.effect.each([
       yield* sql`INSERT INTO orchestration_v2_projection_runs
       (run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id, status, requested_at, completed_at, payload_json)
       VALUES (${runId}, ${R}, 1, 'pi', 'pi', ${providerId}, 'queued', '2026-11-06', NULL, '{}')`;
+      const earlierCleanup = type === "provider-turn.start" ? ["clean-1", "clean-2"] : [];
+      yield* outbox.enqueue(
+        earlierCleanup.map((id) => ({
+          id,
+          commandId,
+          threadId: F,
+          request: { type: "terminal.cleanup" as const },
+        })),
+      );
+      yield* TestClock.adjust(1);
       yield* outbox.enqueue([
         {
           id: "gated-start",
@@ -66,6 +76,14 @@ it.effect.each([
                 : { type, runId },
         },
       ]);
+      // The failed priority attempt must not strand older cleanup behind the uncommitted gate.
+      for (const effectId of earlierCleanup) {
+        assert.equal(
+          Option.getOrThrow(yield* outbox.claimNext({ workerId: "gate-worker" })).id,
+          effectId,
+        );
+        yield* outbox.succeed({ effectId, workerId: "gate-worker" });
+      }
       const rejected = yield* Effect.result(outbox.claimNext({ workerId: "gate-worker" }));
       assert.equal(rejected._tag, "Failure");
       if (rejected._tag === "Failure") assert.equal(rejected.failure._tag, "EffectOutboxError");
@@ -97,7 +115,7 @@ it.effect.each([
         reason: "fixture deletion",
       });
       yield* TestClock.adjust("8 days");
-      assert.equal(yield* outbox.pruneSettled, 1);
+      assert.equal(yield* outbox.pruneSettled, 1 + earlierCleanup.length);
       assert.isTrue(Option.isNone(yield* outbox.get("gated-start")));
       const rows = yield* sql<{
         readonly state: string;
@@ -154,7 +172,7 @@ const legacyReceipt = Effect.fn("test.legacyArchiveReceipt")(function* () {
     VALUES ('task6:legacy', 'thread', ${R}, 'thread.archive', ${now}, 0, 'accepted', NULL)`;
 });
 
-it.effect("claims an independent turn between cleanup effects while respecting thread order", () =>
+it.effect("new turns and cleanup both advance without overtaking same-thread work", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const claim = () =>
@@ -174,18 +192,66 @@ it.effect("claims an independent turn between cleanup effects while respecting t
     });
     yield* outbox.enqueue([clean("cleanup-1"), clean("cleanup-2"), clean("cleanup-3")]);
     yield* TestClock.adjust(1);
-    yield* outbox.enqueue([turn("turn-0-blocked", R), turn("turn-1", F), turn("turn-2", F)]);
-    for (const id of [
-      "cleanup-1",
-      "turn-1",
-      "cleanup-2",
-      "turn-2",
-      "cleanup-3",
-      "turn-0-blocked",
-    ]) {
+    yield* outbox.enqueue([turn("turn-0-blocked", R), turn("turn-1", F)]);
+    for (const i of [1, 2]) {
+      const cleanup = `cleanup-${i}`;
+      assert.equal((yield* claim()).id, cleanup);
+      yield* TestClock.adjust(1);
+      yield* outbox.enqueue([turn(`turn-${i + 1}`, F)]);
+      yield* finish(cleanup);
+      const independent = yield* claim();
+      assert.equal(independent.id, `turn-${i}`);
+      yield* finish(independent.id);
+    }
+    for (const id of ["cleanup-3", "turn-0-blocked", "turn-3"]) {
       assert.equal((yield* claim()).id, id);
       yield* finish(id);
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("rolling back a claim neither grants nor consumes the next turn preference", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const claim = () =>
+      outbox.claimNext({ workerId: "rollback" }).pipe(Effect.map(Option.getOrThrow));
+    yield* outbox.enqueue(
+      ["clean-1", "clean-2"].map((id) => ({
+        id,
+        commandId,
+        threadId: ThreadId.make(id),
+        request: { type: "terminal.cleanup" as const, lifecycle },
+      })),
+    );
+    yield* TestClock.adjust(1);
+    yield* outbox.enqueue([
+      {
+        id: "turn",
+        commandId,
+        threadId: F,
+        request: { type: "provider-turn.start", runId: RunId.make("turn") },
+      },
+    ]);
+    const pair = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          return yield* Effect.fail([(yield* claim()).id, (yield* claim()).id]);
+        }),
+      )
+      .pipe(Effect.flip);
+    assert.deepEqual(pair, ["clean-1", "turn"]);
+    for (const expected of ["clean-1", "turn"]) {
+      const rolledBack = yield* sql
+        .withTransaction(Effect.flatMap(claim(), (item) => Effect.fail(item.id)))
+        .pipe(Effect.flip);
+      assert.equal(rolledBack, expected);
+      const committed = yield* claim();
+      assert.equal(committed.id, expected);
+      assert.equal(committed.attemptCount, 1);
+      yield* outbox.succeed({ effectId: committed.id, workerId: "rollback" });
+    }
+    assert.equal((yield* claim()).id, "clean-2");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -514,11 +580,21 @@ it.effect(
       yield* outbox.enqueue([
         { id: "legacy", commandId: CommandId.make("task6:legacy"), threadId: R, request },
         { id: "ordinary", commandId: CommandId.make("task6:switch"), threadId: R, request },
+        { id: "next", commandId: CommandId.make("task6:next"), threadId: R, request },
       ]);
+      yield* TestClock.adjust(1);
+      yield* outbox.enqueue(
+        ["turn-1", "turn-2"].map((id) => ({
+          id,
+          commandId,
+          threadId: F,
+          request: { type: "provider-turn.start" as const, runId: RunId.make(id) },
+        })),
+      );
       const calls: Array<string> = [];
       yield* Effect.gen(function* () {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        assert.equal(yield* worker.drain(), 2);
+        assert.equal(yield* worker.drain(), 5);
       }).pipe(
         Effect.provide(
           EffectWorker.layerWithOptions({ workerId: "task6:legacy-replay", maxAttempts: 1 }).pipe(
@@ -535,7 +611,7 @@ it.effect(
           ),
         ),
       );
-      assert.deepEqual(calls, ["legacy", "ordinary"]);
+      assert.deepEqual(calls, ["legacy", "turn-1", "ordinary", "next", "turn-2"]);
       assert.deepEqual(yield* outbox.listLifecycleCleanup([R]), []);
     }).pipe(Effect.provide(layerTest)),
 );

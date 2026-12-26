@@ -27,10 +27,8 @@ it.effect("indexes direct subagent parents including deleted rows as a fork migr
       `;
     }
     assert.deepEqual(
-      (yield* sql<{
-        readonly name: string;
-      }>`SELECT name FROM fork_sql_migrations ORDER BY name`).map((row) => row.name),
-      ["ConfirmedSessionExits", "ThreadLifecycleRecords", "ThreadOwnershipIndex"],
+      yield* sql`SELECT name FROM fork_sql_migrations WHERE name = 'ThreadOwnershipIndex'`,
+      [{ name: "ThreadOwnershipIndex" }],
     );
     yield* ThreadOwnershipIndex;
     const rows = yield* sql`

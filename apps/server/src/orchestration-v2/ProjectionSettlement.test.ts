@@ -461,14 +461,27 @@ it.effect("sql: a subagent thread becomes a candidate once its parent is done", 
       });
       assert.deepEqual(yield* ids(), expected);
     }
-    const orphan = yield* createThread("orphan", {
+    const missing = ThreadId.make("missing-parent");
+    yield* createThread("orphan", {
+      lineage: { parentThreadId: missing, relationshipToParent: "subagent", rootThreadId: missing },
+    });
+    assert.deepEqual(yield* ids(), []);
+    const intermediate = yield* createThread("settled-orphan", {
+      lineage: { parentThreadId: missing, relationshipToParent: "subagent", rootThreadId: missing },
+      settledOverride: "settled",
+      settledAt: now,
+    });
+    yield* createThread("grandchild", {
       lineage: {
-        parentThreadId: ThreadId.make("missing-parent"),
+        parentThreadId: intermediate,
         relationshipToParent: "subagent",
-        rootThreadId: parent,
+        rootThreadId: missing,
       },
     });
-    assert.deepEqual(yield* ids(), [orphan]);
+    const fork = yield* createThread("independent-fork", {
+      lineage: { parentThreadId: parent, relationshipToParent: "fork", rootThreadId: parent },
+    });
+    assert.deepEqual(yield* ids(), [fork]);
   }).pipe(Effect.provide(layerSql)),
 );
 

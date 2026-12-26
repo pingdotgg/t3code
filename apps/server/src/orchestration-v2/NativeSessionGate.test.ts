@@ -120,7 +120,7 @@ it.effect.each([
 );
 
 // A new Pi thread has no evidence yet, so every probe runs; a scan here blocks the writer for seconds.
-it.effect("a gate miss seeks provider-thread nodes and items instead of scanning", () =>
+it.effect("a gate miss seeks native bindings, attempts, nodes and items instead of scanning", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const { queries, trace } = traceSqlRouting();
@@ -134,6 +134,9 @@ it.effect("a gate miss seeks provider-thread nodes and items instead of scanning
     const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
       .map((row) => row.detail)
       .join("\n");
-    assert.notMatch(plan, /SCAN orchestration_v2_projection_(nodes|turn_items)\b/);
+    assert.notMatch(
+      plan,
+      /SCAN orchestration_v2_(native_session_bindings|projection_(run_attempts|nodes|turn_items))\b/,
+    );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

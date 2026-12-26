@@ -1023,21 +1023,10 @@ export const layerWithOptions = (
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
 
-          // Pre-marker archive/delete receipts are also lifecycle cleanup; ordinary switches stay ordinary.
-          const legacyLifecycleDetach =
-            effect.request.type === "provider-session.detach" &&
-            effect.request.lifecycle === undefined &&
-            effect.request.retirementRevision === undefined
-              ? (yield* outbox
-                  .listLifecycleCleanup([effect.threadId])
-                  .pipe(Effect.onError((cause) => requeueClaim(effect, cause)))).some(
-                  (cleanup) => cleanup.id === effect.id,
-                )
-              : false;
           const execution = executor
             .execute(effect, {
               willRetry: effect.attemptCount < maxAttempts,
-              ...(legacyLifecycleDetach ? { lifecycleCleanup: true } : {}),
+              ...(effect.legacyLifecycleDetach ? { lifecycleCleanup: true } : {}),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(

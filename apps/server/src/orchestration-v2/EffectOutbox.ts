@@ -314,7 +314,10 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly excludeRestartContinuations?: boolean;
     readonly maxRunningTitleGenerations?: number;
-  }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  }) => Effect.Effect<
+    Option.Option<OrchestrationEffectV2 & { readonly legacyLifecycleDetach?: true }>,
+    EffectOutboxError
+  >;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
@@ -384,9 +387,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const available = yield* Queue.dropping<void>(64);
-    // After claiming cleanup, offer one eligible start before returning to FIFO. All workers
-    // consult this hint inside the serialized claim transaction; it needs no crash recovery.
-    let preferTurnStart = false;
+    // The writer owns this one-shot hint. Savepoints and rollbacks must restore it with the lease;
+    // afterCommit runs too late for another claimant that has already acquired the writer.
+    yield* sql`CREATE TEMP TABLE IF NOT EXISTS orchestration_turn_handoff (id INTEGER PRIMARY KEY)`.pipe(
+      Effect.orDie,
+    );
+    const lifecycleReceipt = sql`receipt.status = 'accepted'
+      AND receipt.command_type IN ('thread.archive', 'thread.delete', 'project.delete')`;
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const settledSignals = new Map<string, Deferred.Deferred<void>>();
     const signalSettled = (effectIds: ReadonlyArray<string>) =>
@@ -623,8 +630,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND (json_type(cleanup.payload_json, '$.lifecycle') = 'object'
                 OR EXISTS (
                   SELECT 1 FROM orchestration_command_receipts receipt
-                  WHERE receipt.command_id = cleanup.command_id AND receipt.status = 'accepted'
-                    AND receipt.command_type IN ('thread.archive', 'thread.delete', 'project.delete')
+                  WHERE receipt.command_id = cleanup.command_id AND ${lifecycleReceipt}
                 ))
             ORDER BY cleanup.created_at, cleanup.effect_id
           `;
@@ -751,7 +757,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
               LIMIT 1
             )`;
-          const claimStatement = () => sql<EffectRow>`
+          const claimStatement = (preferStart: boolean) => sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'running',
@@ -759,17 +765,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = ${workerId},
               updated_at = ${nowIso},
               last_error = NULL
-            WHERE effect_id = ${preferTurnStart ? sql`COALESCE(${nextId(true)}, ${nextId(false)})` : nextId(false)}
+            WHERE effect_id = ${preferStart ? sql`COALESCE(${nextId(true)}, ${nextId(false)})` : nextId(false)}
             RETURNING *
           `;
-          while (true) {
-            const claimed = yield* sql.withTransaction(
+          let triedPreferredStart = false;
+          const claim = (allowPreference: boolean) =>
+            sql.withTransaction(
               Effect.gen(function* () {
-                const rows = yield* claimStatement().pipe(Effect.withTracerEnabled(false));
+                const handoff =
+                  yield* sql`DELETE FROM temp.orchestration_turn_handoff RETURNING id`.pipe(
+                    Effect.withTracerEnabled(false),
+                  );
+                const preferStart = allowPreference && handoff.length > 0;
+                const rows = yield* claimStatement(preferStart).pipe(
+                  Effect.withTracerEnabled(false),
+                );
                 const row = rows[0];
-                preferTurnStart = false;
+                triedPreferredStart = preferStart && row?.effect_type === "provider-turn.start";
                 if (row === undefined) return undefined;
                 const decoded = yield* Effect.result(rowToEffect(row));
+                let legacyLifecycleDetach = false;
                 if (Result.isSuccess(decoded)) {
                   const effect = decoded.success;
                   const request = effect.request;
@@ -806,19 +821,50 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                             }),
                       }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
                   }
-                  preferTurnStart =
+                  if (
+                    request.type === "provider-session.detach" &&
+                    request.lifecycle === undefined &&
+                    request.retirementRevision === undefined
+                  ) {
+                    const receipts = yield* sql`SELECT 1 FROM orchestration_command_receipts receipt
+                      WHERE receipt.command_id = ${effect.commandId} AND ${lifecycleReceipt}`;
+                    legacyLifecycleDetach = receipts.length > 0;
+                  }
+                  if (
+                    legacyLifecycleDetach ||
                     ("lifecycle" in request && request.lifecycle !== undefined) ||
                     request.type.endsWith(".cleanup") ||
-                    request.type === "thread-content.purge";
+                    request.type === "thread-content.purge"
+                  ) {
+                    yield* sql`INSERT INTO temp.orchestration_turn_handoff (id) VALUES (1)`;
+                  }
                 }
-                return { row, decoded };
+                return { row, decoded, legacyLifecycleDetach };
+              }),
+            );
+          while (true) {
+            const claimed = yield* claim(true).pipe(
+              // A rejected preferred start must not indefinitely preempt earlier FIFO cleanup.
+              Effect.catchTags({
+                NativeSessionGateError: (error) =>
+                  triedPreferredStart && error.cause === undefined
+                    ? claim(false)
+                    : Effect.fail(error),
               }),
             );
             if (claimed === undefined) return Option.none();
-            const { row, decoded } = claimed;
+            const { row, decoded, legacyLifecycleDetach } = claimed;
             if (Result.isSuccess(decoded)) {
-              cancellationSignals.set(row.effect_id, Deferred.makeUnsafe<void>());
-              return Option.some(decoded.success);
+              yield* sql.afterCommit(
+                Effect.sync(() =>
+                  cancellationSignals.set(row.effect_id, Deferred.makeUnsafe<void>()),
+                ),
+              );
+              return Option.some(
+                legacyLifecycleDetach
+                  ? { ...decoded.success, legacyLifecycleDetach: true as const }
+                  : decoded.success,
+              );
             }
             // Left running, an unreadable row would block every later effect on its thread.
             yield* Effect.logWarning("Failing an orchestration effect this build cannot decode", {
@@ -1009,8 +1055,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND NOT ((status = 'cancelled' OR effect_type = 'provider-session.detach')
                 AND EXISTS (SELECT 1 FROM orchestration_command_receipts receipt
                   WHERE receipt.command_id = orchestration_v2_effect_outbox.command_id
-                    AND receipt.status = 'accepted'
-                    AND receipt.command_type IN ('thread.archive', 'thread.delete', 'project.delete')))
+                    AND ${lifecycleReceipt}))
               AND completed_at < ${cutoff}
               AND NOT (
                 effect_type = 'provider-runtime.continue'

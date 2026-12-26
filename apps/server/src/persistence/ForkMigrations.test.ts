@@ -25,6 +25,7 @@ const forkHistory = Effect.gen(function* () {
 
 const expectedForkHistory = [
   "ConfirmedSessionExits",
+  "NativeSessionEvidenceIndexes",
   "NativeSessionGateIndexes",
   "PendingTurnStartIndex",
   "ThreadLifecycleRecords",
