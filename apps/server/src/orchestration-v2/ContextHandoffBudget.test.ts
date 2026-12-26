@@ -923,7 +923,7 @@ describe("handoff delivery", () => {
     Effect.gen(function* () {
       const attached = {
         ...message("item:attached", "user", `Keep the schema. ${"line\n".repeat(2_000)}`),
-        shortText: "Keep the schema. [truncated]",
+        shorterTexts: ["Keep the schema. Comment", "Keep the schema."],
       };
       const deliver = (budget: number) =>
         deliverContextHandoffs({
@@ -936,7 +936,7 @@ describe("handoff delivery", () => {
           persist: () => Effect.void,
         });
       const small = yield* deliver(7_990);
-      assert.include(small.context, attached.shortText);
+      assert.include(small.context, attached.shorterTexts[0]!);
       assert.include(small.context, messages[0]!.text);
       assert.include((yield* deliver(32_000)).context, attached.text);
     }),

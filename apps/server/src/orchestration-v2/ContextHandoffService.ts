@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadProjection,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2HistoricalMessage,
+  withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
@@ -34,7 +35,10 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
@@ -514,6 +518,33 @@ function limitContextExcerpts(
   );
 }
 
+const CUT_METADATA_CHARS = 200;
+
+/** Keeps the person's comments and requested changes whole and cuts everything captured with them. */
+function commentsOnly(
+  records: ReadonlyArray<ComposerContextRecord>,
+): ReadonlyArray<ComposerContextRecord> {
+  const cut = <Text extends string | null>(text: Text) =>
+    text === null || text.length <= CUT_METADATA_CHARS
+      ? text
+      : `${graphemePrefix(text, CUT_METADATA_CHARS)} ${EXCERPT_CUT}`;
+  return limitContextExcerpts(records, 0).map((record) => {
+    if ("payload" in record) return record;
+    const page = (captured: { readonly pageUrl: string; readonly pageTitle: string | null }) => ({
+      pageUrl: cut(captured.pageUrl) ?? "",
+      pageTitle: cut(captured.pageTitle),
+    });
+    switch (record.kind) {
+      case "element":
+        return { ...record, ...page(record), selector: cut(record.selector) };
+      case "preview-annotation":
+        return { ...record, ...page(record), elements: [] };
+      default:
+        return record;
+    }
+  });
+}
+
 function escapeHandoffJson(value: Record<string, string>): string {
   return JSON.stringify(value)
     .replaceAll("&", "\\u0026")
@@ -521,18 +552,36 @@ function escapeHandoffJson(value: Record<string, string>): string {
     .replaceAll(">", "\\u003e");
 }
 
-/** The prompt text the first provider got, with its captured excerpts cut to `excerptLimit`. */
 function withContextSources(
   item: OrchestrationV2TurnItem,
   attachmentsDir: string,
-  excerptLimit: number,
 ): OrchestrationV2TurnItem {
-  if (item.type !== "user_message") return item;
-  const text =
-    projectComposerContextForProvider({
-      text: item.text,
-      records: limitContextExcerpts(item.context?.records ?? [], excerptLimit),
-    }) + pastedTextSources(item, attachmentsDir);
+  if (item.type !== "user_message" || (!item.context && item.attachments.length === 0)) return item;
+
+  const referenced = new Set(
+    collectComposerContextReferences(item.text)
+      .filter((ref) => ref.kind === "response" || ref.kind === "thread")
+      .map((ref) => `${ref.kind}:${ref.contextId}`),
+  );
+
+  const emitted = new Set<string>();
+  let text = item.text;
+  for (const record of item.context?.records ?? []) {
+    const key = `${record.kind}:${record.contextId}`;
+    if (!referenced.has(key) || emitted.has(key)) continue;
+    if (record.kind === "response" && "citation" in record) {
+      const { threadId, environmentId } = record.citation;
+      const source = escapeHandoffJson({ threadId, environmentId, itemId: record.itemId });
+      text += `\n[Reply ${record.contextId}: t3_thread_read(${source})]`;
+      emitted.add(key);
+    } else if (record.kind === "thread" && "threadId" in record) {
+      const { threadId, environmentId } = record;
+      const source = escapeHandoffJson({ threadId, environmentId });
+      text += `\n[Thread ${record.contextId}: t3_thread_read(${source})]`;
+      emitted.add(key);
+    }
+  }
+  text += pastedTextSources(item, attachmentsDir);
   return text === item.text ? item : { ...item, text };
 }
 
@@ -563,23 +612,39 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
     );
 
-    // Messages are selected with their excerpts cut, so an excerpt never costs the person's own words
-    // and only selected messages pay for formatting one.
-    const expandExcerpts = (items: ReadonlyArray<ProviderSwitchHistoryItem>) => {
+    // Formats attached context only for the messages selectHistory already kept.
+    const expandContext = (items: ReadonlyArray<ProviderSwitchHistoryItem>) => {
       const sources = new Map(
         items.flatMap((item) =>
-          "type" in item && item.type === "user_message" && item.context
+          "type" in item &&
+          item.type === "user_message" &&
+          (item.context || item.text.includes("](t3-citation:"))
             ? [[item.id, item] as const]
             : [],
         ),
       );
-      return (message: OrchestrationV2HistoricalMessage) => {
+      const commentTexts = new Map<string, string>();
+      return (message: OrchestrationV2HistoricalMessage, excerpts: boolean) => {
         const source = sources.get(message.itemId);
-        if (source === undefined || !message.text.includes(EXCERPT_CUT)) return undefined;
-        const full = historicalMessage(
-          withContextSources(source, attachmentsDir, Math.floor(historyBudget / 8)),
-        );
-        return full === null ? undefined : { ...message, text: full.text, shortText: message.text };
+        if (source === undefined) return undefined;
+        const format = (records: ReadonlyArray<ComposerContextRecord>) =>
+          withMessageSenderNote(
+            source,
+            projectComposerContextForProvider({ text: source.text, records }) +
+              pastedTextSources(source, attachmentsDir),
+          );
+        const records = source.context?.records ?? [];
+        const comments = commentTexts.get(source.id) ?? format(commentsOnly(records));
+        commentTexts.set(source.id, comments);
+        const text = excerpts
+          ? format(limitContextExcerpts(records, Math.floor(historyBudget / 8)))
+          : comments;
+        if (text === message.text) return undefined;
+        return {
+          ...message,
+          text,
+          shorterTexts: text === comments ? [message.text] : [comments, message.text],
+        };
       };
     };
 
@@ -614,13 +679,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
             const message = historicalMessage(
-              limitCommandOutput(withContextSources(item, attachmentsDir, 0)),
+              limitCommandOutput(withContextSources(item, attachmentsDir)),
             );
             return message === null ? [] : [message];
           }),
           coverage,
           budget: historyBudget,
-          expand: expandExcerpts(input.items),
+          expand: expandContext(input.items),
         });
         observe?.("handoff", input.items, selected.messages);
         return {
@@ -688,13 +753,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
             const message = historicalMessage(
-              limitCommandOutput(withContextSources(item, attachmentsDir, 0)),
+              limitCommandOutput(withContextSources(item, attachmentsDir)),
             );
             return message === null ? [] : [message];
           }),
           coverage,
           budget: historyBudget,
-          expand: expandExcerpts(input.deltaItems),
+          expand: expandContext(input.deltaItems),
         });
         observe?.("handoff", input.deltaItems, selected.messages);
         return {
@@ -770,7 +835,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         messages: input.items.flatMap((item) => {
           if ("skipped" in item || "unread" in item) return [];
           const message = historicalMessage(
-            limitCommandOutput(withContextSources(item, attachmentsDir, 0)),
+            limitCommandOutput(withContextSources(item, attachmentsDir)),
           );
           if (message === null) return [];
           const run = item.runId === null ? undefined : runsById.get(item.runId);
@@ -790,7 +855,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         coverage,
         omittedItems: unread.length,
         budget: historyBudget,
-        expand: expandExcerpts(input.items),
+        expand: expandContext(input.items),
       });
       observe?.("handoff", input.items, selected.messages);
       return {

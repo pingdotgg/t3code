@@ -91,7 +91,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       coverage = `Context handoff (${strategies.join(", ")}). ${pending.length} handoff records; detailed coverage references omitted. Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.providerThread.appThreadId ?? pending[0]!.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Follow fork/handoff source references in activity. Items included below need no read.`;
     }
     const seen = new Set(input.alreadyDeliveredItemIds);
-    const withExcerpts = new Map<string, OrchestrationV2HistoricalMessage>();
+    const expanded = new Map<
+      string,
+      Record<"comments" | "excerpts", OrchestrationV2HistoricalMessage>
+    >();
     const messages = pending
       .flatMap((handoff) => handoff.history?.messages ?? [])
       .filter((message) => {
@@ -101,7 +104,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       })
       // Quoting breaks the command match, so classify first. A record stored without the flag may
       // have lost its attachments, so it keeps its place as an instruction.
-      .map(({ shortText, ...message }) => {
+      .map(({ shorterTexts = [], ...message }) => {
         const quoted = {
           ...message,
           ...(isCompactionCommandMessage(message)
@@ -109,9 +112,11 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             : {}),
           text: quoteSlashCommands(message.text),
         };
-        if (shortText === undefined) return quoted;
-        withExcerpts.set(message.itemId, quoted);
-        return { ...quoted, text: quoteSlashCommands(shortText) };
+        const shorter = shorterTexts.map((text) => ({ ...quoted, text: quoteSlashCommands(text) }));
+        const shortest = shorter.at(-1);
+        if (shortest === undefined) return quoted;
+        expanded.set(message.itemId, { comments: shorter.at(-2) ?? quoted, excerpts: quoted });
+        return shortest;
       });
     const oldContext = quoteSlashCommands(
       pending
@@ -129,7 +134,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       omittedItems: pending.reduce((sum, handoff) => sum + (handoff.history?.omittedItems ?? 0), 0),
       omittedItemIds: pending.flatMap((handoff) => handoff.history?.omittedItemIds ?? []),
       budget,
-      expand: (message) => withExcerpts.get(message.itemId),
+      expand: (message, excerpts) =>
+        expanded.get(message.itemId)?.[excerpts ? "excerpts" : "comments"],
     });
     if (historyCost(selected.messages, selected.context) > budget) {
       if (input.deferInline) return NOTHING_INLINE;

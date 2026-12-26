@@ -292,15 +292,19 @@ const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "propos
 // These carry only a name and an item ID, so they never stand in for the newest outcome.
 const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 
+// Formatting attached context is the slow part, so skip it once hardly any would fit.
+const MIN_EXPANSION_BYTES = 512;
+
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
-  /** The message with its attached excerpts, or undefined when it has none to add. */
+  /** The message with its attached comments, and with `excerpts` also what was captured with them. */
   readonly expand?: (
     message: OrchestrationV2HistoricalMessage,
+    excerpts: boolean,
   ) => OrchestrationV2HistoricalMessage | undefined;
 }) {
   const messages = input.messages;
@@ -340,22 +344,48 @@ export function selectHistory(input: {
       Buffer.byteLength(JSON.stringify(historyResponseItems([message], "")[1])) + 1,
       Buffer.byteLength(JSON.stringify(renderHistoricalMessage(message))) + 4,
     );
+  const costs = new Map<number, number>();
   const tryAdd = (index: number) => {
     const message = messages[index];
     if (message === undefined || selected.has(index) || message.text.length > remaining) return;
     const cost = costOf(message);
     if (cost > remaining) return;
     selected.set(index, message);
+    costs.set(index, cost);
     remaining -= cost;
   };
-  const tryExpand = (index: number, room: number) => {
-    const message = selected.get(index);
-    const expanded = message && input.expand?.(message);
-    if (!message || !expanded || expanded.text.length - message.text.length > room) return;
-    const cost = costOf(expanded) - costOf(message);
-    if (cost > room) return;
-    selected.set(index, expanded);
-    remaining -= cost;
+  // Attached context is added only to messages that are already in. To make room it may replace the
+  // oldest half of the agent's replies, never anything the person typed.
+  const expandSelected = (
+    expand: NonNullable<typeof input.expand>,
+    pinned: ReadonlySet<number>,
+  ) => {
+    const newestFirst = [...selected.keys()].toSorted((a, b) => b - a);
+    const users = newestFirst.filter((index) => messages[index]!.kind === "user_message");
+    const replies = newestFirst.filter(
+      (index) => !pinned.has(index) && messages[index]!.kind !== "user_message",
+    );
+    let replaceable = replies.reduce((sum, index) => sum + costs.get(index)!, 0) / 2;
+    const tryExpand = (index: number, excerpts: boolean, mayReplace: boolean) => {
+      const room = remaining + (mayReplace ? Math.max(0, replaceable) : 0);
+      if (room < MIN_EXPANSION_BYTES) return;
+      const expanded = expand(messages[index]!, excerpts);
+      if (!expanded || expanded.text.length - selected.get(index)!.text.length > room) return;
+      const cost = costOf(expanded);
+      const added = cost - costs.get(index)!;
+      if (added > room) return;
+      while (added > remaining) {
+        const oldest = replies.pop()!;
+        selected.delete(oldest);
+        remaining += costs.get(oldest)!;
+        replaceable -= costs.get(oldest)!;
+      }
+      selected.set(index, expanded);
+      costs.set(index, cost);
+      remaining -= added;
+    };
+    for (const index of users) tryExpand(index, false, true);
+    for (const index of users) tryExpand(index, true, index === users[0]);
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
@@ -364,22 +394,18 @@ export function selectHistory(input: {
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
-  const latestInstruction = messages.findLastIndex(isInstruction);
-  tryAdd(latestInstruction);
+  tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
   tryAdd(
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
   );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
-  // Only the latest instruction's excerpts may cost older conversation, and at most half the room.
-  tryExpand(latestInstruction, remaining / 2);
+  const pinned = new Set(selected.keys());
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
-  for (const index of [...selected.keys()].toSorted((a, b) => b - a)) {
-    if (selected.get(index) === messages[index]) tryExpand(index, remaining);
-  }
+  if (input.expand) expandSelected(input.expand, pinned);
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))

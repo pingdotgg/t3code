@@ -14,6 +14,7 @@ import {
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import type {
   OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -23,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
@@ -417,6 +419,30 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
       });
       assert.include(history?.messages.at(-1)?.text, "See [");
       assert.include(history?.messages.at(-1)?.text, "[truncated]");
+
+      const pageUrl = `https://example.org/search?q=${"a".repeat(1_600)}`;
+      const annotated = {
+        ...records[1],
+        pageUrl,
+        elements: Array.from({ length: 4 }, () => ({ ...element, pageUrl })),
+      };
+      const searched = yield* service.prepareLegacyImport({
+        ...target,
+        items: [message("searched", 1, ["preview-annotation"], [annotated])],
+      });
+      const deliver = (budget: number) =>
+        deliverContextHandoffs({
+          handoffs: [searched],
+          providerThread: { nativeThreadRef: null } as OrchestrationV2ProviderThread,
+          budget,
+          alreadyDeliveredItemIds: new Set(),
+          persist: () => Effect.void,
+        });
+      assert.include((yield* deliver(64_000)).context, pageUrl);
+      const nearlyFull = (yield* deliver(4_096)).context;
+      assert.include(nearlyFull, "comment: MOVE_THIS_LEFT");
+      assert.notInclude(nearlyFull, pageUrl);
+      assert.include((yield* deliver(2_200)).context, "See [");
     }),
   );
 });

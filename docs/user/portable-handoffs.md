@@ -6,7 +6,7 @@ When you switch providers mid-thread, continue after a portable restart, or fork
 
 - Short conversations transfer intact.
 - Longer conversations prioritize the original request, recent user/assistant turns (including partial work from interrupted turns), and key activity like command outcomes.
-- Line comments, page annotations, picked elements, and terminal excerpts transfer with the message they were attached to. Your comments stay whole; long diffs, terminal output, HTML, and styles may be shortened.
+- Line comments, page annotations, picked elements, and terminal excerpts transfer with the message they were attached to. Long diffs, terminal output, HTML, and styles may be shortened. When room is short, what you typed comes first, then your comments, then the excerpts.
 - Your new prompt is never shortened to make history fit.
 - Codex receives historical messages directly when supported; other providers receive attributed conversation context.
 - Reasoning traces, raw tool-call state, and attachments are not copied.
