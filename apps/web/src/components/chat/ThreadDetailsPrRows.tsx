@@ -41,6 +41,7 @@ function ThreadDetailsPrLinkRow({
   onActed,
   onStopWatching,
   composerTarget,
+  rowBelow,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
@@ -49,6 +50,7 @@ function ThreadDetailsPrLinkRow({
   onActed?: (() => void) | undefined;
   onStopWatching?: (() => void) | undefined;
   composerTarget?: ComposerThreadTarget | undefined;
+  rowBelow: boolean;
 }) {
   const m = useMessages();
   const projects = useProjects();
@@ -74,6 +76,8 @@ function ThreadDetailsPrLinkRow({
       onOpen={onOpen}
       onStopWatching={onStopWatching}
       composerTarget={composerTarget}
+      rowAbove
+      rowBelow={rowBelow}
       {...(onActed ? { onActed } : {})}
     />
   );
@@ -109,13 +113,19 @@ function ThreadDetailsPrRows({
               watching: false,
             },
           });
-  const currentRow = <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />;
   const rest =
     currentLink === null
       ? []
       : pullRequestListLines(resolveThreadPullRequestChains(links))
           .map((line) => line.link)
           .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
+  const currentRow = (
+    <ThreadDetailsPrRow
+      {...row}
+      onStopWatching={stopWatching(currentLink)}
+      rowBelow={rest.length > 0}
+    />
+  );
   if (rest.length === 0) return currentRow;
 
   // Open, the toggle stays where it was pressed, above the rows it revealed, so it folds them
@@ -130,7 +140,7 @@ function ThreadDetailsPrRows({
       />
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">
-          {rest.map((link) => (
+          {rest.map((link, index) => (
             <ThreadDetailsPrLinkRow
               key={threadPullRequestKeyOf(link)}
               environmentId={row.environmentId}
@@ -140,6 +150,7 @@ function ThreadDetailsPrRows({
               onActed={row.onActed}
               onStopWatching={stopWatching(link)}
               composerTarget={row.composerTarget}
+              rowBelow={index < rest.length - 1}
             />
           ))}
         </div>
