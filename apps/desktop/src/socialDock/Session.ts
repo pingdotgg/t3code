@@ -41,6 +41,15 @@ const HIDE_SCROLLBAR_CSS = `
   ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
   html, body { scrollbar-width: none !important; }
 `;
+const SILENCE_PASSKEY_SCRIPT = `(() => {
+  try {
+    if (navigator.credentials) {
+      const reject = () => Promise.reject(new DOMException("Passkeys disabled", "NotAllowedError"));
+      Object.defineProperty(navigator.credentials, "get", { value: reject, configurable: true });
+      Object.defineProperty(navigator.credentials, "create", { value: reject, configurable: true });
+    }
+  } catch {}
+})();`;
 
 function buildChromeUserAgent(): string {
   const major = process.versions.chrome?.split(".")[0] ?? "131";
@@ -94,6 +103,7 @@ export function attachSocialDockGuest(contents: Electron.WebContents): void {
   contents.on("dom-ready", () => {
     if (!contents.isDestroyed()) {
       void contents.insertCSS(HIDE_SCROLLBAR_CSS).catch(() => {});
+      void contents.executeJavaScript(SILENCE_PASSKEY_SCRIPT).catch(() => {});
     }
   });
   contents.on("will-navigate", (event) => {
