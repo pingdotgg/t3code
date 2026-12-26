@@ -27,6 +27,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { authEnvironment } from "../../state/auth.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, readEnvironmentScope } from "../../state/server.ts";
@@ -49,6 +50,7 @@ const accessReads = {
 };
 
 export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
   presentationsAtom: environmentPresentations.presentationsAtom,
   ...accessReads,
 });

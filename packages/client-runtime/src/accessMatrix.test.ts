@@ -153,6 +153,12 @@ describe("access clients", () => {
       ["cups", "laptop", [1, 1]],
       ["T3 Code · cups", null, [1]],
     ]);
+    const shared = [
+      ...environments.slice(0, 2),
+      environment("a", [], { name: "cups", label: "cups · a.test", machine: "laptop" }),
+      environment("b", [], { name: "cups", label: "cups · b.test", machine: "desktop" }),
+    ];
+    expect(rowsOf(shared).find(({ name }) => name === "cups")?.machine).toBe("server");
     expect(otherClientsRevocationCopy(environments, mSource).message).toContain(
       "Links from other machines stop working: cups.",
     );
@@ -264,6 +270,7 @@ describe("access clients", () => {
     } as unknown as EnvironmentPresentation;
     const grant = { authenticated: true, scopes: ["access:read"] } as unknown as AuthSessionState;
     const atom = createAccessEnvironmentsAtom({
+      catalogValueAtom: Atom.make({ isReady: true, entries: new Map([[id, presentation.entry]]) }),
       presentationsAtom: Atom.make(new Map([[id, presentation]])),
       sessionStateAtom: () => Atom.make(AsyncResult.success(grant)),
       accessChanges: () => changes,
@@ -301,14 +308,17 @@ describe("access clients", () => {
           serverConfig: null,
         } as unknown as EnvironmentPresentation,
       ] as const;
+    const presentations = new Map([
+      presentation("a", "devbox", "http://first.test"),
+      presentation("b", "devbox", "http://second.test"),
+      presentation("c", "mac", "http://third.test"),
+    ]);
     const atom = createAccessEnvironmentsAtom({
-      presentationsAtom: Atom.make(
-        new Map([
-          presentation("a", "devbox", "http://first.test"),
-          presentation("b", "devbox", "http://second.test"),
-          presentation("c", "mac", "http://third.test"),
-        ]),
-      ),
+      catalogValueAtom: Atom.make({
+        isReady: true,
+        entries: new Map([...presentations].map(([id, { entry }]) => [id, entry])),
+      }),
+      presentationsAtom: Atom.make(presentations),
       sessionStateAtom: () => Atom.make(AsyncResult.initial()),
       accessChanges: () => Atom.make(AsyncResult.initial()),
     });

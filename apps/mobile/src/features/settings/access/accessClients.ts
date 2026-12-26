@@ -25,6 +25,7 @@ import { useEffect } from "react";
 
 import type { AppSymbolName } from "../../../components/ui/AppSymbol";
 import * as Dialog from "../../../components/ui/Dialog";
+import { environmentCatalog } from "../../../connection/catalog";
 import { useNowMinuteMs } from "../../../lib/clock";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
@@ -48,6 +49,7 @@ const accessReads = {
 };
 
 export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
   presentationsAtom: environmentPresentations.presentationsAtom,
   ...accessReads,
 });

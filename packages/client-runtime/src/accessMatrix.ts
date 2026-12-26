@@ -38,7 +38,7 @@ import {
   revokeClientConsequence,
   revokesConnectDevices,
 } from "./environmentAccess.ts";
-import { settingsScopeEnvironmentLabel } from "./environmentLabels.ts";
+import { type NamedEnvironment, settingsScopeEnvironmentLabel } from "./environmentLabels.ts";
 import {
   type EnvironmentWriteOutcome,
   type MatrixEnvironment,
@@ -50,6 +50,7 @@ import {
 import { errorDisplayMessage } from "./errors/index.ts";
 import { formatRelativeTimeLabel } from "./relativeTime.ts";
 import { environmentRequestFailure } from "./rpc/http.ts";
+import type { EnvironmentCatalogState } from "./state/connections.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
 // The server's `MCP_CLIENT_SUBJECT` and `LINK_CLIENT_NAME_PREFIX`.
@@ -92,15 +93,35 @@ export function refreshAccessEnvironment(
   else registry.refresh(reads.accessChanges({ environmentId, input: null }));
 }
 
-const named = (environmentId: EnvironmentId, { entry }: EnvironmentPresentation) => ({
-  environmentId,
-  label: entry.target.label,
-  displayUrl: connectionCatalogDisplayUrl(entry),
-});
+const NO_SHARED_NAMES: ReadonlyMap<EnvironmentId, string> = new Map();
+
+/** Labels for the environments that share a name with another; most catalogs have none. */
+function sharedNameLabels({
+  entries,
+}: EnvironmentCatalogState): ReadonlyMap<EnvironmentId, string> {
+  const byName = new Map<string, NamedEnvironment[]>();
+  for (const [environmentId, entry] of entries) {
+    const { label } = entry.target;
+    const environment = { environmentId, label, displayUrl: connectionCatalogDisplayUrl(entry) };
+    const sharing = byName.get(label);
+    if (sharing === undefined) byName.set(label, [environment]);
+    else sharing.push(environment);
+  }
+  if (byName.size === entries.size) return NO_SHARED_NAMES;
+  const labels = new Map<EnvironmentId, string>();
+  for (const sharing of byName.values()) {
+    if (sharing.length === 1) continue;
+    for (const environment of sharing) {
+      labels.set(environment.environmentId, settingsScopeEnvironmentLabel(environment, sharing));
+    }
+  }
+  return labels;
+}
 
 /** Who can reach each environment that is switched on, whatever the Settings filter shows. */
 export function createAccessEnvironmentsAtom(
   input: AccessReads & {
+    readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
     readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
   },
 ): Atom.Atom<ReadonlyArray<AccessEnvironment>> {
@@ -113,12 +134,15 @@ export function createAccessEnvironmentsAtom(
       return event?.type === "snapshot" ? environmentAccessLists(event.payload) : null;
     }).pipe(Atom.withLabel(`access-lists:${environmentId}`)),
   );
+  // Names and addresses come from the catalog, which connecting and access updates leave alone.
+  const sharedNameLabelsAtom = Atom.make((get) =>
+    sharedNameLabels(get(input.catalogValueAtom)),
+  ).pipe(Atom.withLabel("access-shared-name-labels"));
   const environmentAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): AccessEnvironment | null => {
-      const presentations = get(input.presentationsAtom);
-      const presentation = presentations.get(environmentId);
+      const presentation = get(input.presentationsAtom).get(environmentId);
       if (presentation === undefined || !presentation.entry.enabled) return null;
-      const known = [...presentations].map(([id, other]) => named(id, other));
+      const name = presentation.entry.target.label;
       const online = presentation.connection.phase === "connected";
       const config = presentation.serverConfig;
       const sessionResult = online ? get(input.sessionStateAtom(environmentId)) : null;
@@ -140,8 +164,8 @@ export function createAccessEnvironmentsAtom(
               : null;
       return {
         environmentId,
-        name: presentation.entry.target.label,
-        label: settingsScopeEnvironmentLabel(named(environmentId, presentation), known),
+        name,
+        label: get(sharedNameLabelsAtom).get(environmentId) ?? name,
         machine: resolveEnvironmentMachineKind(config),
         online,
         read:
@@ -579,10 +603,11 @@ export function buildAccessClientRows(
             ? places[0]!.environment.label
             : msg`${{ count: has.size }} of ${{ total: columns.length }}`,
       deviceType: (best.sessions[0]?.client ?? best.approved?.client)?.deviceType ?? "unknown",
+      // A name that several environments share matches no label, so it gets the generic icon.
       machine:
         linked === null
           ? null
-          : (environments.find((environment) => environment.name === linked)?.machine ?? "server"),
+          : (environments.find(({ label }) => label === linked)?.machine ?? "server"),
       proofKey,
       places,
       states: statesOf((environment) => {

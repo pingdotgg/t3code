@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/access-matrix";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
+import { environmentCatalog } from "../../connection/catalog";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
 import { environmentPresentations } from "../../state/presentation";
@@ -16,6 +17,7 @@ const accessReads = {
 
 /** Who can reach each environment this client knows, for every part of Sharing & access. */
 export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
   presentationsAtom: environmentPresentations.presentationsAtom,
   ...accessReads,
 });
