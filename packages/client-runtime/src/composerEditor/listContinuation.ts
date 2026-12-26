@@ -437,8 +437,8 @@ function editSelectedLines(
     if (nextBreak === -1 || lineStart > end) break;
     lineStart = nextBreak + 1;
   }
-  // Tokens only matter to a line edit where one spans a line break. With none, each line skips
-  // reading the whole prompt for them again.
+  // Only a token that spans a line break affects a line edit. Without one, no line has to read
+  // the whole prompt for tokens again.
   const lineTokens = tokens.some((token) => value.slice(token.start, token.end).includes("\n"))
     ? undefined
     : [];

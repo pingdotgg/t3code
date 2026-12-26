@@ -7,7 +7,7 @@ import {
   undo,
   undoDepth,
 } from "@tiptap/pm/history";
-import type { Mark, MarkType, Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import type { MarkType, Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
   AllSelection,
   type EditorState,
@@ -319,70 +319,35 @@ function stripAdjacentStyledWhitespace(tr: Transaction, from: number, to: number
   }
 }
 
-function hasStyleMark(marks: readonly Mark[]): boolean {
-  for (let i = 0; i < marks.length; i++) {
-    const name = marks[i]!.type.name;
-    if (name === "bold" || name === "italic" || name === "strike" || name === "code") {
-      return true;
-    }
-  }
-  return false;
-}
-
-function selectionMayTouchStyledText(doc: ProseMirrorNode, selection: Selection): boolean {
-  if (selection.empty) {
-    const $from = selection.$from;
-    const parent = $from.parent;
-    if (!parent.isTextblock || parent.type.name === "codeBlock") return false;
-    const before = parent.childBefore($from.parentOffset).node;
-    if (before && (!before.isText || hasStyleMark(before.marks))) return true;
-    const after = parent.childAfter($from.parentOffset).node;
-    if (after && (!after.isText || hasStyleMark(after.marks))) return true;
-    return false;
-  }
+/** Whether a styled node overlaps or borders the selection, without serializing the document. */
+function selectionMeetsStyledText(doc: ProseMirrorNode, { from, to }: Selection): boolean {
   let found = false;
-  doc.nodesBetween(selection.from, selection.to, (node) => {
-    if (found || node.type.name === "codeBlock") return false;
-    if (node.isInline && (!node.isText || hasStyleMark(node.marks))) {
-      found = true;
-      return false;
-    }
-    return true;
+  doc.nodesBetween(Math.max(0, from - 1), Math.min(doc.content.size, to + 1), (node) => {
+    found ||= STYLE_MARKS.some((name) => node.marks.some((mark) => mark.type.name === name));
+    return !found;
   });
   return found;
 }
 
-function sliceHasMark(slice: Slice, type: MarkType): boolean {
-  let found = false;
-  slice.content.descendants((node) => {
-    if (found) return false;
-    if (type.isInSet(node.marks)) {
-      found = true;
-      return false;
-    }
-    return true;
+function addsMark(tr: Transaction, type: MarkType): boolean {
+  return tr.steps.some((step) => {
+    if (step instanceof AddMarkStep) return step.mark.type === type;
+    if (step instanceof RemoveMarkStep) return false;
+    if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return true;
+    let found = false;
+    step.slice.content.descendants((node) => {
+      found ||= type.isInSet(node.marks) !== undefined;
+      return !found;
+    });
+    return found;
   });
-  return found;
-}
-
-function transactionMayAddMark(tr: Transaction, type: MarkType): boolean {
-  for (const step of tr.steps) {
-    if (step instanceof AddMarkStep) {
-      if (step.mark.type === type) return true;
-    } else if (step instanceof ReplaceStep || step instanceof ReplaceAroundStep) {
-      if (step.slice.size > 0 && sliceHasMark(step.slice, type)) return true;
-    } else if (!(step instanceof RemoveMarkStep)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Shows styled text the selection touches as Markdown, returning the source it added. */
 function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takesBefore: boolean) {
   const { schema } = tr.doc.type;
   const selection = tr.selection;
-  if (!selectionMayTouchStyledText(tr.doc, selection)) return [];
+  if (!selectionMeetsStyledText(tr.doc, selection)) return [];
   const ranges = collectStyledRanges(tr.doc).filter(
     (range) => touches(selection, range) && revealsFaithfully(tr.doc, range),
   );
@@ -434,9 +399,7 @@ function normalizeMarkdownSource(
   const type = state.schema.marks[MARKDOWN_SOURCE_MARK];
   if (!type) return null;
   const tr = state.tr;
-  if (hasSource) {
-    collapseMarkdownSource(tr, (region) => touches(state.selection, region));
-  }
+  if (hasSource) collapseMarkdownSource(tr, (region) => touches(state.selection, region));
   revealStyledText(tr, type, typed, caretTakesMarksBefore(state));
   return tr.docChanged ? tr : null;
 }
@@ -509,7 +472,7 @@ function previewDecorations(
   doc: ProseMirrorNode,
   type: MarkType,
   hidden: Selection | null,
-): { decorations: DecorationSet; hasSource: boolean } {
+): Pick<MarkdownSourceState, "decorations" | "hasSource"> {
   const regions = sourceRegions(doc, type);
   if (regions.length === 0) return { decorations: DecorationSet.empty, hasSource: false };
   const decorations: Decoration[] = [];
@@ -555,6 +518,7 @@ function previewDecorations(
 
 type MarkdownSourceState = {
   decorations: DecorationSet;
+  /** Whether any text has the source mark, so edits without it skip walking the document. */
   hasSource: boolean;
   /** From an undo or redo until the next recorded edit; see `normalizeDetached`. */
   detached: boolean;
@@ -615,24 +579,15 @@ function markdownSourcePlugin(type: MarkType): Plugin<MarkdownSourceState> {
               (tr.docChanged
                 ? old.revealed.map((range) => mapRange(tr.mapping, range))
                 : old.revealed));
-        const mayHaveSource = old.hasSource || (tr.docChanged && transactionMayAddMark(tr, type));
-        if (!mayHaveSource) {
-          return {
-            decorations: DecorationSet.empty,
-            hasSource: false,
-            detached,
-            revealed,
-          };
-        }
         const redraw =
-          tr.docChanged ||
-          detached !== old.detached ||
-          (detached && tr.selectionSet && !mouseSelecting);
-        const preview = redraw
-          ? previewDecorations(state.doc, type, detached ? state.selection : null)
-          : { decorations: old.decorations, hasSource: old.hasSource };
+          (old.hasSource || addsMark(tr, type)) &&
+          (tr.docChanged ||
+            detached !== old.detached ||
+            (detached && tr.selectionSet && !mouseSelecting));
         return {
-          ...preview,
+          ...(redraw
+            ? previewDecorations(state.doc, type, detached ? state.selection : null)
+            : old),
           detached,
           revealed,
         };
