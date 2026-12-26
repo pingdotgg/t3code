@@ -4531,46 +4531,58 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("does not send a refused prompt again once Stop is pressed", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-refused-stop-" });
-      const damaged = imgAttach("abcdefab", "damaged.png");
-      yield* fs.writeFileString(
-        resolveAttachmentPath({ attachmentsDir, attachment: damaged })!,
-        "data",
-      );
-      const refused = yield* Deferred.make<void>();
-      const stopping = yield* Deferred.make<void>();
-      const ended = yield* Deferred.make<void>();
-      const { harness, thread, session } = yield* openResumed(
-        [...undecodable("damaged.png"), ...interruptSeq(SESSION, false)],
-        {
-          attachmentsDir,
-          beforeResponse: (path) =>
-            path.endsWith("/prompt")
-              ? Deferred.succeed(refused, undefined).pipe(Effect.andThen(Deferred.await(stopping)))
-              : path.endsWith("/interrupt")
-                ? Deferred.succeed(stopping, undefined).pipe(Effect.andThen(Deferred.await(ended)))
-                : Effect.void,
-        },
-      );
-      const starting = yield* thread
-        .startTurn("What is this?", { attachments: [damaged] })
-        .pipe(Effect.forkScoped);
-      const { providerTurn } = yield* harness.awaitEventOf("provider_turn.updated");
-      yield* Deferred.await(refused);
-      const stop = yield* session
-        .interruptTurn({
-          providerThread: thread.currentProviderThread(),
-          providerTurnId: providerTurn.id,
-        })
-        .pipe(Effect.forkScoped);
-      const turn = yield* Fiber.join(starting);
-      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-      yield* Deferred.succeed(ended, undefined);
-      yield* Fiber.join(stop);
-    }),
+  it.effect.each([false, true])(
+    "does not send a refused prompt again once Stop is pressed (Stop answered first=%s)",
+    (stopAnsweredFirst) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-oc2-refused-stop-",
+        });
+        const damaged = imgAttach("abcdefab", "damaged.png");
+        yield* fs.writeFileString(
+          resolveAttachmentPath({ attachmentsDir, attachment: damaged })!,
+          "data",
+        );
+        const refused = yield* Deferred.make<void>();
+        const stopping = yield* Deferred.make<void>();
+        const ended = yield* Deferred.make<void>();
+        const { harness, thread, session } = yield* openResumed(
+          [...undecodable("damaged.png"), ...interruptSeq(SESSION, false)],
+          {
+            attachmentsDir,
+            beforeResponse: (path) =>
+              path.endsWith("/prompt")
+                ? Deferred.succeed(refused, undefined).pipe(
+                    Effect.andThen(Deferred.await(stopping)),
+                  )
+                : path.endsWith("/interrupt") && !stopAnsweredFirst
+                  ? Deferred.succeed(stopping, undefined).pipe(
+                      Effect.andThen(Deferred.await(ended)),
+                    )
+                  : Effect.void,
+          },
+        );
+        const starting = yield* thread
+          .startTurn("What is this?", { attachments: [damaged] })
+          .pipe(Effect.forkScoped);
+        const { providerTurn } = yield* harness.awaitEventOf("provider_turn.updated");
+        yield* Deferred.await(refused);
+        const stop = yield* session
+          .interruptTurn({
+            providerThread: thread.currentProviderThread(),
+            providerTurnId: providerTurn.id,
+          })
+          .pipe(Effect.exit, Effect.forkScoped);
+        if (stopAnsweredFirst) {
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(stop)));
+          yield* Deferred.succeed(stopping, undefined);
+        }
+        const turn = yield* Fiber.join(starting);
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(ended, undefined);
+        assert.equal(Exit.isFailure(yield* Fiber.join(stop)), stopAnsweredFirst);
+      }),
   );
 
   it.effect.each([

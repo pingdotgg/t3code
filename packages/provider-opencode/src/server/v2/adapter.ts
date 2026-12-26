@@ -217,6 +217,8 @@ interface ActiveTurn {
   interrupted: boolean;
   interruptAttempts: number;
   interruptConfirmed: boolean;
+  /** Never decreases, unlike `interruptAttempts`: a Stop that found nothing running still counts. */
+  stopRequests: number;
   unsent: boolean;
   /** T3's own prompt. Messages delivered before it make the turn start earlier in history. */
   promptId: string | undefined;
@@ -2072,6 +2074,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       interrupted: false,
       interruptAttempts: 0,
       interruptConfirmed: false,
+      stopRequests: 0,
       unsent: false,
       promptId: undefined,
       awaitingFirstMessage: false,
@@ -6332,10 +6335,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const images = yield* promptImages(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       yield* turnInput.onPromptOffer ?? Effect.void;
+      const { stopRequests } = turn;
       yield* PromptImages.promptWithoutDamagedImages(
         images,
         Effect.fnUntraced(function* ({ images, leftOut, refusal }) {
-          if (!sending()) {
+          if ((refusal !== undefined && turn.stopRequests !== stopRequests) || !sending()) {
             if (refusal === undefined) return;
             // Stop found the refused prompt in flight, so it may not settle the turn itself.
             turn.unsent = true;
@@ -6794,10 +6798,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           );
           if (settled) return;
+          const { stopRequests } = turn;
           yield* PromptImages.promptWithoutDamagedImages(
             images,
             Effect.fnUntraced(function* ({ images, leftOut, refusal }) {
-              if (refusal !== undefined && (state.active !== turn || turn.interrupted)) {
+              if (
+                refusal !== undefined &&
+                (state.active !== turn || turn.stopRequests !== stopRequests)
+              ) {
                 return yield* refusal;
               }
               yield* client.session.prompt({
@@ -6861,6 +6869,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             return;
           }
           turn.interruptAttempts += 1;
+          turn.stopRequests += 1;
           turn.interrupted = true;
           const releaseInterruptAttempt = () => {
             turn.interruptAttempts -= 1;
