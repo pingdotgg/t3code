@@ -2876,13 +2876,15 @@ function listToPaste(
     return undefined;
   }
   if (list.type.name === "bulletList") {
-    // A single bulletList cannot hold mixed markers; reloading Markdown splits them into separate lists.
+    const marker = String(item.attrs.marker ?? "-");
+    // Normalize onto the target bulletList marker unless rewriting would re-parse as a task or rule.
     return {
       ...pasted,
-      content: pasted.content.map((child) => ({
-        ...child,
-        attrs: { ...child.attrs, marker: item.attrs.marker },
-      })),
+      content: pasted.content.map((child) =>
+        keepsBulletItemType(list.type.schema, child, marker)
+          ? { ...child, attrs: { ...child.attrs, marker } }
+          : child,
+      ),
     };
   }
   if (list.type.name !== "orderedList") return pasted;
@@ -2936,6 +2938,26 @@ function indentListItems(node: JSONContent, indent: string, baseIndent?: string)
         }
       : {}),
   };
+}
+
+function keepsBulletItemType(
+  schema: ProseMirrorNode["type"]["schema"],
+  child: JSONContent,
+  marker: string,
+): boolean {
+  if (child.type !== "listItem" || child.attrs?.marker === marker) return true;
+  const paragraph = child.content?.[0];
+  if (paragraph?.type !== "paragraph") return true;
+  const probe = schema.nodeFromJSON({
+    type: "doc",
+    content: [
+      {
+        type: "bulletList",
+        content: [{ ...child, attrs: { ...child.attrs, marker }, content: [paragraph] }],
+      },
+    ],
+  });
+  return buildTiptapContent(serializeEditorDoc(probe).value, () => null)[0]?.type === "bulletList";
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
