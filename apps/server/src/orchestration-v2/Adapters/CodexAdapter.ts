@@ -3489,11 +3489,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const providerThreadId =
               root?.id ??
               idAllocator.derive.providerThread({ driver: CODEX_PROVIDER, nativeThreadId });
-            yield* mcpSessions.reportStartup(threadId, adapterOptions.instanceId, name, {
-              // Codex splits config override keys on every dot.
-              canDisable: !name.includes("."),
-              ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
-            });
+            yield* mcpSessions.reportStartup(
+              threadId,
+              adapterOptions.instanceId,
+              name,
+              {
+                // Codex splits config override keys on every dot.
+                canDisable: !name.includes("."),
+                ...(signIn ? { signIn: { threadId, providerThreadId } } : {}),
+              },
+              yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined)),
+            );
           }
         });
 

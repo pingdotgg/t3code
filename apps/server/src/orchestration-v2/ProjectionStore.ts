@@ -432,6 +432,7 @@ const decodeRoutableSubagents = Schema.decodeUnknownEffect(
 export interface ProjectionInheritedBackgroundTurnItem {
   readonly id: TurnItemId;
   readonly runId: RunId;
+  readonly nodeId: NodeId | null;
 }
 
 /** `unread` marks history that cannot fit in a handoff, so its payload was never read. */
@@ -8906,8 +8907,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const rows = yield* sql<{
                 readonly turn_item_id: string;
                 readonly run_id: string;
+                readonly node_id: string | null;
               }>`
-                SELECT item.turn_item_id, item.run_id
+                SELECT item.turn_item_id, item.run_id, item.node_id
                 FROM orchestration_v2_projection_turn_items AS item
                   INDEXED BY orchestration_v2_projection_turn_items_active_ordinal_idx
                 INNER JOIN orchestration_v2_projection_runs AS run
@@ -8925,6 +8927,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return rows.map((row): ProjectionInheritedBackgroundTurnItem => ({
                 id: TurnItemId.make(row.turn_item_id),
                 runId: RunId.make(row.run_id),
+                nodeId: row.node_id === null ? null : NodeId.make(row.node_id),
               }));
             }),
           );
