@@ -14,8 +14,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import type { DesktopWaylandOutputWorkerData } from "./DesktopWaylandOutputWorker.ts";
-import { trimmedString, xdgBaseDirectory } from "./DesktopConfig.ts";
-import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
+import { inPlaceDesktop, trimmedString, xdgBaseDirectory } from "./DesktopConfig.ts";
+import { resolveDesktopAppBranding, resolveInPlaceDesktop } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
   executableLinkPath,
@@ -96,6 +96,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 >()("@t3tools/desktop/app/DesktopPreReadyPlatform/DesktopPreReadyElectronOptions") {}
 
 const LinuxDesktopEntryConfig = Config.all({
+  inPlaceDesktop,
   xdgDataHome: xdgBaseDirectory("XDG_DATA_HOME"),
   t3Home: trimmedString("T3CODE_HOME"),
   launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
@@ -130,6 +131,15 @@ export const make = Effect.gen(function* () {
           NodeFS.writeFileSync(path, value, "utf8");
         },
       });
+    }
+    if (
+      linux !== null &&
+      !(
+        Electron.app.isPackaged &&
+        !linux.isDevelopment &&
+        resolveInPlaceDesktop(Electron.app.getVersion(), linuxDesktopEntryConfig.inPlaceDesktop)
+      )
+    ) {
       // The portal also requires a valid desktop entry. An AppImage update may
       // have removed the executable referenced by the previous launch's entry.
       try {
@@ -232,6 +242,8 @@ export const make = Effect.gen(function* () {
           "utf8",
         );
       } catch {}
+    }
+    if (linux !== null) {
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {

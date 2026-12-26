@@ -329,11 +329,12 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
  * reclaimable from SSH. Reclaim is retried because an SSH server may record itself while we wait.
  */
 export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable")(function* () {
+  const { inPlaceDesktop } = yield* DesktopEnvironment.DesktopEnvironment;
   const deadline =
     (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
   while (yield* isHomeOwnershipLocked()) {
     if (Option.getOrNull(yield* readLiveHomeOwner())?.serviceManaged) return false;
-    if (yield* reclaimHomeFromSshServer()) return true;
+    if (!inPlaceDesktop && (yield* reclaimHomeFromSshServer())) return true;
     if ((yield* Clock.currentTimeMillis) >= deadline) return false;
     yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
   }

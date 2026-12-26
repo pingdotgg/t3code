@@ -164,6 +164,7 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
   environment.path.join(
     environment.baseDir,
     "bin",
+    ...(environment.inPlaceDesktop ? ["fork"] : []),
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 

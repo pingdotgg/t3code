@@ -71,13 +71,15 @@ const clientSettings: ClientSettings = {
   timestampFormat: "24-hour",
   wordWrap: true,
 };
-function layer(baseDir: string) {
+const decodeDocument = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+function layer(baseDir: string, appVersion?: string) {
   const layerEnvironment = DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
     homeDirectory: baseDir,
     platform: "darwin",
     processArch: "x64",
-    appVersion: "1.2.3",
+    appVersion: appVersion ?? "1.2.3",
     appPath: "/repo",
     isPackaged: true,
     resourcesPath: "/missing/resources",
@@ -100,16 +102,48 @@ function layer(baseDir: string) {
 
 const withClientSettings = <A, E, R>(
   effect: Effect.Effect<A, E, R | DesktopClientSettings.DesktopClientSettings>,
+  appVersion?: string,
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-client-settings-test-",
     });
-    return yield* effect.pipe(Effect.provide(layer(baseDir)));
+    return yield* effect.pipe(Effect.provide(layer(baseDir, appVersion)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 describe("DesktopClientSettings", () => {
+  it.effect.each([{ wrapped: true }, { wrapped: false }])(
+    "preserves unknown shared preferences and document shape (wrapped=$wrapped)",
+    ({ wrapped }) =>
+      withClientSettings(
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fs = yield* FileSystem.FileSystem;
+          const settings = yield* DesktopClientSettings.DesktopClientSettings;
+          const path = environment.clientSettingsPath;
+          yield* fs.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fs.writeFileString(
+            path,
+            wrapped
+              ? '{"version":3,"settings":{"newFeature":{"value":7},"timestampFormat":"12-hour"}}'
+              : '{"newFeature":{"value":7},"timestampFormat":"12-hour"}',
+          );
+          const current = Option.getOrThrow(yield* settings.get);
+          yield* settings.set({ ...current, timestampFormat: "24-hour" });
+          const updated = { newFeature: { value: 7 }, timestampFormat: "24-hour" };
+          assert.deepEqual(
+            yield* decodeDocument(yield* fs.readFileString(path)),
+            wrapped ? { version: 3, settings: updated } : updated,
+          );
+          yield* fs.writeFileString(path, "{broken");
+          yield* Effect.flip(settings.set(current));
+          assert.equal(yield* fs.readFileString(path), "{broken");
+        }),
+        "0.1.18-fork.1",
+      ),
+  );
+
   it.effect.each([{ label: "permission", reason: "PermissionDenied" }] as const)(
     "preserves saved preferences across $label read failures and retries",
     (failure) =>

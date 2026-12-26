@@ -257,15 +257,18 @@ const startLocalBackend = Effect.gen(function* () {
     yield* (yield* DesktopApplicationMenu.DesktopApplicationMenu).applySavedLanguage;
     const dialog = yield* ElectronDialog.ElectronDialog;
     if (Option.isSome(owner) && owner.value.serviceManaged) {
+      const useService = environment.inPlaceDesktop
+        ? desktopSettings.useServiceForLaunch
+        : desktopSettings.setLocalEnvironmentEnabled(false);
       if (yield* DesktopHomeOwner.prepareServicePairing(true)) {
-        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        yield* useService;
         yield* logBootstrapInfo("bootstrap using the running service as a saved environment");
         return false;
       }
       const { response } = yield* dialog.showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt());
       if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
         // bootstrap reads the setting again and opens the window without a local backend.
-        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        yield* useService;
         yield* logBootstrapInfo("bootstrap turned off local environment for the running service");
         return false;
       }
@@ -484,7 +487,7 @@ const startup = Effect.gen(function* () {
     Effect.ensuring(Deferred.succeed(languageReady, undefined)),
   );
   // Portal identity is prepared pre-ready; MIME helpers must not gate the backend or window.
-  yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
+  if (!environment.inPlaceDesktop) yield* linuxUrlHandler.register.pipe(Effect.forkScoped);
   yield* bootstrap(backendStarted).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );

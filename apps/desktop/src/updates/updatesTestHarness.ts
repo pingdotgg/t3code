@@ -261,6 +261,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
           applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
           useWindowsForLaunch: Effect.die("unexpected WSL Windows fallback"),
+          useServiceForLaunch: Effect.die("unexpected service attachment"),
         } satisfies DesktopAppSettings.DesktopAppSettings["Service"])
       : DesktopAppSettings.layer;
 

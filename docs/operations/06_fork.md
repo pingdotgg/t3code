@@ -1,4 +1,49 @@
-# Run the akshaynexus fork alongside Nightly
+# Switch between a personal desktop build and T3 Code
+
+## Use the current profile in place
+
+Keep both applications in separate folders and use one at a time. Quit T3 Code fully, including its tray or menu bar process. Open the personal AppImage, macOS app bundle or unpacked Windows executable directly. Keep the original installation, desktop shortcuts and service intact. Running an installer over the original can replace it.
+
+New packaged builds with a version ending in `-fork.N` (for example `--build-version 0.1.18-fork.1`) automatically use the same T3 Code identity and current profile. No import, state copying, symlinks or separate server setup is needed.
+
+| Platform | Default T3 storage           | Electron profile                                      |
+| -------- | ---------------------------- | ----------------------------------------------------- |
+| macOS    | `~/.t3/userdata`             | `~/Library/Application Support/t3code-v2`             |
+| Linux    | `~/.t3/userdata`             | `$XDG_CONFIG_HOME/t3code-v2` or `~/.config/t3code-v2` |
+| Windows  | `%USERPROFILE%\.t3\userdata` | `%APPDATA%\t3code-v2`                                 |
+
+Use the same OS account. The T3 storage directory holds `desktop-settings.json`, `client-settings.json`, `settings.json`, saved environments and `statev2.sqlite`. If the original installation uses `T3CODE_HOME`, pass its absolute path **above** `userdata` when starting either build. A graphical launch may miss a variable set only in the shell. Keep any custom Linux XDG paths as well.
+
+### Launch explicitly, including earlier builds
+
+From this checkout on macOS or Linux, choose the command for your build. Replace the example path. The [launcher](../../scripts/fork/t3-fork) checks that the selected home already has a `userdata` directory. For a custom home, prefix the command with `T3CODE_HOME="/path/to/existing/home"`.
+
+```sh
+# macOS
+scripts/fork/t3-fork desktop --in-place "$HOME/Builds/T3 Code (Beta).app"
+
+# Linux
+scripts/fork/t3-fork desktop --in-place "$HOME/Builds/Fork.AppImage"
+```
+
+On Windows, use a fresh Command Prompt window and close it afterward. Set `T3CODE_HOME` in that window first if needed.
+
+```bat
+set "T3CODE_DESKTOP_IN_PLACE=true"
+set "T3CODE_DISABLE_AUTO_UPDATE=true"
+"C:\Builds\win-unpacked\T3 Code (Beta).exe"
+```
+
+In-place mode disables desktop auto-updates, keeps the fork's bundled CLI under `bin/fork` in the T3 home, and skips first-launch PATH setup, Linux desktop entry replacement and legacy profile imports. **Older binaries** can open the same profile but ignore the new in-place flag. They may still replace the CLI launcher or save **Local environment** as off. Rebuild first if you need those safeguards.
+
+### Running services and rollback
+
+- With **Local environment** enabled and no other owner, the app starts its bundled server. An existing managed service for this home stays in charge. A compatible saved connection can reconnect. Automatic first pairing additionally requires the same server and desktop version.
+- If prompted, **Turn off and open** skips the local backend for this launch on a new in-place build. Pair in **Settings → Environments** using the running service's matching CLI, for example `t3 pair --base-dir "$HOME/.t3"` for a default POSIX home. Check the selected host and a familiar thread before sending work. The running service still determines which server features are available.
+- If the original window comes forward, quit that app fully before retrying. A busy home owned by another server, including an SSH session, can block local startup. Let the owner finish and stop it normally before switching. Leave ownership locks and SQLite sidecars alone.
+- **To switch back**, quit the personal app and open the original with the same home. Both see changes saved to the shared profile. Opening a newer server may migrate the database, and switching applications cannot undo a migration. Use compatible versions. For an incompatible schema, keep the compatible server or use the isolated setup below before trying a different version.
+
+## Optional isolated Linux installation
 
 Keep the official installation in place. The fork gets its own T3 home, launcher, systemd user unit and Android app. Try the new clients with your existing server first if you want your current threads. Switching servers creates a separate environment with its own history, sessions, settings and scheduled tasks. Nothing syncs the two databases.
 
@@ -168,7 +213,7 @@ git merge --ff-only "$sync_branch" &&
 git push origin main
 ```
 
-## Upgrade and recover
+## Upgrade and recover the isolated Linux installation
 
 1. Finish active work, quit the fork, stop its unit and disconnect automatic SSH relaunchers. For headless builds, do this **before** changing the serving checkout. Record its commit with `git rev-parse HEAD`.
 2. Back up the **stopped** fork privately, including credentials, attachments, SQLite sidecars and the prior AppImage. Run `(umask 077 && backup=$(mktemp -d "$HOME/fork-backup.XXXXXXXX") && cp -a "$HOME/.t3-fork" "$backup/" && echo "$backup")`. Check the copy before proceeding. A backup of a headless installation contains links to the checkout, so keep the matching source revision too.

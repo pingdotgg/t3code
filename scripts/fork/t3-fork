@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bootstrap a private Linux install, including hosts without Node or a checkout.
+# Launch a personal desktop in place, or run the isolated Linux installation.
 set -eu
 
 fail() {
@@ -9,14 +9,39 @@ fail() {
 
 case "${1:-}" in
   ""|-h|--help)
-    echo 'Usage: t3-fork desktop | serve | pair [options] | --version'
-    echo 'Also supports app, thread, project, workflow, usage, environment, auth and connect login/link/status/unlink.'
+    echo 'Usage: t3-fork desktop --in-place [path-to-AppImage-or-app]'
+    echo 'Isolated Linux install: t3-fork desktop | serve | pair [options] | --version'
+    echo 'Also supports app, thread, project, worktree, workflow, usage, environment, auth and connect login/link/status/unlink.'
     echo 'Use systemctl --user for t3code-fork.service. See docs/operations/06_fork.md.'
     exit 0 ;;
 esac
 
-export T3CODE_HOME="${HOME:?}/.t3-fork"
-case "$HOME" in /*) ;; *) fail 'HOME must be absolute.' ;; esac
+case "${HOME:-}" in /*) ;; *) fail 'HOME must be absolute.' ;; esac
+unset T3CODE_HOST T3CODE_PORT T3CODE_LAN T3CODE_MODE T3CODE_TAILSCALE_SERVE T3CODE_TAILSCALE_SERVE_PORT
+unset T3CODE_CLI_PATH T3CODE_DESKTOP_LAUNCHER_PATH T3CODE_TRACE_FILE
+unset VITE_DEV_SERVER_URL T3CODE_DEV_URL T3CODE_DEV_AUTH_TOKEN T3CODE_DEV_ALLOWED_ORIGINS ELECTRON_RUN_AS_NODE
+unset T3CODE_BOOTSTRAP_FD T3_SERVICE_LAUNCHER_CONTEXT T3_BOOT_SERVICE_UNIT T3CODE_ATTACH_LOCAL_SERVER
+export T3CODE_DISABLE_AUTO_UPDATE=true
+
+if [ "$1" = desktop ] && [ "${2:-}" = --in-place ]; then
+  [ "$#" -le 3 ] || fail 'Pass just the desktop executable or app bundle.'
+  export T3CODE_HOME="${T3CODE_HOME:-$HOME/.t3}"
+  case "$T3CODE_HOME" in /*) ;; *) fail 'T3CODE_HOME must be absolute.' ;; esac
+  [ -d "$T3CODE_HOME/userdata" ] || fail 'No existing userdata directory. Check T3CODE_HOME.'
+  app="${3:-$HOME/.t3-fork/Fork.AppImage}"
+  case "$app" in
+    *.app|*.app/)
+      app="${app%/}/Contents/MacOS/T3 Code"
+      if [ -x "$app (Beta)" ]; then app="$app (Beta)"; fi ;;
+    */*) ;;
+    *) app="./$app" ;;
+  esac
+  [ -f "$app" ] && [ -x "$app" ] || fail 'Pass an executable AppImage or T3 Code.app.'
+  export T3CODE_DESKTOP_IN_PLACE=true
+  exec "$app"
+fi
+
+export T3CODE_HOME="$HOME/.t3-fork"
 for dir in "$T3CODE_HOME" "$T3CODE_HOME/userdata"; do
   [ -d "$dir" ] && [ ! -L "$dir" ] || fail "Expected a private directory at $dir."
 done
@@ -26,17 +51,11 @@ done
 for arg do
   case "$arg" in --base-dir|--base-dir=*|--dev-url|--dev-url=*) fail 'The fork has its own home.' ;; esac
 done
-unset T3CODE_HOST T3CODE_PORT T3CODE_LAN T3CODE_MODE T3CODE_TAILSCALE_SERVE T3CODE_TAILSCALE_SERVE_PORT
-unset T3CODE_CLI_PATH T3CODE_DESKTOP_LAUNCHER_PATH T3CODE_TRACE_FILE
-unset VITE_DEV_SERVER_URL T3CODE_DEV_AUTH_TOKEN T3CODE_DEV_ALLOWED_ORIGINS ELECTRON_RUN_AS_NODE
-unset T3CODE_BOOTSTRAP_FD T3_SERVICE_LAUNCHER_CONTEXT T3_BOOT_SERVICE_UNIT
-export T3CODE_DISABLE_AUTO_UPDATE=true
-
 case "$1" in
   desktop)
     [ "$#" -eq 1 ] || fail 'Launch the AppImage without arguments.'
     [ -f "$T3CODE_HOME/userdata/desktop-settings.json" ] || fail 'Set up the private desktop preferences first.'
-    export T3CODE_ATTACH_LOCAL_SERVER=1
+    export T3CODE_ATTACH_LOCAL_SERVER=1 T3CODE_DESKTOP_IN_PLACE=false
     export XDG_CONFIG_HOME="$T3CODE_HOME/config" XDG_DATA_HOME="$T3CODE_HOME/share" XDG_CACHE_HOME="$T3CODE_HOME/cache"
     exec "$T3CODE_HOME/Fork.AppImage" ;;
   serve)
@@ -52,7 +71,7 @@ case "$1" in
       *) fail 'Use connect login, link, status or unlink. Bare connect installs a managed service.' ;;
     esac ;;
   --version) [ "$#" -eq 1 ] || fail 'Unexpected argument after --version.' ;;
-  app|thread|project|workflow|usage|environment|auth) ;;
+  app|thread|project|worktree|workflow|usage|environment|auth) ;;
   *) fail 'Unsupported fork command. See t3-fork --help.' ;;
 esac
 

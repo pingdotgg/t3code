@@ -12,9 +12,30 @@ import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as SharedProfileSettings from "./SharedProfileSettings.ts";
 
 const ClientSettingsJson = fromLenientJson(ClientSettingsSchema);
 const encodeClientSettingsJson = Schema.encodeEffect(ClientSettingsJson);
+const decodeClientSettings = Schema.decodeUnknownEffect(ClientSettingsSchema);
+const encodeClientSettings = Schema.encodeEffect(ClientSettingsSchema);
+
+const encodeSharedClientSettings = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  path: string,
+  settings: ClientSettings,
+) {
+  const document = yield* SharedProfileSettings.read(fs, path);
+  const wrapped = Object.hasOwn(document, "settings");
+  const existing = wrapped
+    ? yield* SharedProfileSettings.decodeRecord(document.settings)
+    : document;
+  const previous = yield* decodeClientSettings(existing);
+  const next = yield* encodeClientSettings(settings);
+  const updated = SharedProfileSettings.patch(existing, previous, next);
+  return yield* SharedProfileSettings.encode(
+    wrapped ? { ...document, settings: updated } : updated,
+  );
+});
 
 export class DesktopClientSettingsReadError extends Schema.TaggedError<DesktopClientSettingsReadError>()(
   "DesktopClientSettingsReadError",
@@ -107,9 +128,13 @@ const writeClientSettings = Effect.fnUntraced(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly settingsPath: string;
+  readonly inPlaceDesktop: boolean;
   readonly settings: ClientSettings;
 }): Effect.fn.Return<void, DesktopClientSettingsWriteError> {
-  const encoded = yield* encodeClientSettingsJson(input.settings).pipe(
+  const encode = input.inPlaceDesktop
+    ? encodeSharedClientSettings(input.fileSystem, input.settingsPath, input.settings)
+    : encodeClientSettingsJson(input.settings);
+  const encoded = yield* encode.pipe(
     Effect.mapError(
       (cause) =>
         new DesktopClientSettingsWriteError({
@@ -150,6 +175,7 @@ export const make = Effect.gen(function* () {
         fileSystem,
         path,
         settingsPath: environment.clientSettingsPath,
+        inPlaceDesktop: environment.inPlaceDesktop,
         settings,
       });
     }),

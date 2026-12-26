@@ -6,6 +6,8 @@ import * as Layer from "effect/Layer";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
+import * as DesktopCliShim from "./DesktopCliShim.ts";
+import { resolveUserDataPath } from "./DesktopUserData.ts";
 
 const defaultInput = {
   dirname: "/repo/apps/desktop/dist-electron",
@@ -22,14 +24,13 @@ const defaultInput = {
 const layerEnvironment = (
   overrides: Partial<DesktopEnvironment.MakeDesktopEnvironmentInput> = {},
   env: Record<string, string | undefined> = {},
+  pathLayer = NodePath.layerPosix,
 ) =>
   DesktopEnvironment.layer({
     ...defaultInput,
     ...overrides,
   }).pipe(
-    Layer.provide(
-      Layer.mergeAll(NodeServices.layer, NodePath.layerPosix, DesktopConfig.layerTest(env)),
-    ),
+    Layer.provide(Layer.mergeAll(NodeServices.layer, pathLayer, DesktopConfig.layerTest(env))),
   );
 
 const makeEnvironment = (
@@ -38,6 +39,69 @@ const makeEnvironment = (
 ) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
+  it.effect.each([
+    {
+      platform: "darwin",
+      home: "/Users/alice",
+      profile: "/Users/alice/Library/Application Support/t3code-v2",
+    },
+    { platform: "linux", home: "/home/alice", profile: "/home/alice/.config/t3code-v2" },
+    {
+      platform: "win32",
+      home: "C:\\Users\\Alice",
+      profile: "C:\\Users\\Alice\\AppData\\Roaming\\t3code-v2",
+    },
+  ] as const)(
+    "reuses the packaged $platform profile while keeping the fork launcher private",
+    ({ platform, home, profile }) =>
+      Effect.gen(function* () {
+        const pathLayer = platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix;
+        const input = {
+          platform,
+          homeDirectory: home,
+          isPackaged: true,
+          appVersion: "0.1.18-fork.1",
+        };
+        const desktop = yield* DesktopEnvironment.DesktopEnvironment.pipe(
+          Effect.provide(layerEnvironment(input, {}, pathLayer)),
+        );
+        assert.isTrue(desktop.inPlaceDesktop);
+        assert.equal(desktop.displayName, "T3 Code (Beta)");
+        assert.equal(
+          desktop.desktopSettingsPath,
+          desktop.path.join(home, ".t3", "userdata", "desktop-settings.json"),
+        );
+        assert.equal(
+          yield* resolveUserDataPath(desktop).pipe(
+            Effect.provide(Layer.merge(NodeServices.layer, pathLayer)),
+          ),
+          profile,
+        );
+        assert.equal(
+          DesktopCliShim.launcherPath(desktop),
+          desktop.path.join(home, ".t3", "bin", "fork", platform === "win32" ? "t3.cmd" : "t3"),
+        );
+      }),
+  );
+
+  it.effect("respects the existing custom home and an explicit isolated launch", () =>
+    Effect.gen(function* () {
+      const input = { isPackaged: true, appVersion: "0.1.18-fork.1" };
+      const home = { T3CODE_HOME: "/data/T3 Code" };
+      const desktop = yield* makeEnvironment(input, home);
+      assert.equal(desktop.stateDir, "/data/T3 Code/userdata");
+      assert.isTrue(desktop.inPlaceDesktop);
+      const isolated = yield* makeEnvironment(input, { ...home, T3CODE_DESKTOP_IN_PLACE: "false" });
+      assert.isFalse(isolated.inPlaceDesktop);
+      assert.equal(DesktopCliShim.launcherPath(isolated), "/data/T3 Code/bin/t3");
+      assert.isFalse((yield* makeEnvironment({ isPackaged: true })).inPlaceDesktop);
+      assert.isFalse(
+        (yield* makeEnvironment(input, { VITE_DEV_SERVER_URL: "http://localhost:5173" }))
+          .inPlaceDesktop,
+      );
+    }),
+  );
+
   it.effect("uses the packaged Windows server sidecar as the backend root", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment({

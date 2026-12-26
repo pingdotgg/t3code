@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as SharedProfileSettings from "./SharedProfileSettings.ts";
 import {
   DEFAULT_LINUX_PASSWORD_STORE,
   normalizeLinuxPasswordStorePreference,
@@ -137,6 +138,7 @@ const settingsChange = (settings: DesktopSettings, changed: boolean): DesktopSet
 const DesktopSettingsWriteOperation = Schema.Literals([
   "create-temporary-file-name",
   "resolve-symlink",
+  "read-document",
   "encode-document",
   "create-directory",
   "write-temporary-file",
@@ -198,6 +200,7 @@ export class DesktopAppSettings extends Context.Service<
     >;
     readonly applyWslWindowsFallbackInMemory: Effect.Effect<DesktopSettingsChange>;
     readonly useWindowsForLaunch: Effect.Effect<void>;
+    readonly useServiceForLaunch: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/settings/DesktopAppSettings") {}
 
@@ -436,6 +439,7 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
   readonly path: Path.Path;
   readonly settingsPath: string;
   readonly settings: DesktopSettings;
+  readonly previousSettings: DesktopSettings | undefined;
   readonly defaultSettings: DesktopSettings;
   readonly suffix: string;
 }): Effect.fn.Return<void, DesktopSettingsWriteError> {
@@ -453,9 +457,25 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
   );
   const directory = input.path.dirname(targetPath);
   const tempPath = `${targetPath}.${process.pid}.${input.suffix}.tmp`;
-  const encoded = yield* encodeDesktopSettingsJson(
-    toDesktopSettingsDocument(input.settings, input.defaultSettings),
-  ).pipe(
+  const next = toDesktopSettingsDocument(input.settings, input.defaultSettings);
+  let encode = encodeDesktopSettingsJson(next);
+  if (input.previousSettings) {
+    const existing = yield* SharedProfileSettings.read(input.fileSystem, targetPath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new DesktopSettingsWriteError({
+            operation: "read-document",
+            path: input.settingsPath,
+            cause,
+          }),
+      ),
+    );
+    const previous = toDesktopSettingsDocument(input.previousSettings, input.defaultSettings);
+    const document = SharedProfileSettings.patch(existing, previous, next);
+    if (previous.wslBackendEnabled !== next.wslBackendEnabled) delete document.wslMode;
+    encode = SharedProfileSettings.encode(document);
+  }
+  const encoded = yield* encode.pipe(
     Effect.mapError(
       (cause) =>
         new DesktopSettingsWriteError({
@@ -499,6 +519,30 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
   }).pipe(Effect.ensuring(input.fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)));
 });
 
+// Attaching to a running service must survive window-bound writes without changing which
+// backend the next desktop launch should use.
+const withServiceForLaunch = Effect.fn("desktop.settings.withServiceForLaunch")(function* (
+  settings: Omit<DesktopAppSettings["Service"], "useServiceForLaunch">,
+) {
+  const service = yield* Ref.make(false);
+  return DesktopAppSettings.of({
+    ...settings,
+    useServiceForLaunch: Ref.set(service, true),
+    load: Ref.set(service, false).pipe(Effect.andThen(settings.load)),
+    get: Effect.gen(function* () {
+      const current = yield* settings.get;
+      return (yield* Ref.get(service)) ? setLocalEnvironmentEnabled(current, false) : current;
+    }),
+    setLocalEnvironmentEnabled: Effect.fn("desktop.settings.chooseLocalEnvironment")(
+      function* (enabled) {
+        const change = yield* settings.setLocalEnvironmentEnabled(enabled);
+        const wasAttached = yield* Ref.getAndSet(service, false);
+        return wasAttached && enabled ? settingsChange(change.settings, true) : change;
+      },
+    ),
+  });
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -540,6 +584,7 @@ export const make = Effect.gen(function* () {
                     path,
                     settingsPath: environment.desktopSettingsPath,
                     settings: nextSettings,
+                    previousSettings: environment.inPlaceDesktop ? state.settings : undefined,
                     defaultSettings: environment.defaultDesktopSettings,
                     suffix,
                   }),
@@ -554,7 +599,7 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  return DesktopAppSettings.of({
+  return yield* withServiceForLaunch({
     get,
     getPreferences,
     load: Effect.gen(function* () {
@@ -677,7 +722,7 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
           ] as const;
         });
 
-      return DesktopAppSettings.of({
+      return yield* withServiceForLaunch({
         get: Effect.map(SynchronizedRef.get(settingsRef), ({ settings, windowsForLaunch }) =>
           windowsForLaunch ? applyWslWindowsFallback(settings) : settings,
         ),

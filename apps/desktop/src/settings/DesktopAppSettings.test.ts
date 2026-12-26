@@ -38,6 +38,7 @@ const DesktopSettingsPatch = Schema.Struct({
 });
 
 const decodeDesktopSettingsPatch = Schema.decodeEffect(Schema.fromJsonString(DesktopSettingsPatch));
+const decodeSharedDocument = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeDesktopSettingsPatch = Schema.encodeEffect(Schema.fromJsonString(DesktopSettingsPatch));
 
 function layerEnvironment(baseDir: string, appVersion = "0.0.17") {
@@ -96,6 +97,68 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings", () => {
+  it.effect(
+    "preserves another build's preferences and refuses to replace a damaged shared profile",
+    () =>
+      withSettings(
+        Effect.gen(function* () {
+          const environment = yield* DesktopEnvironment.DesktopEnvironment;
+          const fs = yield* FileSystem.FileSystem;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          const path = environment.desktopSettingsPath;
+          yield* fs.makeDirectory(environment.stateDir, { recursive: true });
+          yield* fs.writeFileString(
+            path,
+            '{"wslMode":"wsl","newFeature":{"value":7},"serverExposureMode":"future-mode"}',
+          );
+          yield* settings.load;
+          yield* settings.setMainWindowBounds({ x: 0, y: 0, width: 900, height: 600 }, false);
+          yield* settings.setWslBackendEnabled(false);
+          yield* settings.setLocalEnvironmentEnabled(false);
+          yield* settings.setLocalEnvironmentEnabled(true);
+          const document = yield* decodeSharedDocument(yield* fs.readFileString(path));
+          assert.deepEqual(document, {
+            newFeature: { value: 7 },
+            serverExposureMode: "future-mode",
+            mainWindowBounds: { x: 0, y: 0, width: 900, height: 600 },
+          });
+          assert.isFalse((yield* settings.load).wslBackendEnabled);
+          yield* fs.writeFileString(path, "{broken");
+          yield* settings.load;
+          yield* Effect.flip(
+            settings.setMainWindowBounds({ x: 1, y: 1, width: 900, height: 600 }, false),
+          );
+          assert.equal(yield* fs.readFileString(path), "{broken");
+        }),
+        { appVersion: "0.1.18-fork.1" },
+      ),
+  );
+
+  it.effect(
+    "attaches to a service for one launch without persisting the override on window changes",
+    () =>
+      withSettings(
+        Effect.gen(function* () {
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* writeSettingsPatch({ serverExposureMode: "network-accessible" });
+          const initial = yield* settings.load;
+          assert.isTrue(initial.localEnvironmentEnabled);
+          yield* settings.useServiceForLaunch;
+          yield* settings.setMainWindowBounds({ x: 1, y: 2, width: 1024, height: 768 }, false);
+          assert.isFalse((yield* settings.get).localEnvironmentEnabled);
+          assert.isTrue((yield* settings.getPreferences).localEnvironmentEnabled);
+          const reloaded = yield* settings.load;
+          assert.isTrue(reloaded.localEnvironmentEnabled);
+          assert.equal(reloaded.serverExposureMode, initial.serverExposureMode);
+          assert.isTrue((yield* settings.get).localEnvironmentEnabled);
+          yield* settings.useServiceForLaunch;
+          assert.isTrue((yield* settings.setLocalEnvironmentEnabled(true)).changed);
+          assert.isTrue((yield* settings.get).localEnvironmentEnabled);
+        }),
+        { appVersion: "0.1.18-fork.1" },
+      ),
+  );
+
   it.effect(
     "persists disabling and re-enabling local execution without clearing backend settings",
     () =>

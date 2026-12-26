@@ -39,6 +39,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly platform: NodeJS.Platform;
     readonly processArch: string;
     readonly isPackaged: boolean;
+    readonly inPlaceDesktop: boolean;
     readonly isDevelopment: boolean;
     readonly appVersion: string;
     readonly appPath: string;
@@ -90,6 +91,13 @@ export class DesktopEnvironment extends Context.Service<
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
 const APP_BASE_NAME = "T3 Code";
+
+export function resolveInPlaceDesktop(
+  appVersion: string,
+  configured: Option.Option<boolean>,
+): boolean {
+  return Option.getOrElse(configured, () => /-fork\.\d+(?:\+[^\s]+)?$/.test(appVersion));
+}
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -194,6 +202,10 @@ const make = Effect.fn("desktop.environment.make")(function* (
     platform: input.platform,
     processArch: input.processArch,
     isPackaged: input.isPackaged,
+    inPlaceDesktop:
+      input.isPackaged &&
+      !isDevelopment &&
+      resolveInPlaceDesktop(input.appVersion, config.inPlaceDesktop),
     isDevelopment,
     appVersion: input.appVersion,
     appPath: input.appPath,

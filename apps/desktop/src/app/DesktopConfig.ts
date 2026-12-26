@@ -37,7 +37,10 @@ const compactEnv = (env: Readonly<Record<string, string | undefined>>): Record<s
     Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );
 
+export const inPlaceDesktop = Config.Boolean("T3CODE_DESKTOP_IN_PLACE").pipe(Config.option);
+
 export const DesktopConfig = Config.all({
+  inPlaceDesktop,
   appDataDirectory: trimmedString("APPDATA"),
   xdgConfigHome: xdgBaseDirectory("XDG_CONFIG_HOME"),
   xdgDataHome: xdgBaseDirectory("XDG_DATA_HOME"),
