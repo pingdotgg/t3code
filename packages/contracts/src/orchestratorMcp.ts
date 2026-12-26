@@ -58,7 +58,46 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
-const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
+export const ORCHESTRATOR_MCP_PROMPT_MAX_BYTES = 64_000;
+
+/** Counts UTF-8 bytes without allocating; matches Node's Buffer.byteLength(value, "utf8"). */
+export function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+export function orchestratorMcpPromptTooLargeMessage(bytes: number): string {
+  return `Message is too large: ${bytes.toLocaleString("en-US")} UTF-8 bytes (limit ${ORCHESTRATOR_MCP_PROMPT_MAX_BYTES.toLocaleString("en-US")}). Send a short summary or a file reference instead of pasting large content.`;
+}
+
+const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(ORCHESTRATOR_MCP_PROMPT_MAX_BYTES),
+).check(
+  Schema.makeFilter((value) => {
+    const bytes = utf8ByteLength(value);
+    return bytes <= ORCHESTRATOR_MCP_PROMPT_MAX_BYTES
+      ? true
+      : orchestratorMcpPromptTooLargeMessage(bytes);
+  }),
+);
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
 export const OrchestratorMcpClientRequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(256))
   .check(
