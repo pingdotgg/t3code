@@ -277,6 +277,27 @@ describe("resolveInitialServerAuthGateState", () => {
     },
   );
 
+  it("signs in with a pairing link before the app mounts when there is no session", async () => {
+    let signedIn = false;
+    const testApi = await installAuthApi({
+      session: () =>
+        signedIn ? authenticatedSession(LOOPBACK_AUTH) : unauthenticatedSession(LOOPBACK_AUTH),
+      browserSession: () =>
+        Effect.sync(() => {
+          signedIn = true;
+          return browserSession(["orchestration:read"]);
+        }),
+    });
+    const testWindow = installTestBrowser("http://localhost/pair#token=link-token");
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    await expect(
+      Promise.all([resolveInitialServerAuthGateState(), resolveInitialServerAuthGateState()]),
+    ).resolves.toEqual([{ status: "authenticated" }, { status: "authenticated" }]);
+    expect(testApi.calls.browserSession).toEqual([{ credential: "link-token" }]);
+    expect(testWindow.location.hash).toBe("");
+  });
+
   it.each([false])("keeps rejected replacement pairing open when cached=%s", async (cached) => {
     const existingSession = {
       ...authenticatedSession(LOOPBACK_AUTH),

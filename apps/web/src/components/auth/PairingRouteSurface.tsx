@@ -46,6 +46,7 @@ export function PairingRouteSurface({
   const [credential, setCredential] = useState(autoPairToken ?? "");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isOpeningLink, setIsOpeningLink] = useState(autoPairToken !== null);
   const autoSubmitAttemptedRef = useRef(false);
 
   const submitCredential = async (nextCredential: string) => {
@@ -60,6 +61,7 @@ export function PairingRouteSurface({
     setIsSubmitting(false);
 
     if (submitError) {
+      setIsOpeningLink(false);
       setErrorMessage(submitError);
       return;
     }
@@ -88,6 +90,8 @@ export function PairingRouteSurface({
     stripPairingTokenFromUrl();
     autoSubmit(autoPairToken);
   }, [autoPairToken]);
+
+  if (isOpeningLink) return <PairingPendingSurface />;
 
   return (
     <StandalonePage>
