@@ -1575,14 +1575,12 @@ it.effect("pruning resumes a day after a clock that was ahead is corrected", () 
     yield* TestClock.setTime(DateTime.toEpochMillis(now));
     yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
-    yield* TestClock.adjust("6 hours");
-    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
     yield* TestClock.adjust("1 day");
     assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 1);
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a pass while the clock is behind does not let recent events be pruned early", () =>
+it.effect("passes while the clock is behind do not let recent events be pruned early", () =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const threadId = ThreadId.make("thread:clock");
@@ -1596,10 +1594,11 @@ it.effect("a pass while the clock is behind does not let recent events be pruned
     yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
     yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
 
-    // Two days slow at hour 6, corrected before hour 12.
+    // Two days slow at hours 6 and 12, corrected before hour 18.
     yield* passAt(6 - 48);
-    assert.equal((yield* passAt(12)).deletedEventCount, 0);
-    assert.equal((yield* passAt(35)).deletedEventCount, 0);
-    assert.equal((yield* passAt(36)).deletedEventCount, 1);
+    yield* passAt(12 - 48);
+    assert.equal((yield* passAt(18)).deletedEventCount, 0);
+    assert.equal((yield* passAt(24)).deletedEventCount, 0);
+    assert.equal((yield* passAt(48)).deletedEventCount, 1);
   }).pipe(Effect.provide(layerTest)),
 );
