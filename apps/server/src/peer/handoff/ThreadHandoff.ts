@@ -1258,7 +1258,7 @@ const make = Effect.gen(function* () {
       }
       const threadId = scope.thread.threadId;
       const records = yield* threads
-        .getThreadRecords(threadId, ["runs"], { messageRoles: [] })
+        .getThreadRecords(threadId, ["runs"], { runStatuses: ThreadManagement.ACTIVE_RUN_STATUSES })
         .pipe(Effect.mapError(notFound));
       const thread = records.thread;
       if (thread.archivedAt !== null) {
