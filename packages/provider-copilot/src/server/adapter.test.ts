@@ -1,4 +1,5 @@
-import { assert, describe, it } from "@effect/vitest";
+import { CopilotClient } from "@microsoft/copilot-sdk";
+import { assert, describe, it, vi } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -17,7 +18,12 @@ import {
   makeFakeCopilotAdapter,
   type FakeCopilotSession,
 } from "./fakeCopilotSdk.ts";
-import { copilotInstanceEnvironment, type CopilotMessageOptions } from "./sdk.ts";
+import {
+  CopilotSdk,
+  copilotEnvironmentProvider,
+  copilotInstanceEnvironment,
+  type CopilotMessageOptions,
+} from "./sdk.ts";
 
 const CWD = "/work/project";
 const MODEL = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
@@ -97,6 +103,34 @@ const finishBackgroundAgent = (session: FakeCopilotSession) => {
   session.say("The agent found two files");
   session.idle();
 };
+
+describe("copilotEnvironmentProvider", () => {
+  it("takes the provider and model the CLI would, unless a providers file is named", () => {
+    const environment = {
+      COPILOT_PROVIDER_BASE_URL: "https://gateway.test/v1",
+      COPILOT_PROVIDER_BEARER_TOKEN: "secret",
+      COPILOT_PROVIDER_HEADERS: "X-Tenant: a:b\\nX-Team: c",
+      COPILOT_PROVIDER_WIRE_MODEL: "deployment",
+      COPILOT_MODEL: "org/large",
+    };
+    assert.deepEqual(copilotEnvironmentProvider(environment), {
+      providers: [
+        {
+          provider: {
+            name: "custom",
+            baseUrl: "https://gateway.test/v1",
+            bearerToken: "secret",
+            headers: { "X-Tenant": "a:b", "X-Team": "c" },
+          },
+        },
+      ] as never,
+      models: [{ provider: "custom", id: "org/large", name: "org/large", wireModel: "deployment" }],
+    });
+    assert.isUndefined(
+      copilotEnvironmentProvider({ ...environment, COPILOT_PROVIDERS_CONFIG: "/p.json" }),
+    );
+  });
+});
 
 describe("CopilotAdapter", () => {
   it.layer(COPILOT_TEST_LAYER)((it) => {
@@ -810,6 +844,21 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("compacts with the instructions after /compact instead of sending them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, thread } = yield* open({});
+          yield* thread.turn("hello");
+          yield* thread.turn("/compact keep the schema");
+          assert.include(copilot.session.calls, "compact:keep the schema");
+          assert.lengthOf(
+            copilot.session.calls.filter((call) => call.startsWith("send")),
+            1,
+          );
+        }),
+      ),
+    );
+
     it.effect("sends a mentioned skill's instructions with the prompt", () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -827,6 +876,83 @@ describe("CopilotAdapter", () => {
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.equal(sent[1]?.displayPrompt, "Please $review this");
           assert.equal(sent[2]?.prompt, "Pay $unknown nothing");
+        }),
+      ),
+    );
+
+    it.effect("registers saved models before a session runs on them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const providers = new Set<string>();
+          const models = new Set<string>();
+          let current = "auto";
+          // The runtime's own rules: it knows no saved model by itself and takes a provider once.
+          const session = {
+            sessionId: "saved-session",
+            rpc: {
+              provider: {
+                add: async (added: {
+                  readonly providers: ReadonlyArray<{ readonly name: string }>;
+                  readonly models: ReadonlyArray<{
+                    readonly provider: string;
+                    readonly id: string;
+                  }>;
+                }) => {
+                  for (const { name } of added.providers) {
+                    if (providers.has(name)) throw new Error(`Duplicate BYOK provider "${name}"`);
+                    providers.add(name);
+                  }
+                  for (const { provider, id } of added.models) {
+                    if (!providers.has(provider)) throw new Error(`Unknown provider "${provider}"`);
+                    models.add(`${provider}/${id}`);
+                  }
+                },
+              },
+              model: {
+                switchTo: async ({ modelId }: { readonly modelId: string }) => {
+                  if (!models.has(modelId)) throw new Error(`"${modelId}" is not registered`);
+                  current = modelId;
+                  return { status: "applied" };
+                },
+              },
+            },
+          };
+          const saved = {
+            providers: [{ provider: { name: "gateway", baseUrl: "https://gateway.test/v1" } }],
+            models: [
+              { provider: "gateway", id: "team/large" },
+              { provider: "gateway", id: "small" },
+            ],
+          };
+          const client = CopilotClient.prototype;
+          const spies = [
+            vi.spyOn(client, "start").mockResolvedValue(undefined),
+            vi.spyOn(client, "stop").mockResolvedValue(undefined as never),
+            vi
+              .spyOn(client, "rpc", "get")
+              .mockReturnValue({ providers: { config: { read: async () => saved } } } as never),
+            vi.spyOn(client, "createSession").mockImplementation(async ({ model }) => {
+              if (model?.includes("/")) throw new Error(`Model "${model}" is not available`);
+              return session as never;
+            }),
+          ];
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              for (const spy of spies) spy.mockRestore();
+            }),
+          );
+
+          const copilot = yield* (yield* CopilotSdk).open({
+            binaryPath: process.execPath,
+            environment: {},
+            cwd: CWD,
+          });
+          const opened = yield* Effect.promise(() =>
+            copilot.createSession({ sessionId: "saved-session", model: "gateway/team/large" }),
+          );
+          assert.equal(current, "gateway/team/large");
+          yield* Effect.promise(() => opened.switchModel("gateway/small", {}));
+          assert.equal(current, "gateway/small");
         }),
       ),
     );
