@@ -130,9 +130,9 @@ Three layers, composited at the end:
    phone, a progress bar, the tablet beat's header and pills, and the outro. `new.sh <dir>
    mobile` starts from the 2.4 story. Its beats are timed by hand in `setup()` against the cuts.
 2. **3D phone** (`phone-3d.mov`): the iPhone recording cut to one 416×904 clip, extracted to
-   `phone-frames/f%04d.jpg`, and rendered onto `iphone-18-pro.glb` by `scripts/phone-3d.mjs
-   <dir>`. It adds a 2 s spin-in before the clip and a 0.3 s exit after it, so a 29.4 s clip
-   occupies 2.0–31.7 s.
+   `phone-frames/f%04d.jpg`, and rendered onto `iphone-18-pro.glb` by
+   `scripts/phone-3d.mjs <dir>`. It adds a 2 s spin-in before the clip and a 0.3 s exit after
+   it, so a 29.4 s clip occupies 2.0–31.7 s.
 3. **Tablet** (optional): an Android tablet recording cut to 1200×750 and placed in the
    story's `.tablet-stage` hole with `assets/tablet-mask.png`.
 
