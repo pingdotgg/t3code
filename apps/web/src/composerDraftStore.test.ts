@@ -1,4 +1,6 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   beginAttachmentAddition,
   endAttachmentAddition,
@@ -90,6 +92,7 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
+import { getPendingKeys, usePendingKeys } from "./components/chat/pendingKeys";
 import {
   addPreparingComposerImages,
   getPreparingComposerImages,
@@ -1561,6 +1564,59 @@ it("takes an unsent draft along when its thread moves to another machine", async
   await Promise.resolve();
   expect(getPreparingComposerImages(composerTargetKey(here))).toEqual([]);
   expect(getPreparingComposerImages(composerTargetKey(there))).toEqual([preparing]);
+});
+
+it("takes a pasted key along when its thread moves to another machine", async () => {
+  resetComposerDraftStore();
+  const here = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-moving-keys"));
+  const there = scopeThreadRef(
+    EnvironmentId.make("environment-there"),
+    ThreadId.make("moved-keys"),
+  );
+  type Shell = Pick<EnvironmentThreadShell, "handoff">;
+  const move = { handoffId: "handoff", environmentId: there.environmentId, label: "There" };
+  const shellAtom = Atom.make<Shell | null>({ handoff: { ...move, state: "departing" } });
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      task();
+      return () => {};
+    },
+  });
+  onTestFinished(() => registry.dispose());
+  onTestFinished(
+    subscribeMovedComposerDrafts({
+      registry,
+      threadRefsAtom: Atom.make<ReadonlyArray<ScopedThreadRef>>([here]),
+      threadShellAtom: () => shellAtom,
+      catalogValueAtom: Atom.make({ isReady: true, entries: new Map() }),
+    }),
+  );
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(here, "Half-written message");
+  // A pasted secret is redacted from the text and stored only under the draft's pending key.
+  let setKeys!: ReturnType<typeof usePendingKeys>[1];
+  renderToStaticMarkup(
+    createElement(() => {
+      setKeys = usePendingKeys(composerTargetKey(here), composerTargetKey(here))[1];
+      return null;
+    }),
+  );
+  setKeys((current) => [
+    ...current,
+    { id: 1, name: "OPENAI_API_KEY", value: "sk-test", text: "sk-test" },
+  ]);
+  expect(getPendingKeys(composerTargetKey(here))).toHaveLength(1);
+
+  registry.set(shellAtom, {
+    handoff: { ...move, state: "departed", threadId: there.threadId },
+  });
+
+  expect(store.getComposerDraft(there)?.prompt).toBe("Half-written message");
+  // The key follows the draft: its value is only reachable through the moved entry.
+  expect(getPendingKeys(composerTargetKey(here))).toEqual([]);
+  expect(getPendingKeys(composerTargetKey(there))).toEqual([
+    { id: 1, name: "OPENAI_API_KEY", value: "sk-test", text: "sk-test" },
+  ]);
 });
 
 describe("composerDraftStore draft promotion", () => {

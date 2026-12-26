@@ -5055,6 +5055,9 @@ export function subscribeMovedComposerDrafts(
         return;
       }
       store.moveComposerContent(from, to);
+      // A pasted secret is redacted into the pending keys, not the draft text, so only this
+      // move carries it over, like promotion and queued-edit recovery already do.
+      movePendingKeys(composerTargetKey(from), composerTargetKey(to));
       // A finished image joining the draft can trigger this move while its placeholder is still
       // listed; the intake drops that one in the same tick, and only the unfinished ones follow.
       queueMicrotask(() => movePreparingComposerImagesToThread(composerTargetKey(from), to));
