@@ -7,6 +7,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   detectPastedSecret,
   detectPastedSecrets,
+  isValidPastedSecretName,
+  pastedSecretNameProblem,
   pastedSecretsInEdit,
   secretForUrl,
   secretForUrlOrSaved,
@@ -260,6 +262,21 @@ describe("detectPastedSecret", () => {
     const key = `gsk_${base62(52)}`;
     expect(detectPastedSecret(`MY_GROQ="${key}"`)).toMatchObject({ value: key, name: "MY_GROQ" });
     expect(detectPastedSecret(`GOOGLE_API_KEY=${aiza}`)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("substitutes the inferred name when an assignment name is or contains a credential", () => {
+    const key = `ghp_${base62(36)}`;
+    expect(detectPastedSecret(`${key}=${key}`)).toEqual({
+      value: key,
+      name: "GITHUB_TOKEN",
+    });
+    expect(detectPastedSecret(`MY_${key}=${key}`)).toEqual({
+      value: key,
+      name: "GITHUB_TOKEN",
+    });
+    expect(isValidPastedSecretName(`${key}_PROD`)).toBe(false);
+    expect(isValidPastedSecretName("MY_GITHUB_TOKEN")).toBe(true);
+    expect(pastedSecretNameProblem(`MY_${key}`, [])).toBe("invalid");
   });
 
   it("keeps duplicate keys in order and removes only detected lines from a mixed paste", () => {

@@ -551,6 +551,8 @@ const PUBLIC_ENV_PREFIXES = [
   "STORYBOOK_",
 ];
 
+const PASTED_SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
 const PASTED_ASSIGNMENT =
   /^(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]{0,63})[ \t]*=[ \t]*(["']?)([^\s"'#]+)\2(?:[ \t]*#.*)?$/;
 
@@ -579,6 +581,33 @@ function matchPastedKey(value: string) {
   return null;
 }
 
+const PASTED_KEY_SUBSTRING_SHAPES = PASTED_KEY_SHAPES.map((shape) => ({
+  ...shape,
+  substring: new RegExp(shape.pattern.source.replace(/^\^/, "").replace(/\$$/, ""), "g"),
+}));
+
+function containsPastedKey(text: string): boolean {
+  for (const shape of PASTED_KEY_SUBSTRING_SHAPES) {
+    shape.substring.lastIndex = 0;
+    for (
+      let match = shape.substring.exec(text);
+      match !== null;
+      match = shape.substring.exec(text)
+    ) {
+      const prefix = match[1] ?? "";
+      const body = match[2] ?? match[0].slice(prefix.length);
+      if (shape.body === null || looksRandom(body, shape.body)) return true;
+      shape.substring.lastIndex = match.index + 1;
+    }
+  }
+  return false;
+}
+
+/** A name goes into the message as typed, so it must not carry a key itself. */
+export function isValidPastedSecretName(name: string): boolean {
+  return PASTED_SECRET_NAME.test(name) && !containsPastedKey(name);
+}
+
 /** The key when the whole paste is one known API key shape, optionally as a single `NAME=value`. */
 export function detectPastedSecret(text: string): PastedSecret | null {
   const trimmed = text.trim();
@@ -591,7 +620,11 @@ export function detectPastedSecret(text: string): PastedSecret | null {
   const value = assignment?.[3] ?? trimmed;
   const name = matchPastedKey(value);
   if (name === null) return null;
-  return { value, name: assignment?.[1] ?? name };
+  const assignedName = assignment?.[1];
+  return {
+    value,
+    name: assignedName !== undefined && isValidPastedSecretName(assignedName) ? assignedName : name,
+  };
 }
 
 /** Keep detected lines out of draft text, retaining each original for an explicit plain paste. */
@@ -613,9 +646,9 @@ export function detectPastedSecrets(text: string, formatted = text) {
   return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
 }
 
-/** A key name must work as an env var and must not itself look like a key. */
+/** A key name must work as an env var and must not contain a key. */
 export function pastedSecretNameProblem(name: string, taken: readonly string[]) {
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecret(name)) return "invalid";
+  if (!isValidPastedSecretName(name)) return "invalid";
   return taken.includes(name) ? "taken" : null;
 }
 
