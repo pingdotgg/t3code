@@ -903,11 +903,11 @@ export function UsageLimitsPooled({
         }
       </Popover>
       {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
+        <section key={source.key} className="space-y-3 rounded-xl border p-4 wrap-anywhere">
           <h2 className="text-sm font-medium">{source.label}</h2>
           {source.quotaAccounts?.map((account) => (
             <div key={account.id} className="space-y-1">
-              <h3 className="text-sm font-medium">{account.label}</h3>
+              <h3 className="text-sm font-medium whitespace-pre-line">{account.label}</h3>
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
                 const reset = formatResetsIn(window, now, m);
@@ -917,10 +917,12 @@ export function UsageLimitsPooled({
                     className="flex justify-between gap-3 text-sm text-muted-foreground"
                   >
                     <span>{window.label}</span>
-                    <span>
-                      {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
+                    <span className="text-end">
+                      <span className="whitespace-nowrap">
+                        {showUsed
+                          ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                          : gt`${{ remaining }}% left`}
+                      </span>
                       {reset ? ` · ${reset}` : ""}
                     </span>
                   </div>
