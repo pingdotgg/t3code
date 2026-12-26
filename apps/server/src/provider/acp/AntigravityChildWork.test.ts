@@ -15,7 +15,7 @@ import {
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
-  type AntigravityFullTranscripts,
+  type AntigravityCutEdits,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
@@ -1288,7 +1288,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         { Target: "const a = 1;\n", Replacement: "const a = 2;\n" },
         { Target: "const b = 3;\n", Replacement: "const b = 4;\n" },
       ]);
-      const cutEdits = `${edits.slice(0, 20)}\n<truncated 4096 bytes>`;
+      const cutEditsArg = `${edits.slice(0, 20)}\n<truncated 4096 bytes>`;
       const cutContent = '"line 1\\n\n<truncated 9000 bytes>';
       const fullContent = Array.from({ length: 200 }, (_, index) => `line ${index + 1}\n`).join("");
       yield* fs.writeFileString(
@@ -1298,14 +1298,14 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           result(1),
           planner(2, "write_file", { Content: cutContent }),
           result(3),
-          planner(4, "edit_file", { Edits: cutEdits }),
+          planner(4, "edit_file", { Edits: cutEditsArg }),
           result(5),
           planner(6, "write_file", { Content: '""' }),
           result(7),
         ]),
       );
 
-      const fullTranscripts: AntigravityFullTranscripts = new Map();
+      const cutEdits: AntigravityCutEdits = new Map();
       const poll = readAntigravitySubagentTranscript({
         profileDirectory: profile,
         rootSessionId: ROOT,
@@ -1313,7 +1313,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         childSessionId: CHILD,
         launch: { title: "Writer", prompt: "Write and edit file" },
         siblings: [],
-        fullTranscripts,
+        cutEdits,
       }).pipe(
         Effect.map(({ entries }) =>
           entries.flatMap((entry) => (entry.kind === "tool" ? [entry.toolCall.data.content] : [])),

@@ -41,7 +41,7 @@ import {
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
-  type AntigravityFullTranscripts,
+  type AntigravityCutEdits,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
@@ -191,7 +191,7 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
-  const fullTranscripts: AntigravityFullTranscripts = new Map();
+  const cutEdits: AntigravityCutEdits = new Map();
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -528,7 +528,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 ...input,
                 profileDirectory,
                 rootSessionId: sessionId,
-                fullTranscripts,
+                cutEdits,
               });
               if (!transcript.model || !options.models) return transcript;
               return {
