@@ -780,7 +780,6 @@ function ThreadRouteContent(
     selectedThreadDetailRef,
     selectRetryablePreparation,
   );
-  const localRunId = useThreadStructureValue(selectedThreadDetailRef, selectWorkLocallyRunId);
   const detailHistory = useSelectedThreadDetailHistory();
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
@@ -1477,6 +1476,10 @@ function ThreadRouteContent(
   const retryPreparation = useAtomCommand(
     threadEnvironment.retryWorkspacePreparation,
     "work locally",
+  );
+  const localRunId = useThreadStructureValue(
+    worktreeSetup === null ? null : selectedThreadDetailRef,
+    selectWorkLocallyRunId,
   );
   const continueLocally =
     selectedThread && localRunId !== null

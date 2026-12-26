@@ -1691,13 +1691,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
   );
-  const localRunId = useMemo(
-    () =>
-      projection === null || !supportsWorkLocally
-        ? null
-        : workLocallyRunId(projection.runs, projection.turnItems, projection.thread.worktreePath),
-    [projection, supportsWorkLocally],
-  );
   const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
     environmentId,
     threadId,
@@ -1707,6 +1700,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     runs: projection?.runs ?? [],
     userMessages,
   });
+  const localRunId = useMemo(
+    () =>
+      worktreeSetupSnapshot === null || projection === null || !supportsWorkLocally
+        ? null
+        : workLocallyRunId(projection.runs, projection.turnItems, projection.thread.worktreePath),
+    [worktreeSetupSnapshot, projection, supportsWorkLocally],
+  );
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
     () =>

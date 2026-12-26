@@ -30,11 +30,15 @@ export function resolveVisibleWorktreeSetup(input: {
   const latestFollowUp =
     sentAt.size > 1 ? Math.max(...[...sentAt.values()].map((at) => Date.parse(at))) : null;
   if (latestFollowUp !== null && !worktreeSetupSettledAfter(snapshot, latestFollowUp)) return null;
-  const started = input.runs.filter((run) => run.startedAt !== null);
-  // Work locally moved the run to the project folder, so the ended setup no longer concerns it.
-  if (snapshot.phase !== "done")
-    return started.some((run) => run.workspacePreparation?.type === "root") ? null : snapshot;
-  if (started.length === 0) return snapshot;
+  if (snapshot.phase !== "done") {
+    // Work locally moved the run to the project folder, so the ended setup no longer concerns it.
+    return input.runs.some(
+      (run) => run.startedAt !== null && run.workspacePreparation?.type === "root",
+    )
+      ? null
+      : snapshot;
+  }
+  if (!input.runs.some((run) => run.startedAt !== null)) return snapshot;
   return snapshot.stages.some((stage) => stage.status === "failed") ? snapshot : null;
 }
 

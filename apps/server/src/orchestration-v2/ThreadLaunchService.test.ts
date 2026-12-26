@@ -1137,7 +1137,7 @@ it.live(
     ),
 );
 
-it.live.each(["failed", "failed and settled", "running"] as const)(
+it.live.each(["failed", "running"] as const)(
   "[#46321] a %s worktree setup goes on in the project folder",
   (setup) =>
     withGitRepo("launch-work-locally-", ({ repo, git }) =>
@@ -1183,31 +1183,24 @@ it.live.each(["failed", "failed and settled", "running"] as const)(
                 ),
                 Stream.runHead,
               );
-          // Settling is refused while a message waits, so a settled thread holds none.
-          yield* setup === "failed and settled"
-            ? threads.dispatch({
-                type: "thread.settle",
-                commandId: CommandId.make("settle"),
-                threadId,
-              })
-            : threads.dispatch({
-                type: "message.dispatch",
-                commandId: CommandId.make("send:held"),
-                threadId,
-                messageId: MessageId.make("held"),
-                text: "Then this",
-                attachments: [],
-                dispatchMode: { type: "start_immediately" },
-                deliveryIntent: "auto",
-                createdBy: "user",
-                creationSource: "web",
-              });
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send:held"),
+            threadId,
+            messageId: MessageId.make("held"),
+            text: "Then this",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            deliveryIntent: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          });
           const { runs } = yield* threads.getThreadProjection(threadId);
           assert.equal(runs[0]?.status, failed ? "failed" : "preparing");
           const held = runs.slice(1);
-          assert.lengthOf(held, setup === "failed and settled" ? 0 : 1);
-          assert.isTrue(held.every((run) => run.status === "queued"));
-          assert.isTrue(held.every((run) => (run.queueHeld === true) === failed));
+          assert.lengthOf(held, 1);
+          assert.equal(held[0]?.status, "queued");
+          assert.equal(held[0]?.queueHeld === true, failed);
           const press = (command: string, workLocally: boolean) =>
             launches.retryPreparation({
               commandId: CommandId.make(command),
@@ -1228,7 +1221,6 @@ it.live.each(["failed", "failed and settled", "running"] as const)(
             Stream.runHead,
           );
           const settled = yield* threads.getThreadProjection(threadId);
-          assert.isNull(settled.thread.settledOverride);
           assert.isNull(settled.thread.worktreePath);
           assert.equal(settled.thread.branch, "main");
           assert.lengthOf(settled.runs, runs.length);

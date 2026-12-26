@@ -1015,6 +1015,8 @@ function WorkspacePreparationActions(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
+  /** Beside the row's label there is room for Retry alone: `inline` shows only that, `below` only both. */
+  readonly placement?: "inline" | "below";
 }) {
   const choice = useAtomValue(
     environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
@@ -1028,6 +1030,8 @@ function WorkspacePreparationActions(props: {
   const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
   const [busy, setBusy] = useState(false);
   if (choice === null) return null;
+  const offersWorkLocally = supportsWorkLocally && choice === "retry-or-work-locally";
+  if (props.placement === (offersWorkLocally ? "inline" : "below")) return null;
   const press = (workLocally: boolean) => {
     setBusy(true);
     void Haptics.selectionAsync();
@@ -1037,7 +1041,9 @@ function WorkspacePreparationActions(props: {
     }).finally(() => setBusy(false));
   };
   return (
-    <View className="ml-7 mt-2 flex-row flex-wrap gap-2">
+    <View
+      className={props.placement === "inline" ? "shrink-0" : "ml-7 mt-2 flex-row flex-wrap gap-2"}
+    >
       <Button
         label={gt`Retry`}
         tone="secondary"
@@ -1046,7 +1052,7 @@ function WorkspacePreparationActions(props: {
         onPress={() => press(false)}
         icon="arrow.clockwise"
       />
-      {supportsWorkLocally && choice === "retry-or-work-locally" ? (
+      {offersWorkLocally ? (
         <Button
           label={gt`Work locally`}
           tone="secondary"
@@ -1494,6 +1500,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               checkLinked={remoteRead && !targetConnected}
               iconColor={props.iconSubtleColor}
             />
+          ) : row.projectedItem.visibility === "local" &&
+            notice.type === "run_interrupt_result" &&
+            notice.runId !== null ? (
+            <WorkspacePreparationActions
+              placement="inline"
+              environmentId={props.environmentId}
+              threadId={notice.threadId}
+              runId={notice.runId}
+            />
           ) : null
         }
         accessibilityRole={
@@ -1677,6 +1692,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       notice.type === "run_interrupt_result" &&
       notice.runId !== null ? (
         <WorkspacePreparationActions
+          placement="below"
           environmentId={props.environmentId}
           threadId={notice.threadId}
           runId={notice.runId}

@@ -81,7 +81,6 @@ export function useWorktreeSetup(input: {
     threadDetailRef,
     selectRetryableWorkspacePreparationRunIds,
   );
-  const unboundWorktreeRunId = useThreadStructureValue(threadDetailRef, selectWorkLocallyRunId);
   // Stop settles the run before checkout cleanup publishes the final setup snapshot.
   const snapshotQuery = useEnvironmentQuery(
     started ||
@@ -128,6 +127,13 @@ export function useWorktreeSetup(input: {
       runs,
       userMessages,
     });
+  // Only the setup card and an ended setup's row offer it, so other threads skip the walk.
+  const workLocallyRunId = useThreadStructureValue(
+    supportsWorkLocally && (worktreeSetup !== null || retryableRunIdsKey !== "")
+      ? threadDetailRef
+      : null,
+    selectWorkLocallyRunId,
+  );
   // After agent handoff, sends queue behind setup without awaiting its scripts.
   const blocksSend =
     !sendQueuesBehindSetup &&
@@ -216,7 +222,7 @@ export function useWorktreeSetup(input: {
     isPreparingWorktree,
     blocksSend,
     retryableRunIds: retryableRunIds.ids,
-    workLocallyRunId: supportsWorkLocally ? unboundWorktreeRunId : null,
+    workLocallyRunId,
     begin,
     cancel,
     retryPreparation,

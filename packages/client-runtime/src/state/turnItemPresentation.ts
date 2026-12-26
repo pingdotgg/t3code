@@ -92,7 +92,10 @@ export function workspacePreparationChoice(
   runId: OrchestrationV2Run["id"],
 ): "retry" | "retry-or-work-locally" | null {
   const { runs, turnItems, thread } = projection;
-  if (!workspacePreparationRetryRunIds(runs, turnItems).has(runId)) return null;
+  // Rows ask this on every stream update, so a run that is not stopped must not walk the thread.
+  const run = runs.find((candidate) => candidate.id === runId);
+  if (run === undefined || !workspacePreparationRetryRunIds([run], turnItems).has(runId))
+    return null;
   return workLocallyRunId(runs, turnItems, thread.worktreePath) === runId
     ? "retry-or-work-locally"
     : "retry";
