@@ -461,7 +461,7 @@ describe("LinearIssueTracker", () => {
       }),
     );
 
-    it.effect("fails with Linear's error when a later page fails", () =>
+    it.effect("fails a whole read, not a brief one, when a later history page fails", () =>
       Effect.gen(function* () {
         const { tracker, requests } = fakeLinear({
           T3Viewer: viewer,
@@ -472,14 +472,27 @@ describe("LinearIssueTracker", () => {
                 nodes: renames(0, 100),
                 pageInfo: { hasNextPage: true, endCursor: "h_100" },
               },
+              attachments: {
+                nodes: pulls(1, 51),
+                pageInfo: { hasNextPage: true, endCursor: "a_50" },
+              },
             },
           }),
+          T3IssueAttachments: ({ after }) => {
+            expect(after).toBe("a_50");
+            return { issue: { attachments: { nodes: pulls(51, 53), pageInfo: LAST_PAGE } } };
+          },
           T3IssueHistory: ({ after }) => {
             expect(after).toBe("h_100");
             return new Response(null, { status: 429 });
           },
         });
-        const error = yield* Effect.flip((yield* tracker).getIssue({ ...target, key: "ENG-7" }));
+        const api = yield* tracker;
+        const brief = yield* api.getIssue({ ...target, key: "ENG-7", brief: true });
+        expect(brief.linkedPullRequests.map((pull) => pull.number)).toEqual(range(1, 53));
+        expect(requests.map((request) => request.operation)).not.toContain("T3IssueHistory");
+
+        const error = yield* Effect.flip(api.getIssue({ ...target, key: "ENG-7" }));
         expect(error.reason).toBe("rate-limited");
         expect(requests.map((request) => request.operation)).toContain("T3IssueHistory");
       }),

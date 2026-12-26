@@ -529,7 +529,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
                     readAll(issue.attachments, (after) =>
                       linear.getAttachments({ identifier, after }),
                     ),
-                    readAll(issue.history, (after) => linear.getHistory({ identifier, after })),
+                    // A brief read may leave out events, so a later page must not slow or fail it.
+                    input.brief === true
+                      ? Effect.succeed(issue.history.nodes)
+                      : readAll(issue.history, (after) => linear.getHistory({ identifier, after })),
                   ],
                   { concurrency: 2 },
                 ),
