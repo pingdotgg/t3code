@@ -491,6 +491,23 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.Client.registerRelay(box),
         Story.Client.awaitConnected(box, { minGeneration: 1 }),
 
+        // A slow relay ticket must not trigger the three-second direct-address timeout.
+        Auth.rememberCounts(box),
+        Auth.saveRelayToken(box, "before-slow-ticket"),
+        Story.Connection.setEndpoint(box, { httpDelay: "4 seconds" }),
+        Auth.startAttempt(box, { as: "slow-ticket", kind: "dpop" }),
+        Story.settle(),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 1 }),
+        Story.advance("4 seconds"),
+        Auth.expectCounts(box, {
+          wsTicketFetchesDelta: 1,
+          relayConnectsDelta: 0,
+          tokenExchangesDelta: 0,
+        }),
+        Auth.expectAttempt("slow-ticket", { sharedToken: { count: 1 } }),
+        Auth.expectDpopCache(box, { relaySameAs: "before-slow-ticket" }),
+        Story.Connection.setEndpoint(box, { httpDelay: null }),
+
         // 401 session_expired evicts cached relay token and re-connects once.
         Auth.rememberCounts(box),
         Auth.setHostFault(box, {
