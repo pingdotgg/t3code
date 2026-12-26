@@ -234,6 +234,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       await NodeFSP.rm(root, { recursive: true, force: true });
     }
   });
+
+  // regression: #66527
+  it("keeps a desktop launcher that runs a newer build than the default channel", async () => {
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-desktop-"));
+    try {
+      const home = NodePath.join(root, "home");
+      const binDir = NodePath.join(root, "bin");
+      const tools = NodePath.join(root, "tools");
+      const link = NodePath.join(binDir, "t3");
+      const desktop = "#!/bin/sh\necho 't3 v1.2.4-nightly.20261226.1'\n";
+      for (const dir of [binDir, tools, NodePath.join(home, "bin")]) {
+        await NodeFSP.mkdir(dir, { recursive: true });
+      }
+      await NodeFSP.writeFile(NodePath.join(home, "bin/t3"), desktop, { mode: 0o755 });
+      await NodeFSP.symlink(NodePath.join(home, "bin/t3"), link);
+      // Answers the latest stable release lookup; the output file is curl's last argument.
+      await NodeFSP.writeFile(
+        NodePath.join(tools, "curl"),
+        `#!/bin/sh\nfor out; do :; done\necho '{"tag_name": "v1.2.3"}' > "$out"\nprintf 200\n`,
+        { mode: 0o755 },
+      );
+
+      const result = await installOver({
+        script: "install.sh",
+        home,
+        binDir,
+        env: { HOME: root, T3CODE_VERSION: "", PATH: `${tools}:/usr/bin:/bin` },
+      });
+      expect(await NodeFSP.readFile(link, "utf8"), result.output).toBe(desktop);
+    } finally {
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3 command", () => {
