@@ -33,7 +33,11 @@ import {
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts/workflow";
-import { WrappedHistory, WrappedReadError } from "@t3tools/contracts/wrapped";
+import {
+  WRAPPED_MODEL_NAMES_VERSION,
+  WrappedHistory,
+  WrappedReadError,
+} from "@t3tools/contracts/wrapped";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -1876,40 +1880,50 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
-    /** A finished year, so a saved answer is never read again. */
+    /** Keep a finished year unless the server can fill in missing names or spend. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
-      execute: (input, _emit, saved) =>
-        Option.isSome(saved) &&
-        saved.value.fromThreads !== 1 &&
-        saved.value.spend?.byDay !== undefined &&
-        saved.value.spend.items.every(({ d }) => d !== undefined)
-          ? Effect.succeed(saved.value)
-          : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-              Effect.catchCauseIf(
-                (cause) => isUnknownRequestTag(cause),
-                (cause) =>
-                  Option.isSome(saved)
-                    ? Effect.succeed(saved.value)
-                    : readWrappedThreadHistory().pipe(
-                        Effect.mapError((error) =>
-                          isEnvironmentRpcUnavailable(error)
-                            ? error
-                            : new WrappedReadError({ cause: error }),
-                        ),
-                        Effect.filterOrElse(
-                          (history) => history !== null,
-                          () => Effect.failCause(cause),
-                        ),
-                      ),
-              ),
-              Effect.timeoutOrElse({
-                duration: "2 minutes",
-                orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
-              }),
-            ),
+      execute: (input, _emit, saved) => {
+        const old = Option.getOrNull(saved);
+        const refreshNames =
+          old !== null &&
+          (old.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION &&
+          old.prompts.some(({ m, f }) => m === undefined && (f === "opencode" || f === "other"));
+        if (
+          old !== null &&
+          !refreshNames &&
+          old.fromThreads !== 1 &&
+          old.spend?.byDay !== undefined &&
+          old.spend.items.every(({ d }) => d !== undefined)
+        )
+          return Effect.succeed(old);
+        const read = request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+          Effect.catchCauseIf(
+            (cause) => isUnknownRequestTag(cause),
+            (cause) =>
+              old !== null && (!refreshNames || old.fromThreads !== 1)
+                ? Effect.succeed(old)
+                : readWrappedThreadHistory().pipe(
+                    Effect.mapError((error) =>
+                      isEnvironmentRpcUnavailable(error)
+                        ? error
+                        : new WrappedReadError({ cause: error }),
+                    ),
+                    Effect.filterOrElse(
+                      (history) => history !== null,
+                      () => (old === null ? Effect.failCause(cause) : Effect.succeed(old)),
+                    ),
+                  ),
+          ),
+          Effect.timeoutOrElse({
+            duration: "2 minutes",
+            orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
+          }),
+        );
+        return refreshNames ? read.pipe(Effect.orElseSucceed(() => old)) : read;
+      },
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

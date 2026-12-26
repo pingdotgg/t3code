@@ -1,4 +1,5 @@
 import {
+  WRAPPED_MODEL_NAMES_VERSION,
   type WrappedHistory,
   type WrappedModel,
   WrappedReadError,
@@ -322,6 +323,7 @@ const make = Effect.gen(function* () {
       ...(spend === undefined ? {} : { spend }),
       threads: Array.from(threads.keys()),
       models,
+      modelNamesVersion: WRAPPED_MODEL_NAMES_VERSION,
     } satisfies WrappedHistory;
   });
 

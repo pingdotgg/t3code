@@ -3,7 +3,11 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import type { WrappedHistory, WrappedModel } from "@t3tools/contracts/wrapped";
+import {
+  WRAPPED_MODEL_NAMES_VERSION,
+  type WrappedHistory,
+  type WrappedModel,
+} from "@t3tools/contracts/wrapped";
 import {
   COMPARED_FROM,
   EVERYONE,
@@ -11,6 +15,7 @@ import {
   WRAPPED_UNTIL,
 } from "@t3tools/shared/wrappedEveryone";
 import {
+  WRAPPED_OPENCODE_GO_MODELS,
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
@@ -92,7 +97,10 @@ function makeModels(providers: ServerConfig["providers"]) {
     models,
     driverOf: (instanceId: string) => drivers.get(instanceId) ?? null,
     indexOf: (driver: string | null, id: string) => {
-      const name = names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
+      const name =
+        WRAPPED_OPENCODE_GO_MODELS.get(id) ??
+        names.get(id) ??
+        names.get(id.replace(EFFORT_SUFFIX, ""));
       if (name === undefined) return undefined;
       const known = indexes.get(name);
       if (known !== undefined) return known;
@@ -187,5 +195,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
+    modelNamesVersion: WRAPPED_MODEL_NAMES_VERSION,
   } satisfies WrappedHistory;
 });
