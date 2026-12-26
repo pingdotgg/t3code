@@ -210,7 +210,7 @@ export function ProjectActionsSettings() {
             onClick={() => void persist(() => null)}
           />
         ) : isEnvironmentScope ? (
-          <SettingsEnvironmentPicker offerAll />
+          <SettingsEnvironmentPicker />
         ) : undefined
       }
       description={

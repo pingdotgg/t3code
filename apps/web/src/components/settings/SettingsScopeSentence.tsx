@@ -84,7 +84,6 @@ interface SettingsScopeMenuProps {
   readonly value: SettingsScopeSearch;
   readonly groups: readonly SidebarProjectSnapshot[];
   readonly environments: readonly EnvironmentPresentation[];
-  readonly singleEnvironment: boolean;
   readonly onChange: (next: SettingsScopeSearch) => void;
 }
 
@@ -105,7 +104,6 @@ export function SettingsScopePicker() {
   if (scope === null) return null;
   const props: SettingsScopeMenuProps = {
     value: scope.search,
-    singleEnvironment: scope.singleEnvironment,
     groups: scope.groups,
     environments,
     onChange: scope.selectScope,
@@ -115,19 +113,13 @@ export function SettingsScopePicker() {
       <ProjectScopeMenu {...props} />
       <EnvironmentScopeMenu {...props} />
       <CheckoutScopeMenu {...props} />
-      <ScopeEffect kind={scope.scope.kind} singleEnvironment={scope.singleEnvironment} />
+      <ScopeEffect kind={scope.scope.kind} />
     </ScopeGroup>
   );
 }
 
 /** What a narrowed scope means for the values on the page. */
-function ScopeEffect({
-  kind,
-  singleEnvironment,
-}: {
-  readonly kind: ResolvedSettingsScope["kind"];
-  readonly singleEnvironment: boolean;
-}) {
+function ScopeEffect({ kind }: { readonly kind: ResolvedSettingsScope["kind"] }) {
   const pathname = useRenderedSettingsPathname();
   const projectScoped = kind === "project" || kind === "checkout";
   if (
@@ -137,7 +129,7 @@ function ScopeEffect({
   )
     return null;
   if (projectScoped && pathname === "/settings/keybindings") return null;
-  if (!projectScoped && (kind !== "environment" || singleEnvironment)) return null;
+  if (!projectScoped && kind !== "environment") return null;
   return (
     <span className="min-w-0 ps-1 text-xs text-muted-foreground">
       {projectScoped ? (
@@ -149,13 +141,8 @@ function ScopeEffect({
   );
 }
 
-/** Only the environment, for a section that sets one environment at a time. */
-export function SettingsEnvironmentPicker({
-  offerAll = false,
-}: {
-  /** Also offers every environment at once. */
-  readonly offerAll?: boolean;
-}) {
+/** Only the environment, for a section on a page that is otherwise about this device. */
+export function SettingsEnvironmentPicker() {
   const { search, availableEnvironments: environments, selectScope } = useSettingsScope();
   if (
     environments.length < 2 &&
@@ -167,7 +154,6 @@ export function SettingsEnvironmentPicker({
       value={{ machine: search.machine }}
       groups={[]}
       environments={environments}
-      singleEnvironment={!offerAll}
       onChange={selectScope}
     />
   );
@@ -194,7 +180,6 @@ function AccessScopeControls() {
         value={{ machine: search.machine }}
         groups={[]}
         environments={candidates}
-        singleEnvironment={false}
         onChange={(next) => selectScope({ ...search, machine: next.machine })}
       />
     </ScopeGroup>
@@ -536,13 +521,7 @@ function ScopeMenu({
   );
 }
 
-function EnvironmentScopeMenu({
-  value,
-  groups,
-  environments,
-  onChange,
-  singleEnvironment,
-}: SettingsScopeMenuProps) {
+function EnvironmentScopeMenu({ value, groups, environments, onChange }: SettingsScopeMenuProps) {
   const messages = useMessages();
   const gt = useGT();
   const setEnvironmentPinned = useSetEnvironmentPinned();
@@ -579,22 +558,16 @@ function EnvironmentScopeMenu({
           ? settingsScopeEnvironmentLabel(selected, environments)
           : environmentValue !== ALL_ENVIRONMENTS_VALUE
             ? gt`Unavailable environment`
-            : singleEnvironment
-              ? gt`No environments`
-              : gt`All environments`
+            : gt`All environments`
       }
       value={environmentValue}
       onChange={(next) => onChange(selectEnvironmentAxis(value, next))}
       searchLabel={gt`Search environments`}
-      allOption={
-        singleEnvironment
-          ? null
-          : {
-              value: ALL_ENVIRONMENTS_VALUE,
-              label: gt`All environments`,
-              icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
-            }
-      }
+      allOption={{
+        value: ALL_ENVIRONMENTS_VALUE,
+        label: gt`All environments`,
+        icon: <LayersIcon aria-hidden className="size-3.5 shrink-0" />,
+      }}
       optionValues={options.map((environment) => environment.environmentId)}
       getOptions={() =>
         options.map((environment) => {

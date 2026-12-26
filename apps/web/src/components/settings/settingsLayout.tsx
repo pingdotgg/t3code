@@ -1,7 +1,10 @@
 import { SettingsGroup } from "./SettingsGroup";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { SettingsDetailOpenContext } from "./SettingsDetail";
 import { SettingsPageHead } from "./SettingsPageHead";
 import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
@@ -854,8 +857,19 @@ export function SettingsLoadingNotice() {
   );
 }
 
+/** What the page is for, under its title; set by a parent that also draws the page per machine. */
+export const SettingsPageIntroContext = createContext<ReactNode>(null);
+
+/** Set where a page repeats for several machines, so each copy is a group instead of a page. */
+export const SettingsMachineGroupContext = createContext<{
+  readonly label: string;
+  readonly kind: EnvironmentMachineKind;
+  readonly first: boolean;
+} | null>(null);
+
 export function SettingsPageContainer({
   action,
+  intro: ownIntro,
   banner,
   children,
   className,
@@ -864,6 +878,8 @@ export function SettingsPageContainer({
 }: {
   /** The one thing to do on this page, beside its title. */
   action?: ReactNode;
+  /** A short word on what the page is for, under its title. */
+  intro?: ReactNode;
   /** Goes above the first section. */
   banner?: ReactNode;
   children: ReactNode;
@@ -887,6 +903,42 @@ export function SettingsPageContainer({
     });
   };
 
+  const inheritedIntro = useContext(SettingsPageIntroContext);
+  const detailOpen = useContext(SettingsDetailOpenContext);
+  const group = useContext(SettingsMachineGroupContext);
+  const intro = ownIntro ?? inheritedIntro;
+
+  if (group) {
+    return (
+      <SettingsSearchTargetProvider
+        // Every machine has the same sections, and a search result means one place.
+        targetId={
+          targetId === null || !group.first ? null : (searchTargetFallbacks?.[targetId] ?? targetId)
+        }
+        highlightTarget={highlightTarget}
+        onTargetHandled={clearTargetHash}
+      >
+        <section aria-label={group.label} className="flex min-w-0 flex-col gap-6">
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/60 py-2 ps-3.5 pe-2">
+            <h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight">
+              <EnvironmentMachineIcon
+                aria-hidden
+                kind={group.kind}
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="truncate" dir={textDirection(group.label)}>
+                {group.label}
+              </span>
+            </h2>
+            {action}
+          </div>
+          {banner}
+          {children}
+        </section>
+      </SettingsSearchTargetProvider>
+    );
+  }
+
   return (
     <SettingsSearchTargetProvider
       targetId={targetId === null ? null : (searchTargetFallbacks?.[targetId] ?? targetId)}
@@ -894,7 +946,8 @@ export function SettingsPageContainer({
       onTargetHandled={clearTargetHash}
     >
       <div
-        className="topbar-scroll-fade scrollbar-gutter-both flex-1 overflow-y-auto"
+        // Positioned, so hidden labels inside scroll with it instead of stretching the page around it.
+        className="topbar-scroll-fade scrollbar-gutter-both relative flex-1 overflow-y-auto"
         data-settings-page-scroll
       >
         <WorkspacePageContainer
@@ -902,6 +955,7 @@ export function SettingsPageContainer({
           className={cn("gap-6 @lg/settings-page:gap-8", className)}
         >
           <SettingsPageHead action={action} />
+          {detailOpen ? null : intro}
           {banner}
           {children}
         </WorkspacePageContainer>

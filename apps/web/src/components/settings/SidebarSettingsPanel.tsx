@@ -157,7 +157,7 @@ function ThreadGroupsRow() {
       {...searchableSetting("thread-groups")}
       badge={<BetaBadge />}
       settingKeys={["threadGroupsEnabled"]}
-      status={<SettingsEnvironmentPicker offerAll />}
+      status={<SettingsEnvironmentPicker />}
       description={gt`Group threads from their right-click menu. Forks and threads an agent starts join on their own.`}
       control={
         <ScopedSwitch

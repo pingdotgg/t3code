@@ -3,18 +3,16 @@ import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-l
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  SourceControlDiscoveryResult,
-  SourceControlProviderDiscoveryItem,
-} from "@t3tools/contracts/sourceControl";
+import type { SourceControlProviderDiscoveryItem } from "@t3tools/contracts/sourceControl";
 import { useLocation } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
+import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -23,7 +21,7 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
-import { ConnectOptions } from "./ConnectOptions";
+import { ConnectMenu } from "./ConnectMenu";
 import { InlineCodeText } from "./InlineCodeText";
 import { IssueTrackerSettings } from "./IssueTrackerSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
@@ -33,7 +31,8 @@ import { SETTINGS_DETAIL_ICON_CLASS_NAME, SettingsDetailHead } from "./SettingsD
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsItem } from "./SettingsItem";
 import { SettingsNote } from "./SettingsNote";
-import { useSettingsScope } from "./SettingsScopeContext";
+import { MachineScope, useSettingsScope } from "./SettingsScopeContext";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { SettingsStatusDot, type SettingsStatusTone } from "./SettingsStatusDot";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { SourceControlAppSignInSettings } from "./SourceControlAppSignInSettings";
@@ -114,12 +113,7 @@ function HostsSkeleton() {
   ));
 }
 
-export function SourceControlSettingsPanel() {
-  const { scope, environment, connectedEnvironments, configPending, search, selectScope } =
-    useSettingsScope();
-  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
-  const environmentId =
-    environment?.connection.phase === "connected" ? environment.environmentId : null;
+function useCodeHosts(environmentId: EnvironmentId | null) {
   const discovery = useEnvironmentQuery(
     environmentId === null
       ? null
@@ -138,71 +132,110 @@ export function SourceControlSettingsPanel() {
       intervalMs: null,
     },
   );
+  return discovery;
+}
 
-  const [open, setOpen] = useState<string | null>(null);
+const listItemId = (environmentId: EnvironmentId | null, id: string) => `${environmentId}:${id}`;
+
+export function SourceControlSettingsPanel() {
+  const { scope, environment, connectedEnvironments, configPending, search, selectScope } =
+    useSettingsScope();
+  const { environments } = useEnvironments();
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const mainEnvironmentId =
+    environment?.connection.phase === "connected" ? environment.environmentId : null;
+
+  const [open, setOpen] = useState<{
+    readonly id: string;
+    /** Null when a search result opened it, which names no machine. */
+    readonly machine: EnvironmentId | null;
+  } | null>(null);
   // A search result names the host in the hash, and any other result needs the list back.
   const hash = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
   const [seenHash, setSeenHash] = useState("");
   if (hash !== seenHash) {
     setSeenHash(hash);
-    if (hash.startsWith(HOST_SEARCH_PREFIX)) setOpen(hash.slice(HOST_SEARCH_PREFIX.length));
+    if (hash.startsWith(HOST_SEARCH_PREFIX))
+      setOpen({ id: hash.slice(HOST_SEARCH_PREFIX.length), machine: null });
     else if (hash !== "") setOpen(null);
   }
-  const rememberList = useSettingsListReturn(open);
-  const openItem = (id: string) => {
+  const openOn = open?.machine ?? mainEnvironmentId;
+  const discovery = useCodeHosts(open === null ? null : openOn);
+  const rememberList = useSettingsListReturn(open === null ? null : listItemId(openOn, open.id));
+  const openItem = (machine: EnvironmentId | null, id: string) => {
     rememberList();
-    setOpen(id);
+    setOpen({ id, machine });
   };
   const goBack = () => setOpen(null);
 
-  const openTracker = open?.startsWith(TRACKER_PREFIX) ? open.slice(TRACKER_PREFIX.length) : null;
+  const openTracker = open?.id.startsWith(TRACKER_PREFIX)
+    ? open.id.slice(TRACKER_PREFIX.length)
+    : null;
   const openHost =
     open !== null && openTracker === null
-      ? discovery.data?.sourceControlProviders.find((item) => item.kind === open)
+      ? discovery.data?.sourceControlProviders.find((item) => item.kind === open.id)
       : undefined;
-  if (openHost && environmentId !== null) {
+  if (openHost && openOn !== null) {
     return (
-      <SourceControlHostPage
-        key={`${environmentId}:${openHost.kind}`}
-        item={openHost}
-        environmentId={environmentId}
-        checking={discovery.isPending}
-        onCheck={discovery.refresh}
-        onBack={goBack}
-      />
+      <MachineScope environmentId={openOn}>
+        <SourceControlHostPage
+          key={`${openOn}:${openHost.kind}`}
+          item={openHost}
+          environmentId={openOn}
+          checking={discovery.isPending}
+          onCheck={discovery.refresh}
+          onBack={goBack}
+        />
+      </MachineScope>
     );
   }
-  const trackers =
-    environmentId === null ? null : (
-      <IssueTrackerSettings
-        key={environmentId}
-        environmentId={environmentId}
-        openTracker={openTracker}
-        onOpen={(id) => openItem(`${TRACKER_PREFIX}${id}`)}
-        onBack={goBack}
-      />
+  if (openTracker !== null && openOn !== null) {
+    return (
+      <SettingsPageContainer>
+        <IssueTrackerSettings
+          key={openOn}
+          environmentId={openOn}
+          openTracker={openTracker}
+          onOpen={(id) => openItem(openOn, `${TRACKER_PREFIX}${id}`)}
+          onBack={goBack}
+        />
+      </SettingsPageContainer>
     );
-  if (openTracker !== null && trackers !== null)
-    return <SettingsPageContainer>{trackers}</SettingsPageContainer>;
+  }
 
-  const environmentName =
-    scope.environmentIds.length !== 1 && connectedEnvironments.length > 1
-      ? (environment?.label ?? null)
-      : null;
+  const machines =
+    connectedEnvironments.length > 1
+      ? connectedEnvironments.map((machine) => ({
+          id: machine.environmentId,
+          name: settingsScopeEnvironmentLabel(machine, environments),
+        }))
+      : [{ id: mainEnvironmentId, name: null }];
   const showHosts = !isProjectScope || hash.startsWith(HOST_SEARCH_PREFIX);
   return (
     <SettingsPageContainer>
-      {showHosts ? (
-        <>
-          <CodeHosts
-            environmentName={environmentName}
-            connected={environmentId !== null || configPending}
-            discovery={discovery}
-            onOpen={openItem}
-          />
-          {trackers}
-        </>
-      ) : null}
+      {showHosts
+        ? machines.map((machine, index) => (
+            <Fragment key={machine.id}>
+              <CodeHosts
+                environmentId={machine.id}
+                environmentName={machine.name}
+                searchTarget={index === 0}
+                connected={machine.id !== null || configPending}
+                onOpen={(id) => openItem(machine.id, id)}
+              />
+              {machine.id === null ? null : (
+                <IssueTrackerSettings
+                  environmentId={machine.id}
+                  environmentName={machine.name}
+                  searchTarget={index === 0}
+                  openTracker={null}
+                  onOpen={(id) => openItem(machine.id, `${TRACKER_PREFIX}${id}`)}
+                  onBack={goBack}
+                />
+              )}
+            </Fragment>
+          ))
+        : null}
       <SourceControlWritingSettingsSection />
       <ProjectDefaultsSettings category="source-control" />
       {showHosts ? null : (
@@ -225,22 +258,20 @@ export function SourceControlSettingsPanel() {
 }
 
 function CodeHosts({
+  environmentId,
   environmentName,
+  searchTarget,
   connected,
-  discovery,
   onOpen,
 }: {
+  readonly environmentId: EnvironmentId | null;
   /** Named only when several machines are in view, since hosts belong to one. */
   readonly environmentName: string | null;
+  readonly searchTarget: boolean;
   readonly connected: boolean;
-  readonly discovery: {
-    readonly data: SourceControlDiscoveryResult | null;
-    readonly error: string | null;
-    readonly isPending: boolean;
-    readonly refresh: () => void;
-  };
   readonly onOpen: (kind: string) => void;
 }) {
+  const discovery = useCodeHosts(environmentId);
   const gt = useGT();
   const m = useMessages();
   const id = useSearchableSetting()("source-control").id;
@@ -267,13 +298,24 @@ function CodeHosts({
   );
   return (
     <SettingsSection
-      id={id}
+      id={searchTarget ? id : undefined}
       title={
         environmentName === null
           ? gt`Code hosts`
           : gt`Code hosts on ${{ environment: environmentName }}`
       }
       titleAction={connected ? rescan : undefined}
+      headerAction={
+        <ConnectMenu
+          label={gt`Add code host`}
+          options={available.map((item) => ({
+            id: item.kind,
+            name: item.label,
+            icon: hostIcon(item.kind),
+            onOpen: () => onOpen(item.kind),
+          }))}
+        />
+      }
     >
       {!connected ? (
         <SettingsEmpty>
@@ -307,7 +349,7 @@ function CodeHosts({
           {inUse.map((item) => (
             <SettingsItem
               key={item.kind}
-              data-settings-list-item={item.kind}
+              data-settings-list-item={listItemId(environmentId, item.kind)}
               icon={hostIcon(item.kind)}
               name={item.label}
               status={hostStatus(item)}
@@ -315,22 +357,10 @@ function CodeHosts({
               onOpen={() => onOpen(item.kind)}
             />
           ))}
-          {available.length > 0 ? (
-            <ConnectOptions
-              label={
-                inUse.length === 0 ? (
-                  <T>Connect a code host to open, review and merge pull requests here.</T>
-                ) : (
-                  <T>Not connected</T>
-                )
-              }
-              options={available.map((item) => ({
-                id: item.kind,
-                name: item.label,
-                icon: hostIcon(item.kind),
-                onOpen: () => onOpen(item.kind),
-              }))}
-            />
+          {inUse.length === 0 ? (
+            <SettingsEmpty>
+              <T>Add a code host to open, review and merge pull requests here.</T>
+            </SettingsEmpty>
           ) : null}
         </>
       )}

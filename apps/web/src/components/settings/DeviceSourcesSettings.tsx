@@ -18,7 +18,14 @@ import type {
 } from "@t3tools/contracts/device";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
-import { BoxesIcon, CloudIcon, LaptopIcon, PlusIcon, ServerIcon } from "lucide-react";
+import {
+  BoxesIcon,
+  CloudIcon,
+  LaptopIcon,
+  PlusIcon,
+  ServerIcon,
+  SmartphoneIcon,
+} from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
@@ -49,6 +56,7 @@ import {
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsItem } from "./SettingsItem";
 import { RemoveSettingsItemDialog } from "./SettingsItemRow";
+import { SettingsListIntro } from "./SettingsListIntro";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { SettingsNote } from "./SettingsNote";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -643,7 +651,16 @@ export function DeviceSourcesSettings(props: {
   );
 
   return (
-    <SettingsPageContainer action={projectScope ? undefined : addMenu}>
+    <SettingsPageContainer
+      action={projectScope ? undefined : addMenu}
+      intro={
+        <SettingsListIntro
+          icon={<SmartphoneIcon />}
+          title={gt`Run apps on phones and simulators`}
+          description={gt`Add where your devices live. You and your agents can open them beside a thread.`}
+        />
+      }
+    >
       {props.children}
       <SettingsSection id="device-sources" title={gt`Device sources`}>
         {projectScope ? (

@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  OtlpEndpointCheckResult,
-  OtlpSignal,
-  ServerObservability,
+import {
+  resolveEnvironmentMachineKind,
+  type OtlpEndpointCheckResult,
+  type OtlpSignal,
+  type ServerObservability,
 } from "@t3tools/contracts/server";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -13,8 +14,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { useEnvironments } from "../../state/environments";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
-import { SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
+import { MachineScope, SettingsScopeProvider, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings } from "./useScopedSettings";
 import { SettingsSection } from "./settingsLayout";
 import type { SettingsScopeSearch } from "./settingsScope";
@@ -103,11 +107,11 @@ function endpointStatus(
   }
 }
 
-/** One environment's exports. The section picks its own environment, since its page has none. */
+/** Each environment's exports. The section picks its own environments, since its page has none. */
 export function TelemetryExportSettings() {
   const [search, setSearch] = useState<SettingsScopeSearch>({});
   return (
-    <SettingsScopeProvider search={search} onChange={setSearch} singleEnvironment>
+    <SettingsScopeProvider search={search} onChange={setSearch}>
       <TelemetryExportSection />
     </SettingsScopeProvider>
   );
@@ -115,28 +119,49 @@ export function TelemetryExportSettings() {
 
 function TelemetryExportSection() {
   const gt = useGT();
-  const { environment, scope } = useSettingsScope();
-  const running = environment?.serverConfig?.observability;
-  if (scope.kind !== "environment" || !environment) return null;
-  const count = SIGNALS.filter(({ key }) => running?.[key]).length;
+  const { environments: machines } = useEnvironments();
+  const { connectedEnvironments } = useSettingsScope();
+  if (connectedEnvironments.length === 0) return null;
+  const several = connectedEnvironments.length > 1;
+  const count = connectedEnvironments.reduce(
+    (total, { serverConfig }) =>
+      total + SIGNALS.filter(({ key }) => serverConfig?.observability?.[key]).length,
+    0,
+  );
+  const total = SIGNALS.length * connectedEnvironments.length;
   return (
     <SettingsSection
       id="telemetry-export"
       title={gt`OpenTelemetry export`}
       collapsible
       summary={
-        count === 0
-          ? gt({ context: "export disabled" })`Off`
-          : gt`${{ count }} of ${{ total: SIGNALS.length }} on`
+        count === 0 ? gt({ context: "export disabled" })`Off` : gt`${{ count }} of ${{ total }} on`
       }
       headerAction={<SettingsEnvironmentPicker />}
     >
-      <TelemetryExportForm key={environment.environmentId} />
+      {connectedEnvironments.map((environment) => (
+        <MachineScope key={environment.environmentId} environmentId={environment.environmentId}>
+          <div>
+            {several ? (
+              <h3 className="flex items-center gap-2 pt-4 text-sm font-medium">
+                <EnvironmentMachineIcon
+                  aria-hidden
+                  kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                  className="size-4 text-muted-foreground"
+                />
+                {settingsScopeEnvironmentLabel(environment, machines)}
+              </h3>
+            ) : null}
+            <TelemetryExportForm />
+          </div>
+        </MachineScope>
+      ))}
     </SettingsSection>
   );
 }
 
 function TelemetryExportForm() {
+  const fieldId = useId();
   const messages = useMessages();
   const gt = useGT();
   const { environment } = useSettingsScope();
@@ -254,7 +279,7 @@ function TelemetryExportForm() {
             className="grid gap-x-8 gap-y-2 py-3.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-center"
           >
             <div className="min-w-0 space-y-1">
-              <Label htmlFor={key}>{messages(label)}</Label>
+              <Label htmlFor={`${fieldId}-${key}`}>{messages(label)}</Label>
               {status && (
                 <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <ConnectionStatusDot dotClassName={status.dot} />
@@ -264,7 +289,7 @@ function TelemetryExportForm() {
             </div>
             <div className="flex min-w-0 gap-2">
               <Input
-                id={key}
+                id={`${fieldId}-${key}`}
                 size="sm"
                 type="url"
                 pattern="[Hh][Tt][Tt][Pp][Ss]?://.*"

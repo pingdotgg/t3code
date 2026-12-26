@@ -147,7 +147,7 @@ export function SettingsPageShell({
     m(parentPath || layout === "overview" ? (label ?? SETTINGS_LABEL) : SETTINGS_LABEL);
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset className="h-dvh min-h-0 overflow-clip overscroll-y-none">
       <div className="@container/settings-page relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
           <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>

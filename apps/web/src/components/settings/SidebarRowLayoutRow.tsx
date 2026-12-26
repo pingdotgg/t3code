@@ -20,7 +20,6 @@ import {
   PlusIcon,
   ShuffleIcon,
   CpuIcon,
-  SquareDashedIcon,
   TerminalIcon,
   TypeIcon,
 } from "lucide-react";
@@ -67,15 +66,18 @@ import {
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
+  type StoredSidebarRowLayout,
   findSidebarRowToken,
   insertSidebarRowSpacer,
   isDefaultSidebarRowLayout,
   moveSidebarRowToken,
   moveSidebarRowTokens,
   resolveSidebarRowLayout,
-  setSidebarRowLineKept,
   setSidebarRowTokenForm,
-  sidebarRowItemForms,
+  sidebarRowTokenForms,
+  isJoinedProject,
+  joinSidebarRowProject,
+  splitSidebarRowProject,
   storedSidebarRowLayout,
 } from "../sidebar/sidebarRowLayout";
 import { Button } from "../ui/button";
@@ -106,17 +108,33 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
+/** The editor's layout, with a project's icon and name as one item. */
+const editedLayout = (stored: StoredSidebarRowLayout) =>
+  joinSidebarRowProject(resolveSidebarRowLayout(stored));
+
+const storedLayout = (layout: SidebarRowLayout) =>
+  storedSidebarRowLayout(splitSidebarRowProject(layout));
+
+/** What a layout becomes once saved, which renumbers spacers by position. */
+const savedLayout = (layout: SidebarRowLayout) => editedLayout(storedLayout(layout));
+
 function saveLayout(layout: SidebarRowLayout) {
   updateClientSettings({
-    sidebarRowLayout: storedSidebarRowLayout(layout),
+    sidebarRowLayout: storedLayout(layout),
     sidebarRowLayoutSetAt: localSidebarRowLayoutSetAt(),
   });
 }
 
 function useItemLabel() {
   const m = useMessages();
-  return (id: SidebarRowItemId) =>
-    m(SIDEBAR_ROW_ITEMS.find((item) => item.id === id)?.label ?? SIDEBAR_ROW_ITEMS[0].label);
+  const gt = useGT();
+  return (token: SidebarRowToken) =>
+    isJoinedProject(token)
+      ? gt`Project`
+      : m(
+          SIDEBAR_ROW_ITEMS.find((item) => item.id === token.id)?.label ??
+            SIDEBAR_ROW_ITEMS[0].label,
+        );
 }
 
 export function SidebarRowLayoutRow() {
@@ -249,9 +267,7 @@ function SidebarRowLayoutEditor({
 }) {
   const gt = useGT();
   const label = useItemLabel();
-  const layout = resolveSidebarRowLayout(
-    useClientSettings((settings) => settings.sidebarRowLayout),
-  );
+  const layout = editedLayout(useClientSettings((settings) => settings.sidebarRowLayout));
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
@@ -270,7 +286,7 @@ function SidebarRowLayoutEditor({
   };
   /** Saves a layout and keeps `keys` selected, since saving renumbers spacers by position. */
   const commit = (next: SidebarRowLayout, keys: ReadonlySet<string>, focusKey?: string) => {
-    const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next));
+    const saved = savedLayout(next);
     const savedKey = (key: string) => {
       const found = findSidebarRowToken(next, key);
       return found ? saved[found.line][found.index]?.key : undefined;
@@ -480,17 +496,16 @@ function SidebarRowLayoutEditor({
     event.preventDefault();
     if (target === null) return;
     const next = moveSidebarRowToken(layout, key, target.line, target.index);
-    const item = label(found.token.id);
+    const item = label(found.token);
     if (findSidebarRowToken(next, key) === null) {
       // A spacer moved to Hidden is removed, so focus goes to what now sits in its place.
-      const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
+      const saved = savedLayout(next)[found.line];
       focusKeyRef.current = (saved[found.index] ?? saved[found.index - 1])?.key ?? null;
       setAnnouncement(gt`Removed ${{ item }}.`);
     } else {
       // Saving renumbers spacers by position, so focus the token now at the moved one's place.
       const moved = findSidebarRowToken(next, key)!;
-      focusKeyRef.current =
-        resolveSidebarRowLayout(storedSidebarRowLayout(next))[moved.line][moved.index]?.key ?? key;
+      focusKeyRef.current = savedLayout(next)[moved.line][moved.index]?.key ?? key;
       setAnnouncement(
         gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );
@@ -501,6 +516,10 @@ function SidebarRowLayoutEditor({
     saveLayout(next);
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
+  const labelOf = (key: string | number) => {
+    const token = findSidebarRowToken(layout, String(key))?.token;
+    return token ? label(token) : gt`Spacer`;
+  };
   const lineLabels: Record<SidebarRowLine, string> = {
     top: gt({ context: "sidebar row line" })`Top`,
     middle: gt({ context: "sidebar row line" })`Middle`,
@@ -518,16 +537,14 @@ function SidebarRowLayoutEditor({
           draggable: gt`Use the arrow keys to move this item: left and right within its line, up and down to another line.`,
         },
         announcements: {
-          onDragStart: ({ active }) =>
-            gt`Picked up ${{ item: label(tokenIdOf(layout, active.id)) }}.`,
+          onDragStart: ({ active }) => gt`Picked up ${{ item: labelOf(active.id) }}.`,
           onDragOver: () => undefined,
           onDragMove: () => undefined,
           onDragEnd: ({ active }) =>
             dragRef.current?.target
-              ? gt`Dropped ${{ item: label(tokenIdOf(layout, active.id)) }}.`
-              : gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
-          onDragCancel: ({ active }) =>
-            gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
+              ? gt`Dropped ${{ item: labelOf(active.id) }}.`
+              : gt`Put ${{ item: labelOf(active.id) }} back.`,
+          onDragCancel: ({ active }) => gt`Put ${{ item: labelOf(active.id) }} back.`,
         },
       }}
       onDragStart={handleDragStart}
@@ -544,7 +561,12 @@ function SidebarRowLayoutEditor({
             <PreviewSidebar
               selectedKeys={drag?.keys ?? selected}
               layout={layout}
-              onSelect={(key, modifiers) => {
+              onSelect={(detail, modifiers) => {
+                // The row draws a project's icon and name apart; here they are one item.
+                const key =
+                  detail === "projectName" && !findSidebarRowToken(layout, detail)
+                    ? "projectIcon"
+                    : detail;
                 const found = findSidebarRowToken(layout, key);
                 if (!found) return;
                 setOpenLine(found.line);
@@ -553,7 +575,6 @@ function SidebarRowLayoutEditor({
                 if (!(modifiers.toggle && selected.has(key))) focusKeyRef.current = key;
               }}
             />
-            <RowHeightChoice layout={layout} />
           </section>
           <section className="min-w-0">
             <div className="grid grid-cols-4 rounded-lg bg-muted p-1">
@@ -613,9 +634,6 @@ function SidebarRowLayoutEditor({
     </DndContext>
   );
 }
-
-const tokenIdOf = (layout: SidebarRowLayout, key: string | number) =>
-  findSidebarRowToken(layout, String(key))?.token.id ?? "spacer";
 
 function Lane(props: {
   onSelect: (key: string, modifiers: SelectModifiers) => void;
@@ -787,7 +805,7 @@ function DraggableChip(props: {
   const gt = useGT();
   const label = useItemLabel();
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
-  const name = label(props.token.id);
+  const name = label(props.token);
   return (
     <div className={cn("flex min-h-9 items-center gap-1 px-1", props.dragging && "opacity-40")}>
       <span
@@ -804,7 +822,7 @@ function DraggableChip(props: {
         <GripVerticalIcon className="size-4 shrink-0 text-muted-foreground/60" />
         {props.token.id === "spacer" ? gt`Spacer` : <ItemFace token={props.token} />}
       </span>
-      {props.token.form ? (
+      {props.token.form && !(props.line === "hidden" && isJoinedProject(props.token)) ? (
         <ItemFormMenu layout={props.layout} token={props.token} name={name} />
       ) : null}
       {props.line === "hidden" ? (
@@ -904,7 +922,7 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
               saveLayout(setSidebarRowTokenForm(props.layout, props.token.key, form))
             }
           >
-            {sidebarRowItemForms(props.token.id).map((form) => (
+            {sidebarRowTokenForms(props.token).map((form) => (
               <MenuRadioItem key={form} value={form} closeOnClick>
                 <span className="flex items-center gap-3">
                   <span className="flex-1">{formLabel(form)}</span>
@@ -1041,7 +1059,12 @@ function PreviewSidebar(props: {
   });
   // With several machines, some sample threads run on a second one.
   const showsEnvironments = several ?? spansEnvironments;
-  const { layout } = props;
+  const layout = splitSidebarRowProject(props.layout);
+  const project = findSidebarRowToken(props.layout, "projectIcon")?.token;
+  const selectedDetails =
+    project && isJoinedProject(project) && props.selectedKeys.has("projectIcon")
+      ? new Set([...props.selectedKeys, "projectName"])
+      : props.selectedKeys;
   const localLabel = gt({ context: "sample computer name" })`Laptop`;
   return (
     <>
@@ -1119,7 +1142,7 @@ function PreviewSidebar(props: {
                 <SidebarThreadRow
                   key={sample.thread.id}
                   preview
-                  previewDetails={props.selectedKeys}
+                  previewDetails={selectedDetails}
                   thread={sample.thread}
                   variant="card"
                   layout={layout}
@@ -1185,7 +1208,7 @@ function PreviewSidebar(props: {
 
 const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, typeof TypeIcon> = {
   title: TypeIcon,
-  projectIcon: SquareDashedIcon,
+  projectIcon: FolderIcon,
   projectName: FolderIcon,
   environment: LaptopIcon,
   branch: GitBranchIcon,
@@ -1204,40 +1227,8 @@ function ItemFace(props: { token: SidebarRowToken }) {
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 truncate">{label(props.token.id)}</span>
+      <span className="min-w-0 truncate">{label(props.token)}</span>
     </span>
-  );
-}
-
-/** Rows that fold empty lines, or rows that all keep every line. */
-function RowHeightChoice(props: { layout: SidebarRowLayout }) {
-  const gt = useGT();
-  const fixed = props.layout.keepLines.length > 0;
-  return (
-    <section className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-sm font-medium">
-        <T>Row height</T>
-      </h3>
-      <ToggleGroup
-        variant="segmented"
-        aria-label={gt`Row height`}
-        value={[fixed ? "same" : "fit"]}
-        onValueChange={([value]) => {
-          if (!value) return;
-          const kept = value === "same";
-          saveLayout(
-            setSidebarRowLineKept(
-              setSidebarRowLineKept(props.layout, "middle", kept),
-              "bottom",
-              kept,
-            ),
-          );
-        }}
-      >
-        <Toggle value="fit">{gt`Fit each thread`}</Toggle>
-        <Toggle value="same">{gt`Same height`}</Toggle>
-      </ToggleGroup>
-    </section>
   );
 }
 

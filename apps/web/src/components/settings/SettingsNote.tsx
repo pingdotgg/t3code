@@ -32,7 +32,7 @@ export function SettingsNote({
       role={tone === "danger" ? "alert" : "note"}
       {...props}
       className={cn(
-        "flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl border bg-card p-2.5 text-xs shadow-xs/5",
+        "flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl border bg-card p-2.5 text-xs",
         TONES[tone].frame,
         className,
       )}

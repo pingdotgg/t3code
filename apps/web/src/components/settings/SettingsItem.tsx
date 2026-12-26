@@ -98,7 +98,8 @@ export function SettingsItem({
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               {status ? <SettingsStatusDot tone={status.tone} /> : null}
               {status?.label ? <span className="shrink-0">{status.label}</span> : null}
-              {detail ? <span className="min-w-0 truncate">{detail}</span> : null}
+              {/* The padding keeps a blurred account name from being cut off square. */}
+              {detail ? <span className="-m-2 min-w-0 truncate p-2">{detail}</span> : null}
             </div>
           ) : null}
           {problem ? (

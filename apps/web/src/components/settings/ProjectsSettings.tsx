@@ -114,7 +114,7 @@ function NewProjectsSection() {
     <SettingsSection
       id="new-projects"
       title={gt`New projects`}
-      headerAction={<SettingsEnvironmentPicker offerAll />}
+      headerAction={<SettingsEnvironmentPicker />}
     >
       <NewProjectRows />
       <SettingsRow

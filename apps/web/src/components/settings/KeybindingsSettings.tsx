@@ -783,7 +783,8 @@ type RecordedKey = string | null;
 
 /**
  * The keys of a shortcut. A click turns them into a field of the same size that listens: Esc leaves
- * it as it was, and the recorded keys stay until they are saved or cancelled.
+ * it as it was, as do the keys it already has, and other keys stay until they are saved or
+ * cancelled.
  */
 function ShortcutField({
   recorded,
@@ -868,6 +869,15 @@ function ShortcutField({
           });
           if (next === null) {
             if (listening) setHeld(heldModifierLabel(event));
+            return;
+          }
+          const pressed = parseKeybindingShortcut(next);
+          if (
+            shortcut !== null &&
+            pressed !== null &&
+            shortcutConflictKey(pressed) === shortcutConflictKey(shortcut)
+          ) {
+            cancel(event.currentTarget);
             return;
           }
           setHeld("");

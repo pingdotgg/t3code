@@ -77,7 +77,7 @@ function AppCard({
       id={id}
       ref={targetRef}
       tabIndex={-1}
-      className="group/mark flex min-w-0 flex-col rounded-2xl border border-border/70 bg-card p-5 shadow-xs/5 outline-none"
+      className="group/mark flex min-w-0 flex-col rounded-2xl border border-border/70 bg-card p-5 outline-none"
     >
       <div className="flex items-center gap-4">
         <span aria-hidden className="size-14 shrink-0">

@@ -1039,7 +1039,7 @@ function DatabaseUsageRows({ environments }: { environments: ConnectedEnvironmen
 /** What cleanup last did, with the way to its results and to running it again. */
 function LastCleanupRow({ environments }: { environments: ConnectedEnvironments }) {
   const gt = useGT();
-  const { scope, environment } = useSettingsScope();
+  const { search } = useSettingsScope();
   const summaries = useLastCleanups(environments);
   return (
     <SettingsRow
@@ -1055,9 +1055,7 @@ function LastCleanupRow({ environments }: { environments: ConnectedEnvironments 
             <Link
               to="/settings/worktrees"
               hash="storage-delete-now"
-              search={{
-                machine: scope.environmentIds.length === 1 ? environment?.environmentId : undefined,
-              }}
+              search={{ machine: search.machine }}
             />
           }
           size="sm"

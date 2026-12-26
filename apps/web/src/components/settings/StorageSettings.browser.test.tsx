@@ -54,6 +54,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
       },
     }));
     return {
+      search: {},
       scope: { kind: "all", environmentIds: environments.map((entry) => entry.environmentId) },
       environment: environments.length === 1 ? environments[0]! : null,
       environments,

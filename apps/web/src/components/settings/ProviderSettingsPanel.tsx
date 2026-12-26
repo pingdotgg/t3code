@@ -72,8 +72,7 @@ import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Result from "effect/Result";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { SettingsListIntro } from "./SettingsListIntro";
-import { BotIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { type ComponentProps, useContext, useRef, useState, type ReactNode } from "react";
 import { getMessages, plural, T, useGT, useMessages, Var } from "gt-react";
 
@@ -124,6 +123,7 @@ import { durationToSeconds, PROVIDER_HEALTH_INTERVAL_STEP_SECONDS } from "./Sett
 import {
   PolicyTooltip,
   SettingResetButton,
+  SettingsMachineGroupContext,
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
@@ -238,12 +238,24 @@ export function ProviderSettingsPanel({
   const { environments, isReady } = useEnvironments();
   const environment = environments.find((entry) => entry.environmentId === environmentId);
   const router = useRouter();
+  const oneOfSeveral = useContext(SettingsMachineGroupContext) !== null;
   const [addOpen, setAddOpen] = useState(false);
   const openInstance = (next: ProviderInstanceId | null) => {
     // A save can finish after the user left for another page.
     if (router.state.location.pathname !== "/settings/providers") return;
     void navigate({
-      search: (previous) => ({ ...previous, instanceId: next ?? undefined }),
+      search: (previous) => {
+        // A provider opened from the list of every machine names its own, and gives it back after.
+        if (next !== null)
+          return { ...previous, instanceId: next, ...(oneOfSeveral ? { environmentId } : {}) };
+        return {
+          ...previous,
+          instanceId: undefined,
+          ...(previous.environmentId === undefined
+            ? {}
+            : { environmentId: undefined, machine: undefined }),
+        };
+      },
       replace: next === null,
       resetScroll: false,
     });
@@ -788,17 +800,6 @@ export function EnvironmentProviderSettings({
   return (
     <>
       {readOnlyNotice}
-      {rows.length > 0 ? (
-        <SettingsListIntro
-          icon={<BotIcon />}
-          title={gt`Choose a provider`}
-          description={
-            projectIds.length > 0 && supportsProjectProviderOverrides
-              ? gt`Switches apply to this project. Account and model settings apply to the whole environment.`
-              : gt`Manage accounts, colors and models. Turn a provider off to hide it from the model picker.`
-          }
-        />
-      ) : null}
       <SettingsSection {...searchableSetting("providers")} hideTitle variant="plain">
         {rows.length === 0 ? (
           <SettingsEmpty

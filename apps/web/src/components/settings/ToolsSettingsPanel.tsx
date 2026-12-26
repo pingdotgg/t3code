@@ -40,7 +40,7 @@ import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { PlusIcon } from "lucide-react";
+import { PlugIcon, PlusIcon } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -63,6 +63,8 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
+import { EachMachine } from "./EachMachine";
+import { SettingsListIntro } from "./SettingsListIntro";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsItem } from "./SettingsItem";
 import { RemoveSettingsItemDialog } from "./SettingsItemRow";
@@ -77,6 +79,23 @@ import { useSettingsScope } from "./SettingsScopeContext";
  * project selected, the servers that project adds come first.
  */
 export function ToolsSettingsPanel() {
+  const gt = useGT();
+  return (
+    <EachMachine
+      intro={
+        <SettingsListIntro
+          icon={<PlugIcon />}
+          title={gt`Give your agents more tools`}
+          description={gt`Add an MCP server once and every agent can use it.`}
+        />
+      }
+    >
+      <MachineTools />
+    </EachMachine>
+  );
+}
+
+function MachineTools() {
   const gt = useGT();
   const { environment } = useSettingsScope();
   if (environment === null) {
@@ -983,7 +1002,12 @@ function AgentMcpServerRows({
                 disabled={!canAdd}
                 onClick={() => onImport(server, suggestMcpServerName(name, takenNames))}
               >
-                <T>Add to all agents</T>
+                <span className="@lg/settings-page:hidden">
+                  <T>Add</T>
+                </span>
+                <span className="hidden @lg/settings-page:inline">
+                  <T>Add to all agents</T>
+                </span>
               </Button>
             )}
             {canSwitch ? (

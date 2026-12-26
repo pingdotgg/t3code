@@ -1861,7 +1861,7 @@ function AgentFeedbackRow() {
       serverScoped
       {...searchableSetting("agent-feedback")}
       settingKeys={["agentFeedback"]}
-      status={<SettingsEnvironmentPicker offerAll />}
+      status={<SettingsEnvironmentPicker />}
       description={
         mixed
           ? gt`The selected machines use different agent feedback modes.`

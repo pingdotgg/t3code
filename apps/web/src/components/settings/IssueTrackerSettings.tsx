@@ -39,7 +39,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
-import { ConnectOptions } from "./ConnectOptions";
+import { ConnectMenu } from "./ConnectMenu";
 import { SecretInput } from "./SecretInput";
 import { useSettingsDetail } from "./SettingsDetail";
 import { SETTINGS_DETAIL_ICON_CLASS_NAME, SettingsDetailHead } from "./SettingsDetailHead";
@@ -76,11 +76,16 @@ type ConnectMode = "connect" | "replace" | "add";
  */
 export function IssueTrackerSettings({
   environmentId,
+  environmentName = null,
+  searchTarget = true,
   openTracker,
   onOpen,
   onBack,
 }: {
   readonly environmentId: EnvironmentId;
+  /** Named only when several machines are in view, since trackers belong to one. */
+  readonly environmentName?: string | null;
+  readonly searchTarget?: boolean;
   /** The account open as its own page, in place of the list. */
   readonly openTracker: string | null;
   readonly onOpen: (id: string) => void;
@@ -137,7 +142,25 @@ export function IssueTrackerSettings({
   const available = trackers.filter((tracker) => !tracker.connected);
   const connectTarget = available.find((tracker) => tracker.tracker === connecting);
   return (
-    <SettingsSection id={id} title={gt`Issue trackers`}>
+    <SettingsSection
+      id={searchTarget ? id : undefined}
+      title={
+        environmentName === null
+          ? gt`Issue trackers`
+          : gt`Issue trackers on ${{ environment: environmentName }}`
+      }
+      headerAction={
+        <ConnectMenu
+          label={gt`Add tracker`}
+          options={available.map((tracker) => ({
+            id: tracker.tracker,
+            name: tracker.displayName,
+            icon: <TrackerIcon tracker={tracker.tracker} />,
+            onOpen: () => setConnecting(tracker.tracker),
+          }))}
+        />
+      }
+    >
       {query.data === null && query.error !== null ? (
         <div className="py-3">
           <SettingsNote
@@ -153,19 +176,15 @@ export function IssueTrackerSettings({
           </SettingsNote>
         </div>
       ) : query.data === null ? (
-        <div className="space-y-2 py-3">
+        <div className="flex min-h-14 items-center py-3">
           <Skeleton className="h-4 w-72" />
-          <div className="flex gap-2">
-            <Skeleton className="h-7 w-24" />
-            <Skeleton className="h-7 w-20" />
-          </div>
         </div>
       ) : (
         <>
           {inUse.map((tracker) => (
             <SettingsItem
               key={trackerId(tracker)}
-              data-settings-list-item={`tracker:${trackerId(tracker)}`}
+              data-settings-list-item={`${environmentId}:tracker:${trackerId(tracker)}`}
               icon={<TrackerIcon tracker={tracker.tracker} />}
               name={tracker.displayName}
               badge={
@@ -180,22 +199,10 @@ export function IssueTrackerSettings({
               onOpen={() => onOpen(trackerId(tracker))}
             />
           ))}
-          {available.length > 0 ? (
-            <ConnectOptions
-              label={
-                inUse.length === 0 ? (
-                  <T>Connect a tracker to see its issues next to those of your code host.</T>
-                ) : (
-                  <T>Not connected</T>
-                )
-              }
-              options={available.map((tracker) => ({
-                id: `connect:${tracker.tracker}`,
-                name: tracker.displayName,
-                icon: <TrackerIcon tracker={tracker.tracker} />,
-                onOpen: () => setConnecting(tracker.tracker),
-              }))}
-            />
+          {inUse.length === 0 ? (
+            <SettingsEmpty>
+              <T>Add a tracker to see its issues next to those of your code host.</T>
+            </SettingsEmpty>
           ) : null}
         </>
       )}

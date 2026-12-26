@@ -27,6 +27,8 @@ import {
   classifyProviderEnvironmentAccess,
   resolveRemoteOperateAccess,
 } from "@t3tools/client-runtime/provider-instance-settings";
+import { EachMachine } from "./EachMachine";
+import { SettingsListIntro } from "./SettingsListIntro";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsEmpty } from "./SettingsEmpty";
@@ -42,6 +44,23 @@ const SECRET_PROVIDER_KINDS: Readonly<
 };
 
 export function SecretsSettingsPanel() {
+  const gt = useGT();
+  return (
+    <EachMachine
+      intro={
+        <SettingsListIntro
+          icon={<KeyRoundIcon />}
+          title={gt`Keep keys in your password manager`}
+          description={gt`Connect one here, then use it as the source of a provider's keys.`}
+        />
+      }
+    >
+      <MachineSecrets />
+    </EachMachine>
+  );
+}
+
+function MachineSecrets() {
   const { scope, environment, configPending } = useSettingsScope();
   const connected = environment?.connection.phase === "connected";
   if (

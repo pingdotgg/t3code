@@ -19,7 +19,6 @@ import {
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
-import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
 
 type ProjectFileMember = readonly [
   environmentId: EnvironmentId,
@@ -66,8 +65,7 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
 }
 
 function useResolvedSettingsScope(
-  rawSearch: SettingsScopeSearch,
-  singleEnvironment: boolean,
+  search: SettingsScopeSearch,
   includes: ((environment: EnvironmentPresentation) => boolean) | undefined,
 ) {
   const groups = useSettingsProjectGroups();
@@ -87,14 +85,6 @@ function useResolvedSettingsScope(
   const availableEnvironments = includes ? knownEnvironments.filter(includes) : knownEnvironments;
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const m = useMessages();
-  const search = singleEnvironment
-    ? selectSingleEnvironmentScope(
-        rawSearch,
-        resolveSettingsScope(rawSearch, groups, availableEnvironments, m),
-        availableEnvironments,
-        localEnvironmentId,
-      )
-    : rawSearch;
   const scope = resolveSettingsScope(search, groups, availableEnvironments, m);
   const projectFiles = useMemberProjectFiles(scope);
   const pendingWrites = useAtomValue(pendingScopedWritesAtom);
@@ -117,7 +107,6 @@ function useResolvedSettingsScope(
 
 const SettingsScopeContext = createContext<
   | (ReturnType<typeof useResolvedSettingsScope> & {
-      singleEnvironment: boolean;
       deviceOnly: boolean;
       search: SettingsScopeSearch;
       selectScope: (next: SettingsScopeSearch) => void;
@@ -129,19 +118,33 @@ export function SettingsScopeProvider({
   search,
   onChange,
   children,
-  singleEnvironment = false,
   deviceOnly = false,
 }: {
-  singleEnvironment?: boolean;
   /** The page hides the scope picker, so its client settings save for this device. */
   deviceOnly?: boolean;
   search: SettingsScopeSearch;
   onChange: (next: SettingsScopeSearch) => void;
   children: ReactNode;
 }) {
-  const resolved = useResolvedSettingsScope(search, singleEnvironment, undefined);
-  const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
+  const resolved = useResolvedSettingsScope(search, undefined);
+  const value = { ...resolved, deviceOnly, selectScope: onChange };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
+}
+
+/** Narrows what is inside to one of the machines in scope, keeping any picked project. */
+export function MachineScope({
+  environmentId,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly children: ReactNode;
+}) {
+  const { search, selectScope } = useSettingsScope();
+  return (
+    <SettingsScopeProvider search={{ ...search, machine: environmentId }} onChange={selectScope}>
+      {children}
+    </SettingsScopeProvider>
+  );
 }
 
 /** Server controls embedded in a device page choose their machine independently of the project. */
@@ -154,10 +157,9 @@ export function EmbeddedEnvironmentScope({
   children: ReactNode;
 }) {
   const [search, setSearch] = useState<SettingsScopeSearch>({});
-  const resolved = useResolvedSettingsScope(search, false, includes);
+  const resolved = useResolvedSettingsScope(search, includes);
   const value = {
     ...resolved,
-    singleEnvironment: false,
     deviceOnly: false,
     selectScope: setSearch,
   };

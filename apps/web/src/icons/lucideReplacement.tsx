@@ -1267,21 +1267,10 @@ const pierreBlockquote: IconNodes = [
     },
   ],
 ];
-const pierreArrowsClockwise: IconNodes = [
-  [
-    "path",
-    {
-      d: "M3.55293 8.55859C3.79677 8.31436 4.19243 8.31387 4.43672 8.55762C4.68095 8.80145 4.68145 9.19712 4.4377 9.44141L2.50703 11.375H12.0002C13.3119 11.375 14.3752 10.3117 14.3752 9C14.3752 8.65482 14.655 8.375 15.0002 8.375C15.3454 8.375 15.6252 8.65482 15.6252 9C15.6252 11.002 14.0022 12.625 12.0002 12.625H2.50996L4.44258 14.5576C4.68666 14.8017 4.68666 15.1983 4.44258 15.4424C4.1985 15.6865 3.80189 15.6865 3.55781 15.4424L0.557814 12.4424C0.31392 12.1985 0.314204 11.8027 0.557814 11.5586L3.55293 8.55859Z",
-      fill: "currentColor",
-    },
-  ],
-  [
-    "path",
-    {
-      d: "M12.4424 7.44292C12.1984 7.687 11.8017 7.687 11.5577 7.44292C11.3136 7.19884 11.3136 6.80223 11.5577 6.55815L13.4903 4.62554H4.00005C2.68837 4.62554 1.62505 5.68886 1.62505 7.00054C1.62505 7.34571 1.34523 7.62554 1.00005 7.62554C0.65487 7.62554 0.375048 7.34571 0.375048 7.00054C0.375048 4.9985 1.99802 3.37554 4.00005 3.37554H13.4903L11.5577 1.44292C11.3136 1.19884 11.3136 0.80223 11.5577 0.558153C11.8017 0.314075 12.1984 0.314075 12.4424 0.558153L15.4424 3.55815C15.6865 3.80223 15.6865 4.19884 15.4424 4.44292L12.4424 7.44292Z",
-      fill: "currentColor",
-    },
-  ],
+// One arrow around the exact center, so it turns in place while something reloads.
+const reloadArrow: IconNodes = [
+  ["path", { d: "M13.8 9.55A6 6 0 1 1 13.33 5.25" }],
+  ["path", { d: "M13.5 1.5v3.75H9.75" }],
 ];
 const pierreDiffStacked: IconNodes = [
   [
@@ -2386,7 +2375,7 @@ export const Redo2Icon = lineIcon("lucide-redo2 lucide-redo-2", [
     [["path", { d: "M5.5 1.75 1.25 6l4.25 4.25M1.5 6H11a4 4 0 1 1 0 8H7.5" }]],
   ],
 ]);
-export const RefreshCwIcon = solidIcon("lucide-refresh-cw", pierreArrowsClockwise);
+export const RefreshCwIcon = lineIcon("lucide-refresh-cw", reloadArrow);
 export const ReplyIcon = lineIcon("lucide-reply", [
   ["path", { d: "M5.75 3 1.25 7.5l4.5 4.5M1.5 7.5h8.25a5 5 0 0 1 5 5V14" }],
 ]);
@@ -2394,7 +2383,7 @@ export const RotateCcwIcon = lineIcon("lucide-rotate-ccw", [
   ["path", { d: "M1.25 1.75V6H5.5M1.5 6a6.625 6.625 0 1 1 .5 5" }],
 ]);
 export { RotateCcwIcon as RotateCcw };
-export const RotateCwIcon = solidIcon("lucide-rotate-cw", pierreArrowsClockwise);
+export const RotateCwIcon = lineIcon("lucide-rotate-cw", reloadArrow);
 export const RouteIcon = lineIcon("lucide-route", [
   ["circle", { cx: "3", cy: "13", r: "2" }],
   ["circle", { cx: "13", cy: "3", r: "2" }],

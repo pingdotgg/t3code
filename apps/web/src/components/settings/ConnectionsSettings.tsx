@@ -10,7 +10,7 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { MoreVerticalIcon, PlusIcon } from "lucide-react";
+import { MoreVerticalIcon, PlusIcon, ServerIcon, ShieldCheckIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -51,6 +51,7 @@ import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsInset } from "./SettingsInset";
 import { FieldProblem } from "./SettingsItemRow";
 import { SettingsNote } from "./SettingsNote";
+import { SettingsListIntro } from "./SettingsListIntro";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { ManagedByOrganization } from "../ManagedPolicy";
@@ -63,6 +64,7 @@ import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { usePeerLinkHosts } from "~/state/peerLinks";
+import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
 import { Input } from "../ui/input";
@@ -203,6 +205,17 @@ const ENVIRONMENT_FALLBACKS = {
   [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
 };
 
+function AccessIntro() {
+  const gt = useGT();
+  return (
+    <SettingsListIntro
+      icon={<ShieldCheckIcon />}
+      title={gt`Choose who gets in`}
+      description={gt`Pair your phone or another computer, see everything that can connect, and remove it at any time.`}
+    />
+  );
+}
+
 function AccessSettings() {
   const { search } = useSettingsScope();
   const gt = useGT();
@@ -269,6 +282,7 @@ function AccessSettings() {
   if (several && machine === null) {
     return (
       <SettingsPageContainer
+        intro={<AccessIntro />}
         action={<CreateLinkMenu onCreateLink={(id) => openEnvironment(id, CREATE_LINK_TARGET)} />}
         searchTargetFallbacks={CLIENTS_FALLBACKS}
       >
@@ -1145,6 +1159,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       : undefined);
   const accessPage = (
     <SettingsPageContainer
+      intro={<AccessIntro />}
       searchTargetFallbacks={ENVIRONMENT_FALLBACKS}
       action={
         accessEnvironmentId !== null && canWriteAccess ? (
@@ -1675,6 +1690,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
 
   return (
     <SettingsPageContainer
+      intro={
+        <SettingsListIntro
+          icon={<ServerIcon />}
+          title={gt`Work on any of your machines`}
+          description={gt`Add a computer or server running T3 Code, and its threads show up here.`}
+        />
+      }
       action={
         <Button size="sm" variant="outline" onClick={() => handleAddBackendDialogOpenChange(true)}>
           <PlusIcon />
@@ -1723,7 +1745,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         <LinkedEnvironmentsSettings
           key={environment.environmentId}
           environmentId={environment.environmentId}
-          environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
+          environmentLabel={
+            peerLinkHosts.length > 1
+              ? settingsScopeEnvironmentLabel(environment, peerLinkHosts)
+              : null
+          }
           isSearchTarget={index === 0}
         />
       ))}

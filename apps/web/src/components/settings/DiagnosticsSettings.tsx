@@ -59,6 +59,7 @@ import {
   formatCpuTime,
   formatHistoryWindowLabel,
 } from "./ResourceTelemetryDiagnostics.logic";
+import { EachMachine } from "./EachMachine";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsNote } from "./SettingsNote";
 import { SettingsStatusDot } from "./SettingsStatusDot";
@@ -1030,6 +1031,14 @@ function TraceDetails({
 }
 
 export function DiagnosticsSettingsPanel() {
+  return (
+    <EachMachine>
+      <MachineDiagnostics />
+    </EachMachine>
+  );
+}
+
+function MachineDiagnostics() {
   const { environment } = useSettingsScope();
   // Signals and pending UI state belong to one environment, so a scope switch starts fresh.
   return <DiagnosticsSettingsBody key={environment?.environmentId ?? ""} />;
