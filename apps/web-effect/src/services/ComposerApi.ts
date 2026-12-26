@@ -1229,7 +1229,7 @@ export function messageContext(
       ],
     ),
     ...annotations.filter((record) => linked.has(record.contextId)),
-    // apps/web's buildMessageContext: the reply travels without a reference in the text.
+    // apps/web's buildMessageContext: the reply goes even if its reference left the text.
     ...(replyTo === undefined ? [] : [replyTo]),
   ];
   return records.length > 0 ? { context: { version: 1 as const, records } } : {};

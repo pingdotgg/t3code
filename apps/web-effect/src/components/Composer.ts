@@ -437,7 +437,10 @@ import {
   pastedSecretReferenceFiles,
   secretRequestFailureMessage,
 } from "@t3tools/client-runtime/secret-request";
-import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import {
+  leadingBoundary,
+  withReplyReference,
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
@@ -2059,13 +2062,16 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
         ...(context ? { context } : {}),
         ...(replyTo ? { replyTo } : {}),
       }),
-    Replace: ({ id, text, attachments, previews }) =>
+    Replace: ({ id, text, attachments, previews, annotations, threadMentions, replyTo }) =>
       ComposerMessage.ReceivedReplaceRequest({
         seq,
         id,
         text,
         attachments: attachments === undefined ? null : [...attachments],
         previews: previews ?? {},
+        ...(annotations ? { annotations } : {}),
+        ...(threadMentions ? { threadMentions } : {}),
+        ...(replyTo ? { replyTo } : {}),
       }),
     CheckRoom: ({ count }) => ComposerMessage.ReceivedRoomCheck({ seq, count }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
@@ -5852,6 +5858,8 @@ interface IntakeOptions {
   readonly pastedText?: boolean;
   /** The preview annotation whose screenshot this is. */
   readonly annotation?: string;
+  /** For each file, the preview annotation whose screenshot it is, as a rewound message's. */
+  readonly annotations?: ReadonlyArray<string | undefined>;
   /** The prompt the files join, when the same update rewrites it first. */
   readonly draft?: string;
   /** Where their chips go in `draft`. */
@@ -6105,7 +6113,7 @@ const intake = (
       // Its chip is in the text from the start, so landing takes that chip over.
       inlineChip: false,
       pastedText: options.pastedText === true,
-      annotation: options.annotation ?? null,
+      annotation: options.annotations?.[index] ?? options.annotation ?? null,
       replaces: ownChip ? [pendingChipId({ type, id })] : [...replaces],
       dataUrl: type === "image" ? (options.dataUrls?.[index] ?? null) : null,
       notSaved: false,
@@ -8077,8 +8085,9 @@ const endReplacement = (
       uploading: 0,
       sendAfterUpload: false,
       uploadError: null,
-      threadMentions: [],
-      annotations: [],
+      threadMentions: replacing.previousContext?.threadMentions ?? [],
+      annotations: replacing.previousContext?.annotations ?? [],
+      replyTo: replacing.previousContext?.replyTo ?? null,
       previewing: null,
     })
     .run(...revoke);
@@ -8105,11 +8114,12 @@ const submitReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel
   return endReplacement($, replacing, true).emit(
     ComposerEvents.SubmittedReplacement({
       id: replacing.id,
-      text: edited,
+      text: withReplyReference(edited, $.model.replyTo),
       existing: existing === null ? null : [...existing],
       attachments: [...added],
       threadMentions: [...$.model.threadMentions],
       annotations: [...$.model.annotations],
+      ...($.model.replyTo === null ? {} : { replyTo: $.model.replyTo }),
     }),
   );
 };
@@ -8548,7 +8558,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     const side = parseSideChatCommand(text);
     const input = {
       threadId: $.props.threadId,
-      text: side?.prompt ?? text,
+      text: side?.prompt ?? withReplyReference(text, $.model.replyTo),
       provider: $.props.provider,
       model: $.props.model,
       modelOptions: [...modelOptions],
@@ -9562,6 +9572,7 @@ export const ComposerNoDeps = ComposerDef.make({
         {
           draft: next,
           replaces: restore.map((entry) => entry.replaces),
+          annotations: restore.map((entry) => entry.annotation),
         },
       );
       return withContext.evolve(fields).run(...uploads);
@@ -11888,7 +11899,19 @@ export const ComposerNoDeps = ComposerDef.make({
     // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
     SucceededDisconnectServer: ($, { stayed }) =>
       stayed ? $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)) : $.model,
-    ReceivedReplaceRequest: ($, { seq, id, text: sentText, attachments: existing, previews }) => {
+    ReceivedReplaceRequest: (
+      $,
+      {
+        seq,
+        id,
+        text: sentText,
+        attachments: existing,
+        previews,
+        annotations,
+        threadMentions,
+        replyTo,
+      },
+    ) => {
       const text = restoreTrailingTokenSpace(
         stripAttachmentOnlyBootstrapPrompt(sentText),
         collectComposerPromptInlineTokens,
@@ -11898,6 +11921,11 @@ export const ComposerNoDeps = ComposerDef.make({
         previousDraft: $.model.draft,
         previousAttachments: $.model.attachments,
         previousPreviews: $.model.previews,
+        previousContext: {
+          annotations: $.model.annotations,
+          threadMentions: $.model.threadMentions,
+          replyTo: $.model.replyTo,
+        },
       };
       return $.combine(
         ($) => ($.model.replacing === null ? saveDraftNow($) : $.model),
@@ -11909,11 +11937,18 @@ export const ComposerNoDeps = ComposerDef.make({
                 previousDraft: previous.previousDraft,
                 previousAttachments: previous.previousAttachments,
                 previousPreviews: previous.previousPreviews,
+                ...(previous.previousContext === undefined
+                  ? {}
+                  : { previousContext: previous.previousContext }),
                 existing,
                 existingPreviews: previews,
               },
               attachments: [],
               previews: {},
+              // apps/web's hydrateQueuedEditContext: the message's records become the draft's chips.
+              annotations: annotations ?? [],
+              threadMentions: threadMentions ?? [],
+              replyTo: replyTo ?? null,
             })
             .emit(ComposerEvents.HandledRequest({ seq })),
       );

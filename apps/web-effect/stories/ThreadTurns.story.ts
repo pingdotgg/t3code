@@ -10,7 +10,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
@@ -30,7 +33,8 @@ import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { showWholeLists } from "../testkit/Viewport.ts";
-import { editorValue } from "../testkit/ComposerHost.ts";
+import { edited, editorChips, editorValue } from "../testkit/ComposerHost.ts";
+import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { responseContextRecord } from "../src/domain/composer/composerLogic.ts";
 
@@ -227,6 +231,131 @@ it.effect("Edit from here keeps the response the message replied to, as apps/web
       ),
     ),
   ),
+);
+
+const rewoundShot = {
+  type: "image" as const,
+  id: ChatAttachmentId.make("rewound-shot"),
+  name: "preview-annotation-button.png",
+  mimeType: "image/png",
+  sizeBytes: 8,
+};
+const rewoundNote: ComposerContextRecord = {
+  version: 1,
+  contextId: ComposerContextId.make("preview-annotation_button"),
+  label: "Button",
+  kind: "preview-annotation",
+  annotationId: "button",
+  pageUrl: "http://localhost:3000/",
+  pageTitle: "Home",
+  comment: "Make this button blue",
+  targetSummary: "",
+  styleChanges: [],
+  screenshotContextId: ComposerContextId.make("image-rewound-shot"),
+};
+
+it.effect(
+  "Edit from here brings back a preview annotation with its screenshot, as apps/web (#65054)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Revert files too" }));
+      yield* play.expect(HtmlLocator.label("Message", { exact: false })).toExist();
+      assert.include(yield* editorValue, formatComposerContextReference(rewoundNote));
+      // The screenshot goes back hidden, with its annotation, so it has no tile of its own.
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Remove preview-annotation-button.png" }))
+        .toBeAbsent();
+
+      // The queued turn behind it still runs, so the edit goes as a steer.
+      yield* play.click(HtmlLocator.role("button", { name: "Steer message" }));
+      const resent = server.commands.messages().at(-1);
+      const records = resent?.context?.records ?? [];
+      const note = records.find((record) => record.kind === "preview-annotation");
+      const shot = records.find(
+        (record) =>
+          note !== undefined &&
+          "screenshotContextId" in note &&
+          record.contextId === note.screenshotContextId,
+      );
+      assert.strictEqual(note?.label, "Button");
+      assert.isDefined(shot);
+      assert.deepStrictEqual(
+        resent?.attachments?.map((attachment) => attachment.name),
+        ["preview-annotation-button.png"],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          makePlayApp({
+            url: `/local/${THREAD}`,
+            primary: {
+              shell: {
+                threads: [
+                  thread({
+                    id: THREAD,
+                    projectId: "proj-1",
+                    title: "Timeline thread",
+                    worktreePath: "/repo/.t3/worktrees/clamp",
+                  }),
+                ],
+              },
+              threads: {
+                timelines: {
+                  [THREAD]: {
+                    projection: {
+                      ...clampTurn,
+                      messages: clampTurn.messages.map((message) =>
+                        message.id === "msg-user"
+                          ? {
+                              ...message,
+                              text: `${message.text} ${formatComposerContextReference(rewoundNote)}`,
+                              attachments: [rewoundShot],
+                              context: {
+                                version: 1 as const,
+                                records: [
+                                  {
+                                    version: 1,
+                                    contextId: ComposerContextId.make("image-rewound-shot"),
+                                    label: rewoundShot.name,
+                                    kind: "image",
+                                    attachmentId: rewoundShot.id,
+                                    name: rewoundShot.name,
+                                    mimeType: rewoundShot.mimeType,
+                                    sizeBytes: rewoundShot.sizeBytes,
+                                  },
+                                  rewoundNote,
+                                ],
+                              },
+                            }
+                          : message,
+                      ),
+                      visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+                        row.sourceItemId === "user-1" && row.item.type === "user_message"
+                          ? {
+                              ...row,
+                              item: {
+                                ...row.item,
+                                text: `${row.item.text} ${formatComposerContextReference(rewoundNote)}`,
+                                attachments: [rewoundShot],
+                              },
+                            }
+                          : row,
+                      ),
+                    },
+                  },
+                },
+              },
+              attachments: { held: { "rewound-shot": PNG_BYTES } },
+            },
+          }),
+          ImageLightbox.layer,
+        ),
+      ),
+    ),
 );
 
 const queuedShot = {
@@ -440,6 +569,26 @@ const queuedContext: { readonly version: 1; readonly records: Array<ComposerCont
   ],
 };
 
+/** The queue, its first message citing `cited` in its text and carrying `context`. */
+const citingQueue = (
+  context: { readonly version: 1; readonly records: ReadonlyArray<ComposerContextRecord> },
+  cited: ReadonlyArray<ComposerContextRecord>,
+  lead = "",
+) => {
+  const text = `${lead}Then write the tests ${cited.map((record) => formatComposerContextReference(record)).join(" ")}`;
+  return {
+    ...twoQueued,
+    messages: twoQueued.messages.map((message) =>
+      message.id === "msg-queued" ? { ...message, text, context } : message,
+    ),
+    turnItems: twoQueued.turnItems.map((item) =>
+      item.type === "user_message" && item.messageId === "msg-queued" ? { ...item, text } : item,
+    ),
+  };
+};
+const citedRecords = (ids: ReadonlyArray<string>) =>
+  queuedContext.records.filter((record) => ids.includes(record.contextId));
+
 it.effect(
   "a queued edit keeps the message's terminal output and preview note, and forgets a removed screenshot, as apps/web (#65359)",
   () =>
@@ -472,14 +621,77 @@ it.effect(
               threads: {
                 timelines: {
                   [THREAD]: {
-                    projection: {
-                      ...twoQueued,
-                      messages: twoQueued.messages.map((message) =>
-                        message.id === "msg-queued"
-                          ? { ...message, context: queuedContext }
-                          : message,
-                      ),
-                    },
+                    projection: citingQueue(
+                      queuedContext,
+                      citedRecords(["terminal-build", "preview-note"]),
+                    ),
+                  },
+                },
+              },
+              attachments: { held: { "queued-shot": PNG_BYTES, "queued-notes": "my notes" } },
+            },
+          }),
+          ImageLightbox.layer,
+        ),
+      ),
+    ),
+);
+
+const queuedMention = threadContextRecord(
+  { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-other") },
+  "Other work",
+);
+
+it.effect(
+  "a queued edit loads the message's excerpts, notes, mentions and reply as chips, and a deleted chip leaves its record behind, as apps/web (#65359)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(
+        Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Edit queued message" })),
+      );
+      yield* play.expect(HtmlLocator.role("button", { name: "Cancel reply" })).toExist();
+      const value = yield* editorValue;
+      // The reply shows above the composer, not as a chip in the text.
+      assert.notInclude(value, repliedTo.contextId);
+      const chips = (yield* editorChips).map((record) => record.contextId);
+      for (const id of ["terminal-build", "preview-note", queuedMention.contextId]) {
+        assert.include(chips, id);
+      }
+      // Deleting the terminal chip drops its record from the message.
+      const terminalChip = formatComposerContextReference(citedRecords(["terminal-build"])[0]!);
+      yield* play.mounted(MountPromptEditor, edited(value.replace(` ${terminalChip}`, "")));
+      yield* play.click(HtmlLocator.role("button", { name: "Update queued message" }));
+      yield* play.expect(HtmlLocator.label("Queued message attachments")).toBeAbsent();
+      const saved = server.threads
+        .projection(THREAD)
+        ?.messages.find((message) => message.id === "msg-queued");
+      assert.deepStrictEqual(
+        (saved?.context?.records ?? [])
+          .filter((record) => record.kind !== "image" && record.kind !== "file")
+          .map((record) => String(record.contextId))
+          .toSorted(),
+        ["preview-note", queuedMention.contextId, repliedTo.contextId].toSorted(),
+      );
+      assert.isTrue(saved?.text.startsWith(formatComposerContextReference(repliedTo)));
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          makePlayApp({
+            url: `/local/${THREAD}`,
+            primary: {
+              threads: {
+                timelines: {
+                  [THREAD]: {
+                    projection: citingQueue(
+                      {
+                        version: 1,
+                        records: [...queuedContext.records, queuedMention, repliedTo],
+                      },
+                      [...citedRecords(["terminal-build", "preview-note"]), queuedMention],
+                      `${formatComposerContextReference(repliedTo)} `,
+                    ),
                   },
                 },
               },

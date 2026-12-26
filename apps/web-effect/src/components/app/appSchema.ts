@@ -414,6 +414,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedToastLink: { toastId: Schema.String },
   /** A failed Sharing & access save's Try again. */
   PressedAccessSettingRetry: { toastId: Schema.String },
+  /** "Open draft" on a draft whose send stopped because the user left. */
+  PressedOpenDraftToast: { draftId: DraftId },
   /** A device-approval toast's Approve or Deny, for the pending request's pairing link. */
   PressedConnectDeviceDecision: {
     decision: Schema.Literals(["approve", "deny"]),
