@@ -41,7 +41,22 @@ own after the merge. Leave behavior as upstream made it, and don't add features.
 Stop and ask only when keeping a customization and taking the new feature truly exclude each other, or
 when something would be lost. Otherwise decide, and explain it in the report.
 
+With `PUBLISH` set in the updater's `config`, `update.sh` pushes the branch itself and publishes the
+build to everyone who installed with `get.sh`. So never use `--force` to try something out: check it
+first. The log says `Published` when it worked.
+
 ## 5. Report
 
 Short and plain: what is new in T3 Code, what was kept, what was restyled, how it was checked, the
 commit that was pushed, and anything you could not verify.
+
+## Publishing builds
+
+Off by default. `T3CODE_PUBLISH=fork scripts/custom-frontend/install.sh` turns it on, and
+`T3CODE_PUBLISH= scripts/custom-frontend/install.sh` turns it off again.
+
+- Each T3 Code version has one GitHub release, `better-t3-<version>`. Its `latest.json` names the
+  current build. To withdraw a build, publish a newer one: installed copies never go back.
+- Builds are signed with `~/Library/Application Support/Better T3 Publisher/signing-key.pem`. **Back it
+  up and never commit it.** Installed copies trust only `release-key.pub`, so with the key lost,
+  everyone has to install again, and with it stolen, someone else can publish to them.

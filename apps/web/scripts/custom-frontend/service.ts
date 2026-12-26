@@ -13,6 +13,7 @@ import {
   status,
   toggle,
   use,
+  usesDownloads,
 } from "./frontendSwitch.ts";
 
 /** The desktop app's page origins (production and development builds). */
@@ -89,6 +90,12 @@ const server = NodeHttp.createServer((req, res) => {
   res.writeHead(404, headers).end();
 });
 
+// `--check` proves a downloaded copy of this service loads before it replaces the running one.
+if (process.argv.includes("--check")) {
+  await import("./frontendDownload.ts");
+  process.exit(0);
+}
+
 server.listen(SERVICE_PORT, "127.0.0.1", () => {
   console.log(`[custom-frontend] http://127.0.0.1:${SERVICE_PORT}`);
   // Keep a standard copy ready, so the first ⇧⌘F switches instantly.
@@ -96,5 +103,12 @@ server.listen(SERVICE_PORT, "127.0.0.1", () => {
     refreshStandard();
   } catch (error) {
     console.warn(`[frontend] ${String(error)}`);
+  }
+  // Loaded on demand: checkouts installed by an older update.sh don't copy this file.
+  if (usesDownloads()) {
+    import("./frontendDownload.ts").then(
+      ({ watchForUpdates }) => watchForUpdates(),
+      (error: unknown) => console.warn(`[update] ${String(error)}`),
+    );
   }
 });

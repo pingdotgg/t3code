@@ -1,0 +1,261 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Tests plain Node scripts with Node's own runner.
+/** Run with `node --test apps/web/scripts/custom-frontend/frontendDownload.test.ts`. */
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import { after, beforeEach, test } from "node:test";
+
+const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "better-t3-test-"));
+const state = NodePath.join(root, "state dir");
+const app = NodePath.join(root, "Fake App.app");
+const published = NodePath.join(root, "published");
+process.env.T3CODE_CUSTOM_FRONTEND_STATE = state;
+process.env.T3CODE_CUSTOM_FRONTEND_SIGNING_KEY = NodePath.join(root, "key/signing-key.pem");
+
+const { keygen, pack } = await import("./frontendPublish.ts");
+const { releaseTag } = await import("./frontendRelease.ts");
+const frontend = await import("./frontendSwitch.ts");
+const { setAutoUpdate, update } = await import("./frontendDownload.ts");
+
+let requests: Array<string> = [];
+const server = NodeHttp.createServer((request, response) => {
+  requests.push(request.url ?? "");
+  const file = NodePath.join(published, request.url ?? "");
+  if (NodeFS.existsSync(file)) response.end(NodeFS.readFileSync(file));
+  else response.writeHead(404).end();
+});
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+const releases = `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`;
+keygen(NodePath.join(root, "release-key.pub"));
+
+after(() => {
+  server.close();
+  NodeFS.rmSync(root, { recursive: true, force: true });
+});
+
+const write = (file: string, text: string | Uint8Array) => {
+  NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+  NodeFS.writeFileSync(file, text);
+};
+
+/** The app bundle with the little of an asar archive that frontendSwitch.ts reads. */
+function installApp(version: string) {
+  const files = {
+    "index.html": `<head></head>standard ${version}`,
+    "shared.js": `shared ${version}`,
+  };
+  let offset = 0;
+  const entries = Object.fromEntries(
+    Object.entries(files).map(([name, text]) => {
+      const entry = { size: text.length, offset: String(offset) };
+      offset += text.length;
+      return [name, entry];
+    }),
+  );
+  const nested = ["client", "dist", "server", "apps"].reduce<object>(
+    (inner, name) => ({ files: { [name]: inner } }),
+    { files: entries },
+  );
+  const json = Buffer.from(JSON.stringify(nested));
+  const head = Buffer.alloc(16);
+  head.writeUInt32LE(4, 0);
+  head.writeUInt32LE(json.length + 8, 4);
+  head.writeUInt32LE(json.length + 4, 8);
+  head.writeUInt32LE(json.length, 12);
+  write(
+    NodePath.join(app, "Contents/Resources/app.asar"),
+    Buffer.concat([head, json, Buffer.from(Object.values(files).join(""))]),
+  );
+  write(
+    NodePath.join(app, "Contents/Info.plist"),
+    `<key>CFBundleShortVersionString</key><string>${version}</string>`,
+  );
+}
+
+function publish(version: string, name: string) {
+  const build = NodePath.join(root, "build");
+  NodeFS.rmSync(build, { recursive: true, force: true });
+  write(NodePath.join(build, "index.html"), `<head></head>custom ${name}`);
+  write(NodePath.join(build, "shared.js"), `shared ${version}`);
+  write(NodePath.join(build, "assets/own.js"), name);
+  write(NodePath.join(build, "assets/own.js.map"), "map");
+  write(NodePath.join(build, "github-contributions.json"), "private");
+  frontend.refreshStandard();
+  const out = NodePath.join(published, releaseTag(version));
+  return { out, release: pack(build, out, version, name.padEnd(40, "0")) };
+}
+
+const shown = () => NodeFS.readFileSync(NodePath.join(state, "frontend/index.html"), "utf8");
+const away = { isAway: async () => true };
+const busy = { isAway: async () => false };
+let versions = 0;
+let version = "";
+/** A version of its own per test, since the module remembers which one it checked last. */
+const nextVersion = () => (version = `0.0.${++versions}`);
+
+beforeEach(() => {
+  for (const directory of [state, published]) {
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+  write(
+    NodePath.join(state, "config"),
+    `SOURCE=download\nAPP=${app.replaceAll(" ", "\\ ")}\nRELEASES=${releases}\nNOTIFY=0\nSERVICE_LABEL=\n`,
+  );
+  NodeFS.copyFileSync(
+    NodePath.join(root, "release-key.pub"),
+    NodePath.join(state, "release-key.pub"),
+  );
+  NodeFS.cpSync(import.meta.dirname, NodePath.join(state, "service/old"), { recursive: true });
+  installApp(nextVersion());
+  requests = [];
+});
+
+test("installs a complete build, without the publisher's private files", async () => {
+  const { release } = publish(version, "one");
+  NodeAssert.equal(await update(busy), "Installed the latest Better T3.");
+  const files = NodeFS.readdirSync(NodePath.join(state, "frontend"), { recursive: true }).sort();
+  NodeAssert.deepEqual(files, ["assets", "assets/own.js", "index.html", "shared.js"]);
+  NodeAssert.match(shown(), /custom one/);
+  NodeAssert.match(shown(), /data-t3-frontend-switcher/);
+  // The helper that came with the build replaced the old one.
+  NodeAssert.ok(!NodeFS.existsSync(NodePath.join(state, "service/old")));
+  NodeAssert.ok(requests.some((url) => url.endsWith(release.archive.name)));
+  NodeAssert.ok(!NodeFS.readdirSync(state).some((name) => /^(download\.|update\.lock)/.test(name)));
+});
+
+test("the standard frontend stands in until the matching build is out, then it returns", async () => {
+  publish(version, "one");
+  await update(away);
+  installApp(nextVersion());
+  await update(away);
+  NodeAssert.match(shown(), new RegExp(`standard ${version}`));
+  publish(version, "two");
+  await update({ force: true });
+  NodeAssert.match(shown(), /custom two/);
+  NodeAssert.equal(frontend.readMode(), "custom");
+});
+
+test("someone who chose the standard frontend keeps it", async () => {
+  publish(version, "one");
+  await update(away);
+  frontend.use("standard");
+  installApp(nextVersion());
+  publish(version, "two");
+  await update({ force: true });
+  NodeAssert.match(shown(), /standard/);
+  frontend.use("custom");
+  NodeAssert.match(shown(), /custom two/);
+});
+
+test("going back to the old build by hand is not undone", async () => {
+  publish(version, "one");
+  await update(away);
+  installApp(nextVersion());
+  await update(away);
+  frontend.use("custom");
+  await update({ force: true });
+  NodeAssert.match(shown(), /custom one/);
+});
+
+test("switching before the first build exists still lets it arrive", async () => {
+  await update(away);
+  NodeAssert.throws(() => frontend.use("custom"), /isn't ready yet/);
+  publish(version, "one");
+  await update({ force: true });
+  NodeAssert.match(shown(), /custom one/);
+});
+
+test("a new build for the same app waits until the person is away", async () => {
+  publish(version, "one");
+  await update(away);
+  const { restart } = await restarted();
+  publish(version, "two");
+  requests = [];
+  NodeAssert.match(await restart.update(busy), /waits/);
+  NodeAssert.match(await restart.update(busy), /waits/);
+  NodeAssert.equal(requests.length, 1, "waiting doesn't ask GitHub again");
+  NodeAssert.match(shown(), /custom one/);
+  await restart.update(away);
+  NodeAssert.match(shown(), /custom two/);
+});
+
+test("rejects tampered, foreign, replayed and damaged builds, and keeps the one in place", async () => {
+  const first = publish(version, "one");
+  const oldDescriptor = NodeFS.readFileSync(NodePath.join(first.out, "latest.json"), "utf8");
+  const { out, release } = publish(version, "two");
+  await update({ force: true });
+  const descriptor = NodePath.join(out, "latest.json");
+  const signed = NodeFS.readFileSync(descriptor, "utf8");
+
+  NodeFS.writeFileSync(descriptor, oldDescriptor);
+  NodeAssert.match(await update({ force: true }), /up to date/);
+
+  NodeFS.writeFileSync(descriptor, signed.replace(release.commit, "f".repeat(40)));
+  NodeAssert.match(await update({ force: true }), /signature is not valid/);
+
+  installApp(nextVersion());
+  write(NodePath.join(published, releaseTag(version), "latest.json"), signed);
+  NodeAssert.match(await update({ force: true }), /The build is for/);
+  NodeAssert.match(shown(), /standard/);
+
+  const damaged = publish(version, "three");
+  const archive = NodePath.join(damaged.out, damaged.release.archive.name);
+  const bytes = NodeFS.readFileSync(archive);
+  bytes[100] = (bytes[100] ?? 0) ^ 1;
+  NodeFS.writeFileSync(archive, bytes);
+  NodeAssert.match(await update({ force: true }), /damaged/);
+  NodeAssert.match(shown(), /standard/);
+});
+
+test("offline, the standard frontend still matches the app", async () => {
+  publish(version, "one");
+  await update(away);
+  installApp(nextVersion());
+  const config = NodePath.join(state, "config");
+  NodeFS.writeFileSync(
+    config,
+    NodeFS.readFileSync(config, "utf8").replace(releases, "http://127.0.0.1:1"),
+  );
+  NodeAssert.match(await update(away), /Couldn't update/);
+  NodeAssert.match(shown(), new RegExp(`standard ${version}`));
+});
+
+test("with automatic updates off, only the person's own command downloads", async () => {
+  setAutoUpdate(false);
+  publish(version, "one");
+  requests = [];
+  await update(away);
+  NodeAssert.deepEqual(requests, []);
+  NodeAssert.match(shown(), /standard/);
+  await update({ force: true });
+  NodeAssert.match(shown(), /custom one/);
+});
+
+test("a live update holds the lock, a crashed one doesn't", async () => {
+  publish(version, "one");
+  const pid = NodePath.join(state, "update.lock/pid");
+  write(pid, `${process.pid}`);
+  NodeAssert.match(await update({ force: true }), /Another update/);
+  write(pid, "999999");
+  await update({ force: true });
+  NodeAssert.match(shown(), /custom one/);
+});
+
+test("refuses to pack a file that names this Mac's home folder", () => {
+  const build = NodePath.join(root, "leaky");
+  write(NodePath.join(build, "index.html"), `<head></head>${NodeOS.homedir()}/secret`);
+  frontend.refreshStandard();
+  NodeAssert.throws(
+    () => pack(build, NodePath.join(root, "leaky-out"), version, "c"),
+    /home folder/,
+  );
+});
+
+/** A second copy of the module, as after the service restarts. */
+async function restarted() {
+  const url = `./frontendDownload.ts?restart=${versions}`;
+  return { restart: (await import(url)) as typeof import("./frontendDownload.ts") };
+}
