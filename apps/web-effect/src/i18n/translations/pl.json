@@ -10910,7 +10910,7 @@
   "40adb5cd08074f76": "Wynik skrócony",
   "08f051faff6541de": "Kopiuj ścieżkę do dziennika",
   "b7699bf8ae4569c3": [["count", "plural", { "few": [["count"], " nieudane"], "many": [["count"], " nieudanych"], "one": [["count"], " nieudane"], "other": [["count"], " nieudanych"] }]],
-  "46c60b6d49263467": [["count", "plural", { "one": [["count"], " oczekuje na działanie"], "other": [["count"], " oczekuje na działanie"] }]],
+  "46c60b6d49263467": [["count", "plural", { "few": [["count"], " oczekują na działanie"], "many": [["count"], " oczekuje na działanie"], "one": [["count"], " oczekuje na działanie"], "other": [["count"], " oczekuje na działanie"] }]],
   "7a101aceb8045610": [["count", "plural", { "few": [["count"], " działające"], "many": [["count"], " działających"], "one": [["count"], " działający"], "other": [["count"], " działających"] }]],
   "4c56b047f954c5f4": [["term", "select", { "cr": "Zgłoszenie zmian", "mr": "Merge request", "other": "Pull request" }], " #", ["number"], ": ", ["title"]],
   "9b556fbf99825eb8": "Obserwacja: agent budzi się, gdy zakończą się sprawdzenia, ktoś doda komentarz lub gałęzie wejdą w konflikt. Kliknij, aby zatrzymać.",
