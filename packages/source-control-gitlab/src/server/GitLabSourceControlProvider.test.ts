@@ -130,48 +130,51 @@ it.effect.each([
 it.effect.each([
   {
     name: "names an SSH checkout as its project's web address does",
-    path: "team/repo",
-    webUrl: "https://code.example.test/gitlab/team/repo",
+    remote: "git@code.example.test:gitlab/team/app.git",
+    path: "gitlab/team/app",
+    serverPath: "gitlab",
     refined: {
-      displayName: "gitlab/team/repo",
+      provider: SourceControlProviderKind.make("gitlab"),
+      displayName: "gitlab/gitlab/team/app",
       serverPath: "gitlab",
-      webUrl: "https://code.example.test/gitlab/team/repo",
+      webUrl: "https://code.example.test/gitlab/gitlab/team/app",
     },
   },
   {
+    // The issues of a fork's SSH `origin` get the path from here.
     name: "tells the server's path from an HTTPS checkout's name",
-    remote: "https://code.example.test/gitlab/gitlab/repo.git",
-    displayName: "gitlab/gitlab/repo",
-    path: "gitlab/repo",
-    webUrl: "https://code.example.test/gitlab/gitlab/repo",
-    refined: { serverPath: "gitlab" },
+    remote: "https://code.example.test/gitlab/team/app.git",
+    path: "gitlab/team/app",
+    serverPath: "gitlab",
+    refined: { provider: SourceControlProviderKind.make("gitlab"), serverPath: "gitlab" },
   },
   {
-    name: "keeps the name in the remote of a project that has moved",
-    path: "team/platform/repo",
-    webUrl: "https://code.example.test/team/platform/repo",
+    name: "does not take a host for a GitLab by a path glab has for no particular one",
+    remote: "git@code.example.test:team/app.git",
+    path: "team/app",
+    serverPath: "gitlab",
+    isSavedWithoutHost: true,
     refined: {},
   },
   {
-    name: "keeps an SSH checkout on its own host when the web server has another",
-    path: "team/repo",
-    webUrl: "https://web.example.test/team/repo",
+    name: "keeps the name of a nested group on a server without a path",
+    remote: "git@code.example.test:team/sub/app.git",
+    path: "team/sub/app",
+    serverPath: "",
     refined: {},
   },
-])("$name", ({ remote, displayName = "team/repo", path, webUrl, refined }) =>
+])("$name, while its login can't be checked", ({ remote, path, refined, ...row }) =>
   Effect.gen(function* () {
     const provider = yield* makeProvider({
-      projectOfRemote: () => Effect.succeed({ path, webUrl: new URL(webUrl) }),
+      serverPath: (host) =>
+        Effect.succeed(host === "" && !row.isSavedWithoutHost ? "" : row.serverPath),
     });
     const identity: RepositoryIdentity = {
-      canonicalKey: `code.example.test/${displayName}`,
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: remote ?? "git@code.example.test:team/repo.git",
-      },
-      displayName,
-      provider: SourceControlProviderKind.make("gitlab"),
+      canonicalKey: `code.example.test/${path}`,
+      locator: { source: "git-remote", remoteName: "origin", remoteUrl: remote },
+      rootPath: "/repo",
+      displayName: path,
+      provider: SourceControlProviderKind.make("unknown"),
     };
     assert.deepStrictEqual(
       yield* provider.refineRepositoryIdentity!({
@@ -402,33 +405,4 @@ it.effect(
       upstream = "upstream\thttps://gitlab.com/team/source.git (fetch)\n";
       assert.isNull(yield* provider.publishHost!({ cwd }));
     }),
-);
-
-it.effect("notes the name of a fork's SSH origin when its upstream gives no server path", () =>
-  Effect.gen(function* () {
-    const kept: Array<string> = [];
-    const provider = yield* makeProvider({
-      projectOfRemote: () => Effect.succeed(null),
-      keepRemoteName: ({ host, path }) => Effect.sync(() => void kept.push(`${host}/${path}`)),
-    });
-    yield* provider.refineRepositoryIdentity!({
-      identity: {
-        canonicalKey: "code.example.test/gitlab/team/app",
-        locator: {
-          source: "git-remote",
-          remoteName: "upstream",
-          remoteUrl: "https://code.example.test/gitlab/team/app.git",
-        },
-        displayName: "gitlab/team/app",
-        provider: SourceControlProviderKind.make("gitlab"),
-        origin: {
-          canonicalKey: "code.example.test/gitlab/me/app",
-          remoteUrl: "git@code.example.test:gitlab/me/app.git",
-          displayName: "gitlab/me/app",
-        },
-      },
-      resolveContext: () => Effect.succeed(null),
-    });
-    assert.deepStrictEqual(kept, ["code.example.test/gitlab/me/app"]);
-  }),
 );

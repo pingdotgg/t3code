@@ -20,6 +20,7 @@ import type {
   IssueState,
   IssueTemplate,
 } from "@t3tools/contracts/issue";
+import { repositoryLabel } from "@t3tools/contracts/environment";
 import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
@@ -296,7 +297,8 @@ const MENTION = /^(?:merge request ([\w.\-/]*)!|issue ([\w.\-/]*)#)([1-9]\d*)$/;
 /**
  * Where a "mentioned in merge request !12" note came from, addressed from the issue's own web URL
  * so a self-managed host under a subpath resolves. A commit, epic or snippet mention gets none.
- * GitLab writes project names as its API has them, so `apiPath` tells where the subpath ends.
+ * GitLab writes project names as its API has them, so `apiPath` tells where the subpath ends. An
+ * issue is named like this one: as the API does in an SSH checkout, else by its web address.
  */
 export function withMentionReference(
   event: IssueEvent,
@@ -317,10 +319,15 @@ export function withMentionReference(
     path === "" ? apiPath : path.includes("/") ? path : `${apiPath.replace(/[^/]*$/, "")}${path}`;
   const base = projectUrl.slice(0, projectUrl.length - apiPath.length);
   const url = `${base}${project}/-/${isMergeRequest ? "merge_requests" : "issues"}/${digits}`;
+  const webPath = webPathOf(url);
+  const isApiName =
+    !isMergeRequest &&
+    scope.toLowerCase() === apiPath.toLowerCase() &&
+    repositoryLabel(project, webPath.slice(0, -project.length - 1)) === project;
   return {
     ...event,
     reference: {
-      repository: !isMergeRequest && path === "" ? scope : webPathOf(url),
+      repository: isApiName ? project : webPath,
       number: Number(digits),
       kind: isMergeRequest ? "pull-request" : "issue",
       url,

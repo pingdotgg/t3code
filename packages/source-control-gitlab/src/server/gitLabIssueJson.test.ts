@@ -45,15 +45,29 @@ describe("decodeIssueNotesJson", () => {
 
 // GitLab writes these names without the path the server is mounted below.
 it.each([
-  ["merge request !9", "gitlab/team/app", "gitlab/team/app/-/merge_requests/9"],
-  ["merge request other/lib!9", "gitlab/other/lib", "gitlab/other/lib/-/merge_requests/9"],
-  ["issue #5", "team/app", "gitlab/team/app/-/issues/5"],
-  ["issue other/lib#5", "gitlab/other/lib", "gitlab/other/lib/-/issues/5"],
-])("links a mention of %s below the server's path", (detail, repository, path) => {
+  ["merge request !9", "team/app", "gitlab/team/app", "gitlab/team/app/-/merge_requests/9"],
+  [
+    "merge request other/lib!9",
+    "team/app",
+    "gitlab/other/lib",
+    "gitlab/other/lib/-/merge_requests/9",
+  ],
+  // An issue is named like the issues of the checkout it is read from.
+  ["issue #5", "team/app", "team/app", "gitlab/team/app/-/issues/5"],
+  ["issue other/lib#5", "team/app", "other/lib", "gitlab/other/lib/-/issues/5"],
+  ["issue other/lib#5", "gitlab/team/app", "gitlab/other/lib", "gitlab/other/lib/-/issues/5"],
+  // `gitlab/team/lib` alone is the web name of `team/lib`.
+  [
+    "issue gitlab/team/lib#5",
+    "team/app",
+    "gitlab/gitlab/team/lib",
+    "gitlab/gitlab/team/lib/-/issues/5",
+  ],
+])("links a mention of %s, read from %s, below the server's path", (detail, scope, name, path) => {
   const event = { id: "1", kind: "referenced", actor: null, createdAt: "", detail } as const;
   const issueUrl = "https://code.example.com/gitlab/team/app/-/issues/1";
-  expect(withMentionReference(event, issueUrl, "team/app", "team/app").reference).toMatchObject({
-    repository,
+  expect(withMentionReference(event, issueUrl, "team/app", scope).reference).toMatchObject({
+    repository: name,
     url: `https://code.example.com/${path}`,
   });
 });

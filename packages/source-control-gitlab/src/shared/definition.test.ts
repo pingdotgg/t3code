@@ -128,13 +128,25 @@ describe("GitLab repository keys", () => {
 
   // Threads look their issues up by this name, so changing it hides every link stored with it.
   it.each([
-    ["Team/App", "code.example.com/team/app", "Team/App"],
-    ["gitlab/Team/App", "code.example.com/team/app", "Team/App"],
-    ["gitlab/gitlab/app", "code.example.com/gitlab/app", "gitlab/app"],
-    ["gitlab/gitlab/team/app", "code.example.com/gitlab/team/app", "gitlab/gitlab/team/app"],
-  ])("files the issues of %s, whose remote is %s, under %s", (displayName, canonicalKey, scope) => {
-    expect(definition.issueScope({ displayName, canonicalKey })).toBe(scope);
-  });
+    ["Team/App", undefined, "code.example.com/team/app", "Team/App"],
+    ["gitlab/Team/App", "gitlab", "code.example.com/gitlab/team/app", "gitlab/Team/App"],
+    ["gitlab/Team/App", "gitlab", "code.example.com/team/app", "Team/App"],
+    ["gitlab/gitlab/app", "gitlab", "code.example.com/gitlab/app", "gitlab/app"],
+    ["gitlab/gitlabs/team/app", "gitlab", "code.example.com/gitlabs/team/app", "gitlabs/team/app"],
+    [
+      "gitlab/gitlab/team/app",
+      "gitlab",
+      "code.example.com/gitlab/team/app",
+      "gitlab/gitlab/team/app",
+    ],
+  ])(
+    "files the issues of %s below %s, whose remote is %s, under %s",
+    (displayName, serverPath, canonicalKey, scope) => {
+      expect(
+        definition.issueScope({ displayName, canonicalKey, ...(serverPath && { serverPath }) }),
+      ).toBe(scope);
+    },
+  );
 });
 
 describe("GitLab media URLs", () => {

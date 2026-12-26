@@ -4,11 +4,16 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { pullRequestFallbackEnvironment } from "./pullRequestEnvironmentFallback";
 
-const project = (environmentId: string, id: string, canonicalKey: string, displayName?: string) =>
+const project = (
+  environmentId: string,
+  id: string,
+  canonicalKey: string,
+  mounted?: { displayName: string; serverPath: string },
+) =>
   ({
     environmentId,
     id,
-    repositoryIdentity: { canonicalKey, displayName },
+    repositoryIdentity: { canonicalKey, ...mounted },
   }) as unknown as EnvironmentProject;
 
 const projects = [
@@ -37,9 +42,13 @@ describe("pullRequestFallbackEnvironment", () => {
       ]),
     ).toEqual({ environmentId: "server", projectId: "t3-copy" });
 
-    // An SSH checkout is named by its server's web address, which its remote does not contain.
-    const app = (environmentId: string) =>
-      project(environmentId, "app", "code.example.com/team/app", "gitlab/team/app");
+    // An SSH checkout is named by its server's web address, which its remote does not contain. The
+    // remote of another project can read like that address.
+    const app = (environmentId: string, id = "app", remote = "team/app") =>
+      project(environmentId, id, `code.example.com/${remote}`, {
+        displayName: `gitlab/${remote}`,
+        serverPath: "gitlab",
+      });
     expect(
       pullRequestFallbackEnvironment(
         {
@@ -48,11 +57,7 @@ describe("pullRequestFallbackEnvironment", () => {
           repository: "gitlab/team/app",
           host: "code.example.com",
         },
-        [
-          app("laptop"),
-          project("desktop", "mirror", "gitlab.com/gitlab/team/app", "gitlab/team/app"),
-          app("server"),
-        ],
+        [app("laptop"), app("desktop", "other", "gitlab/team/app"), app("server")],
         [environment("desktop"), environment("server")],
       ),
     ).toEqual({ environmentId: "server", projectId: "app" });

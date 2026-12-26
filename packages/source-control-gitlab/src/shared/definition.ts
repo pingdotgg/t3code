@@ -1,3 +1,4 @@
+import { repositoryLabel } from "@t3tools/contracts/environment";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   buildCommitUrl,
@@ -137,15 +138,13 @@ export const definition = defineSourceControl({
   canonicalRepositoryKey,
   // An SSH checkout's issues stay filed under its remote's name: `team/app` for `gitlab/team/app`
   // below `/gitlab`. A remote named `gitlab/team/app` there keeps its whole web name, because
-  // without the path it reads as the web name of `team/app`. One named `gitlab/app` does not: a
-  // web name has a group and a project after the path.
-  issueScope: ({ canonicalKey, displayName }) => {
-    if (!canonicalKey || !displayName) return displayName ?? null;
-    const remoteLength = canonicalKey.length - canonicalKey.indexOf("/") - 1;
-    const remote = displayName.slice(-remoteLength);
-    const mount = displayName.slice(0, -remoteLength);
-    const isWebName = mount !== "" && remote.toLowerCase().startsWith(mount.toLowerCase());
-    return isWebName && remote.slice(mount.length).includes("/") ? displayName : remote;
+  // without the path it reads as the web name of `team/app`.
+  issueScope: ({ canonicalKey, displayName, serverPath }) => {
+    if (!canonicalKey || !displayName || !serverPath) return displayName ?? null;
+    // The key of an HTTPS remote is its host and the whole web name.
+    if (canonicalKey.split("/").length > displayName.split("/").length) return displayName;
+    const remote = displayName.slice(serverPath.length + 1);
+    return repositoryLabel(remote, serverPath) === remote ? remote : displayName;
   },
   isChangeRequestInRepository: (saved, link) => {
     const identity = withCanonicalKey(saved);

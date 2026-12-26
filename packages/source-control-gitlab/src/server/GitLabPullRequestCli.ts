@@ -3032,7 +3032,9 @@ export const make = Effect.gen(function* () {
           return summary;
         }
         if (input.action === "revert") return yield* revertMergeRequest(input);
-        const repository = yield* gitlab.apiProjectPath(input);
+        const path = yield* gitlab.apiProjectPath(input);
+        // Without the host, glab takes the first part of the name for one if it is called like it.
+        const repository = input.host === undefined ? path : `${input.host}/${path}`;
         const executeMr = (subcommand: string, ...flags: ReadonlyArray<string>) =>
           gitlab.execute({
             cwd: input.cwd,

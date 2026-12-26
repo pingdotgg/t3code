@@ -687,7 +687,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
           "merge",
           "7",
           "--repo",
-          "acme/web",
+          "code.example.com/acme/web",
           "--auto-merge=false",
           "--yes",
           ...flags,

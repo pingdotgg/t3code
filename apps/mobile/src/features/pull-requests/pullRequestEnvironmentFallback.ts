@@ -8,6 +8,14 @@ export type PullRequestEnvironmentTarget = {
   readonly host?: string;
 };
 
+/** The key of a repository's web address, whose path an SSH remote does not contain. */
+const webKeyOf = ({
+  canonicalKey,
+  displayName,
+  serverPath,
+}: NonNullable<EnvironmentProject["repositoryIdentity"]>) =>
+  serverPath ? `${canonicalKey.split("/")[0]}/${displayName}` : canonicalKey;
+
 export function pullRequestFallbackEnvironment(
   target: PullRequestEnvironmentTarget,
   projects: ReadonlyArray<EnvironmentProject>,
@@ -44,11 +52,7 @@ export function pullRequestFallbackEnvironment(
       project.environmentId !== target.environmentId &&
       connectedEnvironmentIds.has(project.environmentId) &&
       project.repositoryIdentity != null &&
-      // An SSH checkout's web address can name it by a path its remote does not contain.
-      [
-        project.repositoryIdentity.canonicalKey,
-        `${project.repositoryIdentity.canonicalKey.split("/")[0]}/${project.repositoryIdentity.displayName}`,
-      ].some((name) => name.toLowerCase() === key),
+      webKeyOf(project.repositoryIdentity).toLowerCase() === key,
   );
   return copy ? { environmentId: String(copy.environmentId), projectId: String(copy.id) } : null;
 }

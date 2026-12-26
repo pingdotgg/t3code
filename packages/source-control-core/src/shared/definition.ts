@@ -99,7 +99,7 @@ export type RepositorySelectorIdentity = Pick<
 >;
 
 export type IssueScopeIdentity = RepositorySelectorIdentity &
-  Partial<Pick<RepositoryIdentity, "canonicalKey">>;
+  Partial<Pick<RepositoryIdentity, "canonicalKey" | "serverPath">>;
 
 /** A git-host tracker a project's issues are read from and filed in. */
 export interface IssueBinding {
@@ -928,6 +928,7 @@ export function makeSourceControlDefinitionRegistry(
         originUrl === null && identity.serverPath
           ? `${identity.serverPath}/${originName}`
           : originName,
+      ...(identity.serverPath && { serverPath: identity.serverPath }),
     });
     if (originScope === null || originScope.toLowerCase() === scope.toLowerCase()) return [primary];
     return [primary, { tracker, host, scope: originScope }];
