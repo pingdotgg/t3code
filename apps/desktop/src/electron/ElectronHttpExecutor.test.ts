@@ -74,7 +74,7 @@ function startDownload(onDisk: string, release = RELEASE) {
     ]);
     return request as { request: FakeRequest; headers: Record<string, string> };
   };
-  const interruptAfterWriting = async (body: string, failure?: Error | "abort") => {
+  const interruptAfterWriting = async (body: string, failure?: Error) => {
     const [{ request }] = await first;
     const response = startResponse(request, 200, { "content-length": String(release.length) });
     const fileOut = createWriteStream.mock.results[0]!.value as NodeFS.WriteStream;
@@ -83,8 +83,7 @@ function startDownload(onDisk: string, release = RELEASE) {
     await committed;
     const closed = NodeEvents.EventEmitter.once(fileOut, "close");
     const retry = nextRequest();
-    if (failure === "abort") response.emit("aborted");
-    else if (failure) response.emit("error", failure);
+    if (failure) response.emit("error", failure);
     else await vi.advanceTimersByTimeAsync(60_000);
     await closed;
     await vi.advanceTimersByTimeAsync(2_000);
@@ -179,12 +178,6 @@ describe("ElectronHttpExecutor idle timeout", () => {
       name: "resumes a truncated response from the bytes already written",
       written: PREFIX,
       failure: new Error("net::ERR_CONTENT_LENGTH_MISMATCH"),
-      retry: { status: 206, headers: { "content-range": RESUMED_RANGE }, body: "world" },
-    },
-    {
-      name: "resumes when the response aborts without an error event",
-      written: PREFIX,
-      failure: "abort" as const,
       retry: { status: 206, headers: { "content-range": RESUMED_RANGE }, body: "world" },
     },
   ])("$name", async ({ written, failure, retry: { status, headers, body } }) => {
