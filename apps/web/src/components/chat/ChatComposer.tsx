@@ -1569,13 +1569,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const paste = async () => {
         const data = await readClipboardForPaste(view.navigator.clipboard, hasFiles);
         if (data === "empty") return true;
+        await composerEditorRef.current?.waitForComposition(AbortSignal.timeout(10_000));
+        if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey)
+          return false;
         if (data === "files") return requestNativePaste(view, editorElement);
-        await composerEditorRef.current?.waitForComposition(AbortSignal.timeout(10_000), draftKey);
-        return (
-          composerMountedRef.current &&
-          attachmentTargetKeyRef.current === draftKey &&
-          composerEditorRef.current?.pasteAt(insertion, data) === true
-        );
+        return composerEditorRef.current?.pasteAt(insertion, data) === true;
       };
       const pasted = await paste().catch(() => false);
       insertion.dispose();

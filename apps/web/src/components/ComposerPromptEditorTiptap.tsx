@@ -2662,7 +2662,8 @@ function ComposerPromptEditorTiptapInner(
           : undefined,
       pasteAt: (insertion, clipboardData) => {
         const range = insertion.takeRange();
-        if (!editor?.isEditable || range === null) return false;
+        // ProseMirror ignores a paste while an input method is composing.
+        if (!editor?.isEditable || editor.view.composing || range === null) return false;
         const { view } = editor;
         const { doc, selection, tr } = view.state;
         const moved = selection.from !== range.from || selection.to !== range.to;
