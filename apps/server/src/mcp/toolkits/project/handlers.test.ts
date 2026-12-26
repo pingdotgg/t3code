@@ -1,5 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as Digest from "effect/crypto/Digest";
+import { handoffAccount } from "../../../peer/handoff/providerAccount.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -32,6 +35,19 @@ import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
+const login: ServerProvider = {
+  instanceId: ProviderInstanceId.make("codex"),
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  status: "ready",
+  version: null,
+  auth: { status: "authenticated", email: "user@example.com", workspaceId: "work" },
+  checkedAt: "2026-01-01T00:00:00Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+};
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -744,6 +760,13 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       launched,
       workspaceRoot: repo,
       linked: true,
+      providers: [
+        {
+          ...login,
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+        },
+      ],
       importThread: (input) => {
         expect(input.worktreePath).toBe(worktree);
         return Effect.succeed({
@@ -1074,4 +1097,53 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
     }),
   ),
+);
+
+it.effect("a move follows the account across instance IDs and refuses a different workspace", () =>
+  Effect.gen(function* () {
+    const captured: ModelSelection[] = [];
+    const source = {
+      environmentId: EnvironmentId.make("other"),
+      threadId: ThreadId.make("other-thread"),
+      handoffId: "move",
+    };
+    const crypto = yield* Digest.Digest;
+    const providerAccount = yield* handoffAccount(crypto, source.handoffId, login);
+    const { projectId, call } = yield* clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      linked: true,
+      launched: [],
+      providers: [login],
+      importThread: (input) => {
+        captured.push(input.modelSelection);
+        return Effect.succeed({
+          threadId: ThreadId.make("thread:import:test"),
+          projectId: input.projectId,
+          created: true,
+          runId: null,
+        });
+      },
+    });
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex_personal"),
+      model: "gpt-5.4",
+    };
+    const input = { source, projectId, title: "Moved", modelSelection, messages: [] };
+    yield* call("t3_thread_import", { ...input, providerAccount: providerAccount! });
+    expect(captured).toEqual([{ ...modelSelection, instanceId: login.instanceId }]);
+    const other = yield* handoffAccount(crypto, source.handoffId, {
+      ...login,
+      auth: { ...login.auth, workspaceId: "another" },
+    });
+    const refused = yield* call("t3_thread_import", {
+      ...input,
+      modelSelection: { ...modelSelection, instanceId: login.instanceId },
+      providerAccount: other!,
+    });
+    expect(refused.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+    expect((yield* call("t3_thread_import", input)).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(captured).toHaveLength(1);
+  }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
 );

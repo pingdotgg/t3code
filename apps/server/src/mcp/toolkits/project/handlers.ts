@@ -14,7 +14,11 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import * as Digest from "effect/crypto/Digest";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import { handoffAccount } from "../../../peer/handoff/providerAccount.ts";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
 import type * as Tool from "effect/ai/Tool";
@@ -848,8 +852,45 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        const { instanceId, options } = input.modelSelection;
         let providers = yield* registry.getProviders;
+        const crypto = yield* Digest.Digest;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const id = yield* ThreadImportService.importedThreadId(crypto, input.source);
+        const existing = yield* threads.getThreadShell(id).pipe(Effect.mapError(unavailable));
+        // Replay an accepted move with the selection it landed on, even after a sign-out.
+        let modelSelection = existing?.modelSelection ?? input.modelSelection;
+        if (!existing) {
+          const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+            Effect.mapError(unavailable),
+          );
+          const candidates = providers.filter(
+            (p) =>
+              p.enabled &&
+              p.installed &&
+              isProviderAvailable(p) &&
+              p.auth.status !== "unauthenticated" &&
+              resolveProjectProviderInstanceEnabled(settings, projectId, p.instanceId),
+          );
+          const matches =
+            input.providerAccount === undefined
+              ? candidates.filter((p) => p.instanceId === input.modelSelection.instanceId)
+              : yield* Effect.filter(candidates, (p) =>
+                  handoffAccount(crypto, input.source.handoffId, p).pipe(
+                    Effect.map((key) => key === input.providerAccount),
+                  ),
+                );
+          const match =
+            matches.find((p) => p.instanceId === input.modelSelection.instanceId) ??
+            (matches.length === 1 ? matches[0] : undefined);
+          if (!match)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "Could not match the thread’s provider on this machine. Enable the same account for this project or change providers before moving.",
+            });
+          modelSelection = { ...modelSelection, instanceId: match.instanceId };
+        }
+        const { instanceId, options } = modelSelection;
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
           ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
@@ -862,13 +903,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         yield* refuseAgentModePick({
           callerRuntimeMode: runtimeMode,
-          picked: input.modelSelection.options,
+          picked: options,
           descriptors: providerOptionDescriptors(provider),
           held: undefined,
         });
         // A mode this provider does not offer steps down, so the thread shows what it runs in.
         const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
-          modelSelection: input.modelSelection,
+          modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
         const imports = yield* ThreadImportService.ThreadImportService;
@@ -891,6 +932,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return yield* imports
           .importThread({
             ...moved,
+            modelSelection,
             projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),

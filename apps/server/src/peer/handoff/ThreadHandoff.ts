@@ -22,6 +22,8 @@ import { ThreadHandoffError } from "@t3tools/contracts/peerLink";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ThreadHandoffOption, ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
 import * as Context from "effect/Context";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import { handoffAccount } from "./providerAccount.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -240,6 +242,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const registry = yield* ProviderRegistry.ProviderRegistry;
   const crypto = yield* Digest.Digest;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -860,7 +863,13 @@ const make = Effect.gen(function* () {
           : extras.some((extra) => extra.commit !== null && extra.lfs)
             ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
             : "";
+      const provider = (yield* registry.getProviders).find(
+        (p) => p.instanceId === thread.modelSelection.instanceId,
+      );
+      const providerAccount =
+        provider && (yield* handoffAccount(crypto, handoff.handoffId, provider));
       const importArgs = {
+        ...(providerAccount ? { providerAccount } : {}),
         source: {
           environmentId: hereId,
           threadId,
