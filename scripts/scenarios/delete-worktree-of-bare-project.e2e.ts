@@ -66,7 +66,7 @@ test(
 
     await t3.open(decodeThread(started.stdout));
     await screen.getByRole("button", `Thread actions for ${title}`).tap();
-    await screen.getByRole("menuitem", "Delete", { exact: true }).tap();
+    await screen.getByRole("menuitem", "Delete…", { exact: true }).tap();
     const dialog = screen.getByRole("alertdialog");
     await dialog.getByText(`Delete thread "${title}"?`, { exact: false }).waitFor();
     await dialog.getByRole("button", "Confirm", { exact: true }).tap();

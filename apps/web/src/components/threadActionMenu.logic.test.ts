@@ -3,8 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 
 import {
-  buildSidebarThreadMenuItems,
-  buildThreadActionMenuItems,
+  buildThreadMenuItems,
+  buildThreadPaletteItems,
   type ThreadActionMenuState,
 } from "./threadActionMenu.logic";
 
@@ -31,11 +31,11 @@ const baseState: ThreadActionMenuState = {
   ],
 };
 
-describe("buildThreadActionMenuItems", () => {
+describe("buildThreadPaletteItems", () => {
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {
-      const items = buildThreadActionMenuItems({
+      const items = buildThreadPaletteItems({
         ...baseState,
         canOperate: false,
         isPinned: reversed,
@@ -43,26 +43,8 @@ describe("buildThreadActionMenuItems", () => {
         isSnoozed: reversed,
       });
       const expected = reversed
-        ? [
-            "unpin",
-            "unsettle",
-            "unsnooze",
-            "rename",
-            "regenerate-title",
-            "auto-settle",
-            "archive",
-            "delete",
-          ]
-        : [
-            "pin",
-            "settle",
-            "snooze",
-            "rename",
-            "regenerate-title",
-            "auto-settle",
-            "archive",
-            "delete",
-          ];
+        ? ["unpin", "unsettle", "unsnooze", "regenerate-title", "auto-settle", "archive", "delete"]
+        : ["pin", "settle", "snooze", "regenerate-title", "auto-settle", "archive", "delete"];
       expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
       expect(
         items.find((item) => item.id === "snooze")?.children?.every((child) => child.disabled) ??
@@ -72,7 +54,7 @@ describe("buildThreadActionMenuItems", () => {
   );
 
   it("disables archive, moving and turning into a project while the thread is running", () => {
-    const items = buildThreadActionMenuItems({
+    const items = buildThreadPaletteItems({
       ...baseState,
       isRunning: true,
       canTurnIntoProject: true,
@@ -84,9 +66,9 @@ describe("buildThreadActionMenuItems", () => {
   });
 });
 
-describe("buildSidebarThreadMenuItems", () => {
+describe("buildThreadMenuItems", () => {
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
-    const items = buildSidebarThreadMenuItems({
+    const items = buildThreadMenuItems({
       ...baseState,
       canOperate: false,
       canTriage: true,

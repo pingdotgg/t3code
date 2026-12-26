@@ -8,26 +8,8 @@ import { focusedThreadPopout } from "./threadPopoutStore";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<string, string> }>> = {
-  archive: [
-    { tag: "rect", attrs: { width: "20", height: "5", x: "2", y: "3", rx: "1" } },
-    { tag: "path", attrs: { d: "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" } },
-    { tag: "path", attrs: { d: "M10 12h4" } },
-  ],
   check: [{ tag: "path", attrs: { d: "M20 6 9 17l-5-5" } }],
-  timer: [
-    { tag: "line", attrs: { x1: "10", x2: "14", y1: "2", y2: "2" } },
-    { tag: "line", attrs: { x1: "12", x2: "15", y1: "14", y2: "11" } },
-    { tag: "circle", attrs: { cx: "12", cy: "14", r: "8" } },
-  ],
   "chevron-right": [{ tag: "path", attrs: { d: "m9 19 7-7-7-7" } }],
-  "circle-check": [
-    { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
-    { tag: "path", attrs: { d: "m9 12 2 2 4-4" } },
-  ],
-  clock: [
-    { tag: "path", attrs: { d: "M12 6v6l4 2" } },
-    { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
-  ],
   pencil: [
     {
       tag: "path",
@@ -55,45 +37,12 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "circle", attrs: { cx: "6", cy: "18", r: "3" } },
     { tag: "path", attrs: { d: "M18 9a9 9 0 0 1-9 9" } },
   ],
-  hash: [
-    { tag: "line", attrs: { x1: "4", x2: "20", y1: "9", y2: "9" } },
-    { tag: "line", attrs: { x1: "4", x2: "20", y1: "15", y2: "15" } },
-    { tag: "line", attrs: { x1: "10", x2: "8", y1: "3", y2: "21" } },
-    { tag: "line", attrs: { x1: "16", x2: "14", y1: "3", y2: "21" } },
-  ],
   "list-tree": [
     { tag: "path", attrs: { d: "M21 12h-8" } },
     { tag: "path", attrs: { d: "M21 6H8" } },
     { tag: "path", attrs: { d: "M21 18h-8" } },
     { tag: "path", attrs: { d: "M3 6v4c0 1.1.9 2 2 2h3" } },
     { tag: "path", attrs: { d: "M3 10v6c0 1.1.9 2 2 2h3" } },
-  ],
-  "mail-open": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z",
-      },
-    },
-    { tag: "path", attrs: { d: "m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10" } },
-  ],
-  "message-square": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
-      },
-    },
-  ],
-  "message-square-plus": [
-    {
-      tag: "path",
-      attrs: {
-        d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
-      },
-    },
-    { tag: "path", attrs: { d: "M12 8v6" } },
-    { tag: "path", attrs: { d: "M9 11h6" } },
   ],
   pin: [
     { tag: "path", attrs: { d: "M12 17v5" } },
@@ -115,12 +64,6 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
       },
     },
   ],
-  "refresh-cw": [
-    { tag: "path", attrs: { d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" } },
-    { tag: "path", attrs: { d: "M21 3v5h-5" } },
-    { tag: "path", attrs: { d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" } },
-    { tag: "path", attrs: { d: "M8 16H3v5" } },
-  ],
   settings: [
     {
       tag: "path",
@@ -133,29 +76,6 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
   ungroup: [
     { tag: "rect", attrs: { width: "8", height: "6", x: "5", y: "4", rx: "1" } },
     { tag: "rect", attrs: { width: "8", height: "6", x: "11", y: "14", rx: "1" } },
-  ],
-  "user-plus": [
-    { tag: "path", attrs: { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" } },
-    { tag: "circle", attrs: { cx: "9", cy: "7", r: "4" } },
-    { tag: "line", attrs: { x1: "19", x2: "19", y1: "8", y2: "14" } },
-    { tag: "line", attrs: { x1: "22", x2: "16", y1: "11", y2: "11" } },
-  ],
-  "monitor-up": [
-    { tag: "path", attrs: { d: "m9 10 3-3 3 3" } },
-    { tag: "path", attrs: { d: "M12 13V7" } },
-    { tag: "rect", attrs: { width: "20", height: "14", x: "2", y: "3", rx: "2" } },
-    { tag: "path", attrs: { d: "M12 17v4" } },
-    { tag: "path", attrs: { d: "M8 21h8" } },
-  ],
-  "folder-plus": [
-    { tag: "path", attrs: { d: "M12 10v6" } },
-    { tag: "path", attrs: { d: "M9 13h6" } },
-    {
-      tag: "path",
-      attrs: {
-        d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
-      },
-    },
   ],
   "folder-tree": [
     {
@@ -172,13 +92,6 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "M3 5a2 2 0 0 0 2 2h3" } },
     { tag: "path", attrs: { d: "M3 3v13a2 2 0 0 0 2 2h3" } },
-  ],
-  "text-search": [
-    { tag: "path", attrs: { d: "M21 5H3" } },
-    { tag: "path", attrs: { d: "M10 12H3" } },
-    { tag: "path", attrs: { d: "M10 19H3" } },
-    { tag: "circle", attrs: { cx: "17", cy: "15", r: "3" } },
-    { tag: "path", attrs: { d: "m21 19-1.9-1.9" } },
   ],
   trash: [
     { tag: "path", attrs: { d: "M3 6h18" } },
