@@ -2746,7 +2746,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     ["sqlite_autoindex_orchestration_v2_projection_provider_threads_1", "5531 1"],
     ["orchestration_v2_projection_provider_threads_thread_idx", "5531 1"],
     ["orchestration_v2_projection_provider_threads_owner_idx", "5531 5531"],
-    ["orchestration_v2_projection_provider_threads_session_idx", "5531 2766"],
+    ["orchestration_v2_projection_provider_threads_session_idx", "5531 2766 1"],
   ] as const) {
     yield* sql`INSERT INTO sqlite_stat1 VALUES ('orchestration_v2_projection_provider_threads', ${index}, ${stat})`;
   }
@@ -2770,7 +2770,9 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       "provider_threads",
       [
         "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
-        "provider_threads_session_idx (provider_session_id=?)",
+        // A shared session can hold every provider thread of the server: read no row of either table.
+        "SEARCH shared USING COVERING INDEX orchestration_v2_projection_provider_threads_session_idx (provider_session_id=?)",
+        "USING COVERING INDEX orchestration_v2_projection_subagents_provider_thread_idx (provider_thread_id=? AND thread_id=?)",
         ...unsettledTaskSeeks,
       ],
     ],
