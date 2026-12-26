@@ -8,7 +8,8 @@ import {
   WorkLogIconSlot,
   WorkLogPressable,
 } from "./work-log-layout";
-import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
+import { QuestionAnswerHistory, QuestionAnswerText } from "./QuestionAnswerHistory";
+import { withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { McpSignInSheet, type McpSignInTarget } from "./McpSignInSheet";
 import {
   CommandOutputNotice,
@@ -1609,10 +1610,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </View>
             ) : answerPreview ? (
               <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
-                <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
+                <QuestionAnswerText
+                  numberOfLines={1}
+                  className="shrink text-sm text-foreground-muted"
+                >
                   {displayText}
-                </Text>
-                <Text
+                </QuestionAnswerText>
+                <QuestionAnswerText
                   numberOfLines={1}
                   className={cn(
                     "max-w-[50%] text-sm",
@@ -1620,14 +1624,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   )}
                 >
                   {answerPreview}
-                </Text>
+                </QuestionAnswerText>
               </View>
             ) : (
               <WorkLogLabel
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
                 wrap={expandedRetry}
               >
-                {displayText}
+                {answer ? withTextDirectionMark(displayText) : displayText}
               </WorkLogLabel>
             )}
           </>
