@@ -113,16 +113,35 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/web/*
+            /apps/web/package.json
+            /apps/web/deps/
+            !/apps/server/*
+            /apps/server/package.json
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/docs/*
+            !/evals/*
+            /evals/package.json
+            !/infra/*/*
+            /infra/*/package.json
+            !/native/*
+            /native/apple-speech/
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/mobile...
+          install-args: --filter=@t3tools/mobile...
 
       - name: Expose pnpm
         run: |
@@ -135,23 +154,39 @@ jobs:
         working-directory: apps/mobile
         run: |
           mkdir -p "$RUNNER_TEMP/fp/head" "$RUNNER_TEMP/fp/base"
-          for platform in ios android; do
-            npx expo-updates fingerprint:generate --platform "$platform" > "$RUNNER_TEMP/fp/head/$platform.json"
-          done
+          npx expo-updates fingerprint:generate --platform ios > "$RUNNER_TEMP/fp/head/ios.json" &
+          pid_ios=$!
+          npx expo-updates fingerprint:generate --platform android > "$RUNNER_TEMP/fp/head/android.json" &
+          pid_android=$!
+          wait "$pid_ios"
+          wait "$pid_android"
 
       - name: Fingerprint base
         env:
           BASE_SHA: ${{ needs.detect.outputs.base_sha }}
         run: |
+          needs_install=false
+          if ! git diff --quiet "$BASE_SHA" HEAD -- \
+            pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs patches/ apps/mobile/deps/ \
+            ':(glob)**/package.json'; then
+            needs_install=true
+          fi
           git checkout --quiet "$BASE_SHA"
-          # Re-sync node_modules to the base commit's lockfile before
-          # fingerprinting — a dep-changing PR must not fingerprint the base
-          # against head's installed packages.
-          pnpm install --filter=@t3tools/mobile...
+          if [ "$needs_install" = "true" ]; then
+            # Re-sync node_modules to the base commit's lockfile before
+            # fingerprinting — a dep-changing PR must not fingerprint the base
+            # against head's installed packages.
+            pnpm install --filter=@t3tools/mobile... --prefer-offline
+          else
+            echo "Install inputs unchanged; reusing node_modules for the base fingerprint."
+          fi
           cd apps/mobile
-          for platform in ios android; do
-            npx expo-updates fingerprint:generate --platform "$platform" > "$RUNNER_TEMP/fp/base/$platform.json"
-          done
+          npx expo-updates fingerprint:generate --platform ios > "$RUNNER_TEMP/fp/base/ios.json" &
+          pid_ios=$!
+          npx expo-updates fingerprint:generate --platform android > "$RUNNER_TEMP/fp/base/android.json" &
+          pid_android=$!
+          wait "$pid_ios"
+          wait "$pid_android"
 
       - id: compare
         name: Compare fingerprints

@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import {
   buildCommitUrl,

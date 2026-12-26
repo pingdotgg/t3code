@@ -4,7 +4,7 @@ import {
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   type ComposerContextId,
   type ReviewCommentContextRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
 
 import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {

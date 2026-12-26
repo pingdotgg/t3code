@@ -1,12 +1,11 @@
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
-  OrchestrationProjectShell,
-  ServerProvider,
-  ProviderDriverKind,
-  ProviderInstanceId,
   OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   resolveSubagentMetadata,
   subagentCardPreview,

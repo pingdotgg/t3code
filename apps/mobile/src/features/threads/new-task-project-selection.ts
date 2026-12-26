@@ -5,7 +5,9 @@ import {
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";

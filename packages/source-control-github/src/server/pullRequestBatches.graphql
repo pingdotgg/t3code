@@ -24,14 +24,6 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
       name
     }
   }
-  latestReviews(first: 20) {
-    nodes {
-      state
-      author {
-        login
-      }
-    }
-  }
   commits(last: 1) {
     nodes {
       commit {
@@ -43,10 +35,22 @@ fragment PullRequestSummaryFieldsBase on PullRequest {
   }
 }
 
+# GitHub charges for a connection once per place that selects it, so the reviews are written out
+# whole here and in the legacy variant, which has no `isMinimized`, and not split over fragments.
 fragment PullRequestSummaryFields on PullRequest {
   ...PullRequestSummaryFieldsBase
   latestReviews(first: 20) {
     nodes {
+      state
+      isMinimized
+      author {
+        login
+      }
+    }
+  }
+  latestOpinionatedReviews(first: 20) {
+    nodes {
+      state
       isMinimized
     }
   }
@@ -64,6 +68,19 @@ query PullRequestSummaryLegacy($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFieldsBase
+      latestReviews(first: 20) {
+        nodes {
+          state
+          author {
+            login
+          }
+        }
+      }
+      latestOpinionatedReviews(first: 20) {
+        nodes {
+          state
+        }
+      }
     }
   }
 }

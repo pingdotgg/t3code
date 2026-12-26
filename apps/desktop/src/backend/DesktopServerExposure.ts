@@ -5,11 +5,13 @@ import {
 import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
 import {
   DesktopServerExposureModeSchema,
-  type AdvertisedEndpoint,
-  type AdvertisedEndpointProvider,
   type DesktopServerExposureMode,
   type DesktopServerExposureState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
+import type {
+  AdvertisedEndpoint,
+  AdvertisedEndpointProvider,
+} from "@t3tools/contracts/remoteAccess";
 import { isTailscaleIpv4Address, readTailscaleStatus } from "@t3tools/tailscale";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";

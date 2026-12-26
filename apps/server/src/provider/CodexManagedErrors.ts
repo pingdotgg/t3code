@@ -126,6 +126,12 @@ export function classifyCodexManagedError(value: unknown) {
         message:
           "Codex sent an input item that ChatGPT sharing does not support. Use another provider for this request.",
       };
+    if (text.includes("subscription sharing supports text, image, and file input."))
+      return {
+        ...failure,
+        message:
+          "ChatGPT sharing supports text, images, and files. Remove unsupported content or use another provider.",
+      };
   }
   return failure;
 }

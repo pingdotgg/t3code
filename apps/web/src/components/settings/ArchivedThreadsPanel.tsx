@@ -1,6 +1,6 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";

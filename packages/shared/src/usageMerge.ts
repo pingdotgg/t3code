@@ -1,13 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
   type UsageBucket,
   type UsageProviderKind,
   type UsageSource,
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;
@@ -340,6 +340,82 @@ function bucketTokens(bucket: UsageBucket): number {
 
 export function isCompatibleUsageContractVersion(version: number, expected: number): boolean {
   return version >= USAGE_MERGE_COMPATIBLE_SINCE && version <= expected;
+}
+
+interface ProviderSpend {
+  readonly usd: number;
+  readonly t3Usd: number;
+}
+
+/** What one computer's own history adds up to. Environments that read the same folder are one. */
+export interface ComputerUsage {
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** Only providers whose history could be read, even if there was none, and the part T3 Code ran. */
+  readonly spend: ReadonlyMap<UsageProviderKind, ProviderSpend>;
+}
+
+/** Each computer's cost by provider, counting every folder once as `mergeUsage` does. */
+export function usageByComputer(
+  environments: readonly EnvironmentUsage[],
+  expectedContractVersion: number,
+): ReadonlyArray<ComputerUsage> {
+  const current = environments.filter(({ summary }) =>
+    isCompatibleUsageContractVersion(summary.contractVersion, expectedContractVersion),
+  );
+  const sourceKey = sourceIdentity(
+    current.flatMap(({ summary }) => summary.sources.map(({ fingerprint }) => fingerprint)),
+  );
+  const { ownerScanByFingerprint, supplementalBucketsByEnvironment, sessionsByFingerprint } =
+    claimSources(current, sourceKey);
+  let computers: Array<{
+    readonly environmentIds: EnvironmentId[];
+    readonly folders: Set<string>;
+    readonly spend: Map<UsageProviderKind, ProviderSpend>;
+  }> = [];
+  const add = (
+    spend: Map<UsageProviderKind, ProviderSpend>,
+    provider: UsageProviderKind,
+    more: ProviderSpend,
+  ) => {
+    const known = spend.get(provider) ?? { usd: 0, t3Usd: 0 };
+    spend.set(provider, { usd: known.usd + more.usd, t3Usd: known.t3Usd + more.t3Usd });
+  };
+  for (const environment of current) {
+    const read = environment.summary.sources.filter(({ status }) => status !== "failed");
+    const computer = {
+      environmentIds: [environment.environmentId],
+      // Cursor's usage belongs to an account, which several computers can share.
+      folders: new Set(
+        read.flatMap(({ fingerprint }) =>
+          fingerprint.provider === "cursor" ? [] : [sourceKey(fingerprint)],
+        ),
+      ),
+      spend: new Map<UsageProviderKind, ProviderSpend>(
+        read.map(({ fingerprint }) => [fingerprint.provider, { usd: 0, t3Usd: 0 }]),
+      ),
+    };
+    const { buckets } = ownedContribution(
+      environment,
+      ownerScanByFingerprint,
+      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+      sessionsByFingerprint,
+      sourceKey,
+    );
+    for (const { provider, costUsd, t3CostUsd = 0 } of buckets) {
+      add(computer.spend, provider, { usd: costUsd, t3Usd: t3CostUsd });
+    }
+    const shared = computers.filter(({ folders }) =>
+      [...folders].some((folder) => computer.folders.has(folder)),
+    );
+    computers = computers.filter((known) => !shared.includes(known));
+    for (const known of shared) {
+      computer.environmentIds.unshift(...known.environmentIds);
+      for (const folder of known.folders) computer.folders.add(folder);
+      for (const [provider, spend] of known.spend) add(computer.spend, provider, spend);
+    }
+    computers.push(computer);
+  }
+  return computers;
 }
 
 const EMPTY_MERGED: MergedUsage = {

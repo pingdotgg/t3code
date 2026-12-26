@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 
 // 20 on 2026-12-13; a stray import() once made it 30. Raise it only for a split you meant.
 const maxEagerChunks = 24;

@@ -14,6 +14,10 @@ import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
+import {
+  allocationSelection,
+  type ManagedEndpointAllocation,
+} from "./ManagedEndpointAllocations.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
@@ -141,6 +145,17 @@ export class EnvironmentLinks extends Context.Service<
       readonly userId: string;
       readonly environmentId: string;
     }) => Effect.Effect<RelayLinkedEnvironmentRecord | null, EnvironmentLinkLookupPersistenceError>;
+    /** One query for connect and status, which need both rows on every call. */
+    readonly getWithAllocationForUser: (input: {
+      readonly userId: string;
+      readonly environmentId: string;
+    }) => Effect.Effect<
+      {
+        readonly link: RelayLinkedEnvironmentRecord;
+        readonly allocation: ManagedEndpointAllocation | null;
+      } | null,
+      EnvironmentLinkLookupPersistenceError
+    >;
     /** Narrow by user or proven key: a public environment id alone does not authorize access to its links. */
     readonly findActiveManagedForEnvironment: (input: {
       readonly environmentId: string;
@@ -188,6 +203,40 @@ export function agentAwarenessDeliveryUserKeyCondition(input: {
     ),
     eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
   );
+}
+
+const linkSelection = {
+  environmentId: relayEnvironmentLinks.environmentId,
+  environmentLabel: relayEnvironmentLinks.environmentLabel,
+  environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
+  endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
+  endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
+  endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
+  createdAt: relayEnvironmentLinks.createdAt,
+};
+
+const whereActiveLink = (input: { readonly userId: string; readonly environmentId: string }) =>
+  and(
+    eq(relayEnvironmentLinks.userId, input.userId),
+    eq(relayEnvironmentLinks.environmentId, input.environmentId),
+    isNull(relayEnvironmentLinks.revokedAt),
+  );
+
+function toLinkedEnvironment(
+  row: Pick<typeof relayEnvironmentLinks.$inferSelect, keyof typeof linkSelection>,
+): RelayLinkedEnvironmentRecord {
+  return {
+    environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
+    label: row.environmentLabel.trim().length > 0 ? row.environmentLabel : row.environmentId,
+    endpoint: {
+      httpBaseUrl: row.endpointHttpBaseUrl,
+      wsBaseUrl: row.endpointWsBaseUrl,
+      providerKind:
+        row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
+    },
+    environmentPublicKey: row.environmentPublicKey,
+    linkedAt: row.createdAt,
+  };
 }
 
 const make = Effect.gen(function* () {
@@ -356,45 +405,12 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
       });
       return yield* db
-        .select({
-          environmentId: relayEnvironmentLinks.environmentId,
-          environmentLabel: relayEnvironmentLinks.environmentLabel,
-          environmentPublicKey: relayEnvironmentLinks.environmentPublicKey,
-          endpointHttpBaseUrl: relayEnvironmentLinks.endpointHttpBaseUrl,
-          endpointWsBaseUrl: relayEnvironmentLinks.endpointWsBaseUrl,
-          endpointProviderKind: relayEnvironmentLinks.endpointProviderKind,
-          createdAt: relayEnvironmentLinks.createdAt,
-        })
+        .select(linkSelection)
         .from(relayEnvironmentLinks)
-        .where(
-          and(
-            eq(relayEnvironmentLinks.userId, input.userId),
-            eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            isNull(relayEnvironmentLinks.revokedAt),
-          ),
-        )
+        .where(whereActiveLink(input))
         .limit(1)
         .pipe(
-          Effect.map((rows) => {
-            const row = rows[0];
-            return row
-              ? {
-                  environmentId: row.environmentId as RelayClientEnvironmentRecord["environmentId"],
-                  label:
-                    row.environmentLabel.trim().length > 0
-                      ? row.environmentLabel
-                      : row.environmentId,
-                  endpoint: {
-                    httpBaseUrl: row.endpointHttpBaseUrl,
-                    wsBaseUrl: row.endpointWsBaseUrl,
-                    providerKind:
-                      row.endpointProviderKind as RelayClientEnvironmentRecord["endpoint"]["providerKind"],
-                  },
-                  environmentPublicKey: row.environmentPublicKey,
-                  linkedAt: row.createdAt,
-                }
-              : null;
-          }),
+          Effect.map((rows) => (rows[0] ? toLinkedEnvironment(rows[0]) : null)),
           Effect.mapError(
             (cause) =>
               new EnvironmentLinkLookupPersistenceError({
@@ -405,6 +421,44 @@ const make = Effect.gen(function* () {
           ),
         );
     }),
+
+    getWithAllocationForUser: Effect.fn("relay.environment_links.get_with_allocation_for_user")(
+      function* (input) {
+        yield* Effect.annotateCurrentSpan({
+          "relay.environment_id": input.environmentId,
+        });
+        return yield* db
+          .select({ link: linkSelection, allocation: allocationSelection })
+          .from(relayEnvironmentLinks)
+          .leftJoin(
+            relayManagedEndpointAllocations,
+            and(
+              eq(relayManagedEndpointAllocations.userId, relayEnvironmentLinks.userId),
+              eq(
+                relayManagedEndpointAllocations.environmentId,
+                relayEnvironmentLinks.environmentId,
+              ),
+            ),
+          )
+          .where(whereActiveLink(input))
+          .limit(1)
+          .pipe(
+            Effect.map((rows) =>
+              rows[0]
+                ? { link: toLinkedEnvironment(rows[0].link), allocation: rows[0].allocation }
+                : null,
+            ),
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentLinkLookupPersistenceError({
+                  userId: input.userId,
+                  environmentId: input.environmentId,
+                  cause,
+                }),
+            ),
+          );
+      },
+    ),
 
     findActiveManagedForEnvironment: Effect.fn(
       "relay.environment_links.find_active_managed_for_environment",

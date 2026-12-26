@@ -1,6 +1,6 @@
 import * as Path from "effect/Path";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
-import { OpenCode } from "@opencode/client/effect";
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { Event, OpenCode } from "@opencode/client/effect";
 import { OpenCodeEvent } from "@opencode/protocol/groups/event";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -78,11 +78,13 @@ const decodeCompactionEvent = (text: string) =>
 const decodeEnvelope = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
+      id: Schema.optional(Schema.Unknown),
       type: Schema.String,
       data: Schema.optional(Schema.Struct({ sessionID: Schema.optional(Schema.String) })),
     }),
   ),
 );
+const decodeEventId = Schema.decodeUnknownOption(Event.ID);
 
 // Rejected stream frames can be frequent when the server introduces new event types.
 const undecodable = Effect.fnUntraced(function* (data: string) {
@@ -100,6 +102,10 @@ const undecodable = Effect.fnUntraced(function* (data: string) {
       type: "unreadable.execution.ended",
       executionType: type,
       sessionID,
+      eventID:
+        envelope._tag === "Some"
+          ? Option.getOrUndefined(decodeEventId(envelope.value.id))
+          : undefined,
     });
   }
   if (type === "session.execution.started" && sessionID !== undefined) {

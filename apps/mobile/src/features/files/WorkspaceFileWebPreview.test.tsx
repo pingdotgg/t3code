@@ -26,6 +26,7 @@ vi.mock("react-native", () => {
     Linking: { openURL },
   };
 });
+vi.mock("expo-file-system", () => ({ File: vi.fn() }));
 vi.mock("react-native-webview", () => ({
   WebView: (props: LoadHandlers & { readonly onShouldStartLoadWithRequest: ShouldStartLoad }) => {
     webView.shouldStartLoad = props.onShouldStartLoadWithRequest;

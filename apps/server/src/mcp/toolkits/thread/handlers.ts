@@ -2,14 +2,16 @@ import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
   type CommandId,
-  type ProviderUserInputAnswers,
   type RuntimeRequestId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
   type RunId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2Command,
-} from "@t3tools/contracts";
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2Command,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -130,7 +132,9 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
   threadId?: ThreadId | undefined;
   requestId: RuntimeRequestId;
 }) {
-  const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"]);
+  const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"], {
+    turnItemRequestIds: [input.requestId],
+  });
   const request = context.projection.runtimeRequests.find(
     (request) => request.id === input.requestId && request.kind === "user_input",
   );
@@ -341,7 +345,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
-          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
+          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"], {
+            runtimeRequestStatuses: ["pending"],
+          });
           return {
             requestIds: projection.runtimeRequests
               .filter((request) => request.kind === "user_input" && request.status === "pending")
@@ -477,7 +483,23 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             }));
           }
           case "promote_to_steer": {
-            const targetRunId = yield* required(input.targetRunId, "targetRunId");
+            const { targetRunId } = input;
+            if (targetRunId === undefined) {
+              const { threads, projection } = yield* readThread(input.threadId);
+              const steered = yield* threads
+                .steerQueuedRun({
+                  threadId: projection.thread.id,
+                  commandId: yield* newCommandId(),
+                  queuedRunId: runId,
+                })
+                .pipe(Effect.mapError(dispatchFailure));
+              if (steered) return { delivery: "steered" as const };
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message:
+                  "The thread has no running turn that can take this message now, so it stays queued.",
+              });
+            }
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
               type: "queued-message.promote-to-steer",

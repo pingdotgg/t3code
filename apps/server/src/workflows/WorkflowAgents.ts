@@ -1,9 +1,9 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@t3tools/contracts";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Digest is effectful; a sync hash keeps agentMessageId a plain function.
+import * as NodeCrypto from "node:crypto";
+
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -14,7 +14,12 @@ import type { IssueAddress } from "./WorkflowForge.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
-  { reason: Schema.String, final: Schema.optional(Schema.Boolean) },
+  {
+    reason: Schema.String,
+    final: Schema.optional(Schema.Boolean),
+    /** A read that saw the turn at work before it failed: the failure continues no earlier one. */
+    reached: Schema.optional(Schema.Boolean),
+  },
 ) {
   override get message(): string {
     return this.reason;
@@ -51,13 +56,16 @@ export type AgentTurn = typeof AgentTurn.Type;
 export const AgentResult = Schema.Struct({
   /**
    * How the turn ended. `stopped` is someone ending it on purpose, which is not a reason to try
-   * again; `failed` is the turn dying underneath the agent.
+   * again; `failed` is the turn dying underneath the agent. `unreadable` means the turn failed
+   * but its cause could not be read.
    */
-  ending: Schema.Literals(["completed", "failed", "stopped"]),
+  ending: Schema.Literals(["completed", "failed", "stopped", "unreadable"]),
   detail: Schema.String,
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /** The turn failed on a provider usage limit, which a try at once only meets again. */
+  usageLimited: Schema.optional(Schema.Boolean),
 });
 export type AgentResult = typeof AgentResult.Type;
 
@@ -72,6 +80,13 @@ export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
 
 /** Where agent steps run. The server implements it with threads; tests stand in for it. */
+/**
+ * Thread, message and command ids all derive from the step's key, so a start that is asked for
+ * again after a crash finds the turn it already started.
+ */
+export const agentMessageId = (key: string) =>
+  `workflow:${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
+
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
@@ -106,8 +121,8 @@ export class WorkflowAgents extends Context.Service<
       options?: { readonly quiet?: Duration.Duration | undefined },
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
     /**
-     * Stop whatever the thread is doing, when its run is cancelled. `ended` when there was nothing
-     * to stop: the turn had already ended.
+     * Stop whatever the thread is doing, for `reason`, which its thread shows, or because its run
+     * was cancelled. `ended` when there was nothing to stop: the turn had already ended.
      */
     readonly interrupt: (
       thread: {
@@ -116,7 +131,7 @@ export class WorkflowAgents extends Context.Service<
         /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
         readonly turnId?: string | undefined;
       },
-      options?: { readonly once?: boolean },
+      options?: { readonly once?: boolean; readonly reason?: string },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }
 >()("t3/workflows/WorkflowAgents") {}

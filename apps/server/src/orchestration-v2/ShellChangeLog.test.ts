@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ApplicationStoredEvent } from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
@@ -107,6 +108,7 @@ describe("planShellResume", () => {
     after: number,
     head: number,
     rawPayloadBytes = 0,
+    subagentThreadIds: ReadonlyArray<string> = [],
   ) =>
     planShellResume(
       {
@@ -117,6 +119,7 @@ describe("planShellResume", () => {
       },
       after,
       head,
+      Effect.succeed(subagentThreadIds.map((id) => ThreadId.make(id))),
     );
 
   it.effect("replays changed rows across short and long gaps with few keys", () =>
@@ -153,7 +156,7 @@ describe("planShellResume", () => {
 
   it.effect("takes a snapshot when the log cannot vouch for the cursor", () =>
     Effect.gen(function* () {
-      const log = makeShellChangeLog(1_000);
+      const log = makeShellChangeLog(40);
       // Over the event replay's budget, so only the log can avoid a snapshot.
       const overBudget = (after: number, head: number) =>
         plan(log, after, head, Number.MAX_SAFE_INTEGER).pipe(Effect.map((resume) => resume.kind));
@@ -161,24 +164,47 @@ describe("planShellResume", () => {
 
       // One more changed key than the cap: the oldest was evicted.
       log.record(
-        Array.from({ length: 1_001 }, (_, index) =>
+        Array.from({ length: 41 }, (_, index) =>
           threadEvent(index + 1, `thread:${index}`, "run.updated"),
         ),
       );
-      expect(yield* overBudget(0, 1_001)).toBe("snapshot");
-      expect(yield* overBudget(1, 1_001)).toBe("changes");
+      expect(yield* overBudget(0, 41)).toBe("snapshot");
+      expect(yield* overBudget(1, 41)).toBe("changes");
       // A commit the database holds and the log has not recorded.
-      expect(yield* overBudget(1, 1_002)).toBe("snapshot");
+      expect(yield* overBudget(1, 42)).toBe("snapshot");
 
       // A sequence the log never saw, and one it saw twice.
-      log.record([threadEvent(1_003, "thread:0", "run.updated")]);
-      expect(yield* overBudget(1_001, 1_003)).toBe("snapshot");
-      expect(yield* overBudget(1_002, 1_003)).toBe("changes");
-      log.record([threadEvent(1_003, "thread:1", "run.updated")]);
-      expect(yield* overBudget(1_002, 1_003)).toBe("snapshot");
+      log.record([threadEvent(43, "thread:0", "run.updated")]);
+      expect(yield* overBudget(41, 43)).toBe("snapshot");
+      expect(yield* overBudget(42, 43)).toBe("changes");
+      log.record([threadEvent(43, "thread:1", "run.updated")]);
+      expect(yield* overBudget(42, 43)).toBe("snapshot");
 
       // A cursor past the log's head.
-      expect(yield* overBudget(1_004, 1_010)).toBe("snapshot");
+      expect(yield* overBudget(44, 50)).toBe("snapshot");
+    }),
+  );
+
+  it.effect("counts only the rows a client would get toward the cap", () =>
+    Effect.gen(function* () {
+      const children = Array.from({ length: 200 }, (_, index) => `child:${index}`);
+      const log = makeShellChangeLog();
+      log.record([
+        ...Array.from({ length: 50 }, (_, index) =>
+          threadEvent(index + 1, `thread:${index}`, "run.updated"),
+        ),
+        ...children.map((threadId, index) => threadEvent(index + 51, threadId, "message.updated")),
+      ]);
+      const resume = (head: number, subagentThreadIds: ReadonlyArray<string>) =>
+        plan(log, 0, head, Number.MAX_SAFE_INTEGER, subagentThreadIds).pipe(
+          Effect.map(({ kind }) => kind),
+        );
+      expect(yield* resume(250, children)).toBe("changes");
+      // An archived child is no longer filtered, so its row is the 51st.
+      expect(yield* resume(250, children.slice(1))).toBe("snapshot");
+
+      log.record([threadEvent(251, "thread:50", "run.updated")]);
+      expect(yield* resume(251, children)).toBe("snapshot");
     }),
   );
 });

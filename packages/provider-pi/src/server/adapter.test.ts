@@ -2,23 +2,24 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CheckpointId,
-  ChatAttachmentId,
   EnvironmentId,
   MessageId,
   NodeId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-  type ChatAttachment,
-  type ModelSelection,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2UserInputQuestion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -1032,7 +1033,7 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "adopts the run's provider thread identity instead of minting a second row",
+    "adopts the run's provider thread identity even when Pi starts slowly",
     Effect.gen(function* () {
       const { fake, harness } = yield* openPiSession();
       const now = yield* DateTime.now;
@@ -1053,9 +1054,17 @@ describe("PiAdapter", () => {
         createdAt: now,
         updatedAt: now,
       };
-      const thread = yield* harness.ensureThread({ existingProviderThread: placeholder });
+      fake.deferNextState();
+      const registering = yield* harness
+        .ensureThread({ existingProviderThread: placeholder })
+        .pipe(Effect.forkChild);
+      yield* fake.takeRequest("get_state");
+      yield* TestClock.adjust(Duration.seconds(20));
+      const sessionFile = (yield* Path.Path).resolve(FAKE_SESSION_FILE);
+      yield* fake.resolveDeferredState(recordedIdleState(sessionFile));
+      const thread = yield* Fiber.join(registering);
       assert.equal(thread.currentProviderThread().id, placeholder.id);
-      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, FAKE_SESSION_FILE);
+      assert.equal(thread.currentProviderThread().nativeThreadRef?.nativeId, sessionFile);
       assert.isEmpty(fake.requestsOf("new_session"));
       assert.equal(
         (yield* harness.awaitEventOf("provider_thread.updated")).providerThread.id,

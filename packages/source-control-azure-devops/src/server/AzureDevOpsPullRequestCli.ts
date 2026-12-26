@@ -12,7 +12,7 @@ import type {
   PullRequestLabel,
   PullRequestListState,
   PullRequestMergeMethod,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 
 import { sortChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 

@@ -7,7 +7,8 @@ import {
   type ConnectMcpApprovalCall,
   ConnectMcpApprovalUnavailableError,
 } from "@t3tools/client-runtime/state/connectMcpApproval";
-import { type AuthMcpApprovalDetails, EnvironmentId } from "@t3tools/contracts";
+import type { AuthMcpApprovalDetails } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { getMessages, msg, T, useGT } from "gt-react";

@@ -1,15 +1,15 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
-import {
-  ProjectId,
-  type PullRequestCheck,
-  type PullRequestComment,
-  type PullRequestDetail,
-  type PullRequestDetailView,
-  type PullRequestReviewThread,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestCheck,
+  PullRequestComment,
+  PullRequestDetail,
+  PullRequestDetailView,
+  PullRequestReviewThread,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 import {
   formatComposerContextReference,
@@ -534,7 +534,8 @@ describe("asking about a change rather than working on it", () => {
     isDraft: false,
   };
 
-  it("puts the reader's request in the composer and the selected lines in chips", () => {
+  it("puts the reader's whole request in the composer and the selected lines in chips", () => {
+    const request = `what is this for? ${"x".repeat(1_000)}`;
     const comment = {
       id: "pull-request-selection:page.tsx:12:18",
       sectionId: "pull-request:42",
@@ -543,15 +544,15 @@ describe("asking about a change rather than working on it", () => {
       startIndex: 11,
       endIndex: 17,
       rangeLabel: "L12-L18",
-      text: "what is this for?",
+      text: request,
       diff: "+const answer = 42;",
     };
     const handoff = buildAddSelectionToAgentHandoff({
       ...base,
       comment,
-      request: "what is this for?",
+      request,
     });
-    expect(handoff.prompt).toBe("what is this for?");
+    expect(handoff.prompt).toBe(request);
     expect(handoff.reviewComments.map((entry) => entry.filePath)).toEqual([
       "PR #42",
       "apps/web/src/page.tsx",

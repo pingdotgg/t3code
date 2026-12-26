@@ -11,9 +11,6 @@
     "./server/usage": "./src/server/usage.ts",
     "./testing": "./src/testing.ts"
   },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-  },
   "dependencies": {
     "@muse-code/sdk": "1.4.6",
     "@t3tools/contracts": "workspace:*",

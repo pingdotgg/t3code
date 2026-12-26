@@ -714,6 +714,16 @@ export function readAloudSentenceStart(text: string, at: number) {
   return at - start > MAX_LEAD_IN ? at : start;
 }
 
+/** Where each sentence of `text` ends, after the space that follows it; the last is its length. */
+export function readAloudSentenceEnds(text: string) {
+  const ends: number[] = [];
+  for (const match of text.matchAll(RESTART_END)) {
+    const end = match.index + match[0].length;
+    if (end < text.length && text.slice(ends.at(-1) ?? 0, end).trim()) ends.push(end);
+  }
+  return [...ends, text.length];
+}
+
 export function splitReadAloudText(text: string, limit = 3500) {
   return splitReadAloudSpans(text, limit).map((span) => span.text);
 }

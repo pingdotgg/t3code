@@ -1,10 +1,7 @@
-import {
-  IssueTrackerKind,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ProjectId,
-  PullRequestOperationError,
-  type PullRequestRef,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { PullRequestOperationError, type PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "@effect/vitest";
 
 import { SshConnectionProfile } from "../src/connection/catalog.ts";
