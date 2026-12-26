@@ -1224,6 +1224,8 @@ function legacyPullRequestLink(
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
+/** Saving a checkpoint normally takes about a second, so Send now rarely has to drop one. */
+const SEND_NOW_CAPTURE_GRACE = Duration.seconds(5);
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -4469,6 +4471,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
     (effect) => Effect.ignore(effect),
   );
+
+  // Send now puts starting ahead of the last turn's checkpoint, which a busy machine can take
+  // minutes to save. Dropping the capture costs that turn its diff and file restore.
+  const sendNowWaits = yield* FiberMap.make<ThreadId>();
+  const startPastSlowCapture = Effect.fn("Orchestrator.startPastSlowCapture")(function* (
+    threadId: ThreadId,
+    queuedRunId: RunId,
+  ) {
+    const capturingRun = Effect.gen(function* () {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+      const latest = latestStartedRun(runs);
+      const stillWaiting = runs.some(
+        (run) => run.id === queuedRunId && run.status === "queued" && run.queueHeld !== true,
+      );
+      if (latest === undefined || !stillWaiting) return;
+      return (yield* awaitsCheckpointCapture(latest)) ? latest : undefined;
+    });
+    const run = yield* capturingRun;
+    if (run === undefined || run.completedAt === null) return;
+    const dropAt = DateTime.addDuration(run.completedAt, SEND_NOW_CAPTURE_GRACE);
+    const remaining = DateTime.toEpochMillis(dropAt) - DateTime.toEpochMillis(yield* DateTime.now);
+    yield* threadDispatch
+      .withLock(
+        threadId,
+        Effect.gen(function* () {
+          if ((yield* capturingRun)?.id !== run.id) return;
+          const cancelled = yield* effectOutbox.cancelUnsettled({
+            threadId,
+            effectTypes: ["checkpoint.capture"],
+            reason: "Send now started the next message before this checkpoint was saved.",
+          });
+          yield* effectOutbox.signalCancellations(cancelled);
+          yield* startNextQueuedRun(threadId, { userStarted: true, queuedRunId });
+        }),
+      )
+      .pipe(
+        Effect.delay(Math.max(0, remaining)),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to start a message past a slow checkpoint", {
+            threadId,
+            cause,
+          }),
+        ),
+        FiberMap.run(sendNowWaits, threadId),
+      );
+  });
 
   const awaitActiveSteerDelivery = Effect.fn("Orchestrator.awaitActiveSteerDelivery")(
     function* (
@@ -20521,6 +20569,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
+      if (command.type === "queued-run.start") {
+        yield* mapDispatchError(command)(startPastSlowCapture(command.threadId, command.runId));
+      }
     }
     if (
       command.type === "notification.delivery.accept" ||
@@ -21068,8 +21119,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // not hold up another thread's.
   const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
 
-  // A failed capture writes no run update, so react again once it gives up; a successful one
-  // repeats the update itself.
+  // A failed or dropped capture writes no run update, so react again once it gives up; a
+  // successful one repeats the update itself.
   const failedCaptureWaits = yield* FiberMap.make<RunId>();
   const reactAfterFailedCapture = (stored: OrchestrationV2StoredEvent): Effect.Effect<void> => {
     if (stored.event.type !== "run.updated") return Effect.void;
@@ -21078,7 +21129,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return effectOutbox.awaitSettled(captureId).pipe(
       Effect.andThen(effectOutbox.get(captureId)),
       Effect.flatMap((capture) =>
-        Option.exists(capture, (effect) => effect.status === "failed")
+        Option.exists(
+          capture,
+          (effect) => effect.status === "failed" || effect.status === "cancelled",
+        )
           ? threadReactions.run(threadId, handleRunUpdate(stored, true))
           : Effect.void,
       ),
