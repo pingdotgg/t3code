@@ -211,7 +211,9 @@ describe("Antigravity Auto", () => {
           Arguments: { name: "preview_status", arguments: {} },
         }),
       ]) {
-        expect(antigravityPermissionDisposition(policy, t3Call, "auto")).toBe("allow");
+        for (const mode of ["auto", "plan"]) {
+          expect(antigravityPermissionDisposition(policy, t3Call, mode)).toBe("allow");
+        }
         expect(
           antigravityPermissionDisposition(
             { ...policy, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } },

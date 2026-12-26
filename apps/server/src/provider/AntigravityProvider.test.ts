@@ -29,6 +29,7 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
+  type RememberedRuntimeModes,
 } from "./AntigravityProvider.ts";
 import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
 
@@ -153,11 +154,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
-    readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
-    readonly rememberedAccountEmail?: string;
+    readonly rememberedRuntimeModes?: RememberedRuntimeModes;
   } = {},
 ) {
-  const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
+  const savedRuntimeModes = yield* Ref.make<ReadonlyArray<RememberedRuntimeModes>>([]);
   const initialProbe = yield* Deferred.make<EffectAcpSchema.InitializeResponse, ProbeError>();
   const probeCalls = yield* Ref.make(0);
   const safetyCalls = yield* Ref.make(0);
@@ -174,15 +174,6 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
-        : {}),
-      ...(options.rememberedAccountEmail
-        ? {
-            rememberedMetadata: {
-              version: null,
-              slashCommands: [],
-              accountEmail: options.rememberedAccountEmail,
-            },
-          }
         : {}),
       rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
@@ -383,7 +374,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* harness.provider.onSessionStarted(startedWithAuto);
       yield* harness.provider.onSignedOut;
       expect(yield* supportedModes).toEqual(withoutAuto);
-      expect(yield* Ref.get(harness.savedRuntimeModes)).toEqual([
+      expect((yield* Ref.get(harness.savedRuntimeModes)).map((saved) => saved.modes)).toEqual([
         withAuto,
         withoutAuto,
         withAuto,
@@ -392,23 +383,34 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         withoutAuto,
       ]);
 
-      // A restart offers what the last session advertised before any session starts.
-      const restarted = yield* makeHarness({
-        rememberedRuntimeModes: withAuto,
-        rememberedAccountEmail: "first@example.com",
-        readAccountEmail: Ref.get(email),
-      });
-      yield* restarted.initialize;
-      expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
-        auth: { email: "second@example.com" },
-        supportedRuntimeModes: withAuto,
-      });
-      // The account changed while T3 was closed, so the saved Auto is not the new account's.
-      yield* restarted.provider.onSessionStarted(degraded);
-      expect((yield* restarted.provider.snapshot.getSnapshot).supportedRuntimeModes).toEqual(
-        withoutAuto,
-      );
-      expect(yield* Ref.get(restarted.savedRuntimeModes)).toEqual([withoutAuto]);
+      // A restart offers the saved modes, and only a session of the account that confirmed them keeps Auto.
+      for (const { confirmedBy, expected } of [
+        { confirmedBy: ["first@example.com"], expected: withoutAuto },
+        { confirmedBy: ["first@example.com", "second@example.com"], expected: withAuto },
+      ]) {
+        const previousRun = yield* makeHarness({ readAccountEmail: Ref.get(email) });
+        yield* previousRun.initialize;
+        for (const account of confirmedBy) {
+          yield* Ref.set(email, account);
+          yield* previousRun.provider.onSessionStarted(startedWithAuto);
+        }
+        yield* Ref.set(email, "second@example.com");
+        yield* previousRun.provider.snapshot.refresh;
+        const saved = (yield* Ref.get(previousRun.savedRuntimeModes)).at(-1)!;
+        const restarted = yield* makeHarness({
+          rememberedRuntimeModes: saved,
+          readAccountEmail: Ref.get(email),
+        });
+        yield* restarted.initialize;
+        expect(yield* restarted.provider.snapshot.getSnapshot).toMatchObject({
+          auth: { email: "second@example.com" },
+          supportedRuntimeModes: withAuto,
+        });
+        yield* restarted.provider.onSessionStarted(degraded);
+        expect((yield* restarted.provider.snapshot.getSnapshot).supportedRuntimeModes).toEqual(
+          expected,
+        );
+      }
     }),
   );
 
