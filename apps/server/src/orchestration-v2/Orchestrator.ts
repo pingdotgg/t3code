@@ -7295,8 +7295,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: { ...node, status: "cancelled", completedAt: now },
         });
-        // The run is over before its provider turn ends, so turn finalization skips the capture.
-        if (node.id === run.rootNodeId && node.checkpointScopeId !== null) {
+        if (node.id !== run.rootNodeId) continue;
+        // The run is over before its provider turn ends, so turn finalization adds neither the
+        // interrupt result clients label a stopped turn by nor the capture.
+        if (run.startedAt !== null && run.providerThreadId !== null) {
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            nodeId: node.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: makeInterruptResultTurnItem({
+              idAllocator,
+              run,
+              rootNode: node,
+              providerThread: { id: run.providerThreadId },
+              reason: (yield* runInterruptReason(command, events, run.id)) ?? "Thread archived.",
+              completedAt: now,
+            }),
+          });
+        }
+        if (node.checkpointScopeId !== null) {
           checkpointCaptures.push({
             id: `effect:checkpoint.capture:${run.id}`,
             commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
@@ -16181,7 +16201,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runInterruptReason = Effect.fnUntraced(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.background-work.settle" }
+      { readonly type: "run.interrupt" | "thread.archive" | "thread.background-work.settle" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     runId: RunId,

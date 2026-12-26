@@ -566,6 +566,8 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
             "interrupted",
           ]);
           assert.equal(p.subagents[0]?.status, "interrupted");
+          const stopped = p.turnItems.find((item) => item.type === "run_interrupt_result");
+          assert.equal(stopped?.message, "Thread archived.");
           assert.isNotNull(p.runs[0]?.checkpointId);
           assert.deepEqual(
             p.checkpoints.map((checkpoint) => checkpoint.ordinalWithinScope).toSorted(),
@@ -602,6 +604,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         Story.projection(fork, (p) => {
           assert.isNotNull(p.thread.archivedAt);
           assert.equal(p.attempts[0]?.status, "cancelled");
+          assert.isFalse(p.turnItems.some((item) => item.type === "run_interrupt_result"));
         }),
         Story.when(Thread.unarchive(fork)),
         Story.shell(fork, (shell) => {
