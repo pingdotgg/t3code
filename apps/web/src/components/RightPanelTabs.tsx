@@ -13,7 +13,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import * as Atom from "effect/reactivity/Atom";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { readThreadShell, useProjects, useServerConfigs } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
@@ -27,6 +27,7 @@ import {
   closestCenter,
   DndContext,
   type DragEndEvent,
+  type DragStartEvent,
   PointerSensor,
   useSensor,
   useSensors,
@@ -74,7 +75,12 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import {
+  isPreviewFileSurface,
+  type RightPanelSurface,
+  type ThreadSurface,
+} from "~/rightPanelStore";
+import { trackSideChatDrag } from "~/sideChatDragStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -84,6 +90,7 @@ import {
   type ShortcutMatchContext,
 } from "~/keybindings";
 import { readLocalApi } from "~/localApi";
+import { openAsThreadBlocker } from "~/hooks/useOpenSideChatAsThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
 import { AndroidIcon, AppleIcon } from "~/components/Icons";
@@ -164,6 +171,8 @@ export interface RightPanelTabsProps {
   onOpenInMainView?: (
     surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
   ) => void;
+  /** Opens a side chat tab as a thread of its own. Absent where the viewer cannot start threads. */
+  onOpenAsThread?: ((surface: ThreadSurface) => void) | undefined;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
@@ -255,6 +264,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   | "open-in-main-view"
+  | "open-as-thread"
   | "keep-open"
   | "rename"
   | "copy-path"
@@ -834,6 +844,12 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
+function sideChatOfTab(environmentId: EnvironmentId | null, surface: RightPanelSurface) {
+  if (environmentId === null || surface.kind !== "thread") return null;
+  const shell = readThreadShell(scopeThreadRef(environmentId, surface.threadId));
+  return shell?.lineage.sideChat === true ? shell : null;
+}
+
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectIsSubagentTab = (shell: EnvironmentThreadShell | null) =>
   shell !== null && shell.lineage.sideChat !== true;
@@ -999,15 +1015,25 @@ function SortableTabList(props: {
   selectedIds: readonly string[];
   onClearSelection: () => void;
   onMove: RightPanelTabsProps["onMoveSurfaces"];
+  environmentId: EnvironmentId | null;
+  onOpenAsThread: RightPanelTabsProps["onOpenAsThread"];
   children: ReactNode;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const mounted = useRef(false);
+  const sideChatDrag = useRef<ReturnType<typeof trackSideChatDrag> | null>(null);
+  const stopSideChatDrag = () => {
+    const endedOverSidebar = sideChatDrag.current?.stop() ?? false;
+    sideChatDrag.current = null;
+    return endedOverSidebar;
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      sideChatDrag.current?.stop();
+      sideChatDrag.current = null;
     };
   }, []);
   const surfaceIds = props.surfaces.map((surface) => surface.id);
@@ -1016,9 +1042,24 @@ function SortableTabList(props: {
     surfaceIds.findIndex((id) => id === selectedIds[0]),
     selectedIds.length,
   );
+  const handleDragStart = ({ active }: DragStartEvent) => {
+    if (!mounted.current) return;
+    if (!selectedIds.includes(String(active.id))) props.onClearSelection();
+    const surface = props.surfaces.find((entry) => entry.id === active.id);
+    if (!surface || !props.onOpenAsThread) return;
+    const sideChat = sideChatOfTab(props.environmentId, surface);
+    if (sideChat !== null) sideChatDrag.current = trackSideChatDrag(openAsThreadBlocker(sideChat));
+  };
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!mounted.current || !over) return;
+    const endedOverSidebar = stopSideChatDrag();
+    if (!mounted.current) return;
     const activeId = String(active.id);
+    if (endedOverSidebar) {
+      const surface = props.surfaces.find((entry) => entry.id === activeId);
+      if (surface?.kind === "thread") props.onOpenAsThread?.(surface);
+      return;
+    }
+    if (!over) return;
     const targetId = String(over.id);
     const movingIds = selectedIds.includes(activeId) ? selectedIds : [activeId];
     if (!movingIds.includes(targetId)) onMove?.(movingIds, targetId);
@@ -1028,9 +1069,8 @@ function SortableTabList(props: {
       sensors={sensors}
       collisionDetection={closestCenter}
       modifiers={TAB_DRAG_MODIFIERS}
-      onDragStart={({ active }) => {
-        if (mounted.current && !selectedIds.includes(String(active.id))) props.onClearSelection();
-      }}
+      onDragStart={handleDragStart}
+      onDragCancel={stopSideChatDrag}
       onDragEnd={handleDragEnd}
     >
       <SortableContext items={surfaceIds} strategy={strategy}>
@@ -1523,6 +1563,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
     }
+    const sideChat = props.onOpenAsThread ? sideChatOfTab(props.environmentId, surface) : null;
+    if (sideChat !== null) {
+      items.push({
+        id: "open-as-thread",
+        label: gt`Open as thread`,
+        disabled: openAsThreadBlocker(sideChat) !== null,
+      });
+    }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
       items.push({ id: "keep-open", label: gt`Keep open` });
     }
@@ -1582,6 +1630,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
           props.onOpenInMainView?.(surface);
         }
+        break;
+      case "open-as-thread":
+        if (surface.kind === "thread") props.onOpenAsThread?.(surface);
         break;
       case "keep-open":
         if (isPreviewFileSurface(surface)) {
@@ -1780,6 +1831,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 selectedIds={selectedIds}
                 onClearSelection={clearSelection}
                 onMove={props.onMoveSurfaces}
+                environmentId={props.environmentId}
+                onOpenAsThread={props.onOpenAsThread}
               >
                 {props.surfaces.map((surface) => {
                   const previewTabId = previewTabIdOf(surface, props.previewSessions);

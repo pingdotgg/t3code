@@ -19,12 +19,20 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2"
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  MessageSquareShareIcon,
+  SquareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
+import { openAsThreadBlocker } from "../../hooks/useOpenSideChatAsThread";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -150,6 +158,8 @@ export default function SideThreadPane(props: {
   readonly onClose: () => void;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?: (() => void) | undefined;
+  /** Absent where the viewer cannot start threads. */
+  readonly onOpenAsThread?: (() => void) | undefined;
 }) {
   const { parentRef, surface } = props;
   const { threadId } = surface;
@@ -227,6 +237,7 @@ export default function SideThreadPane(props: {
   const [stopping, setStopping] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
+  const asThreadBlocker = openAsThreadBlocker(shell);
   const addToChat = () => {
     if (!canAddToChat) return;
     useComposerDraftStore
@@ -396,6 +407,23 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
+          {props.onOpenAsThread ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`Open as thread`}
+                  aria-disabled={asThreadBlocker !== null || undefined}
+                  onClick={asThreadBlocker === null ? props.onOpenAsThread : undefined}
+                >
+                  <MessageSquareShareIcon />
+                </Button>
+              }
+              label={asThreadBlocker === null ? gt`Open as thread` : m(asThreadBlocker)}
+              side="bottom"
+            />
+          ) : null}
           <Button
             variant="ghost"
             size="icon-xs"
