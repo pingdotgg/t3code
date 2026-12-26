@@ -21,6 +21,7 @@ import {
 import {
   COPILOT_ISOLATED_SESSION,
   CopilotSdk,
+  copilotCall,
   copilotEnvironmentProvider,
   copilotInstanceEnvironment,
   type CopilotMessageOptions,
@@ -884,8 +885,8 @@ describe("CopilotAdapter", () => {
     it.effect("keeps helpers isolated and disables extensions on older Copilot runtimes", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const unknownOption = (name: string) =>
-            Object.assign(new Error(`Unknown session option '${name}'`), { code: -32602 });
+          const unknownOption = (name: string, code = -32602) =>
+            Object.assign(new Error(`Unknown session option '${name}'`), { code });
           const client = CopilotClient.prototype;
           const session = {
             sessionId: "test-session",
@@ -932,7 +933,24 @@ describe("CopilotAdapter", () => {
               extensions: { requireRepositoryTrust: true },
             }),
           );
+          assert.isTrue(resume.mock.calls[0]?.[1].extensions?.requireRepositoryTrust);
           assert.deepEqual(resume.mock.calls[1]?.[1].extensions, { enabled: false });
+          assert.isTrue(resume.mock.calls[1]?.[1].github?.fetchManagedSettings);
+
+          for (const [rejected, options] of [
+            [unknownOption("github.fetchManagedSettings"), COPILOT_ISOLATED_SESSION],
+            [unknownOption("hooks.enableHostHooks", -32603), COPILOT_ISOLATED_SESSION],
+            [
+              unknownOption("hooks.enableHostHooks"),
+              { ...COPILOT_ISOLATED_SESSION, enableConfigDiscovery: true },
+            ],
+          ] as const) {
+            create.mockRejectedValueOnce(rejected);
+            const failure = yield* Effect.flip(
+              copilotCall("complete", () => copilot.complete(options, { prompt: "Title" })),
+            );
+            assert.strictEqual(failure.cause, rejected);
+          }
         }),
       ),
     );

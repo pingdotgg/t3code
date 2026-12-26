@@ -44,6 +44,7 @@ T3 Code follows the Copilot CLI's own `settings.json` on the server machine: its
 
 - **Sandbox**: When Copilot needs to run a command outside its sandbox, it asks first, even in **Full access**.
 - **A project's own commands**: Hooks in `.github/hooks`, language servers in `.github/lsp.json`, and MCP servers in the project's agent files run in **Full access**, or in any mode if you have trusted the repository's root folder in the Copilot CLI. Otherwise the project's agents still work, without those servers.
+- **Extensions**: If your Copilot CLI can't check repository trust before loading extensions, T3 Code turns them off for the session. Update the CLI to remove this restriction.
 
 ### Company policies
 
