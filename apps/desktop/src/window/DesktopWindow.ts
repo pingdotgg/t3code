@@ -373,6 +373,29 @@ function returnToDisplayAfterRestore(
   });
 }
 
+// macOS can un-maximize a window to a frame from a display that was removed meanwhile. A frame that
+// hangs off a display still in place is where the user left it, so it is kept.
+function fitUnmaximizedWindowAfterDisplayRemoval(window: Electron.BrowserWindow): void {
+  let maximizedAmong: readonly DisplayBounds[] | null = null;
+  window.on("maximize", () => {
+    maximizedAmong = readDisplayBoundsOrEmpty();
+  });
+  window.on("unmaximize", () => {
+    const displays = readDisplayBoundsOrEmpty();
+    if (
+      maximizedAmong?.every((previous) =>
+        displays.some((display) => windowBoundsEqual(previous, display)),
+      )
+    ) {
+      return;
+    }
+    const bounds = window.getBounds();
+    const { workArea } = Electron.screen.getDisplayMatching(bounds);
+    const fitted = normalBoundsOnWindowDisplay(bounds, workArea, [workArea]);
+    if (!windowBoundsEqual(fitted, bounds)) window.setBounds(fitted);
+  });
+}
+
 function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
@@ -996,6 +1019,7 @@ export const make = Effect.gen(function* () {
             window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
           }
         });
+        fitUnmaximizedWindowAfterDisplayRemoval(popout);
         popout.on("leave-full-screen", () => {
           syncMacosWindowButtons(popout);
           if (!window.isDestroyed()) {
@@ -1180,6 +1204,7 @@ export const make = Effect.gen(function* () {
     window.on("show", sendHiddenState);
 
     if (environment.platform === "darwin") {
+      fitUnmaximizedWindowAfterDisplayRemoval(window);
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
         const history = window.webContents.navigationHistory;
