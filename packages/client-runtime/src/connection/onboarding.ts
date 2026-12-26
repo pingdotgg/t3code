@@ -36,7 +36,6 @@ import {
   SshConnectionProfile,
   SshConnectionRegistration,
 } from "./catalog.ts";
-import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
 import {
   BearerConnectionTarget,
@@ -54,7 +53,6 @@ import {
   connectionRouteId,
   connectionRoutes,
   isRelayLearnedRoute,
-  routeEntry,
   signsInThroughConnect,
   sshTargetKey,
 } from "./routes.ts";
@@ -80,6 +78,8 @@ export interface DirectPairingInput {
 
 export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
+  /** The `savedBearerRoute` the new address was typed for. */
+  readonly routeId: string | undefined;
   readonly httpBaseUrl: string;
 }
 
@@ -391,35 +391,26 @@ const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reache
 
 const isBearerProfile = Schema.is(BearerConnectionProfile);
 
+const notEditableError = () =>
+  new ConnectionBlockedError({
+    reason: "configuration",
+    ...translatableDetail(msg("Only saved bearer environments can be edited.")),
+  });
+
 const updateBearerConnection = Effect.fn(
   "clientRuntime.connection.onboarding.updateBearerConnection",
 )(function* (input: BearerConnectionUpdateInput) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-  const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
-  const route =
-    saved === undefined
-      ? undefined
-      : connectionRoutes(saved).find(
-          (candidate) => candidate.target._tag === "BearerConnectionTarget",
-        );
-  const entry = saved === undefined || route === undefined ? saved : routeEntry(saved, route);
-  const credential =
-    entry?.target._tag === "BearerConnectionTarget"
-      ? yield* credentials.get(entry.target.connectionId)
-      : Option.none();
-  const registration = yield* prepareBearerConnectionUpdate({
-    input,
-    entry: Option.fromUndefinedOr(entry),
-    credential,
-  });
-  yield* registry.register(registration);
+  if (input.routeId === undefined) return yield* notEditableError();
+  yield* registry.editRoute(input.environmentId, input.routeId, (entry, credential) =>
+    prepareBearerConnectionUpdate({ input, entry: Option.some(entry), credential }),
+  );
 });
 
 export const prepareBearerConnectionUpdate = Effect.fn(
   "clientRuntime.connection.onboarding.prepareBearerConnectionUpdate",
 )(function* (options: {
-  readonly input: BearerConnectionUpdateInput;
+  readonly input: Omit<BearerConnectionUpdateInput, "routeId">;
   readonly entry: Option.Option<ConnectionCatalogEntry>;
   readonly credential: Option.Option<ConnectionCredential>;
 }) {
@@ -431,10 +422,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
     Option.isNone(entry.profile) ||
     !isBearerProfile(entry.profile.value)
   ) {
-    return yield* new ConnectionBlockedError({
-      reason: "configuration",
-      ...translatableDetail(msg("Only saved bearer environments can be edited.")),
-    });
+    return yield* notEditableError();
   }
 
   const credential = options.credential;
@@ -551,7 +539,6 @@ export const make = Effect.gen(function* () {
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
-  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
@@ -583,7 +570,6 @@ export const make = Effect.gen(function* () {
         return yield* updateBearerConnection(input);
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
-      Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
     ),
     reaches: Effect.fnUntraced(
       function* (input) {

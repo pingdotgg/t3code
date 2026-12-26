@@ -53,8 +53,10 @@ import {
   entryWithRoutes,
   findRouteToSameAddress,
   hasSavedBearerRoute,
+  isLearned,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
+  routeEntry,
   routesAfterRemoving,
   routesAfterSignOut,
   routesWithLabel,
@@ -122,6 +124,19 @@ export class EnvironmentRegistry extends Context.Service<
       registration: ConnectionRegistration,
       options?: RegistrationOptions,
     ) => Effect.Effect<boolean, Persistence.ConnectionPersistenceError | ConnectionBlockedError>;
+    /**
+     * Gives one paired route a new address. `prepare` runs under the lock that removing, pairing and
+     * reordering take, so it reads the route and credential this replaces. Fails, changing nothing,
+     * when that route is gone or another paired route has the address.
+     */
+    readonly editRoute: <E>(
+      environmentId: EnvironmentId,
+      routeId: string,
+      prepare: (
+        entry: ConnectionCatalogEntry,
+        credential: Option.Option<ConnectionCredential>,
+      ) => Effect.Effect<ConnectionRegistration, E>,
+    ) => Effect.Effect<void, E | ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
     /** Counts sign-out cleanups, each of which ends the T3 Connect listings before it. */
     readonly relayGeneration: Effect.Effect<number>;
     /**
@@ -764,6 +779,54 @@ export const make = Effect.gen(function* () {
     }
     yield* registrations.setRoutes(environmentId, persistedRoutes(next.entry));
     yield* installEntryLocked(next.entry);
+  });
+
+  const editRoute: EnvironmentRegistry["Service"]["editRoute"] = Effect.fn(
+    "EnvironmentRegistry.editRoute",
+  )(function* (environmentId, routeId, prepare) {
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const previous = (yield* Ref.get(platformEnvironmentIds)).has(environmentId)
+          ? undefined
+          : (yield* SubscriptionRef.get(entries)).get(environmentId);
+        const routes = previous === undefined ? [] : connectionRoutes(previous);
+        const edited = routes.find(
+          (route) => !isLearned(route) && connectionRouteId(route.target) === routeId,
+        );
+        if (previous === undefined || edited === undefined) {
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            ...translatableDetail(msg("The address you were editing is no longer saved.")),
+          });
+        }
+        const registration = yield* prepare(
+          routeEntry(previous, edited),
+          yield* credentials.get(routeId),
+        );
+        const { target, profile } = connectionRegistrationCatalogEntry(registration);
+        const others = routes.filter((route) => route !== edited);
+        const sameAddress = findRouteToSameAddress(others, { target, profile });
+        if (sameAddress !== undefined && !isLearned(sameAddress)) {
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            ...translatableDetail(msg("That address is already saved for this environment.")),
+          });
+        }
+        const next = withRoutes(
+          previous,
+          routes.flatMap((route) =>
+            route === edited ? [{ target, profile }] : route === sameAddress ? [] : [route],
+          ),
+        );
+        if (next.addressesChanged) {
+          yield* forgetRoutingTrust(environmentId, "register-connection");
+        }
+        yield* registrations.register(registration, persistedRoutes(next.entry));
+        yield* forgetLastConnectedRoute(environmentId);
+        yield* installEntryLocked(next.entry);
+      }),
+    );
   });
 
   const userEntry = Effect.fn("EnvironmentRegistry.userEntry")(function* (
@@ -1458,6 +1521,7 @@ export const make = Effect.gen(function* () {
     networkStatus,
     start,
     register,
+    editRoute,
     relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
     reconcilePlatform,

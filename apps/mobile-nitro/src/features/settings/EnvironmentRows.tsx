@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
   connectionDiagnosisText,
+  connectionRouteId,
   type ConnectionDiagnosis,
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
@@ -10,6 +11,8 @@ import {
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
+  routeHttpBaseUrl,
+  savedBearerRoute,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
@@ -322,7 +325,13 @@ export function ConnectionEnvironmentRow(props: {
   const label = entry.target.label;
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
-  const [urlInput, setUrlInput] = useState(displayUrl);
+  const savedRoute = savedBearerRoute(entry);
+  const savedUrl = (savedRoute && routeHttpBaseUrl(savedRoute)) ?? displayUrl;
+  const savedRouteId = savedRoute && connectionRouteId(savedRoute.target);
+  const [draft, setDraft] = useState<{ routeId: string | undefined; url: string } | null>(null);
+  // Dropped for good: pairing the same address again brings its route id back.
+  if (draft !== null && draft.routeId !== savedRouteId) setDraft(null);
+  const url = draft !== null && draft.routeId === savedRouteId ? draft.url : savedUrl;
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const statusLabel =
@@ -339,9 +348,11 @@ export function ConnectionEnvironmentRow(props: {
   const save = async () => {
     const result = await runAtomCommand(appAtomRegistry, updateBearerConnection, {
       environmentId,
-      httpBaseUrl: urlInput.trim(),
+      routeId: savedRouteId,
+      httpBaseUrl: url.trim(),
     });
     if (result._tag === "Success") {
+      setDraft((current) => (current === draft ? null : current));
       props.onToggle();
       return;
     }
@@ -474,10 +485,12 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           ) : (
             <FormField
+              // The native field reads defaultValue only when it mounts.
+              key={`${savedRouteId} ${savedUrl}`}
               label="URL"
               placeholder="192.168.1.100:8080"
-              defaultValue={displayUrl}
-              onChange={setUrlInput}
+              defaultValue={url}
+              onChange={(next) => setDraft({ routeId: savedRouteId, url: next })}
             />
           )}
           <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
