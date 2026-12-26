@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
@@ -37,9 +38,9 @@ import {
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
-import { Switch } from "./controls.tsx";
 import {
   connectionDiagnosis,
   connectionState,
@@ -47,16 +48,6 @@ import {
   phaseColor,
 } from "./environmentStatus.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
-
-export const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
-  server: "server.rack",
-  cloud: "cloud",
-  linux: "terminal",
-  desktop: "desktopcomputer",
-  laptop: "laptopcomputer",
-  "mac-mini": "macmini",
-  "mac-studio": "macstudio",
-};
 
 export function StatusDot(props: {
   readonly phase: EnvironmentConnectionPhase;
@@ -445,6 +436,7 @@ export function ConnectionEnvironmentRow(props: {
         <Switch
           value={status.enabled}
           disabled={status.unsupported && !status.canRetry}
+          accessibilityTitle={label}
           onChange={(next) => setEnvironmentEnabled(environmentId, next)}
         />
         {!props.opensDetails ? (
@@ -539,6 +531,8 @@ function CloudRowShell(props: {
   readonly traceId: string | null;
   readonly value: boolean;
   readonly disabled: boolean;
+  /** Ignores taps while the switch already shows the new value. */
+  readonly saving?: boolean;
   readonly onValueChange: (enabled: boolean) => void;
   readonly pinned?: boolean;
   readonly onTogglePinned?: () => void;
@@ -608,7 +602,13 @@ function CloudRowShell(props: {
           style={{ background: theme.iconMuted, opacity: 0.6 }}
         />
       ) : null}
-      <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
+      <Switch
+        value={props.value}
+        disabled={props.disabled}
+        saving={props.saving === true}
+        accessibilityTitle={props.label}
+        onChange={props.onValueChange}
+      />
     </View>
   );
 }
@@ -711,6 +711,8 @@ function availablePresentation(
 function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
   const m = useMessages();
   const { entry } = props;
+  // Until the environment moves to the connected ones, or fails.
+  const [connecting, setConnecting] = useState(false);
   const presented = availablePresentation(entry, m);
   const status = Option.getOrNull(entry.status);
   return (
@@ -723,20 +725,22 @@ function AvailableCloudRow(props: { readonly entry: AvailableRelay }) {
       statusText={presented.statusText}
       failed={presented.error !== null && presented.phase !== "unsupported"}
       traceId={presented.traceId}
-      value={false}
+      value={connecting}
+      saving={connecting}
       disabled={presented.phase === "unsupported"}
       onValueChange={(enabled) => {
-        if (!enabled) return;
+        if (!enabled || connecting) return;
+        setConnecting(true);
         void connectRelayEnvironment(
           entry.environment.environmentId,
           entry.environment.label,
-        ).catch(
-          (error: unknown) =>
-            void showAlert(
-              mNow(msg("Could not connect")),
-              error instanceof Error ? error.message : String(error),
-            ),
-        );
+        ).catch((error: unknown) => {
+          setConnecting(false);
+          void showAlert(
+            mNow(msg("Could not connect")),
+            error instanceof Error ? error.message : String(error),
+          );
+        });
       }}
     />
   );
