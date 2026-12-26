@@ -1653,12 +1653,24 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
   it.effect("sends the client to media its host's driver will not fetch", () => {
     const url = `https://gitlab.example.test/team/app/uploads/${"0".repeat(32)}/demo.mp4`;
     const media = sourceControlDefinitions.mediaUrl(url)!;
+    let unsatisfiable = false;
     const layerDrivers = Layer.succeed(
       BuiltInDrivers.SourceControlDrivers,
       BuiltInDrivers.fromInstances([
         fakeSourceControlDriverInstance(media.definition.kind, {
           pullRequests: null,
-          fetchMedia: () => Effect.succeed(null),
+          fetchMedia: () =>
+            Effect.succeed(
+              unsatisfiable
+                ? HttpClientResponse.fromWeb(
+                    HttpClientRequest.get(url),
+                    new Response(null, {
+                      status: 416,
+                      headers: { "content-range": "bytes */10", "content-length": "99" },
+                    }),
+                  )
+                : null,
+            ),
         }),
       ]),
     );
@@ -1669,6 +1681,14 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       );
       expect(response.status).toBe(302);
       expect(response.headers.location).toBe(url);
+      unsatisfiable = true;
+      const range = yield* sourceControlMediaResponse(
+        { url: media.fetchUrl, cwd: "/repo", repository: "team/app", expiresAt: 0 },
+        { range: "bytes=10-" },
+      );
+      expect(range.status).toBe(416);
+      expect(range.headers["content-range"]).toBe("bytes */10");
+      expect(range.headers["content-length"]).toBeUndefined();
     }).pipe(
       Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerNoRepositoryIdentities)),
       Effect.scoped,
