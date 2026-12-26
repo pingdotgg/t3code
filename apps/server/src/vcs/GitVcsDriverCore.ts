@@ -1914,7 +1914,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
-      const runGitCommand = Effect.fn("runGitCommand")(function* () {
+      const runGitCommand = Effect.fn("runGitCommand")(function* (
+        useOverride = true,
+      ): Effect.fn.Return<GitVcsDriver.ExecuteGitResult, GitCommandError, Scope.Scope> {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
         const prePush =
           input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
@@ -1943,13 +1945,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...trace2Monitor.env,
         };
         const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
-        if (commandInput.args[0] === "fetch") {
+        let missingCredential: string | undefined;
+        if (useOverride && commandInput.args[0] === "fetch") {
           const credential = yield* fetchCredential(input.cwd, commandInput.args);
           if (credential) {
             const key = `credential.${credential.url}.helper`;
             // Clear inherited helpers first so the active login cannot answer ahead of the override.
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, "", hostPlatform));
             Object.assign(serverEnv, gitConfigEnv(serverEnv, key, credential.helper, hostPlatform));
+            // Git asks the next helper only when the first returned no credential. Stop before
+            // prompting and retry with Git's own helpers only in that case, never on a refusal.
+            missingCredential = yield* random.uuidV4();
+            const fallback = `!f() { test "$1" = get || return 0; echo ${missingCredential} >&2; echo quit=true; }; f`;
+            Object.assign(serverEnv, gitConfigEnv(serverEnv, key, fallback, hostPlatform));
           }
         }
         const limits = yield* hookLimits(input);
@@ -2081,6 +2089,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { concurrency: "unbounded" },
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
+        if (
+          exitCode !== 0 &&
+          missingCredential &&
+          stderr.text.split(/\r?\n/).includes(missingCredential)
+        ) {
+          return yield* runGitCommand(false);
+        }
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;

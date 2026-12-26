@@ -712,9 +712,9 @@ describe("GitHubSourceControlProvider writes", () => {
 });
 
 describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
-  it.effect(
-    "uses the base login for private fork fetches and leaves unrelated remotes alone",
-    () => {
+  it.effect.each(["", "unix:path=/tmp/real-bus"])(
+    "uses the base login for private fork fetches with session bus %s",
+    (address) => {
       const fork = "https://github.com/Someone/Web.git";
       const { layer } = harness({
         remotes: fork,
@@ -749,6 +749,10 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
         const selected = yield* gh.withChangeRequestCheckout!(pr, fetch);
         assert.strictEqual(selected?.url, fork);
         assert.include(selected?.helper, "--user work");
+        assert.strictEqual(
+          selected?.helper.includes("DBUS_SESSION_BUS_ADDRESS=disabled:"),
+          address === "",
+        );
         assert.notInclude(selected?.helper, "private-token");
         assert.isNull(
           yield* gh.withChangeRequestCheckout!(
@@ -757,7 +761,19 @@ describe("GitHubSourceControlProvider.checkoutChangeRequest", () => {
           ),
         );
         assert.isUndefined(yield* FetchCredentialHelper);
-      }).pipe(Effect.provide(layer));
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HostProcess.UserId, 1000),
+        Effect.provideService(HostProcess.Environment, { DBUS_SESSION_BUS_ADDRESS: address }),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({
+            exists: () => Effect.succeed(false),
+            readFileString: () => Effect.succeed(""),
+          }),
+        ),
+        Effect.provide(layer),
+      );
     },
   );
 

@@ -71,7 +71,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 
 import * as GitHubClient from "../shared/definition.ts";
-import { makeGhProcess } from "./gitHubCliProcess.ts";
+import { makeGhProcess, makeShouldDisableGhBus } from "./gitHubCliProcess.ts";
 import {
   PullRequestByNumber,
   PullRequestNode,
@@ -611,6 +611,7 @@ export const make = Effect.gen(function* () {
   const process = sourceControlHost.process;
   const environment = yield* HostProcess.Environment;
   const git = sourceControlHost.git;
+  const shouldDisableBus = yield* makeShouldDisableGhBus;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const gitRead = (cwd: string, args: ReadonlyArray<string>) =>
@@ -1152,10 +1153,11 @@ export const make = Effect.gen(function* () {
         .exec(url)?.[1]
         ?.toLowerCase();
       if (!repository || (repository !== base && repository !== head)) return null;
+      const bus = (yield* shouldDisableBus()) ? "DBUS_SESSION_BUS_ADDRESS=disabled: " : "";
       // Git invokes helpers through a shell. Only the validated login enters the command.
       return {
         url,
-        helper: `!f() { test "$1" = get || return 0; token=$(gh auth token --hostname github.com --user ${account}) || return 1; printf "username=x-access-token\\npassword=%s\\n" "$token"; }; f`,
+        helper: `!f() { test "$1" = get || return 0; token=$(${bus}gh auth token --hostname github.com --user ${account}) && test -n "$token" || return 1; printf "username=x-access-token\\npassword=%s\\n" "$token"; }; f`,
       };
     });
 

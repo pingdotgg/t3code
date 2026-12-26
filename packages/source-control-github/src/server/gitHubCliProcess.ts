@@ -11,8 +11,7 @@ const SESSION_ADDRESS_PREFIX = "DBUS_SESSION_BUS_ADDRESS=";
  * when no session bus is configured or discoverable. On WSL and headless hosts each lookup leaks one
  * until inotify runs out, so only then turn the bus off and let the keyring read fail.
  */
-export const makeGhProcess = Effect.gen(function* () {
-  const { process } = yield* SourceControlHost.SourceControlHost;
+export const makeShouldDisableGhBus = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
@@ -41,15 +40,21 @@ export const makeGhProcess = Effect.gen(function* () {
     return end === SESSION_ADDRESS_PREFIX.length;
   });
 
+  return (env?: NodeJS.ProcessEnv) => {
+    const address =
+      env && "DBUS_SESSION_BUS_ADDRESS" in env
+        ? env.DBUS_SESSION_BUS_ADDRESS
+        : environment.DBUS_SESSION_BUS_ADDRESS;
+    return address && address !== "autolaunch:" ? Effect.succeed(false) : noBusToDiscover;
+  };
+});
+
+export const makeGhProcess = Effect.gen(function* () {
+  const { process } = yield* SourceControlHost.SourceControlHost;
+  const shouldDisableBus = yield* makeShouldDisableGhBus;
   return {
-    run: (input) => {
-      // The spawn's own env extends the host's, so its address is the one gh will see.
-      const address =
-        input.env !== undefined && "DBUS_SESSION_BUS_ADDRESS" in input.env
-          ? input.env.DBUS_SESSION_BUS_ADDRESS
-          : environment.DBUS_SESSION_BUS_ADDRESS;
-      if (address && address !== "autolaunch:") return process.run(input);
-      return noBusToDiscover.pipe(
+    run: (input) =>
+      shouldDisableBus(input.env).pipe(
         Effect.flatMap((missing) =>
           process.run(
             missing
@@ -57,7 +62,6 @@ export const makeGhProcess = Effect.gen(function* () {
               : input,
           ),
         ),
-      );
-    },
+      ),
   } satisfies SourceControlHost.SourceControlHost["Service"]["process"];
 });

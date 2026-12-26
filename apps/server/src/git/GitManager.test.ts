@@ -5549,16 +5549,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect(
-    "authenticates a real PR fetch with the checkout helper before Git's default login",
-    () =>
+  it.effect.each(["selected", "missing", "refused"] as const)(
+    "prefers the PR login and falls back only if its lookup fails (%s)",
+    (login) =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(cwd);
         const head = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
         // Dumb HTTP only needs to advertise refs because the checkout already has the commit.
+        const accepted = login === "selected" ? "work" : "personal";
         const server = NodeHttp.createServer((request, response) => {
-          if (request.headers.authorization !== "Basic " + btoa("work:secret")) {
+          if (request.headers.authorization !== "Basic " + btoa(accepted + ":secret")) {
             response.writeHead(401, { "WWW-Authenticate": 'Basic realm="test"' }).end();
             return;
           }
@@ -5599,15 +5600,24 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             ...service,
             withChangeRequestCheckout: (_request, checkout) =>
               Effect.provideService(checkout, FetchCredentialHelper, (_cwd, remote) =>
-                Effect.succeed(remote === "origin" ? { url, helper: helper("work") } : null),
+                Effect.succeed(
+                  remote === "origin"
+                    ? { url, helper: login === "missing" ? "!exit 1" : helper("work") }
+                    : null,
+                ),
               ),
           },
         });
-        const result = yield* preparePullRequestThread(manager, {
+        const prepare = preparePullRequestThread(manager, {
           cwd,
           reference: "81",
           mode: "worktree",
         });
+        if (login === "refused") {
+          expect((yield* Effect.flip(prepare))._tag).toBe("GitPullRequestMaterializationError");
+          return;
+        }
+        const result = yield* prepare;
         expect(
           (yield* runGit(result.worktreePath!, [
             "rev-parse",
