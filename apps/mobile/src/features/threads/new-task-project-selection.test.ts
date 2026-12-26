@@ -223,18 +223,36 @@ describe("resolveNewTaskScratchOption", () => {
   const environmentId = EnvironmentId.make("environment");
   const otherId = EnvironmentId.make("other");
 
-  it("keeps the selected environment when every offering environment is connected", () => {
+  it("falls back to the current machine when the default cannot start scratch threads", () => {
+    const input = {
+      writable: new Set([otherId, environmentId]),
+      environments: [
+        { environmentId: otherId, connectionState: "connected" },
+        { environmentId, connectionState: "connected" },
+      ],
+      serverConfigs: new Map([
+        [environmentId, { scratchWorkspaceRoot: "/scratch" }],
+        [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
+      ]),
+      selectedEnvironmentId: environmentId,
+    } as const;
     expect(
       resolveNewTaskScratchOption({
-        environments: [
-          { environmentId: otherId, connectionState: "connected" },
-          { environmentId, connectionState: "connected" },
-        ],
-        serverConfigs: new Map([
-          [environmentId, { scratchWorkspaceRoot: "/scratch" }],
-          [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
-        ]),
-        selectedEnvironmentId: environmentId,
+        ...input,
+        writable: new Set([environmentId]),
+        defaultEnvironmentId: otherId,
+      }),
+    ).toEqual({ environmentId, ready: true });
+    expect(resolveNewTaskScratchOption({ ...input, writable: new Set() })).toBeNull();
+    expect(resolveNewTaskScratchOption(input)).toEqual({ environmentId, ready: true });
+    expect(resolveNewTaskScratchOption({ ...input, defaultEnvironmentId: otherId })).toEqual({
+      environmentId: otherId,
+      ready: true,
+    });
+    expect(
+      resolveNewTaskScratchOption({
+        ...input,
+        defaultEnvironmentId: EnvironmentId.make("missing"),
       }),
     ).toEqual({ environmentId, ready: true });
   });

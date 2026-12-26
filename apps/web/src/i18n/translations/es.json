@@ -9307,6 +9307,8 @@
   "367731ba52fe87d8": "Ninguno",
   "c79388eb51b3174d": "No se guardó el modelo de respaldo",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
+  "339d5522c98f585c": "Usar este equipo para los hilos nuevos cuando esté disponible.",
+  "47b092ed6a1c487b": "Entorno predeterminado",
   "557c56510769a334": "Permisos para los nuevos hilos de este proyecto.",
   "68ed8b9e3bc92b69": "Permisos predeterminados para los nuevos hilos. Los proyectos pueden anularlos.",
   "bd34acae7e784884": "Restablecer los permisos predeterminados al valor predeterminado",

@@ -72,8 +72,8 @@ vi.mock(import("../../state/entities"), async (original) => ({
 vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   ...(await original()),
   useScratchProject: (() => ({
-    scratchEnvironmentId: () => "local",
-    scratchWorkspaceRootFor: () => "/scratch",
+    scratchEnvironmentId: (_fallback: EnvironmentId | null, explicit?: EnvironmentId | null) =>
+      explicit ?? "local",
     openScratchProject: state.openScratchProject,
   })) as never,
 }));

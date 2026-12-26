@@ -1565,6 +1565,7 @@
   "6274c9c302ffafc6": "Barra lateral",
   "b7b0662e634f2b0f": "Agrupa los hilos en ejecución y en supervisión en una sección «En curso». Vuelven a la parte superior de la lista cuando te necesitan. Mientras está activado, los hilos activos se ordenan por tiempo y no se pueden mover.",
   "557a6e22489fb58d": "Sección En curso",
+  "47b092ed6a1c487b": "Entorno predeterminado",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
   "9b342b6e545956b2": "Usar el último proyecto",
   "79f104850584367f": "Inicia los hilos nuevos en el último proyecto que usaste en este dispositivo.",

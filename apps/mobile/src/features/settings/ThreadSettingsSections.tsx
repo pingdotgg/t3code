@@ -20,6 +20,7 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -292,11 +293,36 @@ export function NewThreadSettingsSection() {
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
+  const { environments } = useEnvironments();
+  const preferred = AsyncResult.isSuccess(preferences)
+    ? preferences.value.defaultEnvironmentId
+    : null;
   const useLastProject =
     AsyncResult.isSuccess(preferences) && preferences.value.useLastProjectForNewThreads !== false;
 
   return (
     <SettingsSection title={gt`New threads`}>
+      {(environments.length > 1 || preferred != null) && (
+        <SettingsSelectRow
+          label={gt`Default environment`}
+          value={
+            environments.find((entry) => entry.environmentId === preferred)?.label ?? gt`Automatic`
+          }
+          actions={[
+            { id: "automatic", title: gt`Automatic` },
+            ...environments.map(({ environmentId, label }) => ({
+              id: environmentId,
+              title: label,
+            })),
+          ]}
+          onSelect={(id) =>
+            void savePreferences({
+              defaultEnvironmentId:
+                environments.find((entry) => entry.environmentId === id)?.environmentId ?? null,
+            })
+          }
+        />
+      )}
       <SettingsSwitchRow
         icon="square.and.pencil"
         label={gt`Use last project`}

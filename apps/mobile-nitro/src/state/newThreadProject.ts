@@ -1,6 +1,8 @@
+import * as Atom from "effect/reactivity/Atom";
 import {
   projectHasReadyProvider,
   resolveNewThreadProject,
+  selectNewChatEnvironment,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type {
@@ -10,7 +12,7 @@ import type {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { environmentCatalog } from "./environments.ts";
-import { readPreferences } from "./preferences.ts";
+import { preferencesAtom, readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
   connectedEnvironmentIdsAtom,
@@ -19,16 +21,22 @@ import {
 } from "./threadList.ts";
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
-/** Where a new thread opens when the user named `project` but not a machine. */
-export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
+/** Choose the checkout for a new thread, preserving a machine picked in the composer. */
+export function readNewThreadProject(
+  project: EnvironmentProject,
+  explicitEnvironmentId?: EnvironmentProject["environmentId"] | null,
+): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
   const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
+  const preferences = readPreferences();
   return resolveNewThreadProject({
+    explicitEnvironmentId: explicitEnvironmentId ?? null,
+    defaultEnvironmentId: preferences.defaultEnvironmentId,
     project,
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
     settings: {
-      sidebarProjectGroupingMode: readPreferences().projectGroupingMode,
+      sidebarProjectGroupingMode: preferences.projectGroupingMode,
       sidebarProjectGroupingOverrides: {},
     },
     hasReadyProvider: ({ environmentId, id }) =>
@@ -65,16 +73,27 @@ interface NewChatSeed {
   readonly projectId: EnvironmentProject["id"] | null;
 }
 
-/** `seed`, moved to another machine when the project the draft would open on has no provider. */
+export const newChatEnvironmentAtom = Atom.make((get) => {
+  const connected = get(connectedEnvironmentIdsAtom);
+  const ids = [...get(environmentCatalog.catalogValueAtom).entries.keys()].filter((id) =>
+    connected.includes(id),
+  );
+  const preferred = get(preferencesAtom).defaultEnvironmentId;
+  return selectNewChatEnvironment(ids, preferred, (id) => {
+    if (!get(environmentOperateScopesAtom).get(id)?.canOperate) return false;
+    return (
+      get(environmentServerConfigsAtom).get(id)?.scratchWorkspaceRoot != null ||
+      get(environmentProjects.projectsAtom).some(
+        (project) => project.environmentId === id && project.archivedAt == null,
+      )
+    );
+  });
+});
+
+/** Resolve the seed against the same initial environment as the project picker. */
 export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-  const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
-  const environmentId =
-    seed.environmentId ??
-    [...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys()].find((id) =>
-      connectedIds.includes(id),
-    ) ??
-    null;
+  const environmentId = seed.environmentId ?? appAtomRegistry.get(newChatEnvironmentAtom);
   const scratchRoot =
     environmentId === null
       ? undefined

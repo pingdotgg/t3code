@@ -1565,6 +1565,7 @@
   "6274c9c302ffafc6": "Sidebar",
   "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
   "557a6e22489fb58d": "Working section",
+  "47b092ed6a1c487b": "Default environment",
   "bd96d1be6b0a3e4e": "New threads",
   "9b342b6e545956b2": "Use last project",
   "79f104850584367f": "Start new threads in the last project you used on this device.",

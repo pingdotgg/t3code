@@ -7,7 +7,7 @@ import {
   type WorktreeRepositoryChoice,
   worktreeRepositoryChoices,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
@@ -17,7 +17,7 @@ import { composerDraftsAtom } from "../../state/composerDrafts.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
-import { newChatFallbackProject } from "../../state/newThreadProject.ts";
+import { newChatEnvironmentAtom, newChatFallbackProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -87,6 +87,7 @@ function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
 /** Where a new-thread draft runs, resolved against what the environment reports. */
 export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
+  const initialEnvironmentId = useAtomValue(newChatEnvironmentAtom);
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
@@ -99,6 +100,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   });
   const target =
     (draft.environmentId !== null ? targetById.get(draft.environmentId) : undefined) ??
+    (initialEnvironmentId !== null ? targetById.get(initialEnvironmentId) : undefined) ??
     defaultTargets.find((entry) => entry.connected) ??
     defaultTargets[0] ??
     null;
@@ -147,7 +149,8 @@ export function useNewChatContext(draft: NewChatDraft) {
           ),
         )?.title ?? project.title);
   const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
-  const scratchReady = scratchOffered && target?.connected === true;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const scratchReady = scratchOffered && target?.connected === true && canOperate;
 
   const branchesResult = useAtomValue(
     environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""

@@ -74,6 +74,7 @@ import { composerSettingsAtom, environmentProjects, environmentThreadShells } fr
  * with, so the composer's model picker edits them as it does for a thread.
  */
 export type NewChatDraft = {
+  readonly explicitEnvironmentId?: EnvironmentId;
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;

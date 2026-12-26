@@ -190,7 +190,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
   const choose = (picked: EnvironmentProject) => {
-    const project = readNewThreadProject(picked);
+    const project = readNewThreadProject(picked, props.draft.explicitEnvironmentId);
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
@@ -307,7 +307,11 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         ) : (
           <GroupedSection key="projects">
             {visible.map((scope) => {
-              const project = selectionTarget(scope, environmentId, connected);
+              const project = selectionTarget(
+                scope,
+                props.draft.explicitEnvironmentId ?? environmentId,
+                connected,
+              );
               return (
                 <PickerRow
                   key={scope.key}

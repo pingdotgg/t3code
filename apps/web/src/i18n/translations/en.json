@@ -8776,6 +8776,8 @@
   "367731ba52fe87d8": "None",
   "c79388eb51b3174d": "Fallback model not saved",
   "bd96d1be6b0a3e4e": "New threads",
+  "339d5522c98f585c": "Prefer this machine for new threads when available.",
+  "47b092ed6a1c487b": "Default environment",
   "557c56510769a334": "Permissions for new threads in this project.",
   "68ed8b9e3bc92b69": "Default permissions for new threads. Projects can override them.",
   "bd34acae7e784884": "Reset default permissions to default",

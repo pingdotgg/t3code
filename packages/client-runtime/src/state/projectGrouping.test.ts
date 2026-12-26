@@ -7,7 +7,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
-import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadProject.ts";
+import {
+  projectHasReadyProvider,
+  resolveNewThreadProject,
+  selectNewChatEnvironment,
+} from "./newThreadProject.ts";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
@@ -282,6 +286,43 @@ describe("buildProjectGroups", () => {
       "remote-root",
     );
     expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
+  });
+
+  it("skips an unusable default even when it is listed first", () => {
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const connected = [local, remote];
+    expect(selectNewChatEnvironment(connected, local, (id) => id === remote)).toBe(remote);
+    expect(selectNewChatEnvironment(connected, remote, () => true)).toBe(remote);
+    expect(selectNewChatEnvironment(connected, null, () => true)).toBe(local);
+    expect(selectNewChatEnvironment([], remote, () => true)).toBeNull();
+  });
+
+  it("prefers only ready, pickable checkouts of the same project", () => {
+    const local = makeProject("local", "/local", { repositoryIdentity });
+    const remote = makeProject("remote", "/remote", {
+      environmentId: EnvironmentId.make("remote"),
+      repositoryIdentity,
+    });
+    const resolveTarget = (
+      candidate: typeof remote,
+      ready: boolean | null,
+      explicitEnvironmentId: EnvironmentId | null = null,
+    ) =>
+      resolveNewThreadProject({
+        project: local,
+        projects: [local, candidate],
+        settings: settings("repository"),
+        defaultEnvironmentId: remote.environmentId,
+        explicitEnvironmentId,
+        hasReadyProvider: (project) => (project === local ? true : ready),
+      });
+    expect(resolveTarget(remote, true)).toBe(remote);
+    expect(resolveTarget(remote, true, local.environmentId)).toBe(local);
+    expect(resolveTarget(remote, null)).toBe(local);
+    expect(resolveTarget(remote, false)).toBe(local);
+    expect(resolveTarget({ ...remote, archivedAt: "2026-01-01T00:00:00Z" }, true)).toBe(local);
+    expect(resolveTarget({ ...remote, repositoryIdentity: null }, true)).toBe(local);
   });
 
   it("moves a new thread off a machine only once none of its providers can run it", () => {

@@ -15,14 +15,20 @@ import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
 import { readEnvironmentScope } from "../state/session";
 
-/** Where a new thread opens when the user named `project` but not a machine. */
-export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
+/** Choose the checkout for a new thread, preserving a machine picked in the composer. */
+export function readNewThreadProject(
+  project: EnvironmentProject,
+  explicitEnvironmentId?: EnvironmentProject["environmentId"] | null,
+): EnvironmentProject {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
+  const preferences = getClientSettings();
   return resolveNewThreadProject({
+    explicitEnvironmentId: explicitEnvironmentId ?? null,
+    defaultEnvironmentId: preferences.defaultEnvironmentId,
     project,
     projects: readProjects(),
-    settings: selectProjectGroupingSettings(getClientSettings()),
+    settings: selectProjectGroupingSettings(preferences),
     hasReadyProvider: ({ environmentId, id }) =>
       projectHasReadyProvider(
         connectedIds.includes(environmentId) &&

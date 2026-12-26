@@ -106,6 +106,7 @@ describe("decodePreferences", () => {
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
       labsWarningAccepted: true,
+      defaultEnvironmentId: EnvironmentId.make("env-1"),
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
       lastModelSelection: {

@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
@@ -57,14 +57,26 @@ export function projectHasReadyProvider(
 }
 
 /**
- * The checkout a new thread opens on when nobody picked a machine: `project`, unless its machine
- * has no ready provider and another of the group's `members` is on one that does.
+ * Prefer a ready checkout on the configured machine for implicit starts only.
+ * Otherwise keep the original checkout until its providers are known to be unavailable.
  */
 export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   project: TProject,
   members: ReadonlyArray<TProject>,
   hasReadyProvider: (project: TProject) => boolean | null,
+  defaultEnvironmentId?: EnvironmentId | null,
 ): TProject {
+  if (defaultEnvironmentId != null && defaultEnvironmentId !== project.environmentId) {
+    const preferred = selectGroupDefaultProject(
+      members.filter(
+        (member) =>
+          member.environmentId === defaultEnvironmentId &&
+          isPickableProjectMember(member) &&
+          hasReadyProvider(member) === true,
+      ),
+    );
+    if (preferred) return preferred;
+  }
   if (hasReadyProvider(project) !== false) return project;
   return (
     selectGroupDefaultProject(
@@ -78,15 +90,31 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   );
 }
 
+/** A projectless start needs a writable machine with a project or a scratch workspace. */
+export function selectNewChatEnvironment(
+  connected: readonly EnvironmentId[],
+  preferred: EnvironmentId | null,
+  canStart: (id: EnvironmentId) => boolean,
+): EnvironmentId | null {
+  if (preferred !== null && connected.includes(preferred)) {
+    if (canStart(preferred)) return preferred;
+    return connected.find(canStart) ?? connected[0] ?? null;
+  }
+  return connected[0] ?? null;
+}
+
 /** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
 export function resolveNewThreadProject<TProject extends EnvironmentProject>(input: {
+  readonly explicitEnvironmentId?: EnvironmentId | null;
+  readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly project: TProject;
   readonly projects: ReadonlyArray<TProject>;
   readonly settings: ProjectGroupingSettings;
   readonly hasReadyProvider: (project: TProject) => boolean | null;
 }): TProject {
   const { hasReadyProvider, project, projects, settings } = input;
-  if (hasReadyProvider(project) !== false) return project;
+  if (input.explicitEnvironmentId === project.environmentId) return project;
+  if (input.defaultEnvironmentId == null && hasReadyProvider(project) !== false) return project;
   const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
   return selectProjectWithProvider(
     project,
@@ -94,5 +122,6 @@ export function resolveNewThreadProject<TProject extends EnvironmentProject>(inp
       (candidate) => deriveLogicalProjectKeyFromSettings(candidate, settings) === groupKey,
     ),
     hasReadyProvider,
+    input.defaultEnvironmentId,
   );
 }

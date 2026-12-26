@@ -9359,6 +9359,8 @@
   "367731ba52fe87d8": "Aucun",
   "c79388eb51b3174d": "Modèle de secours non enregistré",
   "bd96d1be6b0a3e4e": "Nouveaux fils",
+  "339d5522c98f585c": "Privilégier cette machine pour les nouveaux fils lorsqu’elle est disponible.",
+  "47b092ed6a1c487b": "Environnement par défaut",
   "557c56510769a334": "Autorisations des nouveaux fils de ce projet.",
   "68ed8b9e3bc92b69": "Autorisations par défaut des nouveaux fils. Les projets peuvent les remplacer.",
   "bd34acae7e784884": "Réinitialiser les autorisations par défaut à la valeur par défaut",
