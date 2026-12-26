@@ -24,6 +24,8 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
 
+import { definition } from "../shared/definition.ts";
+
 // A Gitea list page can hold 50 pull request bodies; gt's output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 
@@ -216,6 +218,8 @@ export class ForgejoCli extends Context.Service<
       readonly cwd: string;
       readonly baseUrl: string;
     }) => Effect.Effect<string, ForgejoCliError>;
+    /** The token of the login that serves `url`, for bytes `gt api` cannot return as text. */
+    readonly getToken: (url: string) => Effect.Effect<string, ForgejoCliError>;
     readonly resolveRepository: (
       input: ForgejoRepositoryInput,
     ) => Effect.Effect<ForgejoRepository, ForgejoCliError>;
@@ -854,6 +858,47 @@ export const make = Effect.gen(function* () {
     return { command, login: login.name, repository, baseUrl: login.url.replace(/\/+$/, "") };
   });
   const resolveRepository = (input: ForgejoRepositoryInput) => resolveTarget(input);
+
+  const getToken = Effect.fn("ForgejoCli.getToken")(function* (value: string) {
+    const url = new URL(value);
+    const cwd = yield* HostProcess.HomeDirectory;
+    const noToken = (command: "fj" | "gt") =>
+      new ForgejoCliError({
+        command,
+        cwd,
+        reason: "authentication",
+        detail: "No token for this Forgejo server.",
+      });
+    // fj stores no scheme and means HTTPS, so its token goes over HTTP only to an explicit port.
+    const namesHttpServer = url.protocol === "http:" && url.port !== "";
+    const target = yield* resolveTarget(
+      {
+        cwd,
+        reference: value,
+        ...(namesHttpServer
+          ? {
+              context: {
+                provider: { kind: definition.kind, name: "Forgejo", baseUrl: url.origin },
+                remoteName: "origin",
+                remoteUrl: url.origin,
+              },
+            }
+          : {}),
+      },
+      true,
+    );
+    const command = target.command ?? "gt";
+    if (new URL(target.baseUrl).origin !== url.origin) return yield* noToken(command);
+    const token =
+      command === "fj"
+        ? (yield* readKeys(cwd)).hosts[target.login]?.token
+        : (yield* execute({
+            cwd,
+            args: ["auth", "token", ...gtAccountArgs(target)],
+          })).stdout.trim();
+    return token ? token : yield* noToken(command);
+  });
+
   const api = Effect.fn("ForgejoCli.api")(function* (input: ForgejoApiInput) {
     const repository = yield* resolveTarget(
       input,
@@ -960,7 +1005,7 @@ export const make = Effect.gen(function* () {
       });
     return result;
   });
-  return ForgejoCli.of({ execute, listLogins, getAccount, resolveRepository, api });
+  return ForgejoCli.of({ execute, listLogins, getAccount, getToken, resolveRepository, api });
 });
 
 export const layer = Layer.effect(ForgejoCli, make);

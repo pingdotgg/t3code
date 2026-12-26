@@ -15,6 +15,7 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
+import { forgejoMediaUrl, isForgejoRepositoryRelativePath } from "./forgejoMedia.ts";
 import { icon } from "./icon.ts";
 
 const CHECKOUT_COMMAND = /^(?:(?:fj|gt)\s+pr|tea\s+(?:pr|pulls?))\s+(?:checkout|co)\s+(.+)$/i;
@@ -153,6 +154,8 @@ export const definition = defineSourceControl({
           baseUrl: /^https?:/iu.test(remoteUrl) ? new URL(remoteUrl).origin : `https://${host}`,
         }
       : null,
+  mediaUrl: forgejoMediaUrl,
+  isRepositoryRelativePath: isForgejoRepositoryRelativePath,
   changeRequestHost,
   isChangeRequestInRepository: (identity, link) => {
     if (!isChangeRequestAuthorityOfProject(identity, link)) return false;
