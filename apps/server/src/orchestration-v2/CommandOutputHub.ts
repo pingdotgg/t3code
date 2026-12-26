@@ -142,7 +142,7 @@ export const make = Effect.gen(function* () {
 
   const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
     Effect.suspend(() => {
-      if (chunk.length === 0) return Effect.void;
+      if (chunk.length === 0 && !replace) return Effect.void;
       const key = commandKey(target);
       const tail = appendTerminalOutput(
         replace === true ? EMPTY_TERMINAL_OUTPUT : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT),

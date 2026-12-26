@@ -3062,6 +3062,38 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("replaces and clears streamed output before a running terminal exits", () =>
+    Effect.gen(function* () {
+      const acp = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("replaceTerm.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.term("build", { command: "make" }),
+              u.termChunk("build", "old\n"),
+              u.term("build", { output: { data: Buffer.from("new\n").toString("base64") } }),
+              u.term("build", { output: null }),
+              u.termChunk("build", "done\n"),
+              u.term("build", { exitStatus: { exitCode: 0 } }),
+            );
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("run");
+      const frames = acp.harness.eventsOf("command_output.delta");
+      assert.deepEqual(
+        frames.map(({ chunk, replace }) => [chunk, replace]),
+        [
+          ["old\n", true],
+          ["new\n", true],
+          ["", true],
+          ["done\n", true],
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects only the tail of long ACP terminal output", () =>
     Effect.gen(function* () {
       const totalBytes = 1024 * 1024;

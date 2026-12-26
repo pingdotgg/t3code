@@ -306,6 +306,10 @@ layer("CommandOutputHub", (it) => {
       });
       const late = yield* subscribeFrames(threadId);
       assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(existing)).text, "");
+      assert.equal((yield* takeFrame(late)).text, "");
     }),
   );
 
