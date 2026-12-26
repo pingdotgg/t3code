@@ -9899,7 +9899,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* continuationPermit.withPermit(
             Effect.gen(function* () {
               yield* Ref.update(continuationGeneration, (value) => value + 1);
-              yield* Ref.set(stoppedRunQuarantine, false);
+              if (!(yield* Ref.get(runtimeRestartRequired))) {
+                yield* Ref.set(stoppedRunQuarantine, false);
+              }
               yield* Ref.set(interruptedToolCallIds, null);
               yield* Ref.set(wakeBuffer, []);
               yield* Ref.set(wakeReports, noWakeReports);
@@ -13926,6 +13928,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 (yield* Ref.get(activeSessionId)) === null
               ) {
                 // Keep the clean session pre-warming on a back-to-back revert without blocking.
+                const rolledBackNativeId =
+                  rollbackInput.providerThread.nativeThreadRef?.nativeId ?? null;
+                if (rolledBackNativeId !== null) {
+                  yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+                    const next = new Map(current);
+                    next.delete(rolledBackNativeId);
+                    return next;
+                  });
+                }
                 const now = yield* DateTime.now;
                 const { deliveredInstructions: _discarded, ...nativeMetadata } =
                   rollbackInput.providerThread.nativeMetadata ?? {};
