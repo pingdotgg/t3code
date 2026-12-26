@@ -1,3 +1,4 @@
+import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Equal from "effect/Equal";
@@ -21,6 +22,8 @@ export interface PreparingComposerImage {
   readonly file: File;
   /** Looks like an image the draft already has: it holds its slot but shows no tile. */
   readonly hidden: boolean;
+  /** Places its tile where the finished image will join the draft. */
+  readonly addition?: AttachmentAddition;
 }
 
 const NO_PREPARING_IMAGES: ReadonlyArray<PreparingComposerImage> = [];

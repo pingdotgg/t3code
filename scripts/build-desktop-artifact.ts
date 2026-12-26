@@ -3177,8 +3177,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     } else if (signed) {
       const path = yield* Path.Path;
       const { publisherName } = yield* AzureTrustedSigningOptionsConfig;
+      const jsignHooks = yield* path.fromFileUrl(
+        new URL("./lib/windows-jsign.ts", import.meta.url),
+      );
+      buildConfig.afterSign = jsignHooks;
       winConfig.signtoolOptions = {
-        sign: yield* path.fromFileUrl(new URL("./lib/windows-jsign.ts", import.meta.url)),
+        sign: jsignHooks,
         signingHashAlgorithms: ["sha256"],
         publisherName: [publisherName],
       };
