@@ -1,3 +1,4 @@
+import { Hct, argbFromHex, hexFromArgb } from "@material/material-color-utilities";
 import {
   type MobileThemeAppearance,
   type MobileThemeVariables,
@@ -60,14 +61,23 @@ export function readSystemColorPalettes(): MaterialYouPalettes | null {
   }
 }
 
+/** apps/mobile's materialTone: the color's Material hue and chroma at another tone. */
+function materialTone(color: string, tone: number): string {
+  const match = /^#([\da-f]{6})$/iu.exec(color);
+  if (!match?.[1]) return color;
+  const source = Hct.fromInt(argbFromHex(match[1]));
+  return hexFromArgb(Hct.from(source.hue, source.chroma, tone).toInt());
+}
+
 export function materialYouPaletteToMobileThemeVariables(
   palette: MaterialYouPalette,
   appearance: MobileThemeAppearance,
   base: MobileThemeVariables,
 ): MobileThemeVariables {
   const dark = appearance === "dark";
-  const userBubble = dark ? palette.primaryContainer : palette.primary;
-  const userBubbleForeground = dark ? palette.onPrimaryContainer : palette.onPrimary;
+  const userBubble = dark ? materialTone(palette.inversePrimary, 30) : palette.primary;
+  const userBubbleForeground = dark ? materialTone(palette.inversePrimary, 90) : palette.onPrimary;
+  const markdownBody = materialTone(palette.onSurfaceVariant, dark ? 90 : 10);
 
   return {
     ...base,
@@ -133,8 +143,8 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-glass-fallback": themeColorWithAlpha(palette.surfaceContainerHigh, dark ? 0.9 : 0.94),
     "--color-glass-tint": themeColorWithAlpha(palette.primaryContainer, dark ? 0.24 : 0.18),
     "--color-status-bar": palette.surfaceContainerLow,
-    "--color-md-body": palette.onSurface,
-    "--color-md-strong": palette.onSurface,
+    "--color-md-body": markdownBody,
+    "--color-md-strong": markdownBody,
     "--color-md-link": palette.primary,
     "--color-md-blockquote-border": themeColorWithAlpha(palette.primary, dark ? 0.34 : 0.26),
     "--color-md-blockquote-bg": themeColorWithAlpha(palette.primaryContainer, dark ? 0.14 : 0.2),
