@@ -113,11 +113,12 @@ it.effect(
         prefix,
         prefix + "👍🏽",
         rewritten + "!",
+        rewritten + "! more",
         rewritten,
         rewritten + "?",
         rewritten + "?!",
       ].entries()) {
-        const streaming = index !== 5;
+        const streaming = index !== 6;
         const message = makeMessage(threadId, messageId, now, { text, streaming });
         const item = makeTurnItem(threadId, itemId, now, {
           type: "assistant_message",
@@ -133,7 +134,7 @@ it.effect(
           compact: number;
         }>`SELECT text_prefix_sequence IS NOT NULL AS compact
         FROM orchestration_events WHERE sequence > ${afterSequence} ORDER BY sequence`;
-        const compact = index === 1 || index === 4 ? 1 : 0;
+        const compact = index === 1 || index === 3 || index === 5 ? 1 : 0;
         assert.deepEqual(rows, [{ compact }, { compact }]);
         assert.deepEqual(yield* store.read({ afterSequence }).pipe(Stream.runCollect), [
           ...a,

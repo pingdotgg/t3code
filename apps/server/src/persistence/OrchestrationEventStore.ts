@@ -75,9 +75,10 @@ export class OrchestrationEventStore extends Context.Service<
         readonly statement: Statement.Statement<{
           readonly sequence: number;
           readonly ordinal?: number;
+          readonly text_prefix_sequence?: number | null;
         }>;
         readonly payloadJson: string;
-        readonly mayStoreSuffix?: boolean;
+        readonly onReplyFallback: (() => void) | undefined;
       },
       OrchestrationEventStoreError
     >;
@@ -493,7 +494,18 @@ const makeEventStore = Effect.gen(function* () {
       text.length - hint.length <= Math.max(4096, hint.length / 10)
     ) {
       const suffix = text.slice(hint.length);
-      if (suffix.isWellFormed()) return { id: hint.id, suffix, replyId: reply.id };
+      if (suffix.isWellFormed()) {
+        const replacement = { id: event.id, length: text.length };
+        return {
+          id: hint.id,
+          suffix,
+          replyId: reply.id,
+          onFallback: () => {
+            // A newer write may have replaced or cleared the hint while this one waited.
+            if (replyHints.get(key) === hint) replyHints.set(key, replacement);
+          },
+        };
+      }
     }
     if (replyHints.size >= 512) replyHints.delete(replyHints.keys().next().value!);
     replyHints.set(key, { id: event.id, length: text.length });
@@ -743,6 +755,7 @@ const makeEventStore = Effect.gen(function* () {
     const statement = sql<{
       readonly sequence: number;
       readonly stores_full_prompt?: number;
+      readonly text_prefix_sequence?: number | null;
       readonly ordinal?: number;
     }>`
       INSERT INTO orchestration_events (
@@ -792,13 +805,13 @@ const makeEventStore = Effect.gen(function* () {
           WHERE node_id = ${compareNode} AND payload_json = incoming.payload)
       `
       }
-      RETURNING sequence${ordinal ? sql`, json_extract(payload_json, '$.ordinal') AS ordinal` : sql``}${
+      RETURNING sequence${prefix ? sql`, text_prefix_sequence` : sql``}${ordinal ? sql`, json_extract(payload_json, '$.ordinal') AS ordinal` : sql``}${
         hint === undefined
           ? sql``
           : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
       }
     `;
-    return { statement, promptKey, hint, event, payloadJson, mayStoreSuffix: prefix !== undefined };
+    return { statement, promptKey, hint, event, payloadJson, onReplyFallback: prefix?.onFallback };
   });
 
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =
@@ -820,8 +833,9 @@ const makeEventStore = Effect.gen(function* () {
             group.length === 1
               ? [yield* group[0]!.statement]
               : yield* sql.batch(group.map(({ statement }) => statement));
-          for (const [i, { event, promptKey, hint }] of group.entries()) {
+          for (const [i, { event, promptKey, hint, onReplyFallback }] of group.entries()) {
             const row = results[i]?.[0];
+            if (row?.text_prefix_sequence === null) onReplyFallback?.();
             if (promptKey !== undefined && row !== undefined) {
               promptHints.delete(promptKey);
               promptHints.set(
