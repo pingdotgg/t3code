@@ -54,6 +54,45 @@ fragment LinearComment on Comment {
   }
 }
 
+fragment LinearAttachment on Attachment {
+  id
+  url
+  title
+  sourceType
+  metadata
+}
+
+fragment LinearHistoryEntry on IssueHistory {
+  id
+  createdAt
+  actor {
+    ...LinearUser
+  }
+  botActor {
+    ...LinearBot
+  }
+  fromState {
+    ...LinearWorkflowState
+  }
+  toState {
+    ...LinearWorkflowState
+  }
+  fromAssignee {
+    ...LinearUser
+  }
+  toAssignee {
+    ...LinearUser
+  }
+  addedLabels {
+    ...LinearLabel
+  }
+  removedLabels {
+    ...LinearLabel
+  }
+  fromTitle
+  toTitle
+}
+
 fragment LinearIssue on Issue {
   id
   identifier
@@ -148,42 +187,44 @@ query T3Issue($id: String!, $comments: Int!) {
     }
     attachments(first: 50) {
       nodes {
-        url
-        title
-        sourceType
-        metadata
+        ...LinearAttachment
+      }
+      pageInfo {
+        ...LinearPageInfo
       }
     }
     history(first: 100, orderBy: createdAt) {
       nodes {
-        id
-        createdAt
-        actor {
-          ...LinearUser
-        }
-        botActor {
-          ...LinearBot
-        }
-        fromState {
-          ...LinearWorkflowState
-        }
-        toState {
-          ...LinearWorkflowState
-        }
-        fromAssignee {
-          ...LinearUser
-        }
-        toAssignee {
-          ...LinearUser
-        }
-        addedLabels {
-          ...LinearLabel
-        }
-        removedLabels {
-          ...LinearLabel
-        }
-        fromTitle
-        toTitle
+        ...LinearHistoryEntry
+      }
+      pageInfo {
+        ...LinearPageInfo
+      }
+    }
+  }
+}
+
+query T3IssueAttachments($id: String!, $after: String!) {
+  issue(id: $id) {
+    attachments(first: 50, after: $after) {
+      nodes {
+        ...LinearAttachment
+      }
+      pageInfo {
+        ...LinearPageInfo
+      }
+    }
+  }
+}
+
+query T3IssueHistory($id: String!, $after: String!) {
+  issue(id: $id) {
+    history(first: 100, after: $after, orderBy: createdAt) {
+      nodes {
+        ...LinearHistoryEntry
+      }
+      pageInfo {
+        ...LinearPageInfo
       }
     }
   }

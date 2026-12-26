@@ -332,6 +332,33 @@ const notFound = (operation: string) =>
 const failed = (operation: string, detail: string) =>
   new IssueTrackerError({ tracker: LinearApi.KIND, operation, reason: "failed", detail });
 
+/**
+ * Every node of a connection whose first page is already read. Stops at a page with nothing new,
+ * since a Linear cursor can repeat nodes.
+ */
+const readAll = Effect.fnUntraced(function* <A extends { readonly id: string }>(
+  first: {
+    readonly nodes: ReadonlyArray<A>;
+    readonly pageInfo: LinearApi.LinearPageInfo;
+  },
+  next: (
+    after: string,
+  ) => Effect.Effect<
+    { readonly nodes: ReadonlyArray<A>; readonly nextCursor: string | null },
+    IssueTrackerError
+  >,
+) {
+  const nodes = new Map(first.nodes.map((node) => [node.id, node]));
+  let after = LinearApi.nextCursor(first.pageInfo);
+  while (after) {
+    const known = nodes.size;
+    const page = yield* next(after);
+    for (const node of page.nodes) nodes.set(node.id, node);
+    after = nodes.size > known ? page.nextCursor : null;
+  }
+  return [...nodes.values()];
+});
+
 export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.LinearApi> =
   Effect.gen(function* () {
     const linear = yield* LinearApi.LinearApi;
@@ -488,12 +515,24 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const identifier = yield* requireIdentifier("getIssue", input.key);
         // One read of the viewer: the id matches reactions, the handle is what the client sees.
         // A missing issue interrupts it rather than waiting for it.
-        const [issue, me] = yield* Effect.all(
+        const [[issue, attachments, history], me] = yield* Effect.all(
           [
             linear.getIssue(identifier, COMMENTS_PAGE).pipe(
               Effect.filterOrElse(
                 (issue) => issue !== null,
                 () => notFound("getIssue"),
+              ),
+              Effect.flatMap((issue) =>
+                Effect.all(
+                  [
+                    Effect.succeed(issue),
+                    readAll(issue.attachments, (after) =>
+                      linear.getAttachments({ identifier, after }),
+                    ),
+                    readAll(issue.history, (after) => linear.getHistory({ identifier, after })),
+                  ],
+                  { concurrency: 2 },
+                ),
               ),
             ),
             linear.viewer().pipe(
@@ -515,8 +554,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           commentsCursor: issue.comments.pageInfo.hasNextPage
             ? issue.comments.pageInfo.endCursor
             : null,
-          events: toEvents(issue.history.nodes),
-          linkedPullRequests: toLinkedPullRequests(issue.attachments.nodes),
+          events: toEvents(history),
+          linkedPullRequests: toLinkedPullRequests(attachments),
         };
       }),
 

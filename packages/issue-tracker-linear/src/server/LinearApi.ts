@@ -28,9 +28,9 @@ import type {
 } from "../../schema/linear.graphql.ts";
 import {
   LinearApiGraphQLGroup,
-  type Attachment,
-  type IssueHistory,
+  type LinearAttachment,
   type LinearComment,
+  type LinearHistoryEntry,
   type LinearIssue,
   type LinearReaction,
   type LinearTeamLabel,
@@ -42,14 +42,15 @@ import {
 
 export type { IssueFilter } from "../../schema/linear.graphql.ts";
 export type {
+  LinearAttachment,
   LinearComment,
+  LinearHistoryEntry,
   LinearIssue,
+  LinearPageInfo,
   LinearReaction,
   LinearUser,
 } from "./LinearApi.graphql.ts";
 export type { LinearWorkflowState } from "./LinearApi.graphql.ts";
-export type LinearAttachment = Attachment;
-export type LinearHistoryEntry = IssueHistory;
 
 export const KIND = LINEAR_KIND;
 const DEFAULT_API_URL = "https://api.linear.app/graphql";
@@ -114,7 +115,10 @@ export class LinearApi extends Context.Service<
       { readonly nodes: ReadonlyArray<LinearIssue>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
-    /** Null when Linear has no issue by that identifier, or the credential cannot see it. */
+    /**
+     * Null when Linear has no issue by that identifier, or the credential cannot see it.
+     * Comments, attachments and history are first pages.
+     */
     readonly getIssue: (
       identifier: string,
       comments: number,
@@ -125,6 +129,20 @@ export class LinearApi extends Context.Service<
       readonly after: string;
     }) => Effect.Effect<
       { readonly nodes: ReadonlyArray<LinearComment>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    readonly getAttachments: (input: {
+      readonly identifier: string;
+      readonly after: string;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearAttachment>; readonly nextCursor: string | null },
+      IssueTrackerError
+    >;
+    readonly getHistory: (input: {
+      readonly identifier: string;
+      readonly after: string;
+    }) => Effect.Effect<
+      { readonly nodes: ReadonlyArray<LinearHistoryEntry>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
     readonly getTeam: (key: string) => Effect.Effect<LinearTeamScope | null, IssueTrackerError>;
@@ -227,7 +245,7 @@ const toTrackerError = (
     : fail(operation, "failed", `Linear returned HTTP ${reason.status} with an unexpected body.`);
 };
 
-const nextCursor = (pageInfo: {
+export const nextCursor = (pageInfo: {
   readonly hasNextPage: boolean;
   readonly endCursor: string | null;
 }) => (pageInfo.hasNextPage ? pageInfo.endCursor : null);
@@ -341,6 +359,26 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const getAttachments: LinearApi["Service"]["getAttachments"] = (input) =>
+    call("getAttachments", (linear) =>
+      linear.T3IssueAttachments({ id: input.identifier, after: input.after }),
+    ).pipe(
+      Effect.map(({ issue: { attachments } }) => ({
+        nodes: attachments.nodes,
+        nextCursor: nextCursor(attachments.pageInfo),
+      })),
+    );
+
+  const getHistory: LinearApi["Service"]["getHistory"] = (input) =>
+    call("getHistory", (linear) =>
+      linear.T3IssueHistory({ id: input.identifier, after: input.after }),
+    ).pipe(
+      Effect.map(({ issue: { history } }) => ({
+        nodes: history.nodes,
+        nextCursor: nextCursor(history.pageInfo),
+      })),
+    );
+
   const getTeam: LinearApi["Service"]["getTeam"] = (key) =>
     call("getTeam", (linear) => linear.T3Team({ key })).pipe(
       Effect.map((data) => {
@@ -427,6 +465,8 @@ export const make = Effect.gen(function* () {
     listIssues,
     getIssue,
     getComments,
+    getAttachments,
+    getHistory,
     getTeam,
     createIssue,
     updateIssue,
