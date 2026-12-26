@@ -13,10 +13,12 @@ import {
   splitSearchText,
   type SearchTextPart,
 } from "@t3tools/shared/paletteSearch";
+import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
+import { m as mNow, useMessages, type MessageResolver } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
@@ -239,6 +241,7 @@ export function renderThreadRowToken(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
   theme: Theme,
+  m: MessageResolver = mNow,
 ): ReactNode {
   const fade = content.fade === true;
   const opacity = fade ? FADE_OPACITY : 1;
@@ -330,7 +333,8 @@ export function renderThreadRowToken(
       );
     }
     case "branch": {
-      if (!content.branch) return null;
+      const branchLabel = content.branch || (content.isWorktree ? m(msg("Detached HEAD")) : null);
+      if (!branchLabel) return null;
       const branchIcon = content.isWorktree ? (
         <WorktreeIcon size={13} color={tertiary} opacity={opacity} />
       ) : (
@@ -350,7 +354,7 @@ export function renderThreadRowToken(
             layout={FLEX_SHRINK_LAYOUT}
             style={dimStyle}
           >
-            {content.branch}
+            {branchLabel}
           </Text>
         </View>
       );
@@ -473,6 +477,7 @@ export function ThreadRowLines(props: {
   readonly belowTitle?: ReactNode;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const { content, layout } = props;
   const status = props.status ?? null;
   const titleLine =
@@ -488,7 +493,7 @@ export function ThreadRowLines(props: {
             props.projectIconReplacement !== undefined &&
             content.project !== null
           ? props.projectIconReplacement
-          : renderThreadRowToken(token, content, theme);
+          : renderThreadRowToken(token, content, theme, m);
     nodes.set(token, node);
     return node;
   };
