@@ -7655,6 +7655,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("Windows ref snapshots skip private checkpoints but keep HEAD and custom refs", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const first = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+        const snapshot = driver.readStatusRefreshRefs(cwd);
+        const before = yield* snapshot;
+        assert.isNotNull(before);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", first]);
+        assert.equal(yield* snapshot, before);
+        const customRefs = [
+          "refs/custom/topic",
+          "refs/t3/review-guide/run/base",
+          "refs/t3/orchestration-v2/custom/topic",
+        ];
+        for (const ref of customRefs) yield* git(cwd, ["update-ref", ref, first]);
+        const loose = yield* snapshot;
+        for (const ref of customRefs) assert.include(loose ?? "", ref);
+        yield* git(cwd, ["pack-refs", "--all"]);
+        assert.equal(yield* snapshot, loose);
+        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/next", first]);
+        assert.equal(yield* snapshot, loose);
+
+        yield* git(cwd, ["checkout", "-b", "same-commit"]);
+        const attached = yield* snapshot;
+        assert.isNotNull(attached);
+        yield* git(cwd, ["checkout", "--detach"]);
+        const detached = yield* snapshot;
+        assert.isNotNull(detached);
+        assert.notEqual(detached, attached);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
+        const moved = yield* snapshot;
+        assert.isNotNull(moved);
+        assert.notEqual(moved, detached);
+      }),
+    );
+
     it.effect("a ref snapshot detects branch identity, ref and ancestry changes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
