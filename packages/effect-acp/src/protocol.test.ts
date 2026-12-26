@@ -482,6 +482,11 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
       cause: [{ _tag: "Die", defect: "private defect" }],
       error: { code: -32603, message: "Internal error" },
     },
+    {
+      name: "interruption",
+      cause: [{ _tag: "Interrupt", fiberId: undefined }],
+      error: { code: -32800, message: "Request cancelled" },
+    },
   ] as const)("emits a standard ACP error for a core $name", ({ cause, error }) =>
     Effect.gen(function* () {
       const { stdio, output } = yield* makeInMemoryStdio();
@@ -585,6 +590,66 @@ it.layer(NodeServices.layer)("effect-acp protocol", (it) => {
         },
       });
     }),
+  );
+
+  it.effect(
+    "interrupts an inbound permission request the agent cancels with $/cancel_request",
+    () =>
+      Effect.gen(function* () {
+        const { stdio, input } = yield* makeInMemoryStdio();
+        const transport = yield* AcpProtocol.makeAcpPatchedProtocol({
+          stdio,
+          serverRequestMethods: new Set(["session/request_permission"]),
+        });
+        const received = yield* Queue.unbounded<{
+          readonly _tag: string;
+          readonly id?: unknown;
+          readonly requestId?: unknown;
+        }>();
+        yield* transport.serverProtocol
+          .run((_clientId, message) => Queue.offer(received, message).pipe(Effect.asVoid))
+          .pipe(Effect.forkScoped);
+
+        const permissionRequest = (id: number) =>
+          encodeJsonl(RequestPermissionRequest, {
+            jsonrpc: "2.0",
+            id,
+            method: "session/request_permission",
+            params: {
+              sessionId: "session-1",
+              title: "Run a command",
+              subject: {
+                type: "tool_call",
+                toolCall: { toolCallId: `tool-${id}`, title: "Run a command" },
+              },
+              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+            },
+            headers: [],
+          });
+
+        yield* Queue.offer(input, yield* permissionRequest(7));
+        // The agent gave up on the request (an approval timeout) while its turn keeps running.
+        yield* Queue.offer(
+          input,
+          encoder.encode(
+            `${encodeUnknownJsonString({ jsonrpc: "2.0", method: "$/cancel_request", params: { requestId: 7 } })}\n`,
+          ),
+        );
+        yield* Queue.offer(input, yield* permissionRequest(8));
+
+        const seen: Array<{
+          readonly _tag: string;
+          readonly id?: unknown;
+          readonly requestId?: unknown;
+        }> = [];
+        while (!seen.some((message) => message._tag === "Request" && message.id === 8)) {
+          seen.push(yield* Queue.take(received));
+        }
+        assert.isTrue(
+          seen.some((message) => message._tag === "Interrupt" && String(message.requestId) === "7"),
+          `expected an Interrupt for request 7, got ${JSON.stringify(seen.map((m) => m._tag))}`,
+        );
+      }),
   );
 
   it.effect("acknowledges a response only after the stdout write completes", () =>

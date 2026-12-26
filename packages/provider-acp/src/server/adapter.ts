@@ -8892,6 +8892,71 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           } as const;
         });
 
+        const cancelRuntimeRequest = Effect.fnUntraced(function* (
+          request: PendingRuntimeRequest,
+          now: DateTime.Utc,
+        ) {
+          const cancelled = yield* request.type === "approval"
+            ? Deferred.succeed(request.decision, "cancel")
+            : Deferred.succeed(request.answers, null);
+          if (!cancelled) return;
+
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver,
+            threadId: request.node.threadId,
+            runtimeRequest: {
+              ...request.runtimeRequest,
+              status: "cancelled",
+              resolvedAt: now,
+            },
+          });
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver,
+            node: {
+              ...request.node,
+              status: "cancelled",
+              completedAt: now,
+            },
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...request.turnItem,
+              status: "cancelled",
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+
+        // The agent can withdraw a request while its turn runs on; its card must close with it.
+        // Takes no callback permit: a runtime replacement holds it while closing this handler's
+        // scope, and a late answer could settle the request during the wait.
+        const cancelRuntimeRequestOnInterrupt = (generation: number, transportRequestId: string) =>
+          Effect.onInterrupt(
+            Effect.fnUntraced(function* () {
+              if ((yield* Ref.get(runtimeCallbackGeneration)) !== generation) return;
+              const now = yield* DateTime.now;
+              const withdrawn = yield* Ref.modify(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                for (const [requestId, request] of current) {
+                  if (
+                    request.generation === generation &&
+                    request.transportRequestId === transportRequestId
+                  ) {
+                    updated.delete(requestId);
+                    return [request, updated] as const;
+                  }
+                }
+                return [undefined, current] as const;
+              });
+              if (withdrawn !== undefined) yield* cancelRuntimeRequest(withdrawn, now);
+            }),
+          );
+
         const requestUserInputWithAdmission = Effect.fn("AcpAdapter.requestUserInputWithAdmission")(
           function* (
             generation: number,
@@ -8921,7 +8986,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       ),
                     ),
                   ),
-                  Effect.ensuring(
+                  Effect.tap(
                     runRuntimeCallbackAtGeneration(
                       generation,
                       Ref.update(pendingRuntimeRequests, (current) => {
@@ -8942,6 +9007,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 cause,
               }),
           ),
+          (effect, generation, _makeRequest, transportRequestId) =>
+            effect.pipe(cancelRuntimeRequestOnInterrupt(generation, transportRequestId)),
         );
 
         const cancelPendingRuntimeRequests = Effect.fnUntraced(function* (
@@ -8961,47 +9028,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (requests.length === 0) return;
 
           const now = yield* DateTime.now;
-          yield* Effect.forEach(
-            requests,
-            (request) =>
-              Effect.gen(function* () {
-                const cancelled = yield* request.type === "approval"
-                  ? Deferred.succeed(request.decision, "cancel")
-                  : Deferred.succeed(request.answers, null);
-                if (!cancelled) return;
-
-                yield* emitProviderEvent({
-                  type: "runtime_request.updated",
-                  driver,
-                  threadId: request.node.threadId,
-                  runtimeRequest: {
-                    ...request.runtimeRequest,
-                    status: "cancelled",
-                    resolvedAt: now,
-                  },
-                });
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver,
-                  node: {
-                    ...request.node,
-                    status: "cancelled",
-                    completedAt: now,
-                  },
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver,
-                  turnItem: {
-                    ...request.turnItem,
-                    status: "cancelled",
-                    completedAt: now,
-                    updatedAt: now,
-                  },
-                });
-              }),
-            { concurrency: 1, discard: true },
-          );
+          yield* Effect.forEach(requests, (request) => cancelRuntimeRequest(request, now), {
+            concurrency: 1,
+            discard: true,
+          });
         });
 
         const mutateCarryoverSubagentStatus = Effect.fnUntraced(function* (
@@ -9750,7 +9780,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const { context, decision: pendingDecision, requestId } = admitted.value.pending;
               const parsedPermission = parsePermissionRequest(params);
               const answered = yield* Deferred.await(pendingDecision).pipe(
-                Effect.ensuring(
+                Effect.tap(
                   runRuntimeCallbackAtGeneration(
                     handlerGeneration,
                     Ref.update(pendingRuntimeRequests, (current) => {
@@ -9798,6 +9828,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     cause,
                   }),
               ),
+              cancelRuntimeRequestOnInterrupt(handlerGeneration, requestContext.requestId),
               holdingAgentRequest(handlerGeneration, nativeParams),
             ),
           );

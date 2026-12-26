@@ -424,6 +424,13 @@ export class AcpRequestError extends Schema.TaggedError<AcpRequestError>()("AcpR
     });
   }
 
+  static requestCancelled() {
+    return new AcpRequestError({
+      code: -32800,
+      errorMessage: "Request cancelled",
+    });
+  }
+
   static authRequired(message = "Authentication required", data?: unknown) {
     return new AcpRequestError({
       code: -32000,

@@ -4385,6 +4385,85 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["approval", "question"] as const)(
+    "closes a pending %s once when the agent withdraws it mid-turn",
+    (kind) =>
+      Effect.gen(function* () {
+        const callbackRunning = yield* Deferred.make<void>();
+        const releaseCallback = yield* Deferred.make<void>();
+        const acp = yield* openAcpHarness({
+          runtimeMode: "approval-required",
+          flavor: {
+            onUrlElicitation: () =>
+              Deferred.succeed(callbackRunning, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCallback)),
+                Effect.as(true),
+              ),
+          },
+          runtime: { onPrompt: () => Effect.never },
+        });
+        const t1 = yield* acp.thread.startTurn("go");
+        yield* t1.awaitStarted();
+        const withdrawn = yield* (
+          kind === "approval"
+            ? acp.controller().requestPermission({
+                sessionId: SESSION_ID,
+                toolCall: { toolCallId: "withdrawn", title: "Run tests", kind: "execute" },
+                options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+              })
+            : acp.controller().requestElicitation({
+                sessionId: SESSION_ID,
+                mode: "form",
+                message: "Which one?",
+                requestedSchema: { type: "object", properties: { name: { type: "string" } } },
+              })
+        ).pipe(Effect.forkScoped);
+        const request = yield* t1.awaitRequest((r) => r.status === "pending");
+        // Withdrawing must not wait for another callback, such as a runtime replacement.
+        const callback = yield* acp
+          .controller()
+          .requestElicitation({
+            sessionId: SESSION_ID,
+            mode: "url",
+            message: "Sign in",
+            url: "https://example.test/login",
+            elicitationId: "busy-callback",
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(callbackRunning);
+        yield* Fiber.interrupt(withdrawn);
+        yield* acp.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            "requestId" in e.turnItem &&
+            e.turnItem.requestId === request.id &&
+            e.turnItem.status === "cancelled",
+        );
+
+        const lateClick = yield* t1
+          .respond(
+            kind === "approval"
+              ? { requestId: request.id, decision: "accept" }
+              : { requestId: request.id, answers: {} },
+          )
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(lateClick));
+        yield* Deferred.succeed(releaseCallback, undefined);
+        yield* Fiber.join(callback);
+        yield* t1.interrupt();
+        yield* t1.awaitTerminal();
+        const closings = acp.harness
+          .events()
+          .filter(
+            (event) =>
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.id === request.id &&
+              event.runtimeRequest.status !== "pending",
+          );
+        assert.lengthOf(closings, 1);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("replaces the ACP session and clears conversation state on rollback", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-rollback-session");
