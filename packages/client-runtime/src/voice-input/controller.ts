@@ -188,6 +188,23 @@ function mapPosition(before: string, text: string, position: number, suffixFirst
   return text.length - suffix;
 }
 
+/** Spacing beside a mark looks at most this far from the caret, however long the draft is. */
+const SPACING_CONTEXT_LENGTH = 256;
+
+/** Whether `before` ends inside a bracket attached to other text, such as `app/[id` or `f(a, b`. */
+function endsInsideCodeBracket(before: string): boolean {
+  let closed = 0;
+  for (let index = before.length - 1; index > 0; index -= 1) {
+    const char = before[index]!;
+    if (/\p{Pe}/u.test(char)) closed += 1;
+    else if (/\p{Ps}/u.test(char)) {
+      if (closed > 0) closed -= 1;
+      else if (/[^\s\p{Ps}\p{Pi}"']/u.test(before[index - 1]!)) return true;
+    }
+  }
+  return false;
+}
+
 export function resolveTranscriptCommit(
   captured: VoiceDraftSnapshot,
   current: VoiceDraftSnapshot | null,
@@ -237,7 +254,7 @@ export function resolveTranscriptCommit(
     let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
     const left = text.slice(Math.max(0, leftBase - 3), caret);
-    const right = text.slice(caret);
+    const right = text.slice(caret, caret + SPACING_CONTEXT_LENGTH);
     const leftEdge = auto
       ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
@@ -261,9 +278,7 @@ export function resolveTranscriptCommit(
       /[\p{L}\p{M}]\)?$/u.test(before) && /^\p{L}/u.test(after);
     // Text right behind the marks means a path, code or a number, such as `file.ts` or `[id]/page`.
     const closingMark = /^[.!?,;:…“”।॥؟،؛۔\p{Pe}][.!?,;…“"'\p{Pe}\p{Pf}]*(?:\s|$)/u;
-    // So does text right before the opening mark, such as `app/[id]` or `f(user)`.
-    const insideCode = /[^\s\p{Ps}\p{Pi}"']\p{Ps}+[^\s\p{Ps}\p{Pe}]*$/u;
-    const opensCode = /^[^\s\p{Ps}\p{Pe}]+\p{Pe}+[/\p{L}\p{N}]/u;
+    const opensCode = /^[^\s\p{Ps}\p{Pe}]+\p{Pe}+\.?[-/\\_\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
@@ -274,7 +289,10 @@ export function resolveTranscriptCommit(
         /^\s/.test(right) ||
         (closingMark.test(right) &&
           separatesWords(left, replacement) &&
-          !insideCode.test(text.slice(0, caret))));
+          !(
+            /\p{Pe}/u.test(right) &&
+            endsInsideCodeBracket(text.slice(Math.max(0, caret - SPACING_CONTEXT_LENGTH), caret))
+          )));
     const rightNeedsBoundary =
       (!auto ||
         /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
