@@ -130,6 +130,7 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedCanvas: { x: Schema.Number, y: Schema.Number },
   ReleasedCanvas: { x: Schema.Number, y: Schema.Number },
   CancelledSwipe: {},
+  ChangedReducedMotion: { reduced: Schema.Boolean },
 });
 
 const ReportSchema = Schema.declare(
@@ -174,6 +175,8 @@ const WrappedModel = Schema.Struct({
   cardBusy: Schema.Boolean,
   /** Where a press on the story started, for a swipe between slides. */
   swipe: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+  /** The system asks for reduced motion: the story starts paused, with no curtain. */
+  reducedMotion: Schema.Boolean,
 });
 type WrappedModel = typeof WrappedModel.Type;
 
@@ -280,11 +283,13 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
         run: $.model.run + 1,
         played: 0,
         playedFrom: null,
-        curtain: {
-          from: $.model.index,
-          dir: next > $.model.index ? ("next" as const) : ("prev" as const),
-          run: $.model.run,
-        },
+        curtain: $.model.reducedMotion
+          ? null
+          : {
+              from: $.model.index,
+              dir: next > $.model.index ? ("next" as const) : ("prev" as const),
+              run: $.model.run,
+            },
       };
 };
 
@@ -333,6 +338,7 @@ const WrappedViewBase = Html.component({
     noteRun: 0,
     cardBusy: false,
     swipe: null,
+    reducedMotion: false,
   }),
   update: {
     ReceivedDiscovery: ($, { discovery }) => $.evolve({ discovery }),
@@ -384,7 +390,7 @@ const WrappedViewBase = Html.component({
             playing: report,
             index: 0,
             run: $.model.run + 1,
-            paused: false,
+            paused: $.model.reducedMotion,
             played: 0,
             playedFrom: null,
           });
@@ -444,6 +450,7 @@ const WrappedViewBase = Html.component({
       const next = stepTo($, $.model.index + swipeStep(from, x, y));
       return next === null ? $.evolve({ swipe: null }) : $.evolve({ ...next, swipe: null });
     },
+    ChangedReducedMotion: ($, { reduced }) => $.evolve({ reducedMotion: reduced }),
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
       return next === null ? $ : $.evolve(next);
@@ -457,6 +464,9 @@ const WrappedViewBase = Html.component({
     const last = playing === null ? 0 : slidesOf(playing).length - 1;
     return [
       Subscription.make("wrapped-showed", Stream.make(WrappedMessage.Showed())),
+      HtmlSubscription.onMediaQuery("(prefers-reduced-motion: reduce)", (reduced) =>
+        WrappedMessage.ChangedReducedMotion({ reduced }),
+      ),
       // apps/web looks for the account's machines once, on opening.
       playing === null &&
         props.connect === true &&

@@ -5,6 +5,7 @@ import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
+import * as TestMediaQueries from "effect/ui/html/testing/TestMediaQueries";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -467,4 +468,25 @@ it.effect("a swipe moves between slides behind a curtain that wipes off", () =>
     yield* play.fire(canvas, "pointerup", touch(600));
     yield* play.expect(firstSlide).toExist();
   }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect(
+  "with reduced motion the story starts paused and moves without a curtain, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* TestMediaQueries.set("(prefers-reduced-motion: reduce)", true);
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      yield* play.expect(button("Play")).toExist();
+      yield* TestClock.adjust("1 minute");
+      yield* play.expect(firstSlide).toExist();
+      yield* play.click(button("Next"));
+      yield* play.expect(heading("Regular")).toExist();
+      yield* play.expect(curtain).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.merge(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }), TestMediaQueries.layer),
+      ),
+    ),
 );
