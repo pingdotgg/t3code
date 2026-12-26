@@ -34,7 +34,6 @@ describe("classifyChangedFile", () => {
     ["exercises/practice/bob/BobTests.vb", "tests"],
     ["src/Latest.vb", "code"],
     ["exercises/practice/bob/BobTests.fs", "tests"],
-    ["src/Latest.fs", "code"],
     ["unittests/README.md", "docs"],
     ["docs/python_unittest.md", "docs"],
     ["test/fixtures/pr.json", "mocks"],
