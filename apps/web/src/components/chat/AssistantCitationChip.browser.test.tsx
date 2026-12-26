@@ -248,17 +248,22 @@ it("keeps the Save tooltip off the comment when the pointer it opened under move
     await userEvent.hover(save(), { position: { x: 20, y: 10 } });
   }
   await using _screen = await mount(source.sourceAnchor, () => true);
-  using _timers = fakeTimers();
-  await userEvent.hover(save(), { position: { x: 22, y: 11 } });
-  expect(save().matches(":hover")).toBe(true);
-  await act(() => vi.advanceTimersByTime(1_000));
+  {
+    using _timers = fakeTimers();
+    await userEvent.hover(save(), { position: { x: 22, y: 11 } });
+    expect(save().matches(":hover")).toBe(true);
+    await act(() => vi.advanceTimersByTime(1_000));
+  }
   await typeComment("Please double check this part");
 
-  const popup = document.querySelector('[data-slot="tooltip-popup"]');
-  const covered = popup
-    ? textarea()!.getBoundingClientRect().bottom - popup.getBoundingClientRect().top
-    : 0;
-  expect(covered).toBeLessThanOrEqual(0);
+  // The popup slides into place, so its box is only right once that transition ends.
+  await vi.waitFor(() => {
+    const popup = document.querySelector('[data-slot="tooltip-popup"]');
+    expect(popup).not.toBeNull();
+    expect(popup!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      textarea()!.getBoundingClientRect().bottom,
+    );
+  });
 });
 
 describe("citation comment discard confirmation", () => {
