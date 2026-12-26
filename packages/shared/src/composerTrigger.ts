@@ -134,9 +134,11 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
-// `:skill-name` expands a local skill into prompt text; `:` alone or before a letter, digit, `_` or `-`.
+// `:skill-name` expands a local skill into prompt text. It waits for two name characters after any
+// leading hyphens, so emoticons such as `:D`, `:P`, `:-)` and `:-D` stay plain text. A one-character
+// skill name reads exactly like an emoticon, so `:x` stays plain text too.
 const COLON_SKILL_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source})):(?=[\p{L}\p{N}_-]|$)((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
+  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source})):(?=-*[\p{L}\p{N}_][\p{L}\p{M}\p{N}_:-])((?:(?!${SCRIPT_PUNCTUATION.source})\S)*)$`,
   "u",
 );
 
