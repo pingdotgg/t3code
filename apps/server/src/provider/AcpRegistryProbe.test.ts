@@ -63,7 +63,7 @@ const npmAgentRegistry = {
   ],
 };
 // Like npm, exits 0 without the optional native package; only `--include=optional` adds it here.
-// FAKE_NPM_FIRST_REPAIR_EXIT makes the first such install add nothing and exit with that code.
+// FAKE_NPM_FIRST_REPAIR_EXIT makes the first such install skip it and exit with that code.
 const fakeNpm = `#!/bin/sh
 prefix="$npm_config_prefix"
 case "$1" in
@@ -71,20 +71,19 @@ case "$1" in
   prefix) echo "$prefix" ;;
   install)
     echo "$*" >> "$FAKE_NPM_LOG"
-    case "$*" in *--include=optional*)
-      test -f "$prefix.lock" || exit 2
-      if [ -n "$FAKE_NPM_FIRST_REPAIR_EXIT" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
-        touch "$FAKE_NPM_LOG.repaired"
-        exit "$FAKE_NPM_FIRST_REPAIR_EXIT"
-      fi ;;
-    esac
+    case "$*" in *--include=optional*) native=1 ;; esac
+    if [ -n "$native" ] && [ -n "$FAKE_NPM_FIRST_REPAIR_EXIT" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
+      touch "$FAKE_NPM_LOG.repaired"
+      [ "$FAKE_NPM_FIRST_REPAIR_EXIT" = 0 ] || exit "$FAKE_NPM_FIRST_REPAIR_EXIT"
+      native=
+    fi
     root="$prefix/lib/node_modules/@example/acp"
     mkdir -p "$root" "$prefix/bin"
     echo '{"name":"@example/acp","version":"1.2.3","bin":{"example-agent":"cli.js"}}' > "$root/package.json"
-    case "$*" in *--include=optional*) touch "$root/native" ;; esac
+    if [ -n "$native" ]; then touch "$root/native"; fi
     cat > "$prefix/bin/example-agent" <<EOF
 #!/bin/sh
-if [ ! -f "$root/native" ] || [ -n "\\$FAKE_AGENT_ERROR" ]; then
+if [ ! -f "\\$(dirname "\\$0")/../lib/node_modules/@example/acp/native" ] || [ -n "\\$FAKE_AGENT_ERROR" ]; then
   echo "\\\${FAKE_AGENT_ERROR:-no platform package found}" >&2
   exit 1
 fi
@@ -96,7 +95,7 @@ esac
 const npmRepairCases: ReadonlyArray<{
   readonly name: string;
   readonly error: string;
-  readonly inUse: boolean | "terminal";
+  readonly inUse: boolean | "terminal" | "during repair";
   readonly firstRepairExit?: 0 | 1;
   /** One entry per consecutive probe. */
   readonly outcomes: ReadonlyArray<string>;
@@ -138,6 +137,13 @@ const npmRepairCases: ReadonlyArray<{
     inUse: "terminal",
     outcomes: ["probe_failed"],
     repairs: 0,
+  },
+  {
+    name: "keeps an npm agent's install when another server starts during its repair",
+    error: "",
+    inUse: "during repair",
+    outcomes: ["probe_failed"],
+    repairs: 1,
   },
   {
     name: "stops repairing an npm agent that never starts",
@@ -503,7 +509,10 @@ describe("ACP Registry probe", () => {
         const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
           cacheDir: directory,
           toolsDir: NodePath.join(directory, "tools"),
-          isToolsDirShared: Effect.succeed(false),
+          isToolsDirShared: fs.readFileString(npmLogPath).pipe(
+            Effect.map((log) => inUse === "during repair" && log.includes("--include=optional")),
+            Effect.orElseSucceed(() => false),
+          ),
         }).pipe(
           Effect.provideService(
             HttpClient.HttpClient,
@@ -534,7 +543,7 @@ describe("ACP Registry probe", () => {
           expect(directories).toContain(
             NodePath.join(directory, "tools", "example-agent", "1.2.3", "npm", "bin"),
           );
-        } else if (inUse) yield* catalog.resolve(settings, directory, environment);
+        } else if (inUse === true) yield* catalog.resolve(settings, directory, environment);
         const probe = probeAcpRegistryConfiguration({
           instanceId,
           settings,
