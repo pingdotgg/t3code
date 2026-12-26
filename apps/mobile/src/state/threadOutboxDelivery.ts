@@ -12,6 +12,7 @@ import { isBackgroundWorkRefusal } from "@t3tools/client-runtime/state/thread-ex
 import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
+  type EnvironmentShellStatus,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
@@ -850,6 +851,8 @@ export function createThreadOutboxDelivery(): {
   // Messages whose last attempt failed. The socket may have been dead for hours under a
   // "connected" environment, so their thread's shell row proves nothing until the host answers.
   const failedMessageIds = new Set<MessageId>();
+  // A message written after this started and never failed has reached the host at most once.
+  const startedAtMs = Date.now();
 
   const retryNotBefore = (messageId: MessageId): number => retries.get(messageId)?.notBefore ?? 0;
 
@@ -914,6 +917,7 @@ export function createThreadOutboxDelivery(): {
   const threadMovedOn = Effect.fn("ThreadOutbox.threadMovedOn")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
+    shellStatus: EnvironmentShellStatus,
   ) {
     const { environmentId, threadId, messageId, deliveredBehind } = queuedMessage;
     const place: QueuedThreadMessagePlace = {
@@ -924,15 +928,15 @@ export function createThreadOutboxDelivery(): {
         : {
             behind: {
               messageId: deliveredBehind.messageId,
-              atMs: Date.parse(deliveredBehind.at),
+              ...(deliveredBehind.at === undefined ? {} : { atMs: Date.parse(deliveredBehind.at) }),
             },
           }),
     };
     const staleness = resolveThreadOutboxStaleness({
       ...place,
-      rowCurrent:
-        appAtomRegistry.get(threadOutboxShellStatusesAtom).get(environmentId) === "live" &&
-        !failedMessageIds.has(messageId),
+      // The row and the status are one reading: a row read while the shell synchronized says
+      // nothing, even when the shell has gone live since.
+      rowCurrent: shellStatus === "live" && !failedMessageIds.has(messageId),
       latestUserAuthoredMessageAt: thread.latestUserAuthoredMessageAt,
     });
     if (staleness === "current") return false;
@@ -960,11 +964,20 @@ export function createThreadOutboxDelivery(): {
       appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[
         scopedThreadKey(delivered.environmentId, delivered.threadId)
       ] ?? [];
+    // A receipt that may be a replay says nothing about when the host first took the message.
+    const firstReceipt =
+      Date.parse(delivered.createdAt) >= startedAtMs && !failedMessageIds.has(delivered.messageId);
     const deliveredBehind = {
       messageId: delivered.messageId,
-      at: DateTime.formatIso(
-        DateTime.makeUnsafe(toServerClock(delivered.environmentId, yield* Clock.currentTimeMillis)),
-      ),
+      ...(firstReceipt
+        ? {
+            at: DateTime.formatIso(
+              DateTime.makeUnsafe(
+                toServerClock(delivered.environmentId, yield* Clock.currentTimeMillis),
+              ),
+            ),
+          }
+        : {}),
     };
     for (const follower of queue) {
       if (follower.messageId === delivered.messageId) continue;
@@ -987,6 +1000,7 @@ export function createThreadOutboxDelivery(): {
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
+    shellStatus: EnvironmentShellStatus,
   ) {
     const initialMessages = yield* Effect.promise(() => getMessages());
     const hasAccess = () =>
@@ -996,7 +1010,7 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
-    if (yield* threadMovedOn(queuedMessage, thread)) {
+    if (yield* threadMovedOn(queuedMessage, thread, shellStatus)) {
       if (!hasAccess()) return;
       return yield* restoreQueuedMessage(queuedMessage, initialMessages(threadMovedOnMessage));
     }
@@ -1642,7 +1656,7 @@ export function createThreadOutboxDelivery(): {
           : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project");
       }
       return yield* thread !== undefined
-        ? sendQueuedMessage(nextQueuedMessage, thread)
+        ? sendQueuedMessage(nextQueuedMessage, thread, shellStatus)
         : retryDelivery;
     });
     return { _tag: "Dispatch", messageId, run };

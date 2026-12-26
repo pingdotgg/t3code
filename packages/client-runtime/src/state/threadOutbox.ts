@@ -57,8 +57,11 @@ export function resolveThreadOutboxDeliveryAction(input: {
 export interface QueuedThreadMessagePlace {
   readonly messageId: MessageId;
   readonly writtenAtMs: number;
-  /** The last message this client delivered ahead of it, and when the host confirmed that one. */
-  readonly behind?: { readonly messageId: MessageId; readonly atMs: number };
+  /**
+   * The last message this client delivered ahead of it. `atMs` is when the host confirmed that
+   * one, known only when the confirmation cannot have been the replay of an older receipt.
+   */
+  readonly behind?: { readonly messageId: MessageId; readonly atMs?: number };
 }
 
 /** Shown with a message that goes back to its sender because its thread moved on meanwhile. */
@@ -82,7 +85,7 @@ export function resolveThreadOutboxStaleness(
   if (!input.rowCurrent) return "ask";
   const latestMs = Date.parse(input.latestUserAuthoredMessageAt ?? "");
   if (!(latestMs > input.writtenAtMs)) return "current";
-  return input.behind !== undefined && latestMs <= input.behind.atMs ? "current" : "ask";
+  return input.behind?.atMs !== undefined && latestMs <= input.behind.atMs ? "current" : "ask";
 }
 
 /**

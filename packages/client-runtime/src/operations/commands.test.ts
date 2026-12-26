@@ -64,6 +64,7 @@ import {
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  threadMovedOnSince,
   stopThreadSession,
 } from "./commands.ts";
 
@@ -164,6 +165,15 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     retryNow: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
 });
+
+const writtenMeanwhile = {
+  id: MessageId.make("from-desktop"),
+  role: "user",
+  text: "do this instead",
+  createdBy: "user",
+  creationSource: "web",
+  createdAt: DateTime.makeUnsafe(5_000),
+} as unknown as OrchestrationV2ThreadProjection["messages"][number];
 
 describe("V2 environment commands", () => {
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
@@ -792,14 +802,6 @@ describe("V2 environment commands", () => {
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const left: string[] = [];
-      const writtenMeanwhile = {
-        id: MessageId.make("from-desktop"),
-        role: "user",
-        text: "do this instead",
-        createdBy: "user",
-        creationSource: "web",
-        createdAt: DateTime.makeUnsafe(5_000),
-      } as unknown as OrchestrationV2ThreadProjection["messages"][number];
       const supervisor = yield* makeSupervisor({
         commands,
         projects: [],
@@ -835,6 +837,85 @@ describe("V2 environment commands", () => {
       expect(left).toEqual([]);
       expect(commands).toEqual([]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "gives back a message lost with its socket when the thread moved on before the resend",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          projection: { ...v2Projection, messages: [writtenMeanwhile] },
+        });
+        const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const firstAttemptLost = yield* Deferred.make<void>();
+        const lostClient = {
+          ...healthySession.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+            Effect.gen(function* () {
+              commands.push(command);
+              yield* SubscriptionRef.set(supervisor.session, Option.none());
+              yield* Deferred.succeed(firstAttemptLost, undefined);
+              return yield* Effect.failCause(Cause.interrupt());
+            }),
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(
+          supervisor.session,
+          Option.some({ ...healthySession, client: lostClient }),
+        );
+        const sendFiber = yield* startThreadTurn({
+          commandId: CommandId.make("held"),
+          threadId: v2ThreadId,
+          message: {
+            messageId: MessageId.make("held"),
+            role: "user",
+            text: "hello",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.exit,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(firstAttemptLost);
+        yield* TestClock.adjust("1 hour");
+        yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
+        const exit = yield* Fiber.join(sendFiber);
+
+        assert(Exit.isFailure(exit));
+        expect(Cause.squash(exit.cause)).toMatchObject({
+          message: expect.stringContaining("Newer messages were sent in this thread"),
+        });
+        expect(commands.map((command) => command.commandId)).toEqual(["held"]);
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "does not call a message stale whose prompt left the window but whose run remains",
+    () =>
+      Effect.gen(function* () {
+        const place = { messageId: MessageId.make("held"), writtenAtMs: 0 };
+        const ask = (runs: OrchestrationV2ThreadProjection["runs"]) =>
+          Effect.gen(function* () {
+            const supervisor = yield* makeSupervisor({
+              commands: [],
+              projects: [],
+              projection: { ...v2Projection, messages: [writtenMeanwhile], runs },
+            });
+            return yield* threadMovedOnSince({ threadId: v2ThreadId, place }).pipe(
+              Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            );
+          });
+        const acceptedRun = {
+          userMessageId: place.messageId,
+        } as unknown as OrchestrationV2ThreadProjection["runs"][number];
+        expect(yield* ask([])).toBe(true);
+        expect(yield* ask([acceptedRun])).toBe(false);
+      }),
   );
 
   const turnSends = [

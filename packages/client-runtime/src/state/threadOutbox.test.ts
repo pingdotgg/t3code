@@ -36,6 +36,11 @@ describe("resolveThreadOutboxStaleness", () => {
     );
     expect(resolveThreadOutboxStaleness({ ...queued, behind, ...row("11:00:04") })).toBe("current");
     expect(resolveThreadOutboxStaleness({ ...queued, behind, ...row("12:00:00") })).toBe("ask");
+    // A replayed receipt gives no time, so nothing covers the newer row.
+    const replayed = { messageId: behind.messageId };
+    expect(resolveThreadOutboxStaleness({ ...queued, behind: replayed, ...row("11:00:04") })).toBe(
+      "ask",
+    );
   });
 });
 

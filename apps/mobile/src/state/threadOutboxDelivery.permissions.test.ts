@@ -195,7 +195,11 @@ import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
-import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  editingQueuedMessageIdsAtom,
+  threadOutboxShellStatusesAtom,
+} from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
@@ -741,23 +745,78 @@ describe("queued delivery timing", () => {
     expect(state.draftText).toBe("Keep this draft separate");
   });
 
+  it("checks the row against the shell status it was read under", async () => {
+    setOperateGrant("secondary", true);
+    const statuses = threadOutboxShellStatusesAtom as unknown as Atom.Writable<
+      ReadonlyMap<string, string>
+    >;
+    state.cleanups.push(() => appAtomRegistry.set(statuses, new Map([["secondary", "live"]])));
+    appAtomRegistry.set(statuses, new Map([["secondary", "cached"]]));
+    await state.manager.enqueue(message());
+    const drained = runDrain();
+    // The shell goes live with the other client's message while the send confirms its record.
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestUserAuthoredMessageAt: "2026-09-05T01:00:00.000Z" },
+    ]);
+    appAtomRegistry.set(statuses, new Map([["secondary", "live"]]));
+    await drained;
+    expect(state.movedOn).toHaveBeenCalledOnce();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.draftText).toContain("Keep this queued");
+  });
+
+  it("hands back a message queued behind a replayed one when another client wrote between", async () => {
+    setOperateGrant("secondary", true);
+    const newerMessageAt = "2026-09-05T01:00:00.000Z";
+    appAtomRegistry.set(state.threadShells, [
+      { ...state.thread, latestUserAuthoredMessageAt: newerMessageAt },
+    ]);
+    // The host took the first message long ago; only its reply was lost.
+    state.hostMessages = [
+      { id: "message", at: "2026-09-05T00:00:01.000Z" },
+      { id: "other-client", at: newerMessageAt },
+    ];
+    await state.manager.enqueue(message({ text: "First" }));
+    await state.manager.enqueue(
+      message({
+        messageId: MessageId.make("second"),
+        commandId: CommandId.make("second-command"),
+        text: "Second",
+        createdAt: "2026-09-05T00:00:02.000Z",
+      }),
+    );
+    const settled = Promise.withResolvers<void>();
+    const release = appAtomRegistry.subscribe(state.manager.queuedMessagesByThreadKeyAtom, () => {
+      if (remaining().length === 0) settled.resolve();
+    });
+    startDelivery();
+    await settled.promise.finally(release);
+    expect(state.start.mock.calls.map(([call]) => call.input.commandId)).toEqual(["command"]);
+    expect(state.draftText).toContain("Second");
+    expect(state.draftText).not.toContain("First");
+  });
+
   it("sends the next queued message after delivering the one ahead of it", async () => {
     setOperateGrant("secondary", true);
+    // Written in this session and never failed, so their receipts cannot be replays.
+    const writtenAt = "2026-09-05T05:00:00.000Z";
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(writtenAt) });
+    state.cleanups.push(() => vi.useRealTimers());
     const second = message({
       messageId: MessageId.make("second"),
       commandId: CommandId.make("second-command"),
-      createdAt: "2026-09-05T00:00:01.000Z",
+      createdAt: writtenAt,
     });
-    await state.manager.enqueue(message());
+    await state.manager.enqueue(message({ createdAt: writtenAt }));
     await state.manager.enqueue(second);
     const recorded: Array<unknown> = [];
     state.start.mockImplementation(async () => {
       recorded.push(remaining().find((queued) => queued.messageId === "second")?.deliveredBehind);
-      // The first delivery is now the thread's newest user message.
-      const delivered = "2026-09-05T03:00:00.000Z";
+      // The first delivery is now the thread's newest user message, stamped before its receipt.
       appAtomRegistry.set(state.threadShells, [
-        { ...state.thread, latestUserAuthoredMessageAt: delivered },
+        { ...state.thread, latestUserAuthoredMessageAt: "2026-09-05T05:00:05.000Z" },
       ]);
+      vi.setSystemTime("2026-09-05T05:00:10.000Z");
       return AsyncResult.success({});
     });
     const delivered = Promise.withResolvers<void>();
@@ -768,7 +827,7 @@ describe("queued delivery timing", () => {
     await delivered.promise.finally(release);
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(state.movedOn).not.toHaveBeenCalled();
-    expect(recorded).toEqual([undefined, expect.objectContaining({ messageId: "message" })]);
+    expect(recorded).toEqual([undefined, { messageId: "message", at: "2026-09-05T05:00:10.000Z" }]);
   });
 
   it("asks the host before resending a message whose send failed", async () => {

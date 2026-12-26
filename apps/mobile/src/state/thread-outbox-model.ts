@@ -81,7 +81,9 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
   sourceDraftKey: Schema.optional(Schema.String),
-  deliveredBehind: Schema.optional(Schema.Struct({ messageId: MessageId, at: IsoDateTime })),
+  deliveredBehind: Schema.optional(
+    Schema.Struct({ messageId: MessageId, at: Schema.optional(IsoDateTime) }),
+  ),
   createdAt: IsoDateTime,
 });
 
@@ -127,10 +129,11 @@ export interface QueuedThreadMessage {
   /** The new-task draft this was sent from, so a relaunch can drop a copy the kill left on disk. */
   readonly sourceDraftKey?: string;
   /**
-   * The last message of this queue delivered ahead of this one, and the host-clock time of its
-   * receipt. Kept on disk so that message is not later taken for another client's.
+   * The last message of this queue delivered ahead of this one, kept on disk so that message is
+   * not later taken for another client's. `at` is the host-clock time of its receipt, absent
+   * when that receipt may have been the replay of an earlier one.
    */
-  readonly deliveredBehind?: { readonly messageId: MessageId; readonly at: string };
+  readonly deliveredBehind?: { readonly messageId: MessageId; readonly at?: string };
   readonly createdAt: string;
 }
 

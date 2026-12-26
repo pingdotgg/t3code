@@ -425,7 +425,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
   A,
   E,
   R,
->(attempt: Effect.Effect<A, E, R>) {
+>(attempt: Effect.Effect<A, E, R>, beforeResend: Effect.Effect<void, E, R> = Effect.void) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
@@ -435,13 +435,42 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
       return yield* exit;
     const replacement = yield* nextSession(supervisor, attemptSession);
     if (Option.isNone(replacement)) return yield* exit;
+    yield* beforeResend;
   }
 });
 export { resendAfterSocketLoss };
 
+/**
+ * Gives a message that waited for a session back to its sender when someone else wrote in the
+ * thread meanwhile. A host that cannot answer still decides the send itself.
+ */
+const handBackIfThreadMovedOn = Effect.fn("EnvironmentCommands.handBackIfThreadMovedOn")(function* (
+  threadId: ThreadId,
+  messageId: MessageId,
+  heldAtMs: number,
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const { environmentId } = supervisor.target;
+  const movedOn = yield* threadMovedOnSince({
+    threadId,
+    place: { messageId, writtenAtMs: toServerClock(environmentId, heldAtMs) },
+  }).pipe(
+    Effect.timeoutOption(UNSENT_MESSAGE_WAIT),
+    Effect.map(Option.getOrElse(() => false)),
+    Effect.orElseSucceed(() => false),
+  );
+  if (movedOn) {
+    return yield* new EnvironmentRpcUnavailableError({
+      environmentId,
+      ...translatableMessage(threadMovedOnMessage),
+    });
+  }
+});
+
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
   resend: boolean,
+  heldAtMs: number,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const attempt = dispatch(command).pipe(
@@ -459,7 +488,13 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         ),
     }),
   );
-  return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
+  // The wait for a replacement session has no limit, so the thread is asked about again.
+  return yield* resend
+    ? resendAfterSocketLoss(
+        attempt,
+        handBackIfThreadMovedOn(command.threadId, command.messageId, heldAtMs),
+      )
+    : attempt;
 });
 
 const getProjection = (
@@ -477,7 +512,10 @@ export const threadMovedOnSince = Effect.fn("EnvironmentCommands.threadMovedOnSi
   input: ThreadCommandInput & { readonly place: QueuedThreadMessagePlace },
 ) {
   const { messages } = yield* getProjection(input.threadId, { fields: ["messages"] });
-  return threadMessagesMovedOn(messages, input.place);
+  if (!threadMessagesMovedOn(messages, input.place)) return false;
+  // The bounded messages can have dropped a message the host accepted; its run still names it.
+  const { runs } = yield* getProjection(input.threadId, { fields: ["runs"] });
+  return !runs.some((run) => run.userMessageId === input.place.messageId);
 });
 
 // A dispatch uses the mode at commit time. Replaying after a lost reply could start a
@@ -912,26 +950,13 @@ const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,
 ) {
-  if (input.waitForSession) {
-    const heldAtMs = yield* Clock.currentTimeMillis;
-    if ((yield* awaitSession()) && input.bootstrap?.createThread === undefined) {
-      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      const { environmentId } = supervisor.target;
-      // A host that cannot answer still decides the send itself.
-      const movedOn = yield* threadMovedOnSince({
-        threadId: input.threadId,
-        place: {
-          messageId: input.message.messageId,
-          writtenAtMs: toServerClock(environmentId, heldAtMs),
-        },
-      }).pipe(Effect.orElseSucceed(() => false));
-      if (movedOn) {
-        return yield* new EnvironmentRpcUnavailableError({
-          environmentId,
-          ...translatableMessage(threadMovedOnMessage),
-        });
-      }
-    }
+  const heldAtMs = yield* Clock.currentTimeMillis;
+  if (
+    input.waitForSession &&
+    (yield* awaitSession()) &&
+    input.bootstrap?.createThread === undefined
+  ) {
+    yield* handBackIfThreadMovedOn(input.threadId, input.message.messageId, heldAtMs);
   }
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
@@ -1041,6 +1066,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         dispatchMode: { type: "start_immediately" },
       },
       resend,
+      heldAtMs,
     );
   }
 
@@ -1072,6 +1098,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       dispatchMode,
     },
     resend,
+    heldAtMs,
   );
 });
 
