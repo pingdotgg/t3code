@@ -1781,6 +1781,7 @@ describe("MessagesTimeline automation prompts", () => {
     expect(screen.text()).not.toContain("close duplicates");
 
     await click(row);
+    expect(row.textContent).toContain("Nightly triage");
     expect(screen.text()).toContain("Label every new issue and close duplicates.");
     const link = [...screen.container.querySelectorAll("a")].find(
       (anchor) => anchor.textContent === "Open automation",
@@ -1859,9 +1860,10 @@ describe("MessagesTimeline agent messages", () => {
         activeFindMatch: { entryId: "entry-message-1", runId: null, occurrence: 0 },
       },
     );
-    await vi.waitFor(() =>
-      expect(screen.button("Checked the next file.").getAttribute("aria-expanded")).toBe("true"),
-    );
+    const toggle = screen.getByRole("button", { name: "Checked the next file.", expanded: true });
+    await expect.element(toggle).toBeVisible();
+    // The body repeats the preview, so expanding hides it.
+    expect(toggle.element().textContent).toBe("");
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;
     expect(range.getBoundingClientRect().height).toBeGreaterThan(0);

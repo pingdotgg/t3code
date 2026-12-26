@@ -532,10 +532,7 @@ function AutomationMessageRow({
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
-  const summary =
-    useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+  const taskTitle = useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId);
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -558,7 +555,8 @@ function AutomationMessageRow({
           icon={CalendarClockIcon}
           label={gt`Automation`}
           fitLabel
-          summary={summary}
+          summary={taskTitle ?? text.trim().split(/\r?\n/, 1)[0] ?? ""}
+          summaryIsTitle={taskTitle !== undefined}
           expanded={expanded}
           onToggle={() => setExpanded((value) => !value)}
         />
@@ -631,6 +629,8 @@ export function FoldedMessageHeader(props: {
   /** A generic label (not a thread title) never truncates, whatever its length in the UI language. */
   fitLabel?: boolean;
   summary: string;
+  /** A title is not part of the body, so it stays when expanded; a preview would repeat the body. */
+  summaryIsTitle?: boolean;
   expanded: boolean;
   onToggle: () => void;
   /** Opens what `label` names, which then is a link beside the toggle instead of part of it. */
@@ -639,23 +639,33 @@ export function FoldedMessageHeader(props: {
   const gt = useGT();
   const Icon = props.icon;
   const icon = <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />;
+  // Mentioned macOS paths can be NFD; compose them like the chips in the body.
+  const summary = props.summary.normalize("NFC");
+  const summaryVisible = !props.expanded || props.summaryIsTitle === true;
   const labelClassName = cn(
-    "shrink-0 text-muted-foreground",
-    props.fitLabel !== true && "max-w-1/2 truncate",
+    "text-muted-foreground",
+    props.fitLabel === true
+      ? "shrink-0"
+      : summaryVisible
+        ? "max-w-1/2 shrink-0 truncate"
+        : "min-w-0 truncate",
   );
   const labelDirection = props.fitLabel === true ? undefined : textDirection(props.label);
   const toggle = (
     <button
       type="button"
       aria-expanded={props.expanded}
-      // A message of attachments alone has no summary, and its label is then a link beside this.
-      aria-label={props.onOpenLabel && !props.summary ? props.label : undefined}
+      // Beside a link, only the summary names this. It can be hidden, or empty for attachments alone.
+      aria-label={
+        props.onOpenLabel && !(summaryVisible && summary) ? summary || props.label : undefined
+      }
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className={cn(
-        "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
+        "flex min-h-9 min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
         // Beside a link, it still takes clicks anywhere else on the row.
-        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
+        props.onOpenLabel ? "before:absolute before:inset-0" : "w-full pl-3",
+        props.onOpenLabel && (summaryVisible ? "flex-1" : "shrink-0 grow"),
       )}
     >
       {props.onOpenLabel ? null : (
@@ -666,13 +676,14 @@ export function FoldedMessageHeader(props: {
           </span>
         </>
       )}
-      {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
-        {props.summary.normalize("NFC")}
-      </span>
+      {summaryVisible ? (
+        <span className="min-w-0 flex-1 truncate" dir={textDirection(props.summary)}>
+          {summary}
+        </span>
+      ) : null}
       <ChevronDownIcon
         className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
+          "ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform",
           props.expanded && "rotate-180",
         )}
       />
