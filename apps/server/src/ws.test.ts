@@ -157,6 +157,10 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
+import {
+  THREAD_RESUME_MAX_RAW_EVENTS,
+  THREAD_RESUME_MAX_REPLAY_EVENTS,
+} from "./orchestration-v2/ThreadStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
@@ -713,6 +717,72 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
         ["synchronized"],
         [completed!.sequence + 1, "Next"],
       ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect.each([
+  {
+    scenario: "replays only the latest coalesced update",
+    eventCount: THREAD_RESUME_MAX_RAW_EVENTS,
+    resumesBy: "replay",
+  },
+  {
+    scenario: "snapshots past the stored event cap",
+    eventCount: THREAD_RESUME_MAX_RAW_EVENTS + 1,
+    resumesBy: "snapshot",
+  },
+  {
+    scenario: "snapshots past the coalesced event cap",
+    eventCount: THREAD_RESUME_MAX_REPLAY_EVENTS + 1,
+    distinctMessages: true,
+    resumesBy: "snapshot",
+  },
+  {
+    scenario: "snapshots past the stored byte cap",
+    eventCount: THREAD_RESUME_MAX_REPLAY_EVENTS + 1,
+    textLength: 8_192,
+    resumesBy: "snapshot",
+  },
+] as const)("thread resume $scenario", (row) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:resume-caps");
+    const now = "2026-10-27T00:00:00.000Z";
+    const at = DateTime.makeUnsafe(now);
+    const text = "x".repeat("textLength" in row ? row.textLength : 1);
+    let latestSequence = 0;
+    for (let version = 0; version < row.eventCount; version++) {
+      const messageId = MessageId.make(
+        "distinctMessages" in row ? `message:resume-caps:${version}` : "message:resume-caps",
+      );
+      const [inserted] = yield* sql<{ sequence: number }>`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          ${`resume-caps:${version}`}, 'thread', ${threadId}, ${version}, 'message.updated',
+          ${now}, 'server', ${JSON.stringify(
+            makeMessage(threadId, messageId, at, { creationSource: "web", text, streaming: true }),
+          )}, '{}', 2
+        ) RETURNING sequence
+      `;
+      latestSequence = inserted!.sequence;
+    }
+    const exit = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
+      Effect.flatMap(Stream.runCollect),
+      provideServiceOverride(ThreadManagement.ThreadManagementService, {
+        ensureLegacyTranscript: () => Effect.void,
+        getThreadSnapshot: () => Effect.die("snapshot"),
+        streamStoredEventsFrom: () => Stream.empty,
+      }),
+      Effect.exit,
+    );
+    assert.deepEqual(
+      Exit.isFailure(exit)
+        ? Cause.squash(exit.cause)
+        : Array.from(exit.value, (item) => item.kind === "event" && item.sequence),
+      row.resumesBy === "snapshot" ? "snapshot" : [latestSequence],
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
