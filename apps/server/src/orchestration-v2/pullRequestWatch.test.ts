@@ -788,12 +788,23 @@ describe("evaluatePullRequestWatch", () => {
 
   it("wakes when a rerun finishes while another failure still blocks the checks", () => {
     const labels = check("labels", "failure");
-    const test = check("test", "failure");
+    const test = { ...check("test", "failure"), attemptId: "CR_7", url: `${run(1)}/job/7` };
     const both = detail({ checks: [labels, test] });
     // Nothing else ran when these failed, so their own wake is the last word.
     const failed = evaluatePullRequestWatch(watch(), both, noRemarks);
     assert.deepEqual(failed.changes, [{ kind: "checks-failed", failed: [labels, test] }]);
     assert.deepEqual(evaluatePullRequestWatch(failed.next, both, noRemarks).changes, []);
+
+    // A retry can fail on the same head before the next read ever sees it pending.
+    const legacy = watch({ headSha: failed.next.headSha, failedChecks: ["test", "test"] });
+    const status = { ...check("test", "failure"), url: `${run(2)}/job/9` };
+    const seeded = evaluatePullRequestWatch(legacy, detail({ checks: [status, test] }), noRemarks);
+    assert.deepEqual(seeded.changes, []);
+    const retry = { ...test, attemptId: "CR_8", url: `${run(1)}/job/8` };
+    const red = detail({ checks: [retry, { ...status, url: `${run(2)}/job/10` }] });
+    const retried = evaluatePullRequestWatch(seeded.next, red, noRemarks);
+    assert.deepEqual(retried.changes, [{ kind: "checks-failed", failed: [retry] }]);
+    assert.deepEqual(evaluatePullRequestWatch(retried.next, red, noRemarks).changes, []);
 
     const rerun = evaluatePullRequestWatch(
       failed.next,

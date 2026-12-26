@@ -584,6 +584,7 @@ const subjectScope = (subjectId: string, pullRequestId: string) => ({
 
 const checkRun = (fields: Record<string, unknown>) => ({
   __typename: "CheckRun",
+  id: "CR_first",
   name: "",
   status: "COMPLETED",
   conclusion: null,
@@ -3728,7 +3729,10 @@ layer("GitHubPullRequestApi.layer", (it) => {
           return Effect.succeed(
             output(
               variables?.["after"] === "c1"
-                ? checkContextsPage([checkRun({ name: "last", conclusion: "FAILURE" })], null)
+                ? checkContextsPage(
+                    [checkRun({ id: "CR_last", name: "last", conclusion: "FAILURE" })],
+                    null,
+                  )
                 : encodeJson(answer),
             ),
           );
@@ -3743,6 +3747,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(detail.reviewRequestTeams).toEqual([]);
         expect(detail.hasTeamReviewRequest).toBe(false);
         expect(detail.checks.map((check) => check.name).sort()).toEqual(["first", "last"]);
+        expect(detail.checks.find((check) => check.name === "last")?.attemptId).toBe("CR_last");
         expect(detail.checksState).toBe("failing");
         expect(detail.checksTruncated).toBe(false);
         expect(variablesOf("CheckContexts").map((v) => v["after"])).toEqual([null, "c1"]);
@@ -3774,6 +3779,59 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ...suffix,
     ],
   });
+  it.effect.each(["partial", "no-data", "http-403"])(
+    "keeps watch counts when GitHub refuses individual check runs: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const refusal = refusedChecks(["nodes", 0]);
+        const contexts = {
+          checkRunCountsByState: [{ state: "FAILURE", count: 1 }],
+          statusContextCountsByState: [],
+        };
+        const repository = coreResponse({
+          comments: { totalCount: 0, nodes: [] },
+          reviews: { totalCount: 0, nodes: [] },
+          reviewThreads: { totalCount: 0 },
+          mergeQueueRemovals: { filteredCount: 0 },
+          commits: { nodes: [{ commit: { statusCheckRollup: { contexts } } }] },
+        }).data.repository;
+        const refused = {
+          data: mode === "no-data" ? null : { _0_repository: null, _1_repository: repository },
+          errors: [{ ...refusal, path: ["_0_repository", ...refusal.path.slice(1)] }],
+        };
+        const counts = { data: { _0_repository: repository, _1_repository: repository } };
+        mockedExecute
+          .mockReturnValueOnce(
+            Effect.succeed(
+              output(encodeJson(refused), false, false, {}, mode === "http-403" ? 403 : 200),
+            ),
+          )
+          .mockReturnValue(Effect.succeed(output(encodeJson(counts))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const batch = Effect.forEach(
+          [`acme/limited-${mode}`, "acme/readable"],
+          (repository) => cli.getPullRequestWatchFingerprint({ ...pullRequestInput, repository }),
+          { concurrency: "unbounded" },
+        );
+        const reads = yield* Effect.all([batch, batch]).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        const [first, again] = yield* Fiber.join(reads);
+        expect(first[0]?.status).toContain("FAILURE:1");
+        expect(first[1]).toEqual(first[0]);
+        expect(again).toEqual(first);
+        expect(
+          variablesOf("PullRequestWatchFingerprint").map((v) => [
+            v["_0_checkIds"],
+            v["_1_checkIds"],
+          ]),
+        ).toEqual([
+          [true, true],
+          [false, mode === "partial" ? undefined : false],
+          [mode === "no-data", true],
+        ]);
+      }),
+  );
+
   const aggregateOnly = (state: string) =>
     coreResponse({
       body: "Keep the description",

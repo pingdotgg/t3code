@@ -166,6 +166,7 @@ export function evaluatePullRequestWatch(
 
   // Hosts can return no checks on read failure; preserve prior state.
   let failedChecks = headMoved ? [] : watch.failedChecks;
+  let failedAttemptIds = headMoved ? undefined : watch.failedAttemptIds;
   let passed = headMoved ? false : watch.passed;
   let passedChecks = headMoved ? [] : watch.passedChecks;
   let owedChecks = headMoved ? [] : (watch.owedChecks ?? []);
@@ -184,7 +185,13 @@ export function evaluatePullRequestWatch(
   // What passed before a hold is not news on the first read, or when an older version saw it.
   let passedEarlier = watch.headSha === null && held.length > 0;
   const failedBefore = failedChecks;
-  const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
+  // A retry can finish between sweeps. Older watches and some hosts know only the name.
+  const newlyFailed = failed.filter(({ name, attemptId }) => {
+    if (!failedBefore.includes(name)) return true;
+    if (attemptId === undefined || !failedAttemptIds) return false;
+    const prior = failedAttemptIds.filter((id, i) => id !== null && failedBefore[i] === name);
+    return prior.length > 0 && !prior.includes(attemptId);
+  });
   let toldFailed = false;
   if (checks.length > 0) {
     // A run awaiting approval waits on a person, like a review, so only running checks count.
@@ -199,6 +206,9 @@ export function evaluatePullRequestWatch(
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
     failedChecks = failed.map((check) => check.name);
+    failedAttemptIds = failed.some((check) => check.attemptId !== undefined)
+      ? failed.map((check) => check.attemptId ?? null)
+      : undefined;
 
     // Even the first read can find blocked CI. Runs on one head can appear in separate reads.
     const awaitingNow = new Set<string>();
@@ -421,6 +431,7 @@ export function evaluatePullRequestWatch(
       startedAt: watch.startedAt,
       headSha,
       failedChecks,
+      ...(failedAttemptIds && { failedAttemptIds }),
       passed,
       passedChecks,
       owedChecks,
