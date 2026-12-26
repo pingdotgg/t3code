@@ -886,6 +886,20 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it.each([
+    ["no author", null],
+    ["GitHub's ghost account", { login: "ghost", name: "Deleted user", avatarUrl: null }],
+  ])("reports a deleted account's remark when the viewer is unknown: %s", (_, author) => {
+    const comment = { ...remark("ghost", "2026-10-02T12:05:00Z"), author };
+    const report = evaluatePullRequestWatch(watch(), detail({ viewer: undefined, author }), [
+      comment,
+    ]);
+    assert.deepEqual(
+      report.changes.filter((change) => change.kind === "remarks"),
+      [{ kind: "remarks", remarks: [comment] }],
+    );
+  });
+
   it("records Codex progress without waking the agent and reports findings and the edited result", () => {
     const codexSummary = (
       status: "running" | "completed",
