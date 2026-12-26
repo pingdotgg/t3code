@@ -1886,6 +1886,8 @@ function isAcpPlanModeId(id: string): boolean {
 
 const BYPASS_PERMISSIONS = /bypass[\s_-]*(?:all[\s_-]*)?(?:permission|approval)/i;
 const BYPASS_ID = /[_-]bypass\b/i;
+// Labels need spaces between the words, so a file name such as `bypass_approval.ts` is not a mode.
+const BYPASS_LABEL = /\bbypass\s+(?:all\s+)?(?:permissions?|approvals?)\b/i;
 const ACCEPT_EDITS = /accept[\s_-]*(?:all[\s_-]*)?edits/i;
 const AUTO_MODE_ID = /(?:\b|_)auto(?:\b|_)/i;
 
@@ -1896,7 +1898,7 @@ const AUTO_MODE_ID = /(?:\b|_)auto(?:\b|_)/i;
  */
 function laterWorkApproved(option: EffectAcpSchema.PermissionOption): number {
   const id = option.optionId.trim();
-  if (BYPASS_ID.test(id) || BYPASS_PERMISSIONS.test(id) || BYPASS_PERMISSIONS.test(option.name)) {
+  if (BYPASS_ID.test(id) || BYPASS_PERMISSIONS.test(id) || BYPASS_LABEL.test(option.name)) {
     return Infinity;
   }
   if (ACCEPT_EDITS.test(id) || ACCEPT_EDITS.test(option.name)) return 1;
@@ -9449,16 +9451,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
                   : answered;
-              if (decision === "accept" || decision === "acceptForSession") {
+              const selectedOptionId =
+                decision === "cancel" ? undefined : selectPermissionOptionId(params, decision);
+              // An approval answered "cancelled" (only bypass options offered) grants no terminals.
+              if (
+                selectedOptionId !== undefined &&
+                (decision === "accept" || decision === "acceptForSession")
+              ) {
                 clientPolicyGrants.recordApproval({
                   toolKind: parsedPermission.kind,
                   scope: decision === "acceptForSession" ? "session" : "turn",
                   turnKey: String(context.providerTurnId),
                 });
               }
-              const response = permissionOutcome(
-                decision === "cancel" ? undefined : selectPermissionOptionId(params, decision),
-              );
+              const response = permissionOutcome(selectedOptionId);
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.succeed(response),
