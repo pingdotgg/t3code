@@ -179,3 +179,18 @@ it.effect("Wrapped opened in apps/web shows no dot", () =>
     ),
   ),
 );
+
+it.effect("Pause keeps the slide's place, and Play plays only what was left of it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Start"));
+    yield* play.expect(firstSlide).toExist();
+    yield* TestClock.adjust("5 seconds");
+    yield* play.click(button("Pause"));
+    yield* TestClock.adjust("1 minute");
+    yield* play.click(button("Play"));
+    // The first slide plays for 7 seconds, and 5 of them had played.
+    yield* TestClock.adjust("2 seconds");
+    yield* play.expect(heading("Regular")).toExist();
+  }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
+);

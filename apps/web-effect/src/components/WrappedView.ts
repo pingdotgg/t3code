@@ -15,11 +15,13 @@ import {
   WRAPPED_MIN_PROMPTS,
   type WrappedReport,
 } from "@t3tools/shared/wrappedReport";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -70,6 +72,10 @@ export const WrappedMessage = UiSchema.TaggedEnum({
   PressedStep: { delta: Schema.Number },
   PressedToggle: {},
   ElapsedSlide: {},
+  /** The slide's timer started or resumed at `at`. */
+  PlayedFrom: { at: Schema.Number },
+  /** Pause was pressed at `at`. */
+  PausedAt: { at: Schema.Number },
   /** The page showed, which marks Wrapped opened as apps/web's route does on entering. */
   Showed: {},
 });
@@ -88,6 +94,10 @@ const WrappedModel = Schema.Struct({
   /** Counts slide changes, so the same slide shown again restarts its timer. */
   run: Schema.Number,
   paused: Schema.Boolean,
+  /** How long the slide had played before its timer last started, so Play resumes mid-slide. */
+  played: Schema.Number,
+  /** When the slide's timer last started; null while paused. */
+  playedFrom: Schema.NullOr(Schema.Number),
 });
 type WrappedModel = typeof WrappedModel.Type;
 
@@ -125,6 +135,10 @@ const wrappedState = (
   return { statuses, ready, isPending, isLoading };
 };
 
+const ReadPauseTime = Command.make("t3/WrappedView/ReadPauseTime", { args: {} }, () =>
+  Effect.map(Clock.currentTimeMillis, (at) => WrappedMessage.PausedAt({ at })),
+);
+
 const timeZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
 const lookOf = (report: WrappedReport, index: number): SlideLook => {
@@ -136,7 +150,9 @@ const stepTo = ($: { readonly model: WrappedModel }, index: number) => {
   const { playing } = $.model;
   if (playing === null) return null;
   const next = Math.max(0, Math.min(index, slidesOf(playing).length - 1));
-  return next === $.model.index ? null : { index: next, run: $.model.run + 1 };
+  return next === $.model.index
+    ? null
+    : { index: next, run: $.model.run + 1, played: 0, playedFrom: null };
 };
 
 const WrappedViewBase = Html.component({
@@ -164,6 +180,8 @@ const WrappedViewBase = Html.component({
     index: 0,
     run: 1,
     paused: false,
+    played: 0,
+    playedFrom: null,
   }),
   update: {
     ElapsedPatience: ($) => $.evolve({ patience: true }),
@@ -173,7 +191,14 @@ const WrappedViewBase = Html.component({
       const report = buildWrappedReport(state.ready, timeZone());
       return report.prompts < WRAPPED_MIN_PROMPTS
         ? $.evolve({ tried: true })
-        : $.evolve({ playing: report, index: 0, run: $.model.run + 1, paused: false });
+        : $.evolve({
+            playing: report,
+            index: 0,
+            run: $.model.run + 1,
+            paused: false,
+            played: 0,
+            playedFrom: null,
+          });
     },
     PressedClose: ($) => $.emit(WrappedEvents.RequestedClose()),
     PressedConnectDevices: ($) => $.emit(WrappedEvents.RequestedConnectDevices()),
@@ -188,10 +213,23 @@ const WrappedViewBase = Html.component({
       const { playing } = $.model;
       if (playing === null) return $;
       if ($.model.index === slidesOf(playing).length - 1) {
-        return $.evolve({ index: 0, run: $.model.run + 1, paused: false });
+        return $.evolve({
+          index: 0,
+          run: $.model.run + 1,
+          paused: false,
+          played: 0,
+          playedFrom: null,
+        });
       }
-      return $.evolve({ paused: !$.model.paused });
+      return $.model.paused
+        ? $.evolve({ paused: false })
+        : $.evolve({ paused: true }).run(ReadPauseTime.make({}));
     },
+    PlayedFrom: ($, { at }) => $.evolve({ playedFrom: at }),
+    PausedAt: ($, { at }) =>
+      $.model.playedFrom === null
+        ? $
+        : $.evolve({ played: $.model.played + at - $.model.playedFrom, playedFrom: null }),
     Showed: ($) => ($.reads.opened ? $ : $.run(StoredWrappedOpened.set(true))),
     ElapsedSlide: ($) => {
       const next = stepTo($, $.model.index + 1);
@@ -217,9 +255,16 @@ const WrappedViewBase = Html.component({
         model.index < last &&
         Subscription.make(
           "wrapped-slide",
-          [model.run, lookOf(playing, model.index).dur],
-          ([, dur]) =>
-            Stream.fromEffect(Effect.as(Effect.sleep(dur), WrappedMessage.ElapsedSlide())),
+          [model.run, model.played, lookOf(playing, model.index).dur],
+          ([, played, dur]) =>
+            Stream.concat(
+              Stream.fromEffect(
+                Effect.map(Clock.currentTimeMillis, (at) => WrappedMessage.PlayedFrom({ at })),
+              ),
+              Stream.fromEffect(
+                Effect.as(Effect.sleep(Math.max(0, dur - played)), WrappedMessage.ElapsedSlide()),
+              ),
+            ),
         ),
       HtmlSubscription.onDocument(
         "keydown",
