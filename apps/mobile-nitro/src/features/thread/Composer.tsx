@@ -10,6 +10,7 @@ import {
   sameComposerTrigger,
 } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import {
+  isModelMissingForCwd,
   isProviderSkillUserInvocable,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
@@ -910,7 +911,15 @@ export const Composer = memo(function Composer(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
-    connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
+    connected &&
+    (isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId) ||
+      isModelMissingForCwd(
+        picks.config?.providers.find(
+          (provider) => provider.instanceId === picks.selection?.instanceId,
+        ),
+        cwd,
+        picks.selection?.model ?? "",
+      ));
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);

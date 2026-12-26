@@ -16,6 +16,7 @@ import {
   resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
+  isModelMissingForCwd,
   resolveProvidersForCwd,
 } from "./providerSkills.ts";
 
@@ -173,6 +174,40 @@ describe("workspace provider snapshots", () => {
     ]);
     expect(resolveProvidersForCwd(providers, "/workspace/project-a")[0]).toBe(provider);
     expect(resolveProvidersForCwd(providers, "/workspace/project-b")).toBe(providers);
+  });
+});
+
+describe("isModelMissingForCwd", () => {
+  const cwd = "/workspace/project-a";
+  const zen = "opencode/deepseek-v4.1-flash";
+  const go = "opencode-go/deepseek-v4.1-flash";
+  const model = (slug: string) => ({ slug, name: slug, isCustom: false, capabilities: null });
+  const snapshot = provider.workspaceSnapshots[0]!;
+  const openCode = {
+    ...provider,
+    driver: ProviderDriverKind.make("opencode"),
+    models: [model(go)],
+  } satisfies ServerProvider;
+  const scanned = (change: Partial<NonNullable<ServerProvider["workspaceSnapshots"]>[number]>) => ({
+    ...openCode,
+    workspaceSnapshots: [{ ...snapshot, ...change }],
+  });
+
+  it("asks for another model once the folder's scan lacks the saved one, until a listed pick", () => {
+    expect(isModelMissingForCwd(openCode, cwd, zen)).toBe(true);
+    expect(isModelMissingForCwd(openCode, cwd, go)).toBe(false);
+  });
+
+  it.each<[string, ServerProvider]>([
+    ["the folder has no scan", { ...openCode, workspaceSnapshots: [] }],
+    ["the scan is pending", scanned({ modelsPending: true })],
+    ["another folder was scanned instead", scanned({ fallbackCwd: "/workspace" })],
+    ["the project's own config adds the model", scanned({ models: [model(go), model(zen)] })],
+    ["the last check failed", { ...openCode, status: "warning" }],
+    ["the catalog is incomplete", { ...openCode, modelsIncomplete: true }],
+    ["the provider accepts unlisted models", { ...openCode, driver: provider.driver }],
+  ])("lets the send through when %s", (_case, candidate) => {
+    expect(isModelMissingForCwd(candidate, cwd, zen)).toBe(false);
   });
 });
 

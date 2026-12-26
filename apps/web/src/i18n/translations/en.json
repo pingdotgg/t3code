@@ -5182,6 +5182,7 @@
   "c23bff417172c50d": ["This machine's agent can't read \"", ["title"], "\". Remove it, or switch back to ", ["owner"], " to send."],
   "ea46833a09cc8dd7": "Remove the attachments and context, then send it again.",
   "d55b31cfbd775004": "Could not start a side chat.",
+  "d8b230af10e5a639": "This model is no longer available. Choose another model.",
   "1bd98f59414358a4": "Update this server before starting multiple models.",
   "98ff6ffef110f33d": "Choose models and a base branch",
   "7c4076aaba473d60": "Multiple models need a new thread in a Git project. Each gets its own worktree.",

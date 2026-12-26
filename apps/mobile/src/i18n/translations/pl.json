@@ -7349,6 +7349,7 @@
   "dd4665158847ac53": "Wyczyść wyszukiwanie gałęzi",
   "7428cee66ea1309a": ["Następne ponowne połączenie o ", { "i": 1, "v": "v" }],
   "bfa67bf6b0dd1bdf": "Przełączanie gałęzi...",
+  "d8b230af10e5a639": "Ten model nie jest już dostępny. Wybierz inny model.",
   "2bc2042ad0d9099f": "Dołączony wątek niedostępny",
   "e0739762afd0b0ff": ["„", ["title"], "” jest na innej maszynie. Przełącz z powrotem na jej maszynę albo usuń ją ze szkicu."],
   "53224e9bbdc3dd86": ["„", ["title"], "” jest na innej maszynie. Wróć do ", ["owner"], " albo usuń ją ze szkicu."],

@@ -54,6 +54,8 @@ export interface ProviderClientDefinition {
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
   /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
   readonly nativeCommandsShadowSkills?: boolean;
+  /** `true` when the provider fails every turn on a model its catalog does not list. */
+  readonly rejectsUnlistedModels?: boolean;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

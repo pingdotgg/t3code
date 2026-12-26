@@ -8,6 +8,7 @@ export const openCodeClient = defineProviderClient({
   label: "OpenCode",
   acpRegistryAgentIds: ["opencode", "opencode-v2"],
   settingsSchema: OpenCodeSettings,
+  rejectsUnlistedModels: true,
   icon: {
     viewBox: "0 0 32 40",
     fill: { light: "#211E1E", dark: "#F1ECEC" },

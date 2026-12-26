@@ -6207,6 +6207,7 @@
   "c23bff417172c50d": ["Agent tego komputera nie może odczytać \\\"", ["title"], "\\\". Usuń go albo przełącz z powrotem na ", ["owner"], ", aby wysłać."],
   "ea46833a09cc8dd7": "Usuń załączniki i kontekst, a potem wyślij ponownie.",
   "d55b31cfbd775004": "Nie udało się rozpocząć czatu bocznego.",
+  "d8b230af10e5a639": "Ten model nie jest już dostępny. Wybierz inny model.",
   "1bd98f59414358a4": "Zaktualizuj ten serwer przed uruchomieniem wielu modeli.",
   "98ff6ffef110f33d": "Wybierz modele i gałąź bazową",
   "7c4076aaba473d60": "Wiele modeli wymaga nowego wątku w projekcie Git. Każdy dostanie własny worktree.",

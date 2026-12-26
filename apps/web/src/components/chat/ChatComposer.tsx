@@ -348,6 +348,7 @@ import {
 import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
+  isModelMissingForCwd,
   providerSkillHasFile,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
@@ -507,6 +508,8 @@ export interface ChatComposerHandle {
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
+    /** The thread's folder no longer offers the selected model, so its turn would fail. */
+    modelMissing: boolean;
     selectedProvider: ProviderDriverKind;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
@@ -4890,6 +4893,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         providerAvailable:
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
+        modelMissing:
+          multipleModelSelections === null &&
+          isModelMissingForCwd(selectedProviderEntry?.snapshot, gitCwd, selectedModel),
         selectedProvider,
         selectedModel,
         selectedProviderModels,
@@ -4978,6 +4984,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind,
       noProviderAvailable,
       providerSendBlockReason,
+      selectedProviderEntry,
+      gitCwd,
       selectedPromptEffort,
       selectedProvider,
       selectedProviderModels,

@@ -13,6 +13,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { resolveSelectableModel } from "@t3tools/shared/model";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
@@ -219,6 +220,33 @@ function resolveProviderModelsForCwd(
   cwd: string | null | undefined,
 ): ServerProvider["models"] {
   return resolveProviderWorkspaceSnapshot(provider, cwd)?.models ?? provider.models;
+}
+
+/**
+ * Whether a finished scan of `cwd` shows that the provider cannot run `model`. The machine catalog
+ * alone never does: it can briefly omit a model, and a project's own config can add some. A changed
+ * machine catalog drops or reopens the scan, so an omission counts only once `cwd` confirms it.
+ */
+export function isModelMissingForCwd(
+  provider: ServerProvider | null | undefined,
+  cwd: string | null | undefined,
+  model: string,
+): boolean {
+  if (
+    !model ||
+    !provider ||
+    getProviderClient(provider.driver)?.rejectsUnlistedModels !== true ||
+    provider.status !== "ready" ||
+    provider.modelsRetained === true ||
+    provider.modelsIncomplete === true ||
+    !hasCompleteProviderWorkspaceSnapshot(provider, cwd) ||
+    // Another folder was scanned in place of a missing one.
+    resolveProviderWorkspaceSnapshot(provider, cwd)?.fallbackCwd !== undefined
+  ) {
+    return false;
+  }
+  const models = resolveProviderModelsForCwd(provider, cwd);
+  return resolveSelectableModel(provider.driver, model, models) === null;
 }
 
 /** Providers keep their identity unless the cwd has its own catalog. */

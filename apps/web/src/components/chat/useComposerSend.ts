@@ -851,6 +851,17 @@ export function useComposerSend(input: ComposerSendInput) {
       (approval) =>
         approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
     );
+    if (sendCtx.modelMissing && approvalFeedbackTarget === undefined) {
+      notifyDirectAnnotationAttached();
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("This model is no longer available. Choose another model.")),
+        }),
+      );
+      composerRef.current?.openModelPicker();
+      return;
+    }
     const multipleModelBlock =
       multipleModelSelections === null
         ? null

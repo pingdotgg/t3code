@@ -6918,6 +6918,7 @@
   "dd4665158847ac53": "Effacer la recherche de branches",
   "7428cee66ea1309a": ["Prochaine reconnexion à ", { "i": 1, "v": "v" }],
   "bfa67bf6b0dd1bdf": "Changement de branche...",
+  "d8b230af10e5a639": "Ce modèle n’est plus disponible. Choisissez-en un autre.",
   "2bc2042ad0d9099f": "Fil joint indisponible",
   "e0739762afd0b0ff": ["« ", ["title"], " » est sur une autre machine. Revenez sur sa machine ou retirez-le du brouillon."],
   "53224e9bbdc3dd86": ["« ", ["title"], " » est sur une autre machine. Revenez sur ", ["owner"], " ou retirez-le du brouillon."],

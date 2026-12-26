@@ -5722,6 +5722,7 @@
   "c23bff417172c50d": ["L’agent de cette machine ne peut pas lire « ", ["title"], " ». Retirez-le, ou revenez à ", ["owner"], " pour envoyer."],
   "ea46833a09cc8dd7": "Retirez les pièces jointes et le contexte, puis renvoyez.",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
+  "d8b230af10e5a639": "Ce modèle n’est plus disponible. Choisissez-en un autre.",
   "1bd98f59414358a4": "Mettez à jour ce serveur avant de lancer plusieurs modèles.",
   "98ff6ffef110f33d": "Choisissez des modèles et une branche de base",
   "7c4076aaba473d60": "Plusieurs modèles nécessitent un nouveau fil dans un projet Git. Chacun a son propre worktree.",

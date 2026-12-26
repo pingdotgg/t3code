@@ -1,3 +1,4 @@
+import { isModelMissingForCwd } from "@t3tools/client-runtime/providerSkills";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -716,6 +717,19 @@ export function NewTaskDraftScreen(props: {
         m,
       );
       Dialog.alert(title, detail);
+      return null;
+    }
+    if (
+      environmentConnected &&
+      isModelMissingForCwd(
+        selectedEnvironmentServerConfig?.providers.find(
+          (provider) => provider.instanceId === modelSelection.instanceId,
+        ),
+        flow.workspaceCwd,
+        modelSelection.model,
+      )
+    ) {
+      Dialog.alert(gt`This model is no longer available. Choose another model.`);
       return null;
     }
     // Recovery may retain over-cap attachments; block send before uploading a turn the server would reject.

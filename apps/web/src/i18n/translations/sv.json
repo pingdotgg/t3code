@@ -5443,6 +5443,7 @@
   "c23bff417172c50d": ["Den här datorns agent kan inte läsa ”", ["title"], "”. Ta bort den eller byt tillbaka till ", ["owner"], " för att skicka."],
   "ea46833a09cc8dd7": "Ta bort bilagorna och kontexten och skicka sedan igen.",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
+  "d8b230af10e5a639": "Den här modellen är inte längre tillgänglig. Välj en annan modell.",
   "1bd98f59414358a4": "Uppdatera den här servern innan du startar flera modeller.",
   "98ff6ffef110f33d": "Välj modeller och en basgren",
   "7c4076aaba473d60": "Flera modeller kräver en ny tråd i ett Git-projekt. Var och en får sin egen worktree.",

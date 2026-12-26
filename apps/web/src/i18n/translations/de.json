@@ -5862,6 +5862,7 @@
   "c23bff417172c50d": ["Der Agent dieses Rechners kann „", ["title"], "“ nicht lesen. Entferne es oder wechsle zum Senden zurück zu ", ["owner"], "."],
   "ea46833a09cc8dd7": "Entferne die Anhänge und den Kontext und sende dann erneut.",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
+  "d8b230af10e5a639": "Dieses Modell ist nicht mehr verfügbar. Wähle ein anderes Modell.",
   "1bd98f59414358a4": "Aktualisiere diesen Server, bevor du mehrere Modelle startest.",
   "98ff6ffef110f33d": "Modelle und einen Basis-Branch wählen",
   "7c4076aaba473d60": "Mehrere Modelle brauchen einen neuen Thread in einem Git-Projekt. Jedes erhält einen eigenen Worktree.",

@@ -5684,6 +5684,7 @@
   "c23bff417172c50d": ["El agente de esta máquina no puede leer \"", ["title"], "\". Quítalo o vuelve a ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Quita los adjuntos y el contexto, y vuelve a enviarlo.",
   "d55b31cfbd775004": "No se pudo iniciar un chat lateral.",
+  "d8b230af10e5a639": "Este modelo ya no está disponible. Elige otro modelo.",
   "1bd98f59414358a4": "Actualiza este servidor antes de iniciar varios modelos.",
   "98ff6ffef110f33d": "Elige los modelos y una rama base",
   "7c4076aaba473d60": "Varios modelos necesitan un hilo nuevo en un proyecto Git. Cada uno tiene su propio worktree.",

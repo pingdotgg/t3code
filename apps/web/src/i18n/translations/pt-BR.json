@@ -5642,6 +5642,7 @@
   "c23bff417172c50d": ["O agente desta máquina não consegue ler \"", ["title"], "\". Remova-a ou volte para ", ["owner"], " para enviar."],
   "ea46833a09cc8dd7": "Remova os anexos e o contexto e envie novamente.",
   "d55b31cfbd775004": "Não foi possível iniciar um chat paralelo.",
+  "d8b230af10e5a639": "Este modelo não está mais disponível. Escolha outro modelo.",
   "1bd98f59414358a4": "Atualize este servidor antes de iniciar vários modelos.",
   "98ff6ffef110f33d": "Escolha os modelos e um branch base",
   "7c4076aaba473d60": "Vários modelos exigem uma nova thread em um projeto Git. Cada um ganha o próprio worktree.",
