@@ -83,6 +83,7 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
+export const WAIT_FOR_START_HEADER = "t3-wait-for-start";
 
 /**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The
@@ -160,6 +161,7 @@ export const withRuntimeModeCeiling = (
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
   readonly questionCursor?: string | undefined;
+  readonly waitForStart?: boolean;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
   readonly issuedAt: number;

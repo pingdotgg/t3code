@@ -2560,11 +2560,27 @@ it.effect("a follow-up queued there is pending here until its run starts there",
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a follow-up queued there runs here once its run starts there", () =>
+it.effect.each(["start", "timeout"] as const)("a queued follow-up updates on peer %s", (signal) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a, queued } = yield* followUpsBehindEachOther();
-      yield* Deferred.succeed(thread.queuedStarted, "started");
+      const { thread, a, queued, remoteThreadId } = yield* followUpsBehindEachOther(
+        true,
+        signal === "start",
+      );
+      if (signal === "start") {
+        yield* a.orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("command:stop-first"),
+          threadId: remoteThreadId,
+        });
+        yield* a.orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make("command:start-next"),
+          threadId: remoteThreadId,
+        });
+      } else {
+        yield* Deferred.succeed(thread.queuedStarted, "started");
+      }
       const started = yield* a.orchestrator
         .streamStoredEventsFrom({
           threadId: parentThreadId,

@@ -1106,14 +1106,14 @@ const make = Effect.gen(function* () {
         {
           threadId: remote.threadId,
           ...(remote.runId === undefined ? {} : { runId: remote.runId }),
-          // A queued run is looked at again soon to see it start.
+          // Older peers ignore the start request and report on timeout.
           timeoutMs: pending ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
           // A thread there whose run ended may still be waiting on its own
           // tasks to wake it for the answer, which a task here waits for too.
           // An older peer ignores this and reports the run alone.
           untilDelegatedWorkSettled: true,
         },
-        canonicalJsonDigest([...questions].toSorted()),
+        { questionCursor: canonicalJsonDigest([...questions].toSorted()), waitForStart: pending },
       )
       .pipe(Effect.raceFirst(endedHere));
     // The next look reads the result and stops it there.
@@ -1121,7 +1121,11 @@ const make = Effect.gen(function* () {
     if (waited.pendingQuestionRequestIds !== undefined) {
       yield* syncQuestions(parentThreadId, taskId, questions, waited.pendingQuestionRequestIds);
     }
-    if (waited.timedOut || waited.pendingQuestionRequestIds !== undefined) {
+    if (
+      waited.timedOut ||
+      waited.pendingQuestionRequestIds !== undefined ||
+      (waited.runId !== null && !isTerminal(waited.status))
+    ) {
       if (pending && waited.status !== "queued") {
         yield* threads
           .dispatch({
@@ -1156,7 +1160,6 @@ const make = Effect.gen(function* () {
       );
       return yield* settled(parentThreadId, taskId);
     }
-    if (!isTerminal(waited.status)) return false;
     // A peer without `runScopedThreadWait` names the thread's latest answer, which may be another
     // open follow-up's run or its restart, and no run id here names a restart. While another task
     // shares the thread, this task's answer is then its own run's latest restart, the one waited on.
