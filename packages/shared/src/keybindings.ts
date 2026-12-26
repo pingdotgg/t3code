@@ -67,6 +67,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   // Some browsers keep plain F6 for their own toolbars; mod+F6 reaches the page in all of them.
   { key: "mod+f6", command: "workspace.focusNext" },
   { key: "mod+shift+f6", command: "workspace.focusPrevious" },
+  // Keep Ctrl+[ (Escape) and Ctrl+] available to terminal programs.
+  { key: "cmd+[", command: "navigation.back", when: "terminalFocus && isMac" },
+  { key: "cmd+]", command: "navigation.forward", when: "terminalFocus && isMac" },
   { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
   { key: "mod+j", command: "terminal.toggle" },

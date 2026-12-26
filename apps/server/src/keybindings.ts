@@ -162,6 +162,16 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  {
+    id: "navigation.back:cmd+[",
+    match: defaultKeybinding("navigation.back", "mod+["),
+    add: defaultKeybinding("navigation.back", "cmd+["),
+  },
+  {
+    id: "navigation.forward:cmd+]",
+    match: defaultKeybinding("navigation.forward", "mod+]"),
+    add: defaultKeybinding("navigation.forward", "cmd+]"),
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {
@@ -590,12 +600,13 @@ const make = Effect.gen(function* () {
             )
           ),
       );
-      for (const { add } of matchedDefaults) {
+      for (const { match, add } of matchedDefaults) {
         if (
           add &&
           !customConfig.some(
             (entry) =>
               hasSameShortcutContext(entry, add) ||
+              (entry.command === add.command && !isSameKeybindingRule(entry, match)) ||
               isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
