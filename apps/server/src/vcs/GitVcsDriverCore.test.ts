@@ -8715,8 +8715,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* (yield* FileSystem.FileSystem).remove(
           (yield* Path.Path).join(cwd, ".git/index.lock"),
         );
-        yield* git(cwd, ["worktree", "add", yield* makeTmpDir("linked-"), "feature"]);
+        const linked = yield* makeTmpDir("linked-");
+        yield* git(cwd, ["worktree", "add", linked, "feature"]);
         assert.match(yield* readFailure, /another worktree/i);
+        yield* (yield* FileSystem.FileSystem).rename(
+          linked,
+          (yield* Path.Path).join(yield* makeTmpDir("moved-"), "worktree"),
+        );
+        assert.match(
+          yield* readFailure,
+          /worktree missing\..+worktree repair .+worktree remove ".+"/i,
+        );
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
       }),
     );
