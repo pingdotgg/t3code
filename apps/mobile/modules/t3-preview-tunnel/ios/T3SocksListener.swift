@@ -217,10 +217,8 @@ private final class T3SocksConnection {
       case .connect(let name, let port, let consumed):
         // Pages often print `127.0.0.1`, so outside its own replies only URLs swap it.
         toPage = T3HostSwap(
-          T3Loopback.hostsByStandIn.map { standIn, host in
-            let prefix = host == "127.0.0.1" && name != standIn ? "//" : ""
-            return (from: prefix + host, to: prefix + standIn)
-          })
+          T3Loopback.hostsByStandIn.map { (from: $0.value, to: $0.key) },
+          addressOnlyInURLs: T3Loopback.hostsByStandIn[name] != "127.0.0.1")
         received.removeFirst(consumed)
         T3TunnelDiagnostics.shared.note { $0.asked += 1 }
         requestAccess { [weak self] url in
@@ -362,11 +360,16 @@ private final class T3SocksConnection {
 
 private func isDigit(_ byte: UInt8?) -> Bool { byte.map { (0x30...0x39).contains($0) } ?? false }
 
+private func isLetterOrDigit(_ byte: UInt8?) -> Bool {
+  isDigit(byte) || byte.map { (0x61...0x7a).contains($0 | 0x20) } ?? false
+}
+
 /// Swaps strings for others of the same length within each chunk. Holding back a partial
 /// match could stall a reply ending in its first letters, so one split across chunks is missed;
 /// the Host header always arrives whole.
 struct T3HostSwap {
   private var swaps: [(from: [UInt8], to: [UInt8])]
+  private let addressOnlyInURLs: Bool
   // The swaps a byte comes first in, and second in, as one bit each. Checking both at once skips
   // nearly every byte with a single branch that the CPU predicts well.
   private var firsts = [UInt8](repeating: 0, count: 256)
@@ -374,7 +377,8 @@ struct T3HostSwap {
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
-  init(_ swaps: [(from: String, to: String)]) {
+  init(_ swaps: [(from: String, to: String)], addressOnlyInURLs: Bool = false) {
+    self.addressOnlyInURLs = addressOnlyInURLs
     self.swaps = swaps.map { (from: Array($0.from.utf8), to: Array($0.to.utf8)) }
     precondition(
       self.swaps.allSatisfy { $0.from.count == $0.to.count }, "a swap must keep message lengths")
@@ -396,28 +400,59 @@ struct T3HostSwap {
   func apply(_ data: Data) -> Data {
     var bytes = [UInt8](data)
     var index = 0
-    scan: while index + 1 < bytes.count {
-      guard firsts[Int(bytes[index])] & seconds[Int(bytes[index + 1])] != 0 else {
+    while index + 1 < bytes.count {
+      if firsts[Int(bytes[index])] & seconds[Int(bytes[index + 1])] != 0 {
+        index = swapName(in: &bytes, at: index)
+      } else {
         index += 1
-        continue
       }
-      for (from, to) in swaps where bytes[index] == from[0] {
-        guard let end = matchEnd(of: from, to: to, in: bytes, at: index) else { continue }
-        // 127.0.0.1 is also part of 127.0.0.10, another address.
-        let before = index > 0 ? bytes[index - 1] : nil
-        let after = end < bytes.count ? bytes[end] : nil
-        if isDigit(from.last), isDigit(before) || isDigit(after) { continue }
-        for (old, new) in zip(from, to) {
-          // Only the escapes matched above lie between.
-          while bytes[index] != old { index += 1 }
-          bytes[index] = new
-          index += 1
-        }
-        continue scan
-      }
-      index += 1
     }
     return Data(bytes)
+  }
+
+  /// Returns where to look next. Inlined, this would slow the loop above.
+  @inline(never)
+  private func swapName(in bytes: inout [UInt8], at start: Int) -> Int {
+    for (from, to) in swaps where bytes[start] == from[0] {
+      guard let end = matchEnd(of: from, to: to, in: bytes, at: start) else { continue }
+      if isDigit(from.last), !isWholeAddress(in: bytes, from: start, to: end) { continue }
+      var index = start
+      for (old, new) in zip(from, to) {
+        // Only the escapes matched above lie between.
+        while bytes[index] != old { index += 1 }
+        bytes[index] = new
+        index += 1
+      }
+      return end
+    }
+    return start + 1
+  }
+
+  /// 127.0.0.1 is also part of 127.0.0.10, 127.0.0.1.nip.io and ::ffff:127.0.0.1, other addresses.
+  private func isWholeAddress(in bytes: [UInt8], from start: Int, to end: Int) -> Bool {
+    let before = bytes[..<start]
+    let after = bytes[end...]
+    if isDigit(before.last) || isDigit(after.first) { return false }
+    if after.first == UInt8(ascii: "."), isLetterOrDigit(after.dropFirst().first) { return false }
+    // A single colon can also come before the address itself, as in the pattern `(?:127.0.0.1)`.
+    if ends(before, with: "::") || ends(before, with: "ffff:") || ends(before, with: "FFFF:") {
+      return false
+    }
+    return !addressOnlyInURLs || dropSlash(before).flatMap(dropSlash) != nil
+  }
+
+  /// JSON can write a slash as `\/` or `\u002F`, with more backslashes when it holds other JSON.
+  private func dropSlash(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8>? {
+    guard let slash = ["/", "\\u002F", "\\u002f"].first(where: { ends(bytes, with: $0) }) else {
+      return nil
+    }
+    var rest = bytes.dropLast(slash.utf8.count)
+    while rest.last == UInt8(ascii: "\\") { rest.removeLast() }
+    return rest
+  }
+
+  private func ends(_ bytes: ArraySlice<UInt8>, with text: String) -> Bool {
+    bytes.suffix(text.utf8.count).elementsEqual(text.utf8)
   }
 
   /// Dots both names share can be escaped, as in the pattern `127\.0\.0\.1`, and again by JSON or
