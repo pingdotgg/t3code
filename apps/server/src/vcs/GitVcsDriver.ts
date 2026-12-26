@@ -250,7 +250,7 @@ export interface GitPushResult {
   status: "pushed" | "skipped_up_to_date";
   branch: string;
   upstreamBranch?: string | undefined;
-  /** Set when `upstreamBranch` is on a configured push remote instead of the tracked upstream. */
+  /** The remote holding the pushed head when the tracked upstream doesn't identify it. */
   pushRemote?: string | undefined;
   setUpstream?: boolean | undefined;
 }
@@ -258,8 +258,8 @@ export interface GitPushResult {
 export interface GitPushTarget {
   remoteName: string;
   branchName: string;
-  /** The tracked upstream is current, yet pushes go to this configured push remote. */
-  viaPushRemote: boolean;
+  /** The branch may need publishing even when it matches its upstream. */
+  needsPushWhenCurrent: boolean;
 }
 
 export interface GitRangeContext {

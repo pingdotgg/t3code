@@ -4058,6 +4058,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect(created(ahead.providerCalls)).toHaveLength(1);
 
+      // The new branch tracks its base and has no commits ahead of it.
+      yield* runGit(repoDir, [
+        "checkout",
+        "--track",
+        "-b",
+        "release-fix",
+        "origin/feature/unpushed",
+      ]);
+      const tracked = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
+      yield* tracked.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        headBranch: "release-fix",
+        baseBranch: "main",
+        title: "Release fix",
+        body: "Body",
+      });
+      expect(created(tracked.providerCalls)).toMatchObject([
+        { headSelector: "release-fix", baseRefName: "main" },
+      ]);
+      expect(yield* remoteHead("release-fix")).toBe(yield* localHead());
+      yield* runGit(repoDir, ["checkout", "feature/unpushed"]);
+
       // A rejected push fails with git's reason and opens nothing; it never forces.
       const otherDir = yield* makeTempDir("t3code-git-manager-other-");
       yield* runGit(otherDir, ["clone", "--branch", "feature/unpushed", remoteDir, "."]);

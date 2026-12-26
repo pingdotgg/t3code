@@ -132,6 +132,10 @@ export const isAliasOfUpstreamHead = (
 ) =>
   branch === upstreamBranch ||
   (branch.endsWith(`/${upstreamBranch}`) && upstreamRef.endsWith(`/${branch}`));
+// Both names `resolvePullRequestWorktreeLocalBranchName` gives a fork pull request's branch.
+export function isPullRequestWorktreeLocalBranchName(branch: string): boolean {
+  return /^t3code[/-]pr-\d+[/-]/u.test(branch);
+}
 const gitProcesses = Semaphore.makeUnsafe(8);
 const reviewDiffGitProcesses = Semaphore.makeUnsafe(4);
 const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork", {
@@ -6817,6 +6821,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  // A fork PR worktree has a local alias for an already published head.
+  const needsOwnBranch = (
+    branch: string,
+    destination: { publishes: boolean; upstream: { remoteName: string } | null },
+  ) =>
+    destination.publishes &&
+    (destination.upstream?.remoteName === "." || !isPullRequestWorktreeLocalBranchName(branch));
+
   const resolvePushTarget: GitVcsDriver.GitVcsDriver["Service"]["resolvePushTarget"] = Effect.fn(
     "resolvePushTarget",
   )(function* (cwd, current) {
@@ -6825,7 +6837,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? {
           remoteName: destination.remoteName,
           branchName: destination.branchName,
-          viaPushRemote: destination.pushRemote !== null,
+          needsPushWhenCurrent:
+            destination.pushRemote !== null || needsOwnBranch(current.branch, destination),
         }
       : null;
   });
@@ -6881,12 +6894,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const destination = yield* resolvePushDestination(cwd, branch, details.hasUpstream);
     if (hasNoLocalDelta && details.hasUpstream) {
       if (!destination?.pushRemote) {
-        // A local upstream and a separate push URL both leave the publish destination unchecked.
+        // Matching a base branch says nothing about the branch we need to publish.
         if (
           !destination ||
-          (destination.upstream?.remoteName !== "." &&
+          (!needsOwnBranch(branch, destination) &&
             (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
-            // A branch that tracks a base has no remote branch of its own yet: nothing was deleted.
             (destination.publishes ||
               !(yield* remoteBranchGone(cwd, destination.remoteName, destination.branchName))))
         ) {
@@ -6991,11 +7003,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
         { timeoutMs: null, pushes: true },
       );
+      const setUpstream = yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch);
       return {
         status: "pushed" as const,
         branch,
         upstreamBranch: `${remoteName}/${publishBranch}`,
-        setUpstream: yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch),
+        setUpstream,
+        // A failed config write can leave the base as the upstream. Open the PR from the pushed ref.
+        ...(!setUpstream && upstream ? { pushRemote: remoteName } : {}),
       };
     }
 
