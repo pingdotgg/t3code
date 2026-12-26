@@ -1,21 +1,19 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..86a0b98cbdaa530eb1729487a9a6fa6acf8bd389 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..afa010357379f4be8e28288d7dc06b85949ac645 100644
 --- a/react-native.js
 +++ b/react-native.js
-@@ -1115,6 +1115,12 @@ function requestAdjust(ctx, positionDiff, source) {
+@@ -1115,6 +1115,10 @@ function requestAdjust(ctx, positionDiff, source) {
      const readyToRender = peek$(ctx, "readyToRender");
      if (readyToRender) {
        doit();
 +      if (Platform.OS !== "web" && source === "item-size" && (state.isDragging || state.isMomentumScrolling || state.userScrollContentSize !== void 0)) {
-+        const adjusts = state.unseenNativeAdjusts;
-+        const adjust = { diff: positionDiff, time: Date.now() };
-+        if (adjusts) adjusts.push(adjust);
-+        else state.unseenNativeAdjusts = [adjust];
++        const unseen = state.unseenNativeAdjust;
++        state.unseenNativeAdjust = { earlier: unseen ? unseen.earlier + unseen.last : 0, last: positionDiff, events: 0, time: Date.now() };
 +      }
        if (Platform.OS !== "web" && source !== "item-size") {
          const threshold = state.scroll - positionDiff / 2;
          if (!state.ignoreScrollFromMVCP) {
-@@ -1344,7 +1350,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1344,7 +1348,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -25,7 +23,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..86a0b98cbdaa530eb1729487a9a6fa6a
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3717,7 +3724,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3717,7 +3722,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -34,7 +32,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..86a0b98cbdaa530eb1729487a9a6fa6a
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3812,7 +3819,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3812,7 +3817,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -48,7 +46,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..86a0b98cbdaa530eb1729487a9a6fa6a
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -7486,6 +7498,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7486,6 +7496,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -59,48 +57,54 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..86a0b98cbdaa530eb1729487a9a6fa6a
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7597,6 +7613,32 @@ function cloneScrollEvent(event) {
+@@ -7597,6 +7611,38 @@ function cloneScrollEvent(event) {
      }
    };
  }
 +// T3 patch: during a touch scroll, native sends offsets from before it mounted an item-size adjustment.
 +// Taken as they are, they move the list back to other rows, and the next measurement keeps the wrong row still.
 +var UNSEEN_NATIVE_ADJUST_TTL_MS = 250;
-+function addUnseenNativeAdjusts(state, newScroll, previousNativeScroll) {
++var UNSEEN_NATIVE_ADJUST_MAX_EVENTS = 4;
++function addUnseenNativeAdjust(state, newScroll, previousNativeScroll) {
 +  if (previousNativeScroll === void 0) return newScroll;
-+  const adjusts = state.unseenNativeAdjusts || [];
-+  const oldest = Date.now() - UNSEEN_NATIVE_ADJUST_TTL_MS;
-+  const recent = !state.scrollingTo ? adjusts.filter((adjust) => adjust.time >= oldest) : [];
-+  // The scroll itself moves about as far as in the event before, so the adjustments that explain the rest have mounted.
 +  const moved = newScroll - previousNativeScroll;
-+  const unexplained = moved - (state.lastNativeScrollMove || 0);
++  const unseen = state.unseenNativeAdjust;
 +  let mounted = 0;
-+  let mountedCount = 0;
-+  let sum = 0;
-+  recent.forEach((adjust, index) => {
-+    sum += adjust.diff;
-+    if (Math.abs(unexplained - sum) < Math.abs(unexplained - mounted)) {
-+      mounted = sum;
-+      mountedCount = index + 1;
++  let missing = 0;
++  if (unseen) {
++    // Corrections can cancel out, so they expire together: half of such a pair would be a jump of its own.
++    if (state.scrollingTo || ++unseen.events > UNSEEN_NATIVE_ADJUST_MAX_EVENTS || Date.now() - unseen.time > UNSEEN_NATIVE_ADJUST_TTL_MS) {
++      state.unseenNativeAdjust = void 0;
++    } else {
++      // Without a correction, an event moves about as far as the one before, or not at all when it only reports a mount.
++      const lastMove = state.lastNativeScrollMove || 0;
++      const unexplained = (adjust) => Math.min(Math.abs(moved - adjust), Math.abs(moved - adjust - lastMove));
++      const total = unseen.earlier + unseen.last;
++      if (unexplained(unseen.earlier) < unexplained(0)) mounted = unseen.earlier;
++      if (unexplained(total) < unexplained(mounted)) {
++        mounted = total;
++        state.unseenNativeAdjust = void 0;
++      } else if (mounted !== 0) {
++        unseen.earlier = 0;
++      }
++      missing = total - mounted;
 +    }
-+  });
++  }
 +  if (moved !== 0) state.lastNativeScrollMove = moved - mounted;
-+  const unseen = recent.slice(mountedCount);
-+  state.unseenNativeAdjusts = unseen.length > 0 ? unseen : void 0;
-+  return newScroll + sum - mounted;
++  return newScroll + missing;
 +}
  function onScroll(ctx, event, notify = true) {
    var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
    const state = ctx.state;
-@@ -7671,6 +7713,7 @@ function onScroll(ctx, event, notify = true) {
+@@ -7671,6 +7717,7 @@ function onScroll(ctx, event, notify = true) {
    const previousNativeScroll = state.lastNativeScroll;
    state.lastNativeScroll = newScroll;
    state.lastNativeScrollTime = Date.now();
-+  if (Platform.OS !== "web") newScroll = addUnseenNativeAdjusts(state, newScroll, previousNativeScroll);
++  if (Platform.OS !== "web") newScroll = addUnseenNativeAdjust(state, newScroll, previousNativeScroll);
    if (state.scheduledWork.has("appScrollRearm")) armAppScrollRearm(ctx);
    if (!state.props.hasExternalScroll && state.scrollingTo && !state.scrollingTo.animated && state.scrollingTo.offset >= newScroll) {
      const maxOffset = clampScrollOffset(ctx, newScroll, state.scrollingTo);
-@@ -8288,7 +8331,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8335,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -113,23 +117,21 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..86a0b98cbdaa530eb1729487a9a6fa6a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..30fd08e00dfb3af9fb887fc95e5ff05434c17f29 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..d9c7a8a032625a19f982784e36b92abd20991c0d 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
-@@ -1094,6 +1094,12 @@ function requestAdjust(ctx, positionDiff, source) {
+@@ -1094,6 +1094,10 @@ function requestAdjust(ctx, positionDiff, source) {
      const readyToRender = peek$(ctx, "readyToRender");
      if (readyToRender) {
        doit();
 +      if (Platform.OS !== "web" && source === "item-size" && (state.isDragging || state.isMomentumScrolling || state.userScrollContentSize !== void 0)) {
-+        const adjusts = state.unseenNativeAdjusts;
-+        const adjust = { diff: positionDiff, time: Date.now() };
-+        if (adjusts) adjusts.push(adjust);
-+        else state.unseenNativeAdjusts = [adjust];
++        const unseen = state.unseenNativeAdjust;
++        state.unseenNativeAdjust = { earlier: unseen ? unseen.earlier + unseen.last : 0, last: positionDiff, events: 0, time: Date.now() };
 +      }
        if (Platform.OS !== "web" && source !== "item-size") {
          const threshold = state.scroll - positionDiff / 2;
          if (!state.ignoreScrollFromMVCP) {
-@@ -1323,7 +1329,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -1323,7 +1327,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -139,7 +141,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..30fd08e00dfb3af9fb887fc95e5ff054
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -3696,7 +3703,7 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3696,7 +3701,7 @@ function updateItemPositions(ctx, dataChanged, {
      positions,
      idCache,
      sizesKnown,
@@ -148,7 +150,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..30fd08e00dfb3af9fb887fc95e5ff054
      scrollingTo
    } = state;
    const previousTargetIndex = scrollingTo == null ? void 0 : scrollingTo.index;
-@@ -3791,7 +3798,12 @@ function updateItemPositions(ctx, dataChanged, {
+@@ -3791,7 +3796,12 @@ function updateItemPositions(ctx, dataChanged, {
        column = 1;
        maxSizeInRow = 0;
      }
@@ -162,7 +164,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..30fd08e00dfb3af9fb887fc95e5ff054
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -7465,6 +7477,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -7465,6 +7475,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -173,48 +175,54 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..30fd08e00dfb3af9fb887fc95e5ff054
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7576,6 +7592,32 @@ function cloneScrollEvent(event) {
+@@ -7576,6 +7590,38 @@ function cloneScrollEvent(event) {
      }
    };
  }
 +// T3 patch: during a touch scroll, native sends offsets from before it mounted an item-size adjustment.
 +// Taken as they are, they move the list back to other rows, and the next measurement keeps the wrong row still.
 +var UNSEEN_NATIVE_ADJUST_TTL_MS = 250;
-+function addUnseenNativeAdjusts(state, newScroll, previousNativeScroll) {
++var UNSEEN_NATIVE_ADJUST_MAX_EVENTS = 4;
++function addUnseenNativeAdjust(state, newScroll, previousNativeScroll) {
 +  if (previousNativeScroll === void 0) return newScroll;
-+  const adjusts = state.unseenNativeAdjusts || [];
-+  const oldest = Date.now() - UNSEEN_NATIVE_ADJUST_TTL_MS;
-+  const recent = !state.scrollingTo ? adjusts.filter((adjust) => adjust.time >= oldest) : [];
-+  // The scroll itself moves about as far as in the event before, so the adjustments that explain the rest have mounted.
 +  const moved = newScroll - previousNativeScroll;
-+  const unexplained = moved - (state.lastNativeScrollMove || 0);
++  const unseen = state.unseenNativeAdjust;
 +  let mounted = 0;
-+  let mountedCount = 0;
-+  let sum = 0;
-+  recent.forEach((adjust, index) => {
-+    sum += adjust.diff;
-+    if (Math.abs(unexplained - sum) < Math.abs(unexplained - mounted)) {
-+      mounted = sum;
-+      mountedCount = index + 1;
++  let missing = 0;
++  if (unseen) {
++    // Corrections can cancel out, so they expire together: half of such a pair would be a jump of its own.
++    if (state.scrollingTo || ++unseen.events > UNSEEN_NATIVE_ADJUST_MAX_EVENTS || Date.now() - unseen.time > UNSEEN_NATIVE_ADJUST_TTL_MS) {
++      state.unseenNativeAdjust = void 0;
++    } else {
++      // Without a correction, an event moves about as far as the one before, or not at all when it only reports a mount.
++      const lastMove = state.lastNativeScrollMove || 0;
++      const unexplained = (adjust) => Math.min(Math.abs(moved - adjust), Math.abs(moved - adjust - lastMove));
++      const total = unseen.earlier + unseen.last;
++      if (unexplained(unseen.earlier) < unexplained(0)) mounted = unseen.earlier;
++      if (unexplained(total) < unexplained(mounted)) {
++        mounted = total;
++        state.unseenNativeAdjust = void 0;
++      } else if (mounted !== 0) {
++        unseen.earlier = 0;
++      }
++      missing = total - mounted;
 +    }
-+  });
++  }
 +  if (moved !== 0) state.lastNativeScrollMove = moved - mounted;
-+  const unseen = recent.slice(mountedCount);
-+  state.unseenNativeAdjusts = unseen.length > 0 ? unseen : void 0;
-+  return newScroll + sum - mounted;
++  return newScroll + missing;
 +}
  function onScroll(ctx, event, notify = true) {
    var _a3, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
    const state = ctx.state;
-@@ -7650,6 +7692,7 @@ function onScroll(ctx, event, notify = true) {
+@@ -7650,6 +7696,7 @@ function onScroll(ctx, event, notify = true) {
    const previousNativeScroll = state.lastNativeScroll;
    state.lastNativeScroll = newScroll;
    state.lastNativeScrollTime = Date.now();
-+  if (Platform.OS !== "web") newScroll = addUnseenNativeAdjusts(state, newScroll, previousNativeScroll);
++  if (Platform.OS !== "web") newScroll = addUnseenNativeAdjust(state, newScroll, previousNativeScroll);
    if (state.scheduledWork.has("appScrollRearm")) armAppScrollRearm(ctx);
    if (!state.props.hasExternalScroll && state.scrollingTo && !state.scrollingTo.animated && state.scrollingTo.offset >= newScroll) {
      const maxOffset = clampScrollOffset(ctx, newScroll, state.scrollingTo);
-@@ -8267,7 +8310,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8314,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
