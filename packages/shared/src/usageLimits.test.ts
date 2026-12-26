@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
@@ -17,6 +18,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  modelCooldownWindow,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -51,6 +53,44 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it("matches Antigravity refills by reset and honors later third-party limits", () => {
+  const weekly = {
+    id: "3p-weekly",
+    kind: "weekly",
+    label: "Claude and GPT weekly",
+    usedPercent: 15,
+    resetsAt: window.resetsAt,
+  } as const;
+  const session = { ...window, id: "3p-5h", resetsAt: "2026-09-03T13:00:00.000Z" };
+  // The relative delay is observed partway through the second reported by agy usage.
+  const reset = Date.parse("2026-09-03T14:00:00.743Z");
+  const cooldown = (windows: readonly ServerProviderUsageWindow[], model = "claude-opus-5-5") =>
+    modelCooldownWindow(
+      provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        usageLimits: { checkedAt: "2026-09-03T12:00:00.000Z", windows },
+      }),
+      now,
+      model,
+      reset,
+    );
+
+  const spentSession = { ...session, usedPercent: 100 };
+  expect(cooldown([{ ...weekly, id: "gemini-weekly" }, session])).toBeUndefined();
+  expect(cooldown([weekly, session], "gemini-4-carbon")).toBeUndefined();
+  expect(cooldown([weekly, spentSession])).toBeUndefined();
+  expect(cooldown([weekly])).toEqual(weekly);
+
+  const shifted = { ...weekly, resetsAt: "2026-09-03T14:03:00.000Z" };
+  expect(cooldown([shifted])).toBeUndefined();
+  expect(cooldown([session, shifted])).toBeUndefined();
+  expect(cooldown([session, weekly])).toEqual(weekly);
+
+  const spentWeekly = { ...shifted, usedPercent: 100 };
+  const gemini = { ...spentWeekly, id: "gemini-weekly", resetsAt: "2026-09-04T00:00:00.000Z" };
+  expect(cooldown([spentSession, spentWeekly, gemini])).toEqual(spentWeekly);
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };

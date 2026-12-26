@@ -87,6 +87,7 @@ const AGY_USAGE = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } a
 const AGY_MODELS = [
   { modelId: "gemini-test-low", name: "Gemini Test Low" },
   { modelId: "gemini-test-high", name: "Gemini Test High" },
+  { modelId: "claude-test", name: "Claude Test" },
 ] as const;
 
 const agyConfigOptions = (): ReadonlyArray<EffectAcpSchema.SessionConfigOption> => [
@@ -1343,6 +1344,43 @@ describe("AntigravityAdapter workspace changes", () => {
       assert.equal(yield* read(replacement.file), outside(replacement.file));
       assert.equal(yield* read(primary.file), "from primary");
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter quota failures", () => {
+  it.effect(
+    "limits only the rejected model when agy reports a third-party quota before any reply",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile();
+        const instanceId = ProviderInstanceId.make("antigravity-test");
+        const agy = yield* openAgyHarness({
+          instanceId,
+          profileDirectory: profile.dir,
+          modelSelection: { instanceId, model: "claude-test" },
+          runtime: {
+            onPrompt: () =>
+              profile
+                .appendStep(
+                  17,
+                  3,
+                  "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 1h2m3s.",
+                )
+                .pipe(Effect.as({ stopReason: "refusal" as const })),
+          },
+        });
+        const { terminal } = yield* agy.thread.turn("hello");
+        if (terminal.status !== "failed") assert.fail("expected a quota refusal");
+        const resetAt = "1970-01-01T01:02:03.000Z";
+        assert.deepInclude(terminal.failure, {
+          class: "usage_limit",
+          code: "RESOURCE_EXHAUSTED",
+          retryable: true,
+          resetAt,
+        });
+        assert.match(terminal.failure.message, /third-party.*Gemini/i);
+        assert.deepEqual(terminal.modelCooldown, { resetAt });
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 
