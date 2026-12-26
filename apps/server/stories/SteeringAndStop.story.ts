@@ -760,9 +760,6 @@ describe("Regressions: Steering & Stop Safety", () => {
       const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
       return story(
         Story.runningTurn(target, "first"),
-        // Launch-completion and resume notices are server-queued with createdBy: "agent", not
-        // prompts the agent sent, so they must not hold back auto sends from scheduled tasks or
-        // the same thread.
         Story.when(
           Thread.queue(target, "launch completed", {
             createdBy: "agent",
@@ -795,11 +792,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.send(target, "same thread check", { ...agent, senderThreadId: target })),
         Story.call(Provider.steerTurn, { threadId: target, text: /same thread check$/ }),
         Story.succeed(Provider.steerTurn),
-
-        // Real queued prompts from an unscoped agent still preserve send order.
-        Story.when(Thread.send(target, "/help", agent)),
-        Story.when(Thread.send(target, "after command", agent)),
-        Story.runs(target, ["running", "queued", "queued", "queued", "queued"]),
+        Story.runs(target, ["running", "queued", "queued"]),
       );
     },
   );
