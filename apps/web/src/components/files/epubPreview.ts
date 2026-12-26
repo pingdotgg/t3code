@@ -405,10 +405,11 @@ function labelText(node: XmlNode): string {
   const parts = node.children.map(navLabelText);
   // As in the document text, a MathML space only parts a word or number from the next one; beside
   // an operator it is left out, so $a \, + b$ reads a+b.
+  // A math letter such as 𝑥 is two code units, so read the neighbor as a whole character.
   const after: string[] = [];
   for (let index = parts.length - 1, next = ""; index >= 0; index--) {
     after[index] = next;
-    next = parts[index]!.trimStart().slice(0, 1) || next;
+    next = Array.from(parts[index]!.trimStart().slice(0, 2))[0] || next;
   }
   let before = "";
   parts.forEach((part, index) => {
@@ -420,7 +421,7 @@ function labelText(node: XmlNode): string {
       )
         parts[index] = "";
     }
-    before = part.trimEnd().slice(-1) || before;
+    before = Array.from(part.trimEnd().slice(-2)).at(-1) || before;
   });
   return parts.join("");
 }
