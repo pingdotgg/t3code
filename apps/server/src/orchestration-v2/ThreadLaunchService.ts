@@ -117,6 +117,8 @@ export interface ThreadLaunchInitialMessage {
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
 }
 
+export type ThreadLaunchMessageFiles = Pick<ThreadLaunchInitialMessage, "attachments" | "context">;
+
 export interface ThreadLaunchInput {
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
@@ -292,16 +294,17 @@ export class ThreadLaunchRepositoryUnusableError extends Schema.TaggedError<Thre
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
-    readonly launch: (
+    /**
+     * `claimFiles` gives the thread its own copies of the message's files. It runs only once
+     * the launch will store them, so a refused reuse and a replay of an accepted one copy nothing.
+     */
+    readonly launch: <E = never>(
       input: ThreadLaunchInput,
+      claimFiles?: (threadId: ThreadId) => Effect.Effect<ThreadLaunchMessageFiles, E>,
     ) => Effect.Effect<
       ThreadLaunchResult,
-      ThreadLaunchError | ThreadManagement.ThreadManagementProviderInstanceDisabledError
+      ThreadLaunchError | ThreadManagement.ThreadManagementProviderInstanceDisabledError | E
     >;
-    /** The thread a launch creates: the named one, an accepted launch's own on a retry, or a new id. */
-    readonly resolveThreadId: (
-      input: ThreadLaunchInput,
-    ) => Effect.Effect<ThreadId, ThreadLaunchError>;
     /** Check a new worktree's base ref and branch name before creation for early errors; launch otherwise accepts and reports these failures inside the thread. */
     readonly checkWorktreeBase: (
       input: Pick<ThreadLaunchInput, "projectId" | "workspaceStrategy"> & {
@@ -481,34 +484,6 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
-
-  type LaunchReceipt = Effect.Success<ReturnType<typeof readReceipt>>;
-
-  // Recover ids from accepted launch receipts before allocating; retries have no client id and new ids collide with receipts.
-  const reusableReceipt = (input: ThreadLaunchInput, receipt: LaunchReceipt) =>
-    input.threadId === undefined &&
-    Option.isSome(receipt) &&
-    receipt.value.status === "accepted" &&
-    receipt.value.commandType === "thread.create"
-      ? receipt.value
-      : undefined;
-
-  const threadIdFor = (input: ThreadLaunchInput, receipt: LaunchReceipt) => {
-    const known = input.threadId ?? reusableReceipt(input, receipt)?.threadId;
-    return known === undefined
-      ? ids.allocate
-          .thread({ projectId: input.projectId })
-          .pipe(Effect.mapError(mapError(input, "create-thread")))
-      : Effect.succeed(known);
-  };
-
-  const resolveThreadId = Effect.fn("ThreadLaunchService.resolveThreadId")(function* (
-    input: ThreadLaunchInput,
-  ) {
-    return (
-      input.threadId ?? (yield* threadIdFor(input, yield* readReceipt(input, input.commandId)))
-    );
-  });
 
   const initialMessageCommandId = (commandId: CommandId) =>
     CommandId.make(`${commandId}:initial-message`);
@@ -1643,7 +1618,10 @@ const make = Effect.gen(function* () {
   });
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
-    function* (request) {
+    function* <E = never>(
+      request: ThreadLaunchInput,
+      claimFiles?: (threadId: ThreadId) => Effect.Effect<ThreadLaunchMessageFiles, E>,
+    ) {
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
@@ -1677,9 +1655,22 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         instanceId: input.modelSelection.instanceId,
       });
-      const candidateThreadId = yield* threadIdFor(input, launchReceipt);
+      // Recover ids from accepted launch receipts before allocating; retries have no client id and new ids collide with receipts.
+      const reusableLaunchReceipt =
+        input.threadId === undefined &&
+        Option.isSome(launchReceipt) &&
+        launchReceipt.value.status === "accepted" &&
+        launchReceipt.value.commandType === "thread.create"
+          ? launchReceipt.value
+          : undefined;
+      const candidateThreadId =
+        input.threadId ??
+        reusableLaunchReceipt?.threadId ??
+        (yield* ids.allocate
+          .thread({ projectId: input.projectId })
+          .pipe(Effect.mapError(mapError(input, "create-thread"))));
 
-      if (reusableReceipt(input, launchReceipt) !== undefined) {
+      if (reusableLaunchReceipt !== undefined) {
         const shell = yield* threads
           .getThreadShell(candidateThreadId)
           .pipe(Effect.mapError(mapError(input, "create-thread", candidateThreadId)));
@@ -1699,6 +1690,11 @@ const make = Effect.gen(function* () {
         yield* validateReusableThread(input, candidateThreadId);
       }
 
+      // Before the thread's folder is made, so an expired upload leaves none behind.
+      const claimedFiles =
+        input.initialMessage !== undefined && Option.isNone(launchReceipt)
+          ? yield* claimFiles?.(candidateThreadId) ?? Effect.undefined
+          : undefined;
       const workspaceStrategy: ThreadLaunchWorkspaceStrategy =
         input.workspaceStrategy.type === "root" && Option.isNone(launchReceipt)
           ? Option.match(
@@ -1782,7 +1778,9 @@ const make = Effect.gen(function* () {
               creationSource: input.creationSource,
               ...(initialMessage === undefined
                 ? {}
-                : { initialMessage: { ...initialMessage, workspaceStrategy } }),
+                : {
+                    initialMessage: { ...initialMessage, ...claimedFiles, workspaceStrategy },
+                  }),
             });
       const claimed = yield* claimDispatch.pipe(
         Effect.mapError(
@@ -1822,9 +1820,15 @@ const make = Effect.gen(function* () {
           const messageCommandId = initialMessageCommandId(input.commandId);
           const messageReceipt = yield* readReceipt(input, messageCommandId);
           messageWasAlreadyAccepted = Option.isSome(messageReceipt);
+          const files =
+            claimedFiles ??
+            (Option.isNone(messageReceipt)
+              ? yield* claimFiles?.(threadId) ?? Effect.undefined
+              : undefined);
           accepted = yield* threads
             .dispatch({
               ...initialMessage,
+              ...files,
               type: "message.dispatch",
               commandId: messageCommandId,
               threadId,
@@ -1931,15 +1935,15 @@ const make = Effect.gen(function* () {
                     messageIds: [acceptedRun.userMessageId],
                   })
                   .pipe(Effect.mapError(mapError(input, "update-thread", threadId)))).messages;
+          const acceptedMessage = acceptedMessages?.find(
+            (message) => message.id === acceptedRun?.userMessageId,
+          );
           const askedBy =
             current === null || acceptedRun === undefined || acceptedMessages === null
               ? input.createdBy === "agent"
                 ? { askedByAgent: { threadId: input.initialMessage?.senderThreadId } }
                 : {}
-              : askedByAgent(
-                  current.thread,
-                  acceptedMessages.find((message) => message.id === acceptedRun.userMessageId),
-                );
+              : askedByAgent(current.thread, acceptedMessage);
           // The earlier attempt's workspace commands are already recorded, so a resumed
           // setup needs its own ids to bind the new worktree.
           const commandId = resumesEmptyWorktree
@@ -1948,6 +1952,16 @@ const make = Effect.gen(function* () {
           yield* schedulePreparation(
             {
               ...preparation,
+              // The request can name uploads; the accepted message has the thread's copies.
+              ...(input.initialMessage === undefined || acceptedMessage === undefined
+                ? {}
+                : {
+                    initialMessage: {
+                      ...input.initialMessage,
+                      attachments: acceptedMessage.attachments,
+                      context: acceptedMessage.context,
+                    },
+                  }),
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
@@ -2152,7 +2166,6 @@ const make = Effect.gen(function* () {
 
   return ThreadLaunchService.of({
     launch,
-    resolveThreadId,
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,

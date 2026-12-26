@@ -407,7 +407,6 @@ const layerStartupDependencies = (options: {
                 instanceId: input.modelSelection.instanceId,
               }),
             )),
-        resolveThreadId: () => Effect.die("unused"),
         checkWorktreeBase: () => Effect.void,
         isNonGitProject: () => Effect.succeed(false),
         childWorktreeRepositories: () => Effect.undefined,

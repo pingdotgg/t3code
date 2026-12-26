@@ -318,7 +318,7 @@ it.live("bounds concurrent first launches to one thread per command and replays 
   ),
 );
 
-it.live("launches with an uploaded image when the server picks the thread id, and replays", () =>
+it.live("copies an uploaded image only for a launch that stores it", () =>
   withGitRepo("launch-upload-", ({ repo }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -331,27 +331,48 @@ it.live("launches with an uploaded image when the server picks the thread id, an
         mimeType: "image/png",
         sizeBytes: 3,
       };
+      const upload = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
       yield* fs.makeDirectory(attachmentsDir, { recursive: true });
-      yield* fs.writeFile(
-        resolveAttachmentPath({ attachmentsDir, attachment: image })!,
-        new Uint8Array([1, 2, 3]),
-      );
-      const input = launchInput({ command: "command:launch:upload", message: "Look" });
-      const request = {
-        ...input,
-        initialMessage: { ...input.initialMessage!, attachments: [image] },
+      yield* fs.writeFile(upload, new Uint8Array([1, 2, 3]));
+      const withImage = (options: Parameters<typeof launchInput>[0]) => {
+        const input = launchInput({ ...options, message: "Look" });
+        return { ...input, initialMessage: { ...input.initialMessage!, attachments: [image] } };
       };
 
+      // The server picks the thread id, and a replay finds it after the upload expired.
+      const request = withImage({ command: "command:launch:upload" });
       const launched = yield* ThreadMessageIntake.launchThread(request);
-      const replayed = yield* ThreadMessageIntake.launchThread(request);
+      const [message] = (yield* threads.getThreadProjection(launched.threadId)).messages;
+      const [sent] = message!.attachments;
+      const stored = [`${image.id}.png`, `${sent!.id}.png`];
+      assert.sameMembers(yield* fs.readDirectory(attachmentsDir), stored);
 
+      // Another device already sent the first message, so the reuse is refused.
+      const refused = {
+        ...withImage({ command: "command:launch:refused", thread: launched.threadId }),
+        reuseExistingThread: true,
+      };
+      yield* ThreadMessageIntake.launchThread(refused).pipe(Effect.flip);
+      yield* ThreadMessageIntake.launchThread(refused).pipe(Effect.flip);
+      assert.sameMembers(yield* fs.readDirectory(attachmentsDir), stored);
+
+      // An empty thread takes the image with its first message.
+      yield* ThreadMessageIntake.launchThread(
+        launchInput({ command: "command:launch:empty", thread: "thread:launch:empty" }),
+      );
+      const reused = yield* ThreadMessageIntake.launchThread({
+        ...withImage({ command: "command:launch:reused", thread: "thread:launch:empty" }),
+        reuseExistingThread: true,
+      });
+      const [reusedImage] = reused.projection.messages[0]!.attachments;
+      stored.push(`${reusedImage!.id}.png`);
+      assert.sameMembers(yield* fs.readDirectory(attachmentsDir), stored);
+
+      yield* fs.remove(upload);
+      const replayed = yield* ThreadMessageIntake.launchThread(request);
       assert.equal(replayed.threadId, launched.threadId);
-      const { messages } = yield* threads.getThreadProjection(launched.threadId);
-      assert.equal(messages.length, 1);
-      const [sent] = messages[0]!.attachments;
-      assert.notEqual(sent!.id, image.id);
-      const files = yield* fs.readDirectory(attachmentsDir);
-      assert.sameMembers(files, [`${image.id}.png`, `${sent!.id}.png`]);
+      assert.equal(replayed.projection.messages.length, 1);
+      assert.sameMembers(yield* fs.readDirectory(attachmentsDir), stored.slice(1));
     }).pipe(
       Effect.provide(
         DocumentText.layer.pipe(

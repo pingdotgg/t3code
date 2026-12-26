@@ -12,6 +12,7 @@ import { extractedTextPath } from "../attachmentPaths.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import { rpcAuthorizationError } from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
+import type * as DocumentText from "../provider/DocumentText.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
@@ -368,57 +369,70 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input);
   }
-  // Launch refuses to reuse a thread that has no id.
-  if (input.threadId === undefined && input.reuseExistingThread === true) {
-    return yield* launches.launch(input);
-  }
-  const threadId = yield* launches.resolveThreadId(input);
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
-    threadId,
-    attachments: input.initialMessage.attachments,
-  });
+  const { attachments, context } = input.initialMessage;
+  const services = yield* Effect.context<
+    ServerConfig.ServerConfig | FileSystem.FileSystem | DocumentText.DocumentText
+  >();
+  let claimedPaths: ReadonlyArray<string> = [];
   return yield* launches
-    .launch({
-      ...input,
-      threadId,
-      initialMessage: {
-        ...input.initialMessage,
-        attachments: claimed.attachments,
-        ...(input.initialMessage.context
-          ? {
-              context: remapComposerContextAttachments(
-                input.initialMessage.context,
-                input.initialMessage.attachments,
-                claimed.attachments,
-              ),
-            }
-          : {}),
-      },
-    })
+    .launch(input, (threadId) =>
+      AttachmentClaims.claimPendingAttachments({ threadId, attachments }).pipe(
+        Effect.map((claimed) => {
+          claimedPaths = claimed.claimedPaths;
+          return {
+            attachments: claimed.attachments,
+            ...(context
+              ? {
+                  context: remapComposerContextAttachments(
+                    context,
+                    attachments,
+                    claimed.attachments,
+                  ),
+                }
+              : {}),
+          };
+        }),
+        Effect.provideContext(services),
+      ),
+    )
     .pipe(
       Effect.tap((result) =>
         releaseUnusedClaims(
-          claimed.claimedPaths,
+          claimedPaths,
           result.projection.messages.flatMap((message) => message.attachments),
         ),
       ),
       Effect.tapError((error) => {
+        // A failed claim has already removed its own copies.
+        if (error._tag === "AttachmentClaimError") return Effect.void;
         if (error._tag === "ThreadManagementProviderInstanceDisabledError") {
-          return AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths);
+          return AttachmentClaims.releaseClaimedAttachments(claimedPaths);
         }
-        // Project/receipt reads precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
+        // Project/receipt reads and folder creation precede dispatch; create-thread errors can wrap post-message reads and prove nothing alone.
         const notAccepted =
           error.operation === "resolve-project" ||
           error.operation === "read-receipt" ||
+          error.operation === "provision-worktree" ||
           ((error.operation === "create-thread" || error.operation === "dispatch-message") &&
             (isOrchestratorError(error.cause) || isThreadManagementError(error.cause)) &&
             // Projection errors under create-thread can occur after the message commit.
             (error.operation !== "create-thread" ||
               error.cause._tag !== "OrchestratorProjectionError") &&
             dispatchWasNotAccepted(error.cause));
-        return notAccepted
-          ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
-          : Effect.void;
+        if (notAccepted) return AttachmentClaims.releaseClaimedAttachments(claimedPaths);
+        if (
+          claimedPaths.length === 0 ||
+          (error.operation !== "create-thread" && error.operation !== "update-thread")
+        ) {
+          return Effect.void;
+        }
+        // A rejected receipt proves the launch stored nothing.
+        return Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          if (!(yield* threads.hasReceipt(input.commandId))) return;
+          if (yield* threads.hasAcceptedReceipt(input.commandId)) return;
+          yield* AttachmentClaims.releaseClaimedAttachments(claimedPaths);
+        });
       }),
     );
 });
