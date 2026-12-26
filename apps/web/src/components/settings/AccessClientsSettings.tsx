@@ -15,6 +15,7 @@ import {
   deviceRevocationCopy,
   emptyAccessNote,
   hiddenAccessNote,
+  linkRowKey,
   offlineAccessNote,
   openLinkLeft,
   otherClientsRevocationCopy,
@@ -86,7 +87,11 @@ import {
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
 import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
+import {
+  AccessScopeSummary,
+  type CreatedPairingLink,
+  PairingLinkListRow,
+} from "./AuthorizedClientsSettings";
 import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
 import { accessEnvironmentsAtom, refreshAccess } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
@@ -146,13 +151,29 @@ export function AccessClientsSettings(props: {
   const access = useAccessClients(props.environmentId);
   const { environments, rows } = access;
   const [openKey, setOpenKey] = useState<string | null>(null);
-  // A link opens for sharing as soon as the environment lists it.
-  const [sharedLinkId, setSharedLinkId] = useState<string | null>(null);
-  const newestLinkId = props.sharing?.newestLinkId ?? null;
-  const newest = rows.find(({ kind, link }) => kind === "link" && link?.id === newestLinkId);
-  if (newest !== undefined && newestLinkId !== sharedLinkId) {
-    setSharedLinkId(newestLinkId);
-    setOpenKey(newest.key);
+  // A link opens for sharing as soon as the environment lists it. One that this client may not list
+  // opens at once, from what the page knows, because its code is shown nowhere else.
+  const [sharedKey, setSharedKey] = useState<string | null>(null);
+  const newest = props.sharing?.newestLink ?? null;
+  const newestKey =
+    newest === null || props.environmentId === null
+      ? null
+      : linkRowKey(props.environmentId, newest.id);
+  const unlistedIn =
+    newest === null
+      ? undefined
+      : environments.find(
+          ({ environmentId, read }) =>
+            read === "denied" &&
+            Date.parse(newest.expiresAt) > toServerClock(environmentId, access.nowMs),
+        );
+  if (
+    newestKey !== null &&
+    newestKey !== sharedKey &&
+    (unlistedIn !== undefined || rows.some(({ key }) => key === newestKey))
+  ) {
+    setSharedKey(newestKey);
+    setOpenKey(newestKey);
   }
   const columns = accessColumns(environments);
   const [revokeStep, setRevokeStep] = useState<RevokeStep | null>(null);
@@ -272,7 +293,16 @@ export function AccessClientsSettings(props: {
       <AccessRevokeDialog step={revokeStep} onStep={setRevokeStep} />
       <Dialog open={openKey !== null} onOpenChange={(next) => next || setOpenKey(null)}>
         <DialogPopup>
-          {openKey === null ? null : (
+          {openKey === null ? null : openKey === newestKey &&
+            newest !== null &&
+            unlistedIn !== undefined ? (
+            <LinkDetails
+              environment={unlistedIn}
+              link={newest}
+              sharing={props.sharing}
+              onRevoked={() => setOpenKey(null)}
+            />
+          ) : (
             <ClientDetails
               key={openKey}
               clientKey={openKey}
@@ -487,7 +517,7 @@ function LinkTimeLeft(props: {
 }
 
 export interface PairingLinkSharing {
-  readonly newestLinkId: string | null;
+  readonly newestLink: CreatedPairingLink | null;
   /** The codes of links created on this page, which the server never shows again. */
   readonly credentials: ReadonlyMap<string, string>;
   /** Whether this page is served by the environment the links pair with. */
@@ -500,16 +530,17 @@ export interface PairingLinkSharing {
 const NO_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
 function LinkDetails(props: {
-  readonly row: AccessClientRow;
+  readonly environment: AccessEnvironment;
+  readonly link: NonNullable<AccessClientRow["link"]> | CreatedPairingLink;
   readonly sharing: PairingLinkSharing | undefined;
+  /** For a link that no list drops once it is revoked. */
+  readonly onRevoked?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const broadcasting = useBroadcastModeEnabled();
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const { row, sharing } = props;
-  const environment = row.places[0]?.environment;
-  if (row.link === null || environment === undefined) return null;
+  const { environment, link, sharing } = props;
   const { environmentId, label, canWrite } = environment;
   const revoke = async (id: string) => {
     if (!readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
@@ -521,7 +552,8 @@ function LinkDetails(props: {
       { reportFailure: false },
     );
     setRevokingId(null);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") return props.onRevoked?.();
+    if (isAtomCommandInterrupted(result)) return;
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -542,10 +574,10 @@ function LinkDetails(props: {
         <SettingsGroup>
           <PairingLinkListRow
             environmentId={environmentId}
-            pairingLink={row.link}
+            pairingLink={link}
             mayBeUsed={environment.read !== "ready"}
-            credential={sharing?.credentials.get(row.link.id)}
-            defaultShareOpen={sharing?.newestLinkId === row.link.id}
+            credential={sharing?.credentials.get(link.id)}
+            defaultShareOpen={sharing?.newestLink?.id === link.id}
             servedByEnvironment={sharing?.servedByEnvironment ?? false}
             endpointUrl={sharing?.endpointUrl}
             endpoints={sharing?.endpoints ?? NO_ENDPOINTS}
@@ -612,7 +644,12 @@ function ClientDetails(props: {
     );
   }
 
-  if (row.kind === "link") return <LinkDetails row={row} sharing={props.sharing} />;
+  if (row.kind === "link") {
+    const environment = row.places[0]?.environment;
+    return row.link === null || environment === undefined ? null : (
+      <LinkDetails environment={environment} link={row.link} sharing={props.sharing} />
+    );
+  }
 
   const signsBackIn = row.places.some(
     ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),

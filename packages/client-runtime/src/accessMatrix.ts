@@ -661,7 +661,8 @@ const waitingRequests = (requests: ReadonlyArray<AccessPairingLink>, serverNowMs
 const openLinks = (environment: AccessEnvironment, nowMs: number) =>
   waitingRequests(environment.lists?.pairingLinks ?? [], serverNow(environment, nowMs));
 
-const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
+/** The key of a pairing link's row, for opening its page. */
+export const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
   `link:${environmentId}:${linkId}`;
 
 /** Whether time runs down on the list, which then needs a clock that is right to the second. */

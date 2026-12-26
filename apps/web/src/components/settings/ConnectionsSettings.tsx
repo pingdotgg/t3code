@@ -20,7 +20,6 @@ import {
   AuthEnvironmentMaintainScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
-  type AuthPairingCredentialResult,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopServerExposureState, DesktopWslState } from "@t3tools/contracts/ipc";
@@ -137,6 +136,7 @@ import {
 } from "../ServerUpdateAction";
 import {
   AdvertisedEndpointListRow,
+  type CreatedPairingLink,
   CreatePairingLink,
   NetworkAccessDescription,
 } from "./AuthorizedClientsSettings";
@@ -386,10 +386,10 @@ function ConnectionsSettingsContent({
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
-  const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
-  const handlePairingLinkCreated = (created: AuthPairingCredentialResult, watched: boolean) => {
+  const [newestPairingLink, setNewestPairingLink] = useState<CreatedPairingLink | null>(null);
+  const handlePairingLinkCreated = (created: CreatedPairingLink, watched: boolean) => {
     setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
-    if (watched) setNewestPairingLinkId(created.id);
+    if (watched) setNewestPairingLink(created);
   };
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
@@ -1138,7 +1138,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               />
             ) : null,
             sharing: {
-              newestLinkId: newestPairingLinkId,
+              newestLink: newestPairingLink,
               credentials: createdPairingCredentials,
               servedByEnvironment: isPrimaryAccess,
               endpointUrl: desktopServerExposureState?.endpointUrl,
