@@ -91,7 +91,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
-import { agentTools } from "../../mcp/resolveAgentTools.ts";
+import { agentTools, resolveAgentTools } from "../../mcp/resolveAgentTools.ts";
 import { StdioRoutes } from "../../mcp/StdioMcp.ts";
 import { prepareClaudeStdio } from "./ClaudeStdio.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
@@ -105,6 +105,7 @@ import { HomeWidgetToolkit } from "../../mcp/toolkits/homeWidgets/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
@@ -6151,6 +6152,39 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
       }),
+  );
+
+  // regression: #65708
+  it.effect("does not report a startup failure for an MCP server removed during the turn", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const transport = { type: "stdio" as const, command: "mcp", args: [], env: [] };
+      yield* settings.updateSettings({
+        mcpServers: {
+          kept: { enabled: true, transport },
+          removed: { enabled: true, transport },
+        },
+      });
+      const failed = [
+        { name: "kept", status: "failed" as const },
+        { name: "removed", status: "failed" as const },
+      ];
+      const h = yield* makeClaudeHarness({
+        query: { mcp: { mcpServerStatus: Effect.succeed(failed) } },
+      });
+      yield* sessions.set(
+        makeMcpSession(h.threadId, { tools: resolveAgentTools(yield* settings.getSettings, null) }),
+      );
+      yield* h.startTurn("Read docs");
+      yield* h.claude.emitAndWait(F.init({ mcp_servers: failed }));
+      yield* settings.updateSettings({ mcpServers: { removed: null } });
+      yield* h.finishTurn();
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map(({ name }) => name),
+        ["kept"],
+      );
+    }).pipe(Effect.provide(Layer.merge(layerAdapterTest, ServerSettings.layerTest()))),
   );
 
   // regression: #38284 #38541 MCP app model context rides on turns/steers once and resends after compaction
