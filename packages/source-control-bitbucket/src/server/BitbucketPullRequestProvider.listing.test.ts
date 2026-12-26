@@ -102,3 +102,99 @@ it.effect("pages through rows that share an update instant by excluding those al
     assert.isFalse(last.truncated);
   }),
 );
+
+it.effect("requests a review only from reviewers who have not voted", () =>
+  Effect.gen(function* () {
+    const user = (nickname: string, uuid = `{${nickname}}`) => ({ nickname, uuid, type: "user" });
+    // Bitbucket keeps voters in `reviewers`, and lists either field only when `fields` asks for it.
+    const onRequest = {
+      reviewers: ["approver", "objector", "waiting"].map((nickname) => user(nickname)),
+      participants: [
+        { user: user("approver"), role: "REVIEWER", approved: true, state: "approved" },
+        { user: user("objector"), role: "REVIEWER", approved: false, state: "changes_requested" },
+        { user: user("waiting"), role: "REVIEWER", approved: false, state: null },
+        {
+          user: user("waiting", "{namesake}"),
+          role: "PARTICIPANT",
+          approved: true,
+          state: "approved",
+        },
+      ],
+    };
+    const votedOn = {
+      ...onRequest,
+      participants: [
+        { user: user("waiting"), role: "REVIEWER", approved: true, state: "approved" },
+      ],
+    };
+    const row = (id: number, updated_on: string) => ({
+      id,
+      title: "Add a page",
+      state: "OPEN",
+      created_on: "2026-12-20T00:00:00Z",
+      updated_on,
+      source: { branch: { name: "feat/page" } },
+      destination: { branch: { name: "main" } },
+      links: { html: { href: `https://bitbucket.org/acme/web/pull-requests/${id}` } },
+    });
+    const rows = [
+      { row: row(2, "2026-12-22T00:00:00Z"), people: votedOn },
+      { row: row(1, "2026-12-21T00:00:00Z"), people: onRequest },
+    ];
+    const provider = yield* BitbucketPullRequestProvider.make.pipe(
+      Effect.provide(
+        BitbucketPullRequestApi.layer.pipe(
+          Layer.provide(
+            Layer.mock(BitbucketApi.BitbucketApi)({
+              request: ({ url }) => {
+                if (url === "/user") {
+                  return Effect.succeed({
+                    body: JSON.stringify(user("waiting")),
+                    truncated: false,
+                  });
+                }
+                const params = new URL(url, "https://api.bitbucket.org").searchParams;
+                const fields = params.get("fields")?.split(",") ?? [];
+                const values = rows.map(({ row, people }) => ({
+                  ...row,
+                  ...Object.fromEntries(
+                    Object.entries(people).filter(([name]) => fields.includes(`+values.${name}`)),
+                  ),
+                }));
+                return Effect.succeed({ body: JSON.stringify({ values }), truncated: false });
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    const input = {
+      cwd: "/w",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      state: "open",
+      viewer: "waiting",
+    } as const;
+    const all = yield* provider.listChangeRequests({ ...input, involvement: "all", limit: 10 });
+    assert.deepStrictEqual(
+      all.items.map((item) => [item.number, item.reviewRequestLogins]),
+      [
+        [2, ["approver", "objector"]],
+        [1, ["waiting"]],
+      ],
+    );
+
+    const reviewing = yield* provider.listChangeRequests({
+      ...input,
+      involvement: "reviewing",
+      limit: 10,
+    });
+    assert.deepStrictEqual(
+      reviewing.items.map((item) => item.number),
+      [1],
+    );
+    assert.deepStrictEqual(reviewing.dropped, [
+      { number: 2, updatedAt: "2026-12-22T00:00:00.000Z" },
+    ]);
+  }),
+);

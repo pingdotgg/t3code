@@ -2743,6 +2743,59 @@ it.effect("hands a host's resume position back, even after a slice it emptied", 
   }),
 );
 
+it.effect("reads past rows a host dropped, however many share one instant", () =>
+  Effect.gen(function* () {
+    const tied = "2026-07-02T00:00:00.000Z";
+    const rows = [
+      ...Array.from({ length: 11 }, (_, index) => changeRequest(index + 1, tied)),
+      changeRequest(12, "2026-07-01T00:00:00.000Z"),
+    ];
+    const bitbucket = SourceControlProviderKind.make("bitbucket");
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "on bitbucket",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: bitbucket,
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(bitbucket, {
+          listChangeRequests: ({ cursor, limit }) => {
+            const left = rows.filter(
+              (row) =>
+                cursor === undefined ||
+                (row.updatedAt <= cursor.updatedBefore && !cursor.seenAt?.includes(row.number)),
+            );
+            const slice = left.slice(0, limit);
+            const items = slice.filter((row) => row.number === 12);
+            return Effect.succeed({
+              items,
+              dropped: slice.filter((row) => row.number !== 12),
+              thinned: items.length === 0,
+              truncated: left.length > limit,
+              continues: true,
+            });
+          },
+        }),
+      ],
+    });
+    const list = (cursors?: Readonly<Record<string, string>>) =>
+      service.list({ state: "open", limit: 1, ...(cursors === undefined ? {} : { cursors }) });
+
+    // Each call gives up after five slices, so the twelfth row takes three calls.
+    const first = yield* list();
+    const second = yield* list(first.nextCursors);
+    const third = yield* list(second.nextCursors);
+    assert.deepStrictEqual(
+      [first, second, third].map((page) => page.entries.map((entry) => entry.number)),
+      [[], [], [12]],
+    );
+  }),
+);
+
 const environmentViewedProvider = (
   revisions: Map<string, string>,
   unreadable: ReadonlySet<string> = new Set(),

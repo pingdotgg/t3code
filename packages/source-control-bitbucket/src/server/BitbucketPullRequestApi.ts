@@ -128,6 +128,11 @@ function isRepositoryPermissionUnavailableError(error: BitbucketPullRequestApiEr
 
 /** Requests above this size return an empty page without an error. */
 const MAX_PAGE_SIZE = 50;
+/**
+ * Listings omit the reviewers and votes needed by `viewerReviewRequested`. `summary` repeats the
+ * description, and rendering it takes Bitbucket longer than the rest of the page.
+ */
+const LIST_FIELDS = "%2Bvalues.reviewers,%2Bvalues.participants,-values.summary";
 const MAX_LIST_PAGES = 10;
 const CONVERSATION_PAGE_SIZE = 50;
 const CONVERSATION_PAGES = 10;
@@ -817,10 +822,9 @@ export const make = Effect.gen(function* () {
             ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
           ];
           return yield* listPage({
-            // Listings omit reviewers needed by `viewerReviewRequested`.
             url: `${path}/pullrequests?${stateParams(input.state)
               .map((state) => `state=${state}`)
-              .join("&")}&pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=%2Bvalues.reviewers${
+              .join("&")}&pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=${LIST_FIELDS}${
               predicates.length === 0 ? "" : `&q=${encodeURIComponent(predicates.join(" AND "))}`
             }`,
             limit: input.limit,
