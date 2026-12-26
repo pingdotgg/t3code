@@ -1506,6 +1506,10 @@ export const layer: Layer.Layer<
         );
         const rootTerminalSeen = yield* Ref.make(false);
         const rootRunFinalized = yield* Ref.make(false);
+        // When the provider reported the root turn's end; unset while a turn runs.
+        let rootTurnEndedAt: DateTime.Utc | undefined;
+        // From the first held write on, later events of this stream can be stale when stored too.
+        let writesDelayed = false;
         const providerThreadOwnerLost = yield* Ref.make(false);
         const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
         const activeChildProviderTurns = yield* Ref.make<ReadonlySet<ProviderTurnId>>(new Set());
@@ -1589,6 +1593,10 @@ export const layer: Layer.Layer<
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
+                // Waiting for storage must not count as time the turn ran.
+                ...(writesDelayed && rootTurnEndedAt !== undefined
+                  ? { completedAt: rootTurnEndedAt }
+                  : {}),
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
               });
@@ -2082,11 +2090,9 @@ export const layer: Layer.Layer<
         });
         const timedRetries = new Map<string, number>();
         const eventArrivals = yield* Queue.sliding<void>(1);
-        // From the first held write on, later events of this stream can be stale when stored too.
-        let writesDelayed = false;
-        // A finalized run can no longer be failed, and ending its consumer would strand the
-        // children it still tracks. Hold the stream on a write that can succeed later, so order is
-        // kept, and pass over one that never can.
+        // Once the root turn ended, a failed write must not fail its run, and ending the consumer
+        // would strand the children it still tracks. Hold the stream on a write that can succeed
+        // later, so order is kept. After finalization, pass over one that never can.
         const outliveFailedWrite = <E, R>(
           write: Effect.Effect<number, E, R>,
           retryDelayMs = 1_000,
@@ -2096,12 +2102,16 @@ export const layer: Layer.Layer<
               (cause) => !Cause.hasInterruptsOnly(cause),
               (cause) =>
                 Effect.gen(function* () {
-                  if (!(yield* Ref.get(rootRunFinalized))) return yield* Effect.failCause(cause);
                   const retrying = isStorageUnavailable(cause);
+                  if (
+                    !(yield* Ref.get(rootRunFinalized)) &&
+                    (rootTurnEndedAt === undefined || !retrying)
+                  )
+                    return yield* Effect.failCause(cause);
                   // One warning per held write: repeating it would flood the same full disk.
                   if (!retrying || retryDelayMs === 1_000) {
                     yield* Effect.logWarning(
-                      "orchestration V2 provider event write failed after its run ended",
+                      "orchestration V2 provider event write failed after its turn ended",
                       { runId: input.run.id, retrying, cause },
                     );
                   }
@@ -2318,6 +2328,7 @@ export const layer: Layer.Layer<
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
+            rootTurnEndedAt ??= yield* DateTime.now;
             const pending = usage.finish();
             if (pending) yield* flushUsage(pending);
           }
@@ -2327,6 +2338,9 @@ export const layer: Layer.Layer<
             event.providerTurn.providerThreadId === input.providerThread.id
           ) {
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
+            rootTurnEndedAt = isTerminalProviderTurnStatus(event.providerTurn.status)
+              ? (event.providerTurn.completedAt ?? (yield* DateTime.now))
+              : undefined;
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
             const tokenUsage = event.providerTurn.tokenUsage;
@@ -2461,7 +2475,7 @@ export const layer: Layer.Layer<
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
             yield* launches.finish(input.attempt.id, event.status === "completed");
-            yield* finalizeRootRun(event);
+            yield* outliveFailedWrite(finalizeRootRun(event).pipe(Effect.as(0)));
           }
           if (event.type === "background_work.updated") {
             if (event.pending) {
@@ -2497,7 +2511,13 @@ export const layer: Layer.Layer<
             Effect.fnUntraced(function* (
               event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
             ) {
-              if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              // A write held after the turn's end would keep the shared commit open.
+              if (
+                event.type === "idle_flush" ||
+                rootTurnEndedAt !== undefined ||
+                (yield* Ref.get(rootTerminalSeen))
+              )
+                return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
