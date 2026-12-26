@@ -7223,6 +7223,54 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a handoff leaves a child that starts or finishes afterwards alone", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller, continuationRequests } = yield* openCodexHarness({
+        scenario: "codex-handoff-child-starts-later",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.emitSubagentStarted({
+              parentThreadId: threadId,
+              parentTurnId: turnId,
+              childThreadId,
+            }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      const turn = yield* thread.startTurn("Spawn.");
+      yield* turn.awaitStarted();
+      yield* harness.awaitEventOf("subagent.updated");
+      yield* harness.session.interruptTurn({
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: yield* deriveCodexTurnId("fake-codex-turn-1"),
+        handoff: true,
+      });
+
+      yield* controller.emitTurnStarted({ threadId: childThreadId, turnId: "worker-turn" });
+      yield* controller.emitTextTurn({
+        threadId: childThreadId,
+        turnId: "worker-turn",
+        text: "NATIVE_CHILD_DONE",
+      });
+      yield* harness.awaitEventOf(
+        "provider_turn.updated",
+        (e) =>
+          e.providerTurn.nativeTurnRef?.nativeId === "worker-turn" &&
+          e.providerTurn.status === "completed",
+      );
+      assert.deepEqual(
+        controller
+          .requests()
+          .filter((request) => request.method === "turn/interrupt")
+          .map((request) => (request.params as { turnId?: string }).turnId),
+        ["fake-codex-turn-1"],
+      );
+      assert.equal(continuationRequests[0]?.delivery, "message_text");
+      assert.include(continuationRequests[0]?.detail, "NATIVE_CHILD_DONE");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("a replaced thread counts a native child registered before its turn started", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({

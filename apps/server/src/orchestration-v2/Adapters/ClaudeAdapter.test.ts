@@ -8852,6 +8852,28 @@ describe("ClaudeAdapter rollback", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["handoff", "Stop"] as const)(
+    "a %s interrupt of a working turn closes the CLI only for Stop",
+    (kind) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Run the dev server and keep going.");
+        yield* h.claude.emitAndWait(F.assistantText("Started it."));
+        const interrupt = yield* h.runtime
+          .interruptTurn({
+            providerThread: h.providerThread,
+            providerTurnId: h.lastProviderTurn().id,
+            ...(kind === "handoff" ? { handoff: true } : {}),
+          })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        // The CLI answers an interrupt with the turn's result.
+        if (kind === "handoff") yield* h.claude.emitAndWait(F.result());
+        yield* Fiber.join(interrupt);
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+        assert.equal(h.claude.closeCount(), kind === "handoff" ? 0 : 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "a turn stopped while thinking about steers sent together resumes at the last steer",
     () =>

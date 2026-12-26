@@ -162,7 +162,9 @@ export const layer = Layer.effectDiscard(
               messageIds: [],
               runIds: [],
               providerTurnIds: [],
-              providerThreadIds: [request.providerThreadId],
+              // A text wake goes to whichever provider has the thread, so it needs no owner.
+              providerThreadIds:
+                request.delivery === "message_text" ? [] : [request.providerThreadId],
             }
           : {
               providerThreadIds: [],
@@ -271,21 +273,14 @@ export const layer = Layer.effectDiscard(
           retryAttempts.delete(retryKey);
           return;
         }
-        // A buffered wake is a turn the agent already took, and only its own session can drain
-        // it. A session kept alive past a handoff would start that run on the provider that took
-        // over. A text wake carries its result, which any provider can use.
+        // Only the session that buffered a wake can drain it. Once another provider has taken
+        // the thread over, that provider gets the wake as text, like any other result.
         const waker = projection.providerThreads.find(({ id }) => id === request.providerThreadId);
-        if (
+        const replaced =
           request.delivery !== "message_text" &&
           waker !== undefined &&
-          waker.providerInstanceId !== projection.thread.modelSelection.instanceId
-        ) {
-          yield* Effect.logInfo("orchestration-v2.provider-continuation.replaced-provider", {
-            threadId: request.threadId,
-            providerThreadId: request.providerThreadId,
-          });
-          return yield* clearWake(request);
-        }
+          waker.providerInstanceId !== projection.thread.modelSelection.instanceId;
+        const asText = request.delivery === "message_text" || replaced;
         const messageId =
           request.messageId ??
           (yield* ids.allocate.message({
@@ -300,7 +295,7 @@ export const layer = Layer.effectDiscard(
             commandId,
             threadId: request.threadId,
             messageId,
-            text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
+            text: asText ? detail : bufferedWakeText(detail),
             notification: request.notification ?? {
               source: { kind: "background_task" },
               outcome: "updated",
@@ -310,7 +305,7 @@ export const layer = Layer.effectDiscard(
             dispatchMode: { type: "queue_after_active" },
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
-            creationSource: request.delivery === "message_text" ? "server" : "provider",
+            creationSource: asText ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
@@ -325,6 +320,8 @@ export const layer = Layer.effectDiscard(
               }).pipe(Effect.andThen(request.clearIfCurrent?.() ?? Effect.void)),
           }),
         );
+        if (replaced)
+          yield* (request.discardIfCurrent ?? request.clearIfCurrent)?.() ?? Effect.void;
       },
     );
 

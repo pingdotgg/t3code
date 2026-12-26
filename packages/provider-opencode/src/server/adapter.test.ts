@@ -2019,6 +2019,44 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     );
   });
 
+  it.effect.each(["handoff", "Stop"] as const)(
+    "a %s interrupt of a working turn aborts its child session only for Stop",
+    (kind) =>
+      Effect.gen(function* () {
+        const child = "ses_child";
+        const aborted: Array<string> = [];
+        const { harness, thread, session, push, promptIds } = yield* openHarness({
+          suffix: `interrupt-child-${kind}`,
+          session: {
+            get: async () => ok(sess(child, { parentID: "root", permission: [] })),
+            update: async () => ok(sess(child, { parentID: "root" })),
+            abort: async ({ sessionID }: { sessionID: string }) => (
+              aborted.push(sessionID),
+              ok(true)
+            ),
+            children: async ({ sessionID }: { sessionID: string }) =>
+              ok(sessionID === "root" ? [{ id: child }] : []),
+          },
+        });
+        yield* thread.startTurn("hello");
+        yield* push(
+          ev.user(promptIds[0]!),
+          ev.status("busy"),
+          ev.created(child),
+          ev.task("prt_task", "running", child, { bg: true }),
+          ev.user("msg_child_prompt", child, 2),
+          ev.status("busy", child),
+        );
+        const { providerTurn } = yield* harness.awaitEventOf("provider_turn.updated");
+        yield* session.interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: providerTurn.id,
+          ...(kind === "handoff" ? { handoff: true } : {}),
+        });
+        assert.deepEqual(aborted, kind === "handoff" ? ["root"] : ["root", child]);
+      }),
+  );
+
   it.effect.each([
     { case: "finishes", ending: "idle", outcome: "completed" },
     { case: "never starts and the thread is stopped", ending: "stop", outcome: "interrupted" },

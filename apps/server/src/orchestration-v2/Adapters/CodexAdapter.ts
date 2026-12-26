@@ -4300,7 +4300,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const terminalizedNativeTurns = yield* Ref.get(terminalizedNonCompletedNativeTurns);
             let ancestor: ActiveCodexTurnContext | undefined = parent;
             while (ancestor !== undefined) {
-              if (terminalizedNativeTurns.has(ancestor.nativeTurnId)) {
+              // A turn interrupted for a handoff was not stopped: its children go on.
+              if (
+                terminalizedNativeTurns.has(ancestor.nativeTurnId) &&
+                ancestor.keepsBackgroundWork !== true
+              ) {
                 // Fork requests off the notification reader so it can read their responses.
                 yield* client
                   .request("turn/interrupt", {
@@ -8766,7 +8770,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   parent.subagent === null &&
                   (input.status === "completed" || input.status === "failed") &&
                   !(yield* Ref.get(interruptingNativeTurns)).has(input.nativeTurnId) &&
-                  !(yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(parent.nativeTurnId) &&
+                  (parent.keepsBackgroundWork === true ||
+                    !(yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(
+                      parent.nativeTurnId,
+                    )) &&
                   (parentNativeThreadId == null || !turnContinuations.has(parentNativeThreadId)) &&
                   ![...(yield* Ref.get(activeTurns)).values()].some(
                     (active) =>

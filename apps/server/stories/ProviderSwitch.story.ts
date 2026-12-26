@@ -1318,11 +1318,12 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
   });
 
   it.effect.each(["adapter_buffered", "message_text"] as const)(
-    "after a handoff, a late %s wake from the replaced provider starts a run only for a result",
+    "after a handoff, a late %s wake from the replaced provider reaches the new one as text",
     (delivery) =>
       Effect.gen(function* () {
         const wakes =
           yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+        let discarded = 0;
         const wakeStory = Story.make({
           name: `handoff-late-wake-${delivery}`,
           defaultModel: claudeModel,
@@ -1345,7 +1346,6 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           },
         });
         const t1 = Thread.ref(`handoff-late-wake-${delivery}`);
-        const text = delivery === "message_text";
         yield* wakeStory(
           Story.runningTurn(t1, "wait for the build"),
           Story.emit(Provider.turnCompleted(t1)),
@@ -1362,21 +1362,18 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
               driver: waker.driver,
               detail: "late result",
               delivery,
+              discardIfCurrent: () => Effect.sync(() => void (discarded += 1)),
             });
           }),
           // The wake arrives from outside the story's own bookkeeping.
           Story.advance("1 second"),
-          ...(text
-            ? [
-                Story.turnStarts(t1, /late result/, { provider: wakeStory.providers.codex }),
-                Story.emit(Provider.turnCompleted(t1)),
-              ]
-            : []),
-          Story.runs(
-            t1,
-            text ? ["completed", "completed", "completed"] : ["completed", "completed"],
-          ),
+          // Codex has no buffer to drain, so it is prompted with the result itself.
+          Story.turnStarts(t1, /^late result$/, { provider: wakeStory.providers.codex }),
+          Story.emit(Provider.turnCompleted(t1)),
+          Story.runs(t1, ["completed", "completed", "completed"]),
         );
+        // What the old agent buffered is dropped, or it would pin its session for good.
+        assert.equal(discarded, delivery === "adapter_buffered" ? 1 : 0);
       }),
   );
 

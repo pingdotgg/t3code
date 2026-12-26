@@ -30,6 +30,11 @@ export interface ProviderContinuationRequest {
     effect: Effect.Effect<A, E, R>,
   ) => Effect.Effect<Option.Option<A>, E, R>;
   readonly clearIfCurrent?: () => Effect.Effect<void>;
+  /**
+   * The thread moved to another provider, which got this wake as text. Drop what the adapter
+   * buffered for it, so output nobody will read does not count as pending work.
+   */
+  readonly discardIfCurrent?: () => Effect.Effect<void>;
   /** Called when the run this request dispatched ends without starting, such as a cancelled queued run. */
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
 }

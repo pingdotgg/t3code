@@ -7529,6 +7529,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           >(),
         );
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
+        /** Turns interrupted for a handoff, waiting for the CLI to end them without closing it. */
+        const handoffInterrupts = new Map<
+          OrchestrationV2ProviderTurn["id"],
+          Deferred.Deferred<void>
+        >();
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
@@ -12511,6 +12516,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           } else {
             settledTurnByNativeThread.delete(input.context.nativeThreadId);
           }
+          const handoffInterrupt = handoffInterrupts.get(input.context.providerTurnId);
+          if (handoffInterrupt !== undefined) yield* Deferred.succeed(handoffInterrupt, undefined);
           // A held result keeps the turn open, and Claude can still abort it for the next steer.
           yield* Ref.update(steeredTurns, (current) => {
             const next = new Set(current);
@@ -18139,6 +18146,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ),
                 ),
               );
+              // Closing ends the CLI and with it what the turn left running. For a handoff the
+              // interrupt alone ends the turn; close only if the CLI never answers it.
+              if (turnInput.handoff === true) {
+                const settled = yield* Deferred.make<void>();
+                handoffInterrupts.set(turnInput.providerTurnId, settled);
+                const answered = yield* Effect.raceFirst(
+                  Deferred.await(settled),
+                  Deferred.await(existing.closed),
+                ).pipe(
+                  Effect.timeoutOption(CLAUDE_STOP_CONFIRM_TIMEOUT_MS),
+                  Effect.ensuring(
+                    Effect.sync(() => handoffInterrupts.delete(turnInput.providerTurnId)),
+                  ),
+                );
+                if (Option.isSome(answered)) return;
+              }
               yield* existing.query.close.pipe(Effect.ignore);
             }
             const closed = yield* Deferred.await(existing.closed).pipe(

@@ -3377,8 +3377,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             | Effect.Error<ReturnType<typeof abortRootSession>>
             | ProviderAdapter.ProviderAdapterInterruptTimeoutError
           >,
+          /** A handoff ends the root's turn only; its child sessions keep working. */
+          rootOnly = false,
         ) {
           const root = yield* rootAbort.pipe(Effect.result);
+          if (rootOnly) {
+            if (root._tag === "Failure") return yield* root.failure;
+            return;
+          }
           const descendants = yield* abortDescendants(state.nativeSessionId).pipe(Effect.result);
           yield* interruptLaunchedSubagents(state.nativeSessionId);
           if (root._tag === "Failure") return yield* root.failure;
@@ -5484,6 +5490,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                             }),
                       ),
                     ),
+                    interruptInput.handoff === true,
                   );
                 }),
               );
