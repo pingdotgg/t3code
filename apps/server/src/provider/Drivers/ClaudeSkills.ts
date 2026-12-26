@@ -295,6 +295,7 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
   launchArgs: string,
+  repositoryRoot: string | undefined,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -306,7 +307,6 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   let syncedPluginsHidden = false;
   let syncedSkillsHidden = false;
   let skillsDirPluginsBlocked = false;
-  const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
   const projectSettingsPath =
     cwd === undefined ? undefined : path.join(cwd, ".claude", "settings.json");
 
@@ -1075,6 +1075,24 @@ interface ClaudeSkill extends ServerProviderSkill {
   readonly addsSessionHooks?: true;
 }
 
+/**
+ * Claude reads project skills from cwd up to the Git root, or the filesystem root outside Git,
+ * nearest first. It never reads the home directory as a project, even when home is the Git root.
+ */
+const projectSkillDirectories = Effect.fn("projectSkillDirectories")(function* (
+  workspace: string,
+  repositoryRoot: string | undefined,
+) {
+  const path = yield* Path.Path;
+  const home = path.resolve(yield* HostProcess.HomeDirectory);
+  const directories: Array<string> = [];
+  for (let current = workspace; current !== home; current = path.dirname(current)) {
+    directories.push(path.join(current, ".claude", "skills"));
+    if (current === repositoryRoot || current === path.dirname(current)) break;
+  }
+  return directories;
+});
+
 /** First name wins: managed skills, then user skills, then project skills. */
 export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* (
   config: Pick<ClaudeSettings, "homePath"> & Partial<Pick<ClaudeSettings, "launchArgs">>,
@@ -1085,6 +1103,11 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   const path = yield* Path.Path;
   const env = environment ?? process.env;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
+  // The CLI's process.cwd() resolves symlinks, so it walks up from the physical directory.
+  const workspace = cwd
+    ? yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)))
+    : undefined;
+  const repositoryRoot = workspace === undefined ? undefined : yield* findRepositoryRoot(workspace);
   const {
     skillOverrides,
     enabledPlugins,
@@ -1092,7 +1115,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
     syncedPluginsHidden,
     syncedSkillsHidden,
     skillsDirPluginsBlocked,
-  } = yield* readSkillSettings(configDirPath, cwd, env, config.launchArgs ?? "");
+  } = yield* readSkillSettings(configDirPath, cwd, env, config.launchArgs ?? "", repositoryRoot);
   const managedDirectory = claudeManagedDirectory(path, yield* HostProcess.Platform, env);
   // Most installs have no synced folder; skip reading `.claude.json` for them.
   const hasSyncedPlugins =
@@ -1120,7 +1143,10 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
       ? [{ directory: path.join(managedDirectory, ".claude", "skills"), scope: "user" as const }]
       : []),
     { directory: path.join(configDirPath, "skills"), scope: "user" },
-    ...(cwd ? [{ directory: path.join(cwd, ".claude", "skills"), scope: "project" as const }] : []),
+    ...(workspace === undefined
+      ? []
+      : yield* projectSkillDirectories(workspace, repositoryRoot)
+    ).map((directory) => ({ directory, scope: "project" as const })),
     ...claudeLaunchArgDirectories(config.launchArgs)
       .filter((directory) => directory && (cwd || path.isAbsolute(directory)))
       .map((directory) => ({

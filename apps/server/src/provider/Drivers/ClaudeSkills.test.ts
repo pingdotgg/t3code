@@ -627,13 +627,18 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
-  it.effect("discovers user and project skills with frontmatter metadata", () =>
+  it.effect("discovers user skills and project skills up to the Git root with metadata", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const tempDir = yield* fs
+        .makeTempDirectoryScoped({ prefix: "t3-claude-skills-" })
+        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
       const configDir = path.join(tempDir, "claude-home");
-      const workspace = path.join(tempDir, "workspace");
+      const repoRoot = path.join(tempDir, "repo");
+      const rootSkills = path.join(repoRoot, ".claude", "skills");
+      const workspace = path.join(repoRoot, "apps", "web");
+      const linkedWorkspace = path.join(tempDir, "linked-workspace");
 
       yield* writeSkill(
         path.join(configDir, "skills"),
@@ -652,6 +657,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "deploy",
         ["---", "name: deploy", "description: Deploy the app.", "---", "", "# Deploy"].join("\n"),
       );
+      yield* writeSkill(rootSkills, "deploy", "---\ndescription: Root deploy.\n---\n");
+      yield* writeSkill(rootSkills, "release", "---\ndescription: Release.\n---\n");
+      yield* writeSkill(path.join(tempDir, ".claude", "skills"), "outside-repo", "# Outside");
+      yield* fs.makeDirectory(path.join(repoRoot, ".git"));
+      yield* fs.symlink(workspace, linkedWorkspace);
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
 
@@ -670,7 +680,43 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           scope: "project",
           description: "Deploy the app.",
         },
+        {
+          name: "release",
+          path: path.join(rootSkills, "release", "SKILL.md"),
+          enabled: true,
+          scope: "project",
+          description: "Release.",
+        },
       ]);
+      assert.deepEqual(
+        yield* discoverClaudeSkills({ homePath: configDir }, linkedWorkspace),
+        skills,
+      );
+    }),
+  );
+
+  it.effect("stops below the home directory outside Git", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs
+        .makeTempDirectoryScoped({ prefix: "t3-claude-skills-home-" })
+        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+      const configDir = path.join(home, "claude-config");
+      const parent = path.join(home, "projects");
+      const workspace = path.join(parent, "app");
+      yield* fs.makeDirectory(workspace, { recursive: true });
+      yield* writeSkill(path.join(home, ".claude", "skills"), "in-home", "# Home");
+      yield* writeSkill(path.join(parent, ".claude", "skills"), "in-parent", "# Parent");
+
+      const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+
+      assert.deepEqual(
+        skills.map((skill) => skill.name),
+        ["in-parent"],
+      );
     }),
   );
 
