@@ -437,7 +437,10 @@ describe("evaluatePullRequestWatch", () => {
 
     // An optional hold, or its check after approval, leaves the required checks to pass alone.
     const required = { ...check("test", "success"), required: true };
-    const snapshots = check("snapshots", "action-required");
+    const snapshots = {
+      ...check("snapshots", "action-required"),
+      url: "https://snapshots.example/13?source=https://github.com/o/r/actions/runs/9",
+    };
     for (const hold of [deploy, snapshots]) {
       const waiting = evaluatePullRequestWatch(
         watch(),

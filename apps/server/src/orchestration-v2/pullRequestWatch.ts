@@ -54,7 +54,9 @@ const isFailedCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
 
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
-const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
+// Another app's URL can carry a run's URL in its query, so only the path counts.
+const workflowRunOf = (url: string | null) =>
+  url?.match(/^[^?#]*\/actions\/runs\/\d+/)?.[0] ?? null;
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
 // A held run does not list its jobs, which may be required. A check without a URL could be one.
 const mayHideJobs = (check: PullRequestCheck) =>
