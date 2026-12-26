@@ -1473,6 +1473,104 @@ it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
   );
 });
 
+it.effect.each([
+  ["http", "ERR_SSL_WRONG_VERSION_NUMBER", "http://forgejo.local:3000"],
+  ["https", "ERR_SSL_WRONG_VERSION_NUMBER", "http://localhost:3000"],
+  ["https", "DEPTH_ZERO_SELF_SIGNED_CERT", "http://forgejo.local:3000"],
+] as const)(
+  "sends the fj token over %s when HTTPS fails with %s and the server gives %s over SSH",
+  ([scheme, code, address]) => {
+    const baseUrl = "https://forgejo.local:3000";
+    const sshRemote = "ssh://git@forgejo.local:2222/maria/project.git";
+    const apiUrls: string[] = [];
+    let sshCalls = 0;
+    let tlsAvailable = false;
+    return Effect.gen(function* () {
+      const cli = yield* ForgejoCli.make;
+      const viewer = { cwd: "/repo", host: "forgejo.local:3000", path: "user" };
+      yield* cli.api(viewer);
+      assert.strictEqual(sshCalls, code === "ERR_SSL_WRONG_VERSION_NUMBER" ? 1 : 0);
+      yield* cli.api({ ...viewer, cwd: "/https" });
+      yield* cli.api({ ...viewer, cwd: "/no-remotes" });
+      tlsAvailable = true;
+      yield* cli.api(viewer);
+      assert.deepStrictEqual(apiUrls, [
+        `${scheme}://forgejo.local:3000/api/v1/user`,
+        `${baseUrl}/api/v1/user`,
+        `${baseUrl}/api/v1/user`,
+        `${baseUrl}/api/v1/user`,
+      ]);
+      assert.strictEqual(sshCalls, code === "ERR_SSL_WRONG_VERSION_NUMBER" ? 1 : 0);
+    }).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          if (request.method !== "HEAD") {
+            assert.strictEqual(request.headers.authorization, "token test-token");
+            apiUrls.push(request.url);
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}")));
+          }
+          assert.isUndefined(request.headers.authorization);
+          assert.strictEqual(request.url, baseUrl);
+          if (tlsAvailable)
+            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null)));
+          const cause = new TypeError("fetch failed", {
+            cause: Object.assign(new Error("tls"), { code }),
+          });
+          return Effect.fail(
+            new HttpClientError.HttpClientError({
+              reason: new HttpClientError.TransportError({ request, cause }),
+            }),
+          );
+        }),
+      ),
+      Effect.provideService(
+        FileSystem.FileSystem,
+        FileSystem.makeNoop({
+          exists: () => Effect.succeed(true),
+          readFileString: () =>
+            Effect.succeed(
+              encodeJson({
+                hosts: { "forgejo.local:3000": { type: "Application", token: "test-token" } },
+              }),
+            ),
+        }),
+      ),
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: ({ command, cwd, args }) => {
+              if (command === "git") {
+                const remote = cwd === "/https" ? `${baseUrl}/maria/project.git` : sshRemote;
+                return Effect.succeed(
+                  processOutput(cwd === "/no-remotes" ? "" : `origin\t${remote} (fetch)\n`),
+                );
+              }
+              if (command === "ssh") {
+                sshCalls++;
+                assert.deepStrictEqual(args, [
+                  "-oBatchMode=yes",
+                  "-oStrictHostKeyChecking=yes",
+                  "--",
+                  "ssh://git@forgejo.local:2222",
+                  "git-lfs-authenticate",
+                  "maria/project.git",
+                  "download",
+                ]);
+                return Effect.succeed(
+                  processOutput(encodeJson({ href: `${address}/maria/project.git/info/lfs` })),
+                );
+              }
+              assert.strictEqual(command, "fj");
+              return Effect.succeed(processOutput(""));
+            },
+          },
+        }),
+      ),
+    );
+  },
+);
+
 it.effect("handles fj mutation statuses without retrying failures or reading absent bodies", () =>
   Effect.gen(function* () {
     for (const status of [204, 205, 302, 401, 403, 404, 429, 500]) {
