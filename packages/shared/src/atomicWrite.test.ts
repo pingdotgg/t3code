@@ -9,7 +9,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as TestClock from "effect/testing/TestClock";
 
-import { writeFileStringAtomically } from "./atomicWrite.ts";
+import { sweepStaleAtomicWriteDirectories, writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
@@ -45,6 +45,51 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
 
       assert.strictEqual(yield* fs.readLink(link), destination);
       assert.strictEqual(yield* fs.readFileString(destination), "after");
+    }),
+  );
+
+  it.effect("sweeps only abandoned temp folders", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
+      const nowSeconds = 10 * 60 * 60;
+      const stale = nowSeconds - 2 * 60 * 60;
+      const fresh = nowSeconds - 5 * 60;
+      yield* TestClock.setTime(nowSeconds * 1000);
+      const seed = Effect.fn(function* (
+        name: string,
+        files: Record<string, number>,
+        directoryTime = stale,
+      ) {
+        const directory = path.join(root, name);
+        yield* fs.makeDirectory(directory);
+        for (const [file, time] of Object.entries(files)) {
+          yield* fs.writeFileString(path.join(directory, file), "partial");
+          yield* fs.utimes(path.join(directory, file), time, time);
+        }
+        yield* fs.utimes(directory, directoryTime, directoryTime);
+      });
+      yield* seed("t3-write-killed", { "contents.tmp": stale });
+      yield* seed("t3-write-killed-empty", {});
+      yield* seed("t3-write-just-started", {}, fresh);
+      yield* seed("t3-write-still-writing", { "contents.tmp": fresh });
+      yield* seed("t3-write-user-backup", { "contents.tmp": stale, "keep.txt": stale });
+      yield* seed("unrelated", { "contents.tmp": stale });
+
+      const swept = yield* sweepStaleAtomicWriteDirectories(root);
+
+      assert.strictEqual(swept.deleted, 2);
+      assert.deepStrictEqual((yield* fs.readDirectory(root)).toSorted(), [
+        "t3-write-just-started",
+        "t3-write-still-writing",
+        "t3-write-user-backup",
+        "unrelated",
+      ]);
+      assert.deepStrictEqual(
+        (yield* fs.readDirectory(path.join(root, "t3-write-user-backup"))).toSorted(),
+        ["contents.tmp", "keep.txt"],
+      );
     }),
   );
 

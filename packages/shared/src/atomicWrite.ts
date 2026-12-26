@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -18,7 +19,44 @@ const LOCKED_RENAME_RETRIES = 20;
 const LOCKED_RENAME_RETRY_DELAY = "100 millis";
 const CHUNK_WRITE_LENGTH = 1 << 20;
 
-export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+const ATOMIC_WRITE_TEMP_FILE = "contents.tmp";
+const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
+
+/** Removes temp folders a killed write left behind. The idle hour spares live writes, also from other processes. */
+export const sweepStaleAtomicWriteDirectories = Effect.fn(
+  "atomicWrite.sweepStaleAtomicWriteDirectories",
+)(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_TEMP_DIRECTORY_MS;
+  const isStale = (target: string, type: FileSystem.File.Type) =>
+    fs.lstat(target).pipe(
+      Effect.map((info) => {
+        const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
+        return info.type === type && mtimeMs !== undefined && mtimeMs <= staleBeforeMs;
+      }),
+    );
+  let deleted = 0;
+  for (const name of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
+    if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX)) continue;
+    const tempDirectory = path.join(directory, name);
+    yield* Effect.gen(function* () {
+      if (!(yield* isStale(tempDirectory, "Directory"))) return;
+      // Anything besides our own payload means the folder belongs to someone else.
+      const entries = yield* fs.readDirectory(tempDirectory);
+      for (const entry of entries) {
+        if (entry !== ATOMIC_WRITE_TEMP_FILE) return;
+        if (!(yield* isStale(path.join(tempDirectory, entry), "File"))) return;
+      }
+      // Not recursive, so a file that arrived since the check keeps its folder.
+      for (const entry of entries) yield* fs.remove(path.join(tempDirectory, entry));
+      yield* fs.remove(tempDirectory);
+      deleted += 1;
+    }).pipe(Effect.ignore);
+  }
+  return { deleted };
+});
 
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
 const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
@@ -54,7 +92,7 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );
-      const tempPath = path.join(tempDirectory, "contents.tmp");
+      const tempPath = path.join(tempDirectory, ATOMIC_WRITE_TEMP_FILE);
 
       // One write-only handle: a reopen fails when the umask or the chmod drops access.
       // Without the sync, a crash soon after the rename can leave the target empty.
