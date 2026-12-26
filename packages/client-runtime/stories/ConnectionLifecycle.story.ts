@@ -156,9 +156,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
     "probes on foreground wakeups, reconnects on failed probe, and seamlessly swaps on slow mobile resume",
     () => {
+      const lan = "http://192.168.1.20:3773";
+      const tailnet = "http://100.101.102.50:3773";
       const box = Story.Host.define("env-wakeups", {
         label: "Workstation",
-        httpBaseUrl: "http://192.168.1.20:3773",
+        httpBaseUrl: lan,
+        aliasOrigins: [tailnet],
       });
 
       return Story.make({ name: "foreground-wakeups-and-mobile-resume-swap", hosts: [box] })(
@@ -185,6 +188,25 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Host.setProbeBehavior(box, { mode: "ok" }),
         Story.advance("1 second"),
         Story.Client.awaitConnected(box, { minGeneration: 2 }),
+
+        // A fallback still dialing when discovery withdraws it must not displace the live session.
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ kind: "tailnet", httpBaseUrl: tailnet }],
+        }),
+        Story.settle(8),
+        Connection.expectEntry(box, { hasLearnedBearerRoute: true }),
+        Story.Host.setProbeBehavior(box, { mode: "ok", delay: "450 millis" }),
+        Connection.setEndpoint(box, { origin: lan, failSocketOpen: true }),
+        Connection.setEndpoint(box, { origin: tailnet, socketOpenDelay: "140 millis" }),
+        Story.Network.wakeup("application-active-probe"),
+        Story.settle(4),
+        Story.advance("260 millis"),
+        Connection.pushDiscovery(box, { directEndpoints: [] }),
+        Story.settle(8),
+        Connection.expectEntry(box, { hasLearnedBearerRoute: false }),
+        Story.advance("500 millis"),
+        Story.Client.expectConnected(box, { generation: 2 }),
+        Connection.setEndpoint(box, { origin: lan, failSocketOpen: false }),
 
         // Mobile resume races slow live probe against speculative replacement and swaps seamlessly.
         Connection.remember(box),

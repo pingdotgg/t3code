@@ -1060,16 +1060,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
       Effect.uninterruptible,
     );
-  // Closing a socket mid-handshake can take a second. Once the live socket answers,
-  // let its attempt own that cleanup without holding up the resume probe.
-  const cancelLosingReplacement = Effect.gen(function* () {
-    const losing = replacement;
-    if (losing === undefined || upgradeConnected()) return;
+  // Closing a socket can take a second. Let the live attempt own that cleanup
+  // without holding up its resume probe.
+  const discardReplacement = Effect.gen(function* () {
+    const discarded = replacement;
+    if (discarded === undefined) return;
     replacement = undefined;
-    yield* closeReplacement(losing).pipe(
+    yield* closeReplacement(discarded).pipe(
       Effect.forkScoped({ startImmediately: true, uninterruptible: true }),
     );
   }).pipe(Effect.uninterruptible);
+  const cancelLosingReplacement = Effect.suspend(() =>
+    upgradeConnected() ? Effect.void : discardReplacement,
+  );
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
     const running = replacement;
@@ -1397,6 +1400,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* startSilentSocketCheck;
       });
       yield* armSilentSocketCheck(next);
+      const startReplacement = Effect.gen(function* () {
+        // A better route connected meanwhile and takes over instead.
+        if (replacement !== undefined) return;
+        yield* Ref.set(replacementSynchronizedRoutes, 0);
+        replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+      });
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
@@ -1433,20 +1442,26 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (replacement ? Fiber.await(replacement) : Effect.never).pipe(
             Effect.flatMap((exit) =>
               Exit.isSuccess(exit)
-                ? Effect.succeed({ _tag: "ReplacementReady" as const })
+                ? Effect.succeed({
+                    _tag: "ReplacementReady" as const,
+                    routeId: connectionRouteId(exit.value.lease.prepared.target),
+                  })
                 : Effect.never,
             ),
           ),
         ]);
         if (probeEvent._tag === "ReplacementDue") {
           replacementDue = undefined;
-          // A better route connected meanwhile and takes over instead.
-          if (replacement !== undefined) continue;
-          yield* Ref.set(replacementSynchronizedRoutes, 0);
-          replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+          yield* startReplacement;
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
+          if (!(yield* isUsableRoute(probeEvent.routeId))) {
+            // The live socket may still answer, so only a resume dials again beside it.
+            yield* discardReplacement;
+            if (resuming && replacementDue === undefined) yield* startReplacement;
+            continue;
+          }
           yield* stopSilentSocketCheck;
           replacementReady = true;
           return true;
