@@ -21,8 +21,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -589,6 +591,51 @@ describe("IdleCompactionService", () => {
         yield* Deferred.await(dispatchedSignal);
       }).pipe(Effect.provide(runtimeLayer));
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
+    }),
+  );
+
+  it.effect("compacts before the cache expires when timers run slower than the wall clock", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const data = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+      const dispatched: Array<string> = [];
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires" },
+        onDispatch: (commandId) => dispatched.push(commandId),
+      });
+      const clock = yield* Clock.Clock;
+      const waiting = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "slow-timer") });
+        const service = yield* IdleCompactionService.make;
+        yield* service.start().pipe(
+          Effect.provideService(Clock.Clock, {
+            ...clock,
+            sleep: (duration) =>
+              Deferred.succeed(waiting, undefined).pipe(
+                Effect.andThen(clock.sleep(Duration.times(duration, 1.06))),
+              ),
+          }),
+        );
+        yield* Effect.yieldNow;
+        const run = data.runs[0]!;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("slow-timer:completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: run,
+            },
+          ],
+        });
+        yield* Deferred.await(waiting);
+        yield* TestClock.adjust(59 * MINUTE_MS);
+      }).pipe(Effect.provide(runtimeLayer));
+      expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
     }),
   );
 
