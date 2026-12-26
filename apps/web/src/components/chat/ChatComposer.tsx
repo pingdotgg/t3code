@@ -476,6 +476,7 @@ export interface ChatComposerHandle {
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
+  isEditingCodeBlock: () => boolean;
   isVoiceInputActive: () => boolean;
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
   requestStop: () => boolean;
@@ -1460,6 +1461,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+  const [inCodeBlock, setInCodeBlock] = useState(false);
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const hasSoftwareKeyboard = useHasSoftwareKeyboard();
@@ -3362,10 +3364,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
+    const codeBlockSend =
+      key === "Enter" &&
+      settings.sendShortcut === "enter" &&
+      composerEditorRef.current?.isEditingCodeBlock() === true;
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
-      sendShortcut: settings.sendShortcut,
+      sendShortcut: codeBlockSend ? "mod-enter" : settings.sendShortcut,
       composerRichTextEnabled: settings.composerRichTextEnabled,
       routeKind,
       phase,
@@ -3404,7 +3410,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             !event.metaKey &&
             !event.shiftKey &&
             !event.altKey,
-          ...(intent === "next" ? readSendAndNextChord(event) : {}),
+          ...(intent === "next" ||
+          (intent === "foreground" && codeBlockSend && !turnActive && routeKind === "server")
+            ? readSendAndNextChord(event)
+            : {}),
         }),
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
@@ -4787,6 +4796,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
+      isEditingCodeBlock: () => composerEditorRef.current?.isEditingCodeBlock() ?? false,
       isVoiceInputActive: () => voiceInputActive,
       requestStop: () => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
@@ -5042,6 +5052,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       />
     ) : null;
+  const editorDisabled =
+    projectSelectionRequired ||
+    isChoiceOnlyPendingQuestion ||
+    activePendingIsResponding ||
+    speechInput.freezesEditor;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5051,7 +5066,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         composerFocus: true,
         draftThreadRoute: routeKind === "draft",
         turnRunning: true,
-        composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, prompt),
+        composerRequiresModifier:
+          (inCodeBlock && !editorDisabled) ||
+          composerRequiresModifier(settings.sendShortcut, prompt),
       },
     },
   );
@@ -5402,6 +5419,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     skills={selectedProviderSkills}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
+                    onCodeBlockSelectionChange={setInCodeBlock}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
                     onPageScrollKeyUp={onPageScrollKeyUp}
@@ -5458,12 +5476,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         </button>
                       ) : undefined
                     }
-                    disabled={
-                      projectSelectionRequired ||
-                      isChoiceOnlyPendingQuestion ||
-                      activePendingIsResponding ||
-                      speechInput.freezesEditor
-                    }
+                    disabled={editorDisabled}
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
                 </ComposerContextActionsContext>
