@@ -735,14 +735,13 @@ export class ThreadApi extends Context.Service<
       readonly repositoryPath: string;
     }) => Effect.Effect<TaskFolder, ThreadDetailsData.DetailsActionError>;
     /**
-     * Points a thread at another checkout, as apps/web's branch picker does; a thread moving
-     * between checkouts stops its provider session first.
+     * Points a thread at another checkout, as apps/web's branch picker does. The server refuses a
+     * move that would end the agent's background work.
      */
     readonly moveThreadCheckout: (input: {
       readonly threadId: ThreadId;
       readonly branch: string | null;
       readonly worktreePath: string | null;
-      readonly stopSession: boolean;
     }) => Effect.Effect<void, ThreadDetailsData.DetailsActionError>;
   }
 >()("@t3tools/web-effect/services/ThreadApi") {}
@@ -2097,16 +2096,11 @@ const make = Effect.gen(function* () {
             new ThreadDetailsData.DetailsActionError({ action: "addTaskFolderRepository", cause }),
         ),
       ),
-    moveThreadCheckout: ({ threadId, branch, worktreePath, stopSession }) =>
+    moveThreadCheckout: ({ threadId, branch, worktreePath }) =>
       Effect.flatMap(refOf(threadId), (ref) =>
         queue.serial(
           ref,
-          rpc.run(
-            Effect.andThen(
-              stopSession ? Operations.stopThreadSession({ threadId }) : Effect.void,
-              Operations.updateThreadMetadata({ threadId, branch, worktreePath }),
-            ),
-          ),
+          rpc.run(Operations.updateThreadMetadata({ threadId, branch, worktreePath })),
         ),
       ).pipe(
         Effect.mapError(

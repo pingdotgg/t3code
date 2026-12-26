@@ -1636,7 +1636,6 @@ export class RestoreThreadBranch extends Command.Service<RestoreThreadBranch>()(
                         threadId,
                         branch: next,
                         worktreePath: null,
-                        stopSession: false,
                       })
                       .pipe(
                         Effect.match({

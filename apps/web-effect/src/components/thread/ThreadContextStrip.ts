@@ -259,7 +259,6 @@ export const ThreadContextStrip = Html.component({
                 ? (valueOf($.queries.vcs)?.workingTree.rootPath ?? null)
                 : null,
             ref,
-            stopSession: valueOf($.queries.facts)?.canDetach ?? false,
             turnRunning: valueOf($.queries.facts)?.canInterrupt ?? false,
             locale: $.reads.i18n.locale ?? "en",
           }),
