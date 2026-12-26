@@ -92,6 +92,11 @@ export const SidebarProps = Schema.Struct({
    * Every environment's cut, as apps/web's Settled shelf pages each environment in with
    * `getOlderSettledThreads` as the shelf grows.
    */
+  /**
+   * apps/web's hasWrappedYear over every enabled machine's threads, not only the listed ones:
+   * whether Wrapped has a year to tell.
+   */
+  hasWrappedYear: Schema.optional(Schema.Boolean),
   olderSettledCuts: Schema.optional(
     Schema.Array(Schema.Struct({ environmentId: EnvironmentId, cut: OlderSettledCut })),
   ),

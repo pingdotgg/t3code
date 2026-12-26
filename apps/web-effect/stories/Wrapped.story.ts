@@ -194,3 +194,30 @@ it.effect("Pause keeps the slide's place, and Play plays only what was left of i
     yield* play.expect(heading("Regular")).toExist();
   }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
 );
+
+it.effect("the dot reads every machine's threads, also those the sidebar's filter hides", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.inside(button("Wrapped 2026"), unopenedDot)).toExist();
+  }).pipe(
+    Effect.provide(
+      wrappedApp(
+        "/",
+        { history: WRAPPED_HISTORY },
+        [
+          {
+            environmentId: EnvironmentId.make("build-box"),
+            label: "Build box",
+            shell: { threads: [] },
+          },
+        ],
+        // apps/web's sidebar filter, set to show only Build box, which has no threads.
+        {
+          local: {
+            "t3code:ui-state:v1": JSON.stringify({ sidebarExcludedEnvironmentIds: ["local"] }),
+          },
+        },
+      ),
+    ),
+  ),
+);
