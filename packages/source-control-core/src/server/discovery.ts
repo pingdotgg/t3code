@@ -451,7 +451,10 @@ function refineWithSpec(input: {
     return spec.refineUnknownRemote({ cwd: input.cwd, context });
   }
   if (spec.type === "api") {
-    return spec.refineUnknownRemote?.({ cwd: input.cwd, context }) ?? Effect.succeed(null);
+    if (!spec.refineUnknownRemote) return Effect.succeed(null);
+    return spec
+      .refineUnknownRemote({ cwd: input.cwd, context })
+      .pipe(Effect.timeout(API_PROBE_TIMEOUT));
   }
   if (!isCliRemoteRefinementSpec(spec)) return Effect.succeed(null);
   const args = spec.remoteRefinementArgs?.(context) ?? spec.authArgs;
