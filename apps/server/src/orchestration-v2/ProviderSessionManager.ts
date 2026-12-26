@@ -2119,6 +2119,11 @@ export const layerWithOptions = (
                       input.detachedThreadId,
                     );
                   }
+                  if (input.reason === "idle_timeout" && agentScope.leaveRunning !== undefined) {
+                    yield* Effect.forEach(entry.attachedThreadIds, agentScope.leaveRunning, {
+                      discard: true,
+                    });
+                  }
                   const closeExit = yield* closeScopeWithin(entry.scope, {
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,

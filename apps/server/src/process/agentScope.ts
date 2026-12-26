@@ -173,6 +173,14 @@ const makeMac = Effect.gen(function* () {
   const runner = yield* ProcessRunner.ProcessRunner;
   const roots = new Map<number, AgentProcess>();
 
+  const layerScope = yield* Effect.scope;
+  // Every unit starts with it, so shutdown finds what idle releases left behind.
+  const unitPrefix = `t3code-acp-${NodeCrypto.randomUUID()}-`;
+  const threadByUnit = new Map<string, string | undefined>();
+  const leftRunning = new Set<string>();
+  let hasLeftJobs = false;
+
+  /** Signals the processes whose unit starts with `unit`. */
   const signalUnit = Effect.fn("AgentScope.signalMacUnit")(function* (
     unit: string,
     signal: "SIGTERM" | "SIGKILL",
@@ -184,28 +192,52 @@ const makeMac = Effect.gen(function* () {
         timeout: "5 seconds",
       })
       .pipe(Effect.option);
-    const signalled: Array<number> = [];
-    if (Option.isNone(ps)) return signalled;
+    if (Option.isNone(ps)) return [];
     const byPid = new Map<number, { pid: number; ppid: number; executable: string }>();
     for (const [, pid, ppid, executable] of ps.value.stdout.matchAll(
       /^ *(\d+) +(\d+) +(.+?) *$/gm,
     )) {
       byPid.set(Number(pid), { pid: Number(pid), ppid: Number(ppid), executable: executable! });
     }
+    // An app the agent opened belongs to the user.
+    const candidates = [...byPid.values()].filter((row) => {
+      const root = MacProcessEnvironment.findMacProcessRoot(row, byPid);
+      return root.ppid !== 1 || !MacProcessEnvironment.MAC_APP_EXECUTABLE.test(root.executable);
+    });
     const marked = yield* MacProcessEnvironment.readMacProcessArguments(
-      [...byPid.keys()],
+      candidates.map((row) => row.pid),
       `${MAC_UNIT_ENV}=${unit}`,
     );
-    for (const pid of marked.keys()) {
-      const root = MacProcessEnvironment.findMacProcessRoot(byPid.get(pid)!, byPid);
-      // An app the agent opened belongs to the user.
-      if (root.ppid === 1 && MacProcessEnvironment.MAC_APP_EXECUTABLE.test(root.executable)) {
-        continue;
-      }
-      if (signalProcess(pid, signal)) signalled.push(pid);
-    }
-    return signalled;
+    return [...marked.keys()].filter((pid) => signalProcess(pid, signal));
   });
+
+  const reap = Effect.fn("AgentScope.reapMacUnit")(function* (unit: string) {
+    const signalled = yield* signalUnit(unit, "SIGTERM");
+    if (signalled.length === 0) return;
+    for (let attempt = 0; attempt < MAC_STOP_POLL_ATTEMPTS; attempt++) {
+      if (!signalled.some(isProcessAlive)) break;
+      yield* Effect.sleep(MAC_STOP_POLL_INTERVAL);
+    }
+    // Scans again: a pid may be reused, and a process may have started another on SIGTERM.
+    yield* signalUnit(unit, "SIGKILL");
+  });
+  yield* Effect.addFinalizer(() => (hasLeftJobs ? reap(unitPrefix) : Effect.void));
+
+  const stop: AgentScopeShape["stop"] = (unit, options) =>
+    Effect.suspend(() => {
+      threadByUnit.delete(unit);
+      if (leftRunning.delete(unit)) {
+        hasLeftJobs = true;
+        return Effect.void;
+      }
+      // Closing a session does not wait for the scan. Uninterruptible, so shutdown does.
+      return reap(unit).pipe(
+        Effect.delay(options?.stopDelay ?? 0),
+        Effect.uninterruptible,
+        Effect.forkIn(layerScope),
+        Effect.asVoid,
+      );
+    });
 
   return {
     ...AgentScope.defaultValue(),
@@ -219,27 +251,19 @@ const makeMac = Effect.gen(function* () {
         };
       },
     },
-    wrap: ({ command, args, name, env }) =>
+    wrap: ({ command, args, name, threadId, env }) =>
       Effect.sync(() => {
         // Only the shared ACP runtime launches with the returned environment.
         if (name !== "acp") return { command, args };
-        const unit = unitName(name, "scope");
+        const unit = `${unitPrefix}${NodeCrypto.randomUUID()}`;
+        threadByUnit.set(unit, threadId);
         return { command, args, unit, env: { ...env, [MAC_UNIT_ENV]: unit } };
       }),
-    stop: Effect.fn("AgentScope.stop")(function* (
-      unit: string,
-      options?: Parameters<AgentScopeShape["stop"]>[1],
-    ) {
-      if (options?.stopDelay !== undefined) yield* Effect.sleep(options.stopDelay);
-      const signalled = yield* signalUnit(unit, "SIGTERM");
-      if (signalled.length === 0) return;
-      for (let attempt = 0; attempt < MAC_STOP_POLL_ATTEMPTS; attempt++) {
-        if (!signalled.some(isProcessAlive)) break;
-        yield* Effect.sleep(MAC_STOP_POLL_INTERVAL);
-      }
-      // Scans again: a pid may be reused, and a process may have started another on SIGTERM.
-      yield* signalUnit(unit, "SIGKILL");
-    }),
+    leaveRunning: (threadId) =>
+      Effect.sync(() => {
+        for (const [unit, owner] of threadByUnit) if (owner === threadId) leftRunning.add(unit);
+      }),
+    stop,
   } satisfies AgentScopeShape;
 });
 

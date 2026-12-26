@@ -12,6 +12,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Context from "effect/Context";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -594,44 +597,59 @@ describe("AgentScope service", () => {
   );
 
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
-    "reaps a detached ACP child on macOS without killing an argv-only match",
+    "on macOS stops what a closed ACP session detached, and what an idle one left at shutdown",
     () =>
       Effect.gen(function* () {
-        const scope = yield* AgentScope;
+        const server = yield* Scope.make();
+        const scope = Context.get(yield* Layer.buildWithScope(layer, server), AgentScope);
         const report = "console.log(process.pid); setInterval(() => {}, 1000)";
-        /** The pid a job prints once it runs, by when its launch environment is readable. */
+        /** Waits for the pid a job prints once it runs, by when its environment is readable. */
         const start = (command: string, args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
           Effect.acquireRelease(
             Effect.promise(async () => {
-              const child = NodeChildProcess.spawn(command, args, {
+              const { stdout } = NodeChildProcess.spawn(command, args, {
                 env,
                 stdio: ["ignore", "pipe", "ignore"],
               });
-              const output = await new Promise((resolve) => child.stdout.once("data", resolve));
-              return Number(String(output));
+              const ended = new Promise((resolve) => stdout.once("close", resolve));
+              const pid = Number(
+                String(await new Promise((resolve) => stdout.once("data", resolve))),
+              );
+              return { pid, ended };
             }),
-            (pid) => Effect.sync(() => isProcessAlive(pid) && process.kill(pid, "SIGKILL")),
+            ({ pid }) => Effect.sync(() => isProcessAlive(pid) && process.kill(pid, "SIGKILL")),
           );
-        const agent = yield* scope.wrap({
-          command: "/bin/sh",
-          args: ["-c", 'nohup "$0" -e "$1" &', process.execPath, report],
-          name: "acp",
-          env: process.env,
+        const detachJob = Effect.fnUntraced(function* (threadId: string) {
+          const agent = yield* scope.wrap({
+            command: "/bin/sh",
+            args: ["-c", 'nohup "$0" -e "$1" &', process.execPath, report],
+            name: "acp",
+            threadId,
+            env: process.env,
+          });
+          assert(agent.unit !== undefined);
+          return { unit: agent.unit, ...(yield* start(agent.command, agent.args, agent.env)) };
         });
-        assert(agent.unit !== undefined);
-        const orphan = yield* start(agent.command, agent.args, agent.env);
-        const other = yield* start(process.execPath, [
+        const idle = yield* detachJob("idle");
+        const closed = yield* detachJob("closed");
+        const argvOnly = yield* start(process.execPath, [
           "-e",
           report,
-          `T3CODE_AGENT_SCOPE_UNIT=${agent.unit}`,
+          `T3CODE_AGENT_SCOPE_UNIT=${closed.unit}`,
         ]);
-        yield* scope.stop(agent.unit);
-        expect(isProcessAlive(orphan)).toBe(false);
-        expect(isProcessAlive(other)).toBe(true);
+
+        yield* scope.leaveRunning!("idle");
+        yield* scope.stop(idle.unit);
+        yield* scope.stop(closed.unit);
+        yield* Effect.promise(() => closed.ended);
+        expect(isProcessAlive(idle.pid)).toBe(true);
+
+        yield* Scope.close(server, Exit.void);
+        expect(isProcessAlive(idle.pid)).toBe(false);
+        expect(isProcessAlive(argvOnly.pid)).toBe(true);
       }).pipe(
         Effect.provide(
-          layer.pipe(
-            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "scope-" })),
+          ServerConfig.layerTest(process.cwd(), { prefix: "scope-" }).pipe(
             Layer.provideMerge(NodeServices.layer),
           ),
         ),

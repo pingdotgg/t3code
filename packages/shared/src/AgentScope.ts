@@ -42,6 +42,11 @@ export interface AgentScopeShape {
     },
   ) => Effect.Effect<void>;
   /**
+   * macOS only: the thread stays open while T3 releases its idle session, so the `stop` that
+   * follows leaves the jobs its agent detached running.
+   */
+  readonly leaveRunning?: (threadId: string) => Effect.Effect<void>;
+  /**
    * Windows has no scope to launch into: once the agent is running, this puts it in a job
    * object that `stop` ends, so background work whose shell has exited ends with it.
    * On Linux the scope already holds the agent, and its PID tells its own OOM kill from a tool's.
