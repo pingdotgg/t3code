@@ -14,7 +14,12 @@ import { relayDeliveryAttempts } from "../persistence/schema.ts";
 export class DeliveryAttemptRecordPersistenceError extends Schema.TaggedError<DeliveryAttemptRecordPersistenceError>()(
   "DeliveryAttemptRecordPersistenceError",
   {
-    operation: Schema.Literals(["claim-source-job", "complete-source-job", "prune-expired"]),
+    operation: Schema.Literals([
+      "claim-source-job",
+      "complete-source-job",
+      "release-source-job",
+      "prune-expired",
+    ]),
     sourceJobId: Schema.NullOr(Schema.String),
     userId: Schema.NullOr(Schema.String),
     environmentId: Schema.NullOr(Schema.String),
@@ -51,7 +56,13 @@ export interface DeliveryAttemptCompletionInput {
   readonly transportError?: string;
 }
 
-export type DeliverySourceJobClaimResult = "claimed" | "completed" | "in_flight";
+/** Identifies one claim; a reclaim after the lease rewrites `claimedAt`. */
+export interface DeliverySourceJobClaim {
+  readonly sourceJobId: string;
+  readonly claimedAt: string;
+}
+
+export type DeliverySourceJobClaimResult = DeliverySourceJobClaim | "completed" | "in_flight";
 
 export class DeliveryAttempts extends Context.Service<
   DeliveryAttempts,
@@ -62,12 +73,17 @@ export class DeliveryAttempts extends Context.Service<
     readonly completeSourceJob: (
       input: DeliveryAttemptCompletionInput,
     ) => Effect.Effect<void, DeliveryAttemptRecordPersistenceError>;
+    readonly releaseSourceJob: (
+      claim: DeliverySourceJobClaim,
+    ) => Effect.Effect<void, DeliveryAttemptRecordPersistenceError>;
     /** Delete attempts claimed before the retention period; returns how many were removed. */
     readonly pruneExpired: Effect.Effect<number, DeliveryAttemptRecordPersistenceError>;
   }
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
-const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
+// Matches Cloudflare Queues' 30s retryDelay and exceeds APNs' 2x10s HTTP stage timeouts so
+// crashed workers' claims can be reclaimed on the first retry before the 10m job expiry.
+const SOURCE_JOB_CLAIM_LEASE_SECONDS = 30;
 export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
 // Caps each cron run so draining the pre-retention backlog cannot monopolize the database.
@@ -107,7 +123,7 @@ const make = Effect.gen(function* () {
       onNone: () => true,
       onSome: (dateTime) =>
         now.epochMilliseconds - dateTime.epochMilliseconds >=
-        SOURCE_JOB_CLAIM_LEASE_MINUTES * 60 * 1_000,
+        SOURCE_JOB_CLAIM_LEASE_SECONDS * 1_000,
     });
   };
 
@@ -130,7 +146,7 @@ const make = Effect.gen(function* () {
           .onConflictDoNothing({ target: relayDeliveryAttempts.sourceJobId })
           .returning({ id: relayDeliveryAttempts.id });
         if (inserted.length > 0) {
-          return "claimed";
+          return { sourceJobId: input.sourceJobId, claimedAt: createdAt };
         }
 
         const existing = yield* db
@@ -176,7 +192,9 @@ const make = Effect.gen(function* () {
             ),
           )
           .returning({ id: relayDeliveryAttempts.id });
-        return reclaimed.length > 0 ? "claimed" : "in_flight";
+        return reclaimed.length > 0
+          ? { sourceJobId: input.sourceJobId, claimedAt: createdAt }
+          : "in_flight";
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -210,6 +228,36 @@ const make = Effect.gen(function* () {
             (cause) =>
               new DeliveryAttemptRecordPersistenceError({
                 operation: "complete-source-job",
+                sourceJobId: input.sourceJobId,
+                userId: null,
+                environmentId: null,
+                threadId: null,
+                deviceId: null,
+                kind: null,
+                cause,
+              }),
+          ),
+        );
+    }),
+    releaseSourceJob: Effect.fn("relay.delivery_attempts.release_source_job")(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.delivery.job_id": input.sourceJobId });
+      yield* db
+        .delete(relayDeliveryAttempts)
+        .where(
+          and(
+            eq(relayDeliveryAttempts.sourceJobId, input.sourceJobId),
+            eq(relayDeliveryAttempts.createdAt, input.claimedAt),
+            isNull(relayDeliveryAttempts.apnsStatus),
+            isNull(relayDeliveryAttempts.apnsReason),
+            isNull(relayDeliveryAttempts.apnsId),
+            isNull(relayDeliveryAttempts.transportError),
+          ),
+        )
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new DeliveryAttemptRecordPersistenceError({
+                operation: "release-source-job",
                 sourceJobId: input.sourceJobId,
                 userId: null,
                 environmentId: null,
