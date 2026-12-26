@@ -2658,9 +2658,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return { thread, parentRun, runs, messages, subagents };
     });
 
+  // Threads whose reserved wakes wait for background work the provider refused to cancel, and
+  // whether that work was seen running. Not stored: startup recovery offers reserved wakes again.
+  const heldDelegatedWakes = new Map<ThreadId, { readonly workSeen: boolean }>();
+
   const offerDelegatedCompletionDelivery =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
+      if (heldDelegatedWakes.has(threadId)) return;
       const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
         runIds: [parentRunId],
       });
@@ -19023,6 +19028,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const threadHasBackgroundWork = Effect.fn("Orchestrator.threadHasBackgroundWork")(function* (
+    threadId: ThreadId,
+  ) {
+    const { providerSessions: sessions, providerThreads } = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["providerSessions", "providerThreads"],
+    );
+    for (const session of sessions) {
+      if (yield* sessionHasBackgroundWork(session, providerThreads)) return true;
+    }
+    return false;
+  });
+
+  /** Offers held wakes once a turn can take them as steers, or the work that blocked them ended. */
+  const releaseHeldDelegatedWakes = Effect.fn("Orchestrator.releaseHeldDelegatedWakes")(function* (
+    threadId: ThreadId,
+    turnRunning: boolean,
+  ) {
+    const held = heldDelegatedWakes.get(threadId);
+    if (held === undefined) return;
+    if (!turnRunning && (!held.workSeen || (yield* threadHasBackgroundWork(threadId)))) return;
+    heldDelegatedWakes.delete(threadId);
+    yield* offerDelegatedCompletionDeliveries(threadId).pipe(
+      Effect.tapCause(() => Effect.sync(() => heldDelegatedWakes.set(threadId, held))),
+    );
+  });
+
   const finalizeDelegatedCompletionDelivery = Effect.fn(
     "Orchestrator.finalizeDelegatedCompletionDelivery",
   )(function* (threadId: ThreadId, runId: RunId) {
@@ -19107,13 +19139,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         observedByRunId: null,
       });
     }
+    if (reopenedForRetry && retryPlan?.blockedByBackgroundWork) {
+      // Held before the probe, so work that ends in between still releases the wake.
+      heldDelegatedWakes.set(threadId, { workSeen: true });
+      if (!(yield* threadHasBackgroundWork(threadId))) {
+        if (retryPlan.delayMs === undefined) heldDelegatedWakes.set(threadId, { workSeen: false });
+        else heldDelegatedWakes.delete(threadId);
+      }
+    }
     yield* settleDelegatedCompletionTasks({
       projection,
       parentRun,
       cohort: { ...cohort, delivery: null },
       nextTaskStates,
       now,
-      ...(reopenedForRetry && retryPlan !== undefined ? { retryDelayMs: retryPlan.delayMs } : {}),
+      ...(reopenedForRetry && retryPlan?.delayMs !== undefined
+        ? { retryDelayMs: retryPlan.delayMs }
+        : {}),
     });
   });
 
@@ -21080,6 +21122,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       withoutParentSpan,
       Effect.forkScoped,
     );
+
+  yield* Stream.merge(
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "provider-turn.updated",
+    }),
+    eventSink.stream({
+      afterSequence: terminalEventsAfterSequence,
+      eventType: "provider-thread.updated",
+    }),
+  ).pipe(
+    Stream.filter(
+      ({ event }) =>
+        heldDelegatedWakes.has(event.threadId) &&
+        (event.type === "provider-turn.updated"
+          ? event.payload.status === "running"
+          : event.type === "provider-thread.updated" &&
+            (event.payload.pendingBackgroundTasks?.length ?? 0) === 0),
+    ),
+    Stream.runForEach(({ event: { threadId, type } }) =>
+      threadReactions.run(
+        threadId,
+        threadDispatch
+          .withLock(threadId, releaseHeldDelegatedWakes(threadId, type === "provider-turn.updated"))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to offer a held delegated completion", { threadId, cause }),
+            ),
+          ),
+      ),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
 
   // A child whose run ends while its background tasks or its own subagents still run has no
   // result yet. When that work settles there is no run update to finalize it, so these events
