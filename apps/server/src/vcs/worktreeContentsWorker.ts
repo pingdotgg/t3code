@@ -2,6 +2,9 @@
 import type * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+/** A record holds the path of one aside; storage cleanup reads only finished records. */
+export const REMOVAL_RECORD_EXTENSION = ".aside";
+
 // Electron's `node:fs` never unlinks `.asar` files; `original-fs` is its unpatched fs.
 const unpatchedFs = () =>
   (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ??
@@ -12,7 +15,12 @@ const unpatchedFs = () =>
  * which `mark` names so `undoStoppedRemoval` can finish for a killed worker. If a move fails, it
  * all moves back, except over anything new: that stays, and the older copy is left aside.
  */
-export function removeWorktreeContents(worktreePath: string, mark: string, serverPid: number) {
+export function removeWorktreeContents(
+  worktreePath: string,
+  mark: string,
+  serverPid: number,
+  recordsDir: string,
+) {
   const fs = unpatchedFs();
   // A crashed server does not take this process with it, and its successor may already be undoing
   // the move. Leave the rest to that.
@@ -92,6 +100,8 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
   // Beside the worktree, so the moves stay on its filesystem.
   const prefix = `${worktreePath}.removing-`;
   const asides: string[] = [];
+  const recordOf = (aside: string) =>
+    NodePath.join(recordsDir, `${NodePath.basename(aside)}${REMOVAL_RECORD_EXTENSION}`);
   try {
     try {
       asides.push(fs.mkdtempSync(prefix));
@@ -103,6 +113,19 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
       const rest = `${prefix}${process.getBuiltinModule("node:crypto").randomUUID()}`;
       moveWhole(rest);
       asides.push(rest);
+    }
+    // Only a recorded aside is retried by storage cleanup: before this, it may hold some files
+    // of a worktree whose other files are still in place, or were never moved back.
+    for (const aside of asides) {
+      const record = recordOf(aside);
+      try {
+        fs.mkdirSync(recordsDir, { recursive: true });
+        fs.writeFileSync(`${record}.tmp`, aside);
+        fs.renameSync(`${record}.tmp`, record);
+      } catch (cause) {
+        // Deleting is what makes room on a full disk, and a worktree renamed whole cannot move back.
+        if (asides.length === 1 && (cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
+      }
     }
   } catch (cause) {
     const aside = asides[0];
@@ -132,12 +155,39 @@ export function removeWorktreeContents(worktreePath: string, mark: string, serve
     }
     throw cause;
   }
+  deleteTrees(fs, asides, movedLinks);
+  for (const aside of asides) {
+    fs.rmSync(recordOf(aside), { force: true });
+    fs.rmSync(`${recordOf(aside)}.tmp`, { force: true });
+  }
+}
+
+/** Deletes a `.removing-*` folder that a removal moved aside but never finished deleting. */
+export function removeLeftoverContents(folder: string) {
+  const fs = unpatchedFs();
+  const links: string[] = [];
+  const findLinks = (directory: string) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const target = NodePath.join(directory, entry.name);
+      if (entry.isSymbolicLink()) links.push(target);
+      else if (entry.isDirectory()) findLinks(target);
+    }
+  };
+  findLinks(folder);
+  deleteTrees(fs, [folder], links);
+}
+
+function deleteTrees(
+  fs: typeof NodeFS,
+  folders: ReadonlyArray<string>,
+  links: ReadonlyArray<string>,
+) {
   // A link into the worktree, such as a junction Next.js keeps in `.next`, now points nowhere.
   // Electron 44's rmSync on Windows returns without deleting anything from a tree that holds one.
-  for (const link of movedLinks) fs.unlinkSync(link);
-  for (const aside of asides) {
-    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 });
-    if (fs.existsSync(aside)) throw new Error(`'${aside}' is still there after deleting it`);
+  for (const link of links) fs.unlinkSync(link);
+  for (const folder of folders) {
+    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+    if (fs.existsSync(folder)) throw new Error(`'${folder}' is still there after deleting it`);
   }
 }
 
