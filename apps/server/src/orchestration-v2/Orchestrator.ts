@@ -1390,6 +1390,75 @@ function usageLimitHoldsQueue(
   return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
 }
 
+const POOL_COOLDOWN_BACKOFF_SECONDS = [15, 30, 60] as const;
+const POOL_COOLDOWN_EXHAUSTED =
+  /\b(?:auth_unavailable|no auth available|all (?:credentials|routes|accounts)\b[^.\r\n]*\bcooling down)\b/i;
+const POOL_COOLDOWN_REASON = /\b(?:cool(?:ing)?[- ]?down|quota|rate[-_ ]?limit(?:ed|ing)?)\b/i;
+
+function isExplicitPoolCooldownFailure(
+  failure: ReturnType<typeof latestRootProviderFailure>,
+): boolean {
+  if (
+    failure === null ||
+    failure.class !== "provider_error" ||
+    failure.code !== "api_error_503" ||
+    failure.resetAt != null
+  ) {
+    return false;
+  }
+  return (
+    POOL_COOLDOWN_EXHAUSTED.test(failure.message) && POOL_COOLDOWN_REASON.test(failure.message)
+  );
+}
+
+function isAutomaticNotificationPrompt(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "createdBy" | "notification" | "delegatedCompletion"
+  >,
+): boolean {
+  return (
+    message.createdBy === "agent" &&
+    (message.notification !== undefined || message.delegatedCompletion !== undefined)
+  );
+}
+
+/**
+ * Short, bounded backoff for automatic notifications when the same provider's latest
+ * consecutive runs failed with an explicit 503 pool cooldown and no reset deadline.
+ */
+function poolCooldownBackoffUntil(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  providerInstanceId: ModelSelection["instanceId"],
+  now: DateTime.Utc,
+): DateTime.Utc | undefined {
+  const executed = projection.runs
+    .filter(
+      (run) =>
+        run.providerInstanceId === providerInstanceId &&
+        run.status !== "queued" &&
+        !(run.status === "cancelled" && run.startedAt === null),
+    )
+    .toSorted((left, right) => (runRanAfter(left, right) ? -1 : runRanAfter(right, left) ? 1 : 0));
+  let consecutive = 0;
+  for (const run of executed) {
+    if (
+      run.status !== "failed" ||
+      !isExplicitPoolCooldownFailure(latestRootProviderFailure(run, projection.turnItems))
+    ) {
+      break;
+    }
+    consecutive += 1;
+    if (consecutive >= POOL_COOLDOWN_BACKOFF_SECONDS.length) break;
+  }
+  if (consecutive === 0) return undefined;
+  const latest = executed[0];
+  if (latest === undefined) return undefined;
+  const delaySeconds = POOL_COOLDOWN_BACKOFF_SECONDS[consecutive - 1]!;
+  const until = DateTime.add(latest.completedAt ?? latest.requestedAt, { seconds: delaySeconds });
+  return DateTime.isGreaterThan(until, now) ? until : undefined;
+}
+
 function pullRequestSnapshotEndsWatch(
   snapshot: ThreadPullRequestLink["snapshot"],
   watchStartedAt: ThreadPullRequestWatch["startedAt"],
@@ -4000,6 +4069,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
       const thread = yield* threadWithLastResult(projection, queuedMessage);
+      const startAvailableAt =
+        options?.userStarted === true || !isAutomaticNotificationPrompt(queuedMessage)
+          ? undefined
+          : poolCooldownBackoffUntil(projection, queuedRun.providerInstanceId, now);
       yield* writeSystemEvents(
         [
           ...(thread === projection.thread
@@ -4178,6 +4251,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId,
             threadId,
             request: { type: "provider-turn.start", runId: queuedRun.id },
+            ...(startAvailableAt === undefined ? {} : { availableAt: startAvailableAt }),
           },
         ],
       );
@@ -10911,11 +10985,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           } satisfies PendingOrchestrationEffectV2,
         ]);
       }
+      const startAvailableAt = isAutomaticNotificationPrompt(incomingMessage)
+        ? poolCooldownBackoffUntil(projection, modelSelection.instanceId, now)
+        : undefined;
       const pendingEffect = {
         id: `effect:${command.commandId}:provider-turn.start:${runId}`,
         commandId: command.commandId,
         threadId: command.threadId,
         request: { type: "provider-turn.start", runId },
+        ...(startAvailableAt === undefined ? {} : { availableAt: startAvailableAt }),
       } satisfies PendingOrchestrationEffectV2;
       if (dispatchMode.type !== "defer_start") {
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
@@ -12031,11 +12109,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
+    const startAvailableAt = isAutomaticNotificationPrompt(incomingMessage)
+      ? poolCooldownBackoffUntil(projection, modelSelection.instanceId, now)
+      : undefined;
     const pendingEffect = {
       id: `effect:${command.commandId}:provider-turn.start:${runId}`,
       commandId: command.commandId,
       threadId: command.threadId,
       request: { type: "provider-turn.start", runId },
+      ...(startAvailableAt === undefined ? {} : { availableAt: startAvailableAt }),
     } satisfies PendingOrchestrationEffectV2;
     yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
   });

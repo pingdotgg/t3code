@@ -310,4 +310,108 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect(
+    "[#66166] backs off automatic background notifications after an explicit 503 pool cooldown without a reset time",
+    () => {
+      const story = Story.make({
+        name: "pool-cooldown-backoff",
+        defaultModel: claudeModel,
+        providers: { claude: { driver: "claudeAgent" } },
+      });
+      const t1 = Thread.ref("pool-cooldown-backoff");
+      const backgroundWake = {
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        notification: {
+          source: { kind: "background_task" as const },
+          outcome: "updated" as const,
+          summary: "Background activity updated",
+        },
+      };
+      const poolCooldown503 = {
+        message:
+          'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
+        class: "provider_error" as const,
+        code: "api_error_503",
+      };
+      return story(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "wake-1", backgroundWake)),
+        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+
+        // Queued wake waits 15 s instead of firing immediately after the first 503 cooldown.
+        Story.runs(t1, ["failed", "starting"]),
+        Story.advance("14 seconds"),
+        Story.runs(t1, ["failed", "starting"]),
+        Story.advance("1 second"),
+        Story.turnStarts(t1, "wake-1"),
+        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+
+        // A second consecutive cooldown backs off to 30 s, and another wake queues behind it.
+        Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
+        Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
+        Story.runs(t1, ["failed", "failed", "starting", "queued"]),
+        Story.advance("29 seconds"),
+        Story.runs(t1, ["failed", "failed", "starting", "queued"]),
+        Story.advance("1 second"),
+        Story.turnStarts(t1, "wake-2"),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // Once the pool recovers, pending background results deliver without backoff.
+        Story.turnStarts(t1, "wake-3"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "failed", "completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect("[#66166] does not delay plain 503 failures or user messages", () => {
+    const story = Story.make({
+      name: "pool-cooldown-exclusions",
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent" } },
+    });
+    const plain503Thread = Thread.ref("plain-503-wake");
+    const userRetryThread = Thread.ref("pool-cooldown-user-retry");
+    const backgroundWake = {
+      createdBy: "agent" as const,
+      creationSource: "provider" as const,
+      notification: {
+        source: { kind: "background_task" as const },
+        outcome: "updated" as const,
+        summary: "Background activity updated",
+      },
+    };
+    return story(
+      // A plain 503 without explicit pool cooldown reasons still starts wakes immediately.
+      Story.runningTurn(plain503Thread, "active"),
+      Story.emit(
+        Provider.turnFailed(plain503Thread, {
+          message: "Claude API server error (503).",
+          class: "provider_error",
+          code: "api_error_503",
+        }),
+      ),
+      Story.when(Thread.queue(plain503Thread, "wake-now", backgroundWake)),
+      Story.turnStarts(plain503Thread, "wake-now"),
+      Story.emit(Provider.turnCompleted(plain503Thread)),
+      Story.runs(plain503Thread, ["failed", "completed"]),
+
+      // A user message after an explicit 503 pool cooldown still starts immediately.
+      Story.runningTurn(userRetryThread, "active"),
+      Story.emit(
+        Provider.turnFailed(userRetryThread, {
+          message:
+            'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available: all routes cooling down (quota / rate_limit)"}}',
+          class: "provider_error",
+          code: "api_error_503",
+        }),
+      ),
+      Story.when(Thread.send(userRetryThread, "try again")),
+      Story.turnStarts(userRetryThread, "try again"),
+      Story.emit(Provider.turnCompleted(userRetryThread)),
+      Story.runs(userRetryThread, ["failed", "completed"]),
+    );
+  });
 });
