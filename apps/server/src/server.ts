@@ -1170,6 +1170,7 @@ export const layerApplication = Layer.unwrap(
     const runtimeStateParked = yield* Deferred.make<void>();
     const tailscaleParked = yield* Deferred.make<void>();
     const tailscaleServePublished = yield* Deferred.make<boolean>();
+    const tailscaleServeHoldsPort = yield* Ref.make(false);
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
@@ -1248,6 +1249,7 @@ export const layerApplication = Layer.unwrap(
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
+                onPortHeld: (held) => Ref.set(tailscaleServeHoldsPort, held),
               });
             }).pipe(
               Effect.onExit((exit) =>
@@ -1495,14 +1497,7 @@ export const layerApplication = Layer.unwrap(
     }).pipe(
       Layer.provideMerge(layerRuntimeDependencies),
       Layer.provide(
-        Layer.succeed(
-          DirectEndpoints.ServePublished,
-          Deferred.isDone(tailscaleServePublished).pipe(
-            Effect.flatMap((ended) =>
-              ended ? Deferred.await(tailscaleServePublished) : Effect.succeed(false),
-            ),
-          ),
-        ),
+        Layer.succeed(DirectEndpoints.ServeHoldsPort, Ref.get(tailscaleServeHoldsPort)),
       ),
       Layer.provide(layerLauncher),
     );

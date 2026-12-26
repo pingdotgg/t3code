@@ -52,9 +52,9 @@ export class DirectEndpoints extends Context.Service<
   }
 >()("t3/environment/DirectEndpoints") {}
 
-/** Whether startup is known to have published this server on Tailscale Serve; false until it ends. */
-export const ServePublished = Context.Reference<Effect.Effect<boolean>>(
-  "t3/environment/DirectEndpoints/ServePublished",
+/** Whether a Tailscale Serve route is known to hold the configured Serve port right now. */
+export const ServeHoldsPort = Context.Reference<Effect.Effect<boolean>>(
+  "t3/environment/DirectEndpoints/ServeHoldsPort",
   { defaultValue: () => Effect.succeed(false) },
 );
 
@@ -220,7 +220,7 @@ export const make = Effect.gen(function* () {
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
-  const servePublished = yield* ServePublished;
+  const serveHoldsPort = yield* ServeHoldsPort;
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -284,7 +284,7 @@ export const make = Effect.gen(function* () {
     const reachable =
       config.tailscaleServeEnabled &&
       config.tailscaleServePort === config.port &&
-      (Option.isSome(servedUrl) || (yield* servePublished))
+      (Option.isSome(servedUrl) || (yield* serveHoldsPort))
         ? endpoints.filter((endpoint) => endpoint.kind !== "tailnet")
         : endpoints;
     return Option.isSome(servedUrl)

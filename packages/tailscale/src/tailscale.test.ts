@@ -516,6 +516,27 @@ describe("tailscale", () => {
     }),
   );
 
+  it.effect("manageTailscaleServe reports the Serve port free once its route is gone", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ failServeBg: (call) => call > 1 });
+      const held: Array<boolean> = [];
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({
+        localPort: 3773,
+        servePort: 8443,
+        onPortHeld: (value) => Effect.sync(() => void held.push(value)),
+      }).pipe(Scope.provide(scope), Effect.provide(layer));
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(held, [true, true]);
+
+      // Someone removes the route and this server may no longer set it again.
+      state.currentRoot = null;
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.deepEqual(held, [true, true, false]);
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
   // regression: #55136 - setting the route again can fail (no Tailscale operator, Tailscale
   // still connecting) although the route a previous run left already reaches this server.
   it.effect("manageTailscaleServe counts a route already reaching this server as published", () =>

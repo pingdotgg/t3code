@@ -776,6 +776,8 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   readonly localPort: number;
   readonly servePort: number;
   readonly localHost?: string;
+  /** Hears whether any Serve route holds `servePort`, at startup and after each readable repair check. */
+  readonly onPortHeld?: (held: boolean) => Effect.Effect<void>;
 }): Effect.fn.Return<
   boolean,
   never,
@@ -790,6 +792,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
     servePort: input.servePort,
   };
   const target = { host: route.localHost, port: route.localPort };
+  const onPortHeld = input.onPortHeld ?? (() => Effect.void);
 
   const platform = yield* HostProcess.Platform;
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
@@ -805,6 +808,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
     Effect.gen(function* () {
       const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
       if (holder === "other" || holder === "unreadable") {
+        if (holder === "other") yield* onPortHeld(true);
         yield* Effect.logWarning(
           holder === "other"
             ? "Tailscale Serve left off; its port already serves another server or app"
@@ -825,6 +829,9 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
             servePort: route.servePort,
           }),
         ),
+        // A route left on a dead port still holds the Serve port after a failed publish.
+        Effect.tapError(() => onPortHeld(holder !== "none")),
+        Effect.tap(() => onPortHeld(true)),
         Effect.catch((cause) => {
           // A route an earlier run left on this port already reaches this server. Setting it
           // again can fail, e.g. without a Tailscale operator, while the route still serves.
@@ -911,8 +918,10 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
                 servePort: configured.route.servePort,
               }),
             ),
+            Effect.tapError(() => onPortHeld(holder !== "none")),
+            Effect.tap(() => onPortHeld(true)),
           )
-        : Effect.void,
+        : onPortHeld(true),
     ),
     Effect.ignore,
     Effect.forever,
