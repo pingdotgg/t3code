@@ -55,6 +55,8 @@ export interface StoryOptions extends Pick<
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
   readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
+  /** Effect types the story makes fail on purpose; any other failed effect fails the story. */
+  readonly expectedFailedEffects?: ReadonlyArray<string>;
 }
 
 export interface StoryRunner<Key extends string> {
@@ -76,6 +78,7 @@ const run = Effect.fn("Story.run")(function* (
   {
     name,
     defaultModel,
+    expectedFailedEffects = [],
     providers,
     settings,
     ...harnessOptions
@@ -485,7 +488,7 @@ const run = Effect.fn("Story.run")(function* (
     if (pending.length > 0) {
       problems.push(`unanswered provider calls: ${pending.map(Calls.describeCall).join(", ")}`);
     }
-    const failed = yield* sql<{
+    const failedEffects = yield* sql<{
       readonly effect_type: string;
       readonly status: string;
       readonly attempt_count: number;
@@ -496,6 +499,7 @@ const run = Effect.fn("Story.run")(function* (
       WHERE status = 'failed'
          OR (status != 'cancelled' AND attempt_count > 0 AND last_error IS NOT NULL)
     `.pipe(Effect.orDie);
+    const failed = failedEffects.filter((row) => !expectedFailedEffects.includes(row.effect_type));
     if (failed.length > 0) {
       problems.push(
         `failed outbox effects: ${failed

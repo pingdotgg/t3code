@@ -1109,11 +1109,12 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
-  it.effect(
-    "preserves inherited parent history when a queued explicit-model provider switch starts after rewinding all local side-chat turns",
-    () => {
-      const parent = Thread.ref("side-chat-queued-rewind-parent");
-      const side = Thread.ref("side-chat-queued-rewind-child");
+  it.effect.each(["after", "while"] as const)(
+    "preserves inherited parent history when a queued explicit-model provider switch starts %s rewinding all local side-chat turns",
+    (starts) => {
+      const parent = Thread.ref(`side-chat-queued-rewind-parent-${starts}`);
+      const side = Thread.ref(`side-chat-queued-rewind-child-${starts}`);
+      const startQueued = Story.when(Thread.startQueued(side));
       return story(
         Story.runningTurn(parent, "gather constraints"),
         Story.emit(Provider.assistantMessage(parent, "PARENT_DECISION_ALPHA")),
@@ -1141,11 +1142,12 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         Story.emit(Provider.turnInterrupted(side)),
         Story.when(Thread.rollback(side, 0, { restoreFiles: false })),
         Story.call(codex.rollbackThread, { threadId: side }),
-        Story.succeed(codex.rollbackThread),
-
         // Starting the held explicit-model queued run must still hand over inherited parent history
-        // and side-chat framing.
-        Story.when(Thread.startQueued(side)),
+        // and side-chat framing, also when it is asked for before the rewind ends.
+        ...(starts === "while"
+          ? [startQueued, Story.succeed(codex.rollbackThread)]
+          : [Story.succeed(codex.rollbackThread), startQueued]),
+
         Story.call(codex.unloadThread, { threadId: side }),
         Story.succeed(codex.unloadThread),
         Story.turnStarts(

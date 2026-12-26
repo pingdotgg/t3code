@@ -38,6 +38,7 @@ export const Provider = {
   ...Step.anyProvider,
   ...ProviderEvents,
   steerError: ProviderOps.steerError,
+  rollbackError: ProviderOps.rollbackError,
   steerDeclined: ProviderOps.steerDeclined,
   startError: ProviderOps.startError,
   openSessionError: ProviderOps.openSessionError,
