@@ -163,7 +163,11 @@ function HtmlRenderFrame(props: {
           const size = props.nested ? readHtmlRenderNativeSize(message) : undefined;
           if (size !== undefined) {
             setOverflow(size.overflow);
-            props.onContentHeight?.(followHeight(size.height, Date.now()));
+            const page = post.current;
+            followHeight(size.height, size.width, (height) => {
+              // A paused height can land after a crash or retry replaced the page it belongs to.
+              if (post.current === page) props.onContentHeight?.(height);
+            });
           }
         }}
       />

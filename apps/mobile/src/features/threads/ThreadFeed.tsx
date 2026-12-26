@@ -2383,7 +2383,7 @@ function renderFeedEntry(
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
-    readonly onHtmlRenderResize: (rowId: string) => void;
+    readonly onHtmlRenderResize: (rowId: string, touchedAt: number) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -2538,7 +2538,7 @@ function renderFeedEntry(
         threadId={props.threadId}
         render={entry.render}
         frameWidth={props.contentWidth}
-        onReaderResize={() => props.onHtmlRenderResize(entry.id)}
+        onReaderResize={(touchedAt) => props.onHtmlRenderResize(entry.id, touchedAt)}
         iconColor={iconSubtleColor}
       />
     );
@@ -4654,6 +4654,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const autoLoadThreadKeyRef = useRef(feedThreadKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
   const isDraggingRef = useRef(false);
+  const dragStartedAtRef = useRef(0);
   const keyboardDismissDragOriginRef = useRef<number | null>(null);
   const reflowScrollPendingRef = useRef(false);
   const reflowSettleFrameRef = useRef<number | null>(null);
@@ -5309,7 +5310,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }));
   };
 
-  const onHtmlRenderResize = useStableCallback((rowId: string) => {
+  const onHtmlRenderResize = useStableCallback((rowId: string, touchedAt: number) => {
+    // The touch became a scroll, which anchoring the row would fight.
+    if (dragStartedAtRef.current >= touchedAt) return;
     listRef.current?.cancelScroll();
     listRef.current?.anchorVisibleContent({ key: rowId });
   });
@@ -5377,7 +5380,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // after the commit that hands it rows at the new geometry; clearing earlier
   // re-caches old sizes.
   const { textSizeKey } = workRowSizing;
-  const hasHtmlRenders = presentedFeed.some((entry) => entry.type === "html-render");
   const previousRowGeometry = useRef({ textSizeKey, contentWidth, gapRowsKey });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears LegendList size caches after the commit that brings new row geometry
   useLayoutEffect(() => {
@@ -5411,11 +5413,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         );
       }
     }
-    if (
-      previous.textSizeKey !== textSizeKey ||
-      previous.gapRowsKey !== gapRowsKey ||
-      hasHtmlRenders
-    ) {
+    if (previous.textSizeKey !== textSizeKey || previous.gapRowsKey !== gapRowsKey) {
       list?.clearCaches({ mode: "sizes" });
     }
     if (list && reflowAnchor) {
@@ -5434,7 +5432,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }, [
     textSizeKey,
     contentWidth,
-    hasHtmlRenders,
     gapRowsKey,
     listRef,
     previousRowGeometry,
@@ -5652,6 +5649,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              dragStartedAtRef.current = Date.now();
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y

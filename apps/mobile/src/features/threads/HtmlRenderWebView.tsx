@@ -224,7 +224,11 @@ export function HtmlRenderWebView(props: {
           const size = props.nested ? readHtmlRenderNativeSize(message) : undefined;
           if (size !== undefined) {
             setOverflow(size.overflow);
-            props.onContentHeight?.(followHeight(size.height, Date.now()));
+            const page = webView.current;
+            followHeight(size.height, size.width, (height) => {
+              // A paused height can land after a crash or retry replaced the page it belongs to.
+              if (webView.current === page) props.onContentHeight?.(height);
+            });
           }
         }}
       />
@@ -279,7 +283,7 @@ export function ThreadHtmlRender(props: {
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
   /** Runs before the page takes a new height after a touch, so the chat can hold its place. */
-  readonly onReaderResize: () => void;
+  readonly onReaderResize: (touchedAt: number) => void;
   readonly iconColor: ColorValue;
 }) {
   const gt = useGT();
@@ -294,8 +298,8 @@ export function ThreadHtmlRender(props: {
       contentHeight !== undefined &&
       next !== contentHeight
     ) {
+      props.onReaderResize(touchedAt.current);
       touchedAt.current = 0;
-      props.onReaderResize();
     }
     setContentHeight(next);
   };
