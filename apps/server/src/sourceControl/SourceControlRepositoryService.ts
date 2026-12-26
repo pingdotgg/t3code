@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
@@ -39,6 +40,7 @@ import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -164,19 +166,25 @@ function publishPushFailureDetail(input: {
   readonly remoteName: string;
   readonly remoteUrl: string;
   readonly reason: GitCommandFailureReason | undefined;
+  readonly sshFailed: boolean;
 }): string {
   const created = `Created ${input.urls.nameWithOwner} and added it as remote "${input.remoteName}", but the push failed`;
   const switchToHttps = `git remote set-url ${input.remoteName} ${input.urls.url}`;
-  const usesSsh = input.remoteUrl === input.urls.sshUrl;
+  const usesSsh = cloneUrlProtocol(input.remoteUrl) === "ssh";
   switch (input.reason) {
     case "authentication_failed":
+      if (input.sshFailed) {
+        return `${created} because SSH failed and Git could not authenticate with the HTTPS address either. Add an SSH key to your account or check your Git credentials, then try again.`;
+      }
       return usesSsh
         ? `${created} because SSH authentication was rejected. Add an SSH key to your account, or switch the remote to HTTPS with "${switchToHttps}", then push again.`
         : `${created} because Git could not authenticate. Check your Git credentials, then push again.`;
     case "host_key_unverified":
       return `${created} because the host's SSH key is not trusted yet. Verify it by connecting once with ssh, or switch the remote to HTTPS with "${switchToHttps}", then push again.`;
     default:
-      return `${created}. Fix the problem, then push again.`;
+      return input.sshFailed
+        ? `${created} because SSH failed and Git could not push to the HTTPS address either. Fix the problem, then try again.`
+        : `${created}. Fix the problem, then push again.`;
   }
 }
 
@@ -592,6 +600,13 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // Repositories publish created but has not pushed to yet, keyed by the whole request. The remote
+  // is missing until Git has accepted it.
+  const unpushedRepositories = new Map<
+    string,
+    { readonly urls: SourceControlRepositoryCloneUrls; readonly remoteName: string | undefined }
+  >();
+
   const publishRepository = Effect.fn("SourceControlRepositoryService.publishRepository")(
     function* (input: SourceControlPublishRepositoryInput) {
       const providerKind = yield* ensureConcreteProvider({
@@ -599,18 +614,135 @@ export const make = Effect.gen(function* () {
         provider: input.provider,
       });
       const provider = yield* providers.get(providerKind);
-      const urls = yield* provider.createRepository({
-        cwd: input.cwd,
-        repository: input.repository.trim(),
-        visibility: input.visibility,
-        ...(input.expectedHost ? { expectedHost: input.expectedHost } : {}),
-      });
+      const repository = input.repository.trim();
+      const attemptKey = [
+        providerKind,
+        input.cwd,
+        repository,
+        input.visibility,
+        input.expectedHost ?? "",
+      ].join("\0");
+      const unpushed = unpushedRepositories.get(attemptKey);
+      const created = yield* provider
+        .createRepository({
+          cwd: input.cwd,
+          repository,
+          visibility: input.visibility,
+          ...(input.expectedHost ? { expectedHost: input.expectedHost } : {}),
+        })
+        .pipe(
+          Effect.matchEffect({
+            onSuccess: (urls) => Effect.succeed({ urls, remoteName: undefined }),
+            // The name is taken by the repository an earlier try created. Any other repository
+            // may be someone else's or public, so only that one is pushed to.
+            onFailure: Effect.fnUntraced(function* (createError) {
+              // Before reading the error: some hosts explain a taken name to the user, and GitLab
+              // cannot confirm its host once the earlier try has added the remote. One that was made
+              // again and is not private as asked is not the remembered one.
+              if (Predicate.hasProperty(createError.cause, "repositoryCreated")) {
+                unpushedRepositories.delete(attemptKey);
+              } else if (unpushed !== undefined) return unpushed;
+              if (SourceControlProvider.userFacingSourceControlDetail(createError.cause)) {
+                return yield* createError;
+              }
+              const existing = yield* provider
+                .getRepositoryCloneUrls({ cwd: input.cwd, repository })
+                .pipe(Effect.mapError(() => createError));
+              return yield* new SourceControlRepositoryError({
+                operation: "publishRepository",
+                provider: providerKind,
+                detail: `${existing.nameWithOwner} already exists. Choose another name, or check who can see it before you push to it yourself.`,
+                cause: createError,
+              });
+            }),
+          }),
+        );
+      const { urls } = created;
       const remoteUrl = selectRemoteUrl(urls, input.protocol);
-      const remoteName = yield* git.ensureRemote({
-        cwd: input.cwd,
-        preferredName: input.remoteName?.trim() || "origin",
-        url: remoteUrl,
+      // Git can refuse the remote's name, and the next try has to go on from here.
+      unpushedRepositories.set(attemptKey, created);
+      const remoteName =
+        created.remoteName ??
+        (yield* git.ensureRemote({
+          cwd: input.cwd,
+          preferredName: input.remoteName?.trim() || "origin",
+          url: remoteUrl,
+        }));
+      unpushedRepositories.set(attemptKey, { urls, remoteName });
+
+      // Makes a push to the remote go only to this repository, over the protocol of `url`, or fails
+      // and leaves the remote as it was.
+      const pointRemoteAt = Effect.fn("SourceControlRepositoryService.pointRemoteAt")(function* (
+        url: string,
+        stopped: string,
+      ) {
+        const notSet = (cause?: unknown) =>
+          new SourceControlRepositoryError({
+            operation: "publishRepository",
+            provider: providerKind,
+            detail: `${stopped} because the remote "${remoteName}" could not be set to only ${url}. Check the addresses with "git config --show-origin --get-regexp url", then try again.`,
+            cause,
+          });
+        const run = (
+          args: ReadonlyArray<string>,
+          options?: Pick<GitVcsDriver.ExecuteGitInput, "allowNonZeroExit" | "writesSharedConfig">,
+        ) =>
+          git
+            .execute({
+              operation: "SourceControlRepositoryService.publishRepository.pointRemoteAt",
+              cwd: input.cwd,
+              args,
+              // Only `git config` honors GIT_CONFIG; a push reads the full config stack.
+              env: { GIT_CONFIG: undefined },
+              ...options,
+            })
+            .pipe(Effect.mapError(notSet));
+        // The repository key leaves these out, but another port can be another server, and Git
+        // sends an ssh:// query or fragment as part of the path.
+        const suffixOf = (address: string) => {
+          const parsed = URL.parse(address);
+          return parsed ? `${parsed.search}${parsed.hash}` : "";
+        };
+        const key = (address: string) =>
+          `${sourceControlDefinitions.repositoryKeyFromRemote(address)}:${URL.parse(address)?.port ?? ""}${suffixOf(address)}`;
+        const pathOf = (address: string) => {
+          const path = parseGitRemoteRepository(address, { keepGitSuffix: true })?.path;
+          return path === undefined ? undefined : path + suffixOf(address);
+        };
+        const allowed = [urls.url, urls.sshUrl].map(key);
+        for (const address of [urls.url, urls.sshUrl]) {
+          // A user's `insteadOf` rule may name a host alias or a mirror, but no other repository.
+          const { stdout } = yield* run(["ls-remote", "--get-url", "--", address]);
+          const path = pathOf(stdout);
+          if (path !== undefined && path === pathOf(address)) allowed.push(key(stdout));
+        }
+        // Git answers with rewrite rules and included files applied, one line for each address.
+        const checkPushes = run(["remote", "get-url", "--push", "--all", "--", remoteName]).pipe(
+          Effect.map(({ stdout }) => stdout.replace(/\r?\n$/, "").split(/\r?\n/)),
+          Effect.filterOrFail(
+            (addresses) => addresses.every((address) => allowed.includes(key(address))),
+            () => notSet(),
+          ),
+        );
+
+        const protocol = cloneUrlProtocol(url);
+        const addresses = yield* checkPushes;
+        if (addresses.every((address) => cloneUrlProtocol(address) === protocol)) return;
+        // A push address of its own wins over a new URL, and even an empty one can be what keeps
+        // pushes away from another address. Git exits with 1 only when there is none.
+        const pushUrl = yield* run(["config", "--get-all", `remote.${remoteName}.pushurl`], {
+          allowNonZeroExit: true,
+        });
+        if (pushUrl.exitCode !== 1) return yield* notSet();
+        const previous = yield* run(["config", "-z", "--local", `remote.${remoteName}.url`]);
+        const setUrl = (value: string) =>
+          run(["remote", "set-url", "--", remoteName, value], { writesSharedConfig: true });
+        yield* setUrl(url).pipe(
+          Effect.andThen(checkPushes),
+          Effect.onError(() => Effect.ignore(setUrl(previous.stdout.slice(0, -1)))),
+        );
       });
+      if (unpushed !== undefined) yield* pointRemoteAt(remoteUrl, "Nothing was pushed");
 
       // Empty repos cannot push HEAD; report partial success because the remote already exists.
       const hasCommits = yield* git
@@ -624,6 +756,7 @@ export const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => false),
         );
       if (!hasCommits) {
+        unpushedRepositories.delete(attemptKey);
         const details = yield* git.statusDetails(input.cwd).pipe(Effect.orElseSucceed(() => null));
         return {
           repository: toRepositoryInfo(providerKind, urls),
@@ -634,7 +767,7 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      const push = (pushUrl: string) =>
+      const push = (pushUrl: string, sshFailed = false) =>
         git.pushCurrentBranch(input.cwd, null, { remoteName }).pipe(
           Effect.map((result) => ({ branch: result.branch, remoteUrl: pushUrl })),
           Effect.mapError(
@@ -647,6 +780,7 @@ export const make = Effect.gen(function* () {
                   remoteName,
                   remoteUrl: pushUrl,
                   reason: cause.reason,
+                  sshFailed,
                 }),
                 cause,
               }),
@@ -655,23 +789,19 @@ export const make = Effect.gen(function* () {
 
       // Like clone, an auto-selected SSH remote switches to HTTPS when SSH is refused;
       // otherwise the remote keeps failing every later fetch and push.
-      const canSwitchToHttps = input.protocol !== "ssh" && remoteUrl === urls.sshUrl;
+      // Some hosts have only one address, which both URLs name.
+      const canSwitchToHttps = input.protocol !== "ssh" && remoteUrl !== urls.url;
       const pushed = yield* push(remoteUrl).pipe(
         Effect.catchIf(
           (error) => canSwitchToHttps && isSshRejection(error),
-          (sshError) =>
-            git
-              .execute({
-                operation: "SourceControlRepositoryService.publishRepository.switchToHttps",
-                cwd: input.cwd,
-                args: ["remote", "set-url", remoteName, urls.url],
-              })
-              .pipe(
-                Effect.mapError(() => sshError),
-                Effect.andThen(push(urls.url)),
-              ),
+          () =>
+            pointRemoteAt(
+              urls.url,
+              `Created ${urls.nameWithOwner}, but SSH failed and HTTPS was not tried`,
+            ).pipe(Effect.andThen(push(urls.url, true))),
         ),
       );
+      unpushedRepositories.delete(attemptKey);
 
       return {
         repository: toRepositoryInfo(providerKind, urls),

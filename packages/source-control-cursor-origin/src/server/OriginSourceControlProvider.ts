@@ -293,6 +293,7 @@ export const make = Effect.gen(function* () {
         );
         // Origin creates repositories internal (visible to the whole team) and only takes a
         // visibility on update, so the repository is made private straight after.
+        const notPrivate = `Created ${owner}/${name}, but could not make it private, so your Cursor team can still see it. Set it to private on cursor.com.`;
         const madePrivate = yield* cli
           .api(
             {
@@ -318,7 +319,9 @@ export const make = Effect.gen(function* () {
                   cwd: input.cwd,
                   reason: cause.reason,
                   ...(cause.retryAt === undefined ? {} : { retryAt: cause.retryAt }),
-                  detail: `Created ${owner}/${name}, but could not make it private, so your Cursor team can still see it. Set it to private on cursor.com.`,
+                  detail: notPrivate,
+                  userFacingDetail: notPrivate,
+                  repositoryCreated: true,
                   cause,
                 }),
             ),

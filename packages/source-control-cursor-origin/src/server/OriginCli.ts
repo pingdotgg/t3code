@@ -41,6 +41,8 @@ export class OriginCliError extends Schema.TaggedError<OriginCliError>()("Origin
   cwd: Schema.String,
   detail: Schema.String,
   userFacingDetail: Schema.optional(Schema.String),
+  /** Creating failed only after the repository existed, so it is not as the user asked. */
+  repositoryCreated: Schema.optional(Schema.Literal(true)),
   reason: Schema.Literals([
     "missing-tool",
     "unauthenticated",
