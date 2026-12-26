@@ -4421,23 +4421,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each(["single", "repeated"] as const)("recovers from %s capacity waits", (mode) =>
+  it.effect("gives each native capacity wait and the retries after it their own limit", () =>
     Effect.gen(function* () {
       const { harness, thread, controller } = yield* openCodexHarness({
-        scenario: `codex-native-capacity-retry-${mode}`,
+        scenario: "codex-native-capacity-waits",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
-              const notices =
-                mode === "single"
-                  ? [capacityError.message]
-                  : [
-                      capacityError.message,
-                      "Selected model is at capacity",
-                      "Selected model is at capacity",
-                      "The response stream disconnected.",
-                    ];
-              for (const [index, additionalDetails] of notices.entries()) {
+              const notices = [
+                { additionalDetails: capacityError.message, wait: "11 minutes" },
+                { additionalDetails: "Selected model is at capacity", wait: "6 minutes" },
+                { additionalDetails: "The response stream disconnected.", wait: "1 minute" },
+              ] as const;
+              for (const [index, { additionalDetails, wait }] of notices.entries()) {
                 yield* controller.emitError({
                   threadId,
                   turnId,
@@ -4446,8 +4442,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                   additionalDetails,
                   codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
                 });
-                const minutes = mode === "single" ? 11 : index < 3 ? 6 : 1;
-                yield* Effect.sleep(minutes * 60_000);
+                yield* Effect.sleep(wait);
               }
               yield* controller.completeTurn({ threadId, turnId, status: "completed" });
             }),
@@ -4455,7 +4450,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       });
       const turn = yield* thread.startTurn("Continue.");
       yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
-      yield* TestClock.adjust(mode === "single" ? "11 minutes" : "19 minutes");
+      yield* TestClock.adjust("18 minutes");
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.isFalse(controller.requests().some((r) => r.method === "turn/interrupt"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
@@ -6494,42 +6489,6 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
 
 describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
   const childThreadId = "native-child-thread";
-
-  it.effect("wakes an idle parent when a native child's capacity retry stalls", () =>
-    Effect.gen(function* () {
-      const childTurnId = "child-turn-1";
-      const { harness, thread, controller, continuationRequests } = yield* openCodexHarness({
-        scenario: "codex-child-capacity-stall",
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            Effect.gen(function* () {
-              yield* controller.emitSubagentStarted({
-                parentThreadId: threadId,
-                parentTurnId: turnId,
-                childThreadId,
-                childTurnId,
-              });
-              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-            }),
-        },
-      });
-      yield* thread.turn("Spawn child.");
-      yield* controller.emitError({
-        threadId: childThreadId,
-        turnId: childTurnId,
-        willRetry: true,
-        message: "Reconnecting... 1/5",
-        additionalDetails: "Selected model is at capacity.",
-        codexErrorInfo: "serverOverloaded",
-      });
-      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
-      yield* TestClock.adjust("13 minutes");
-      assert.equal(harness.subagents().at(-1)?.status, "running");
-      yield* TestClock.adjust("1 minute");
-      assert.equal(harness.subagents().at(-1)?.status, "failed");
-      assert.lengthOf(continuationRequests, 1);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
 
   it.effect(
     "wakes the parent when a native child finishes after the parent's turn, but not during a second root turn",

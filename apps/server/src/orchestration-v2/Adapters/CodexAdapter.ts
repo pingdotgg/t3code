@@ -1650,6 +1650,7 @@ interface ActiveCodexProviderRetry {
   readonly errorInfo?: CodexErrorInfo | null;
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
+  // Null while Codex waits for model capacity, which has its own limit per notice.
   readonly ordinaryRetryStartedAt: DateTime.Utc | null;
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinal: number;
@@ -6829,7 +6830,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const itemOrdinal =
               previous?.itemOrdinal ??
               (yield* resolveItemOrdinal(context, codexFailureItemKey(context)));
-            const ordinaryRetryStartedAt = previous?.ordinaryRetryStartedAt ?? updatedAt;
             const waitingForCapacity =
               code === "serverOverloaded" ||
               (code === "responseStreamDisconnected" &&
@@ -6848,7 +6848,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               retry,
               failure,
               startedAt: previous?.startedAt ?? updatedAt,
-              ordinaryRetryStartedAt: waitingForCapacity ? null : ordinaryRetryStartedAt,
+              ordinaryRetryStartedAt: waitingForCapacity
+                ? null
+                : (previous?.ordinaryRetryStartedAt ?? updatedAt),
               itemOrdinal,
             };
             yield* Ref.update(providerRetries, (current) => {
