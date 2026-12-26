@@ -3308,11 +3308,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...decline("per_later"),
           execOk(),
         ]),
+        ...activeSeq(),
+        ...req(
+          "message.list",
+          { sessionID: CHILD, order: "desc", limit: "100" },
+          { data: [idleMsg("msg_idle_later", "failed", 9)], cursor: { next: "older" } },
+        ),
+        ...req(
+          "message.list",
+          { sessionID: CHILD, limit: "100", cursor: "older" },
+          {
+            data: [
+              idleMsg("msg_idle_first", "succeeded", 3),
+              {
+                id: "msg_answer",
+                time: { created: 2 },
+                type: "assistant",
+                agent: "build",
+                model: defaultModel,
+                content: [{ type: "text", text: "CHILD_OK" }],
+              },
+            ],
+            cursor: {},
+          },
+        ),
       ]);
       const thread = yield* harness.ensureThread({
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
       assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      const outcome = yield* harness.session.subagentOutcome!({
+        providerThread: thread.currentProviderThread(),
+        subagentId: NodeId.make("node:leftover"),
+        nativeThreadId: CHILD,
+        startedAt: DateTime.makeUnsafe(1),
+      });
+      assert.deepInclude(outcome, { status: "completed", result: "CHILD_OK" });
     }),
   );
 
