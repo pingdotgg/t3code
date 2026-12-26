@@ -64,6 +64,21 @@ const appLayer = (page: string, options: Parameters<typeof makeBrowserApp>[0] = 
     ),
   ).pipe(Layer.merge(ImageLightbox.layer), Layer.provideMerge(makeBrowserApp(options)));
 
+// The frame mounts once its page's address resolves, so it lands after the mount returns.
+const insertedFrame = (root: ParentNode, selector = "iframe") =>
+  Effect.callback<HTMLIFrameElement>((resume) => {
+    const found = root.querySelector<HTMLIFrameElement>(selector);
+    if (found !== null) return resume(Effect.succeed(found));
+    const observer = new MutationObserver(() => {
+      const frame = root.querySelector<HTMLIFrameElement>(selector);
+      if (frame === null) return;
+      observer.disconnect();
+      resume(Effect.succeed(frame));
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return Effect.sync(() => observer.disconnect());
+  });
+
 const mountRender = (page: string, attachmentId = "render-1") =>
   Effect.gen(function* () {
     const container = yield* Effect.acquireRelease(
@@ -149,11 +164,11 @@ it.live(
     Effect.scoped(
       Effect.gen(function* () {
         yield* mountRender(measuredPage, "render-reveal");
-        const frame = () => document.querySelector<HTMLIFrameElement>("iframe[title='Report']");
-        expect(frame()?.classList.contains("opacity-0")).toBe(true);
+        const frame = yield* insertedFrame(document.body, "iframe[title='Report']");
+        expect(frame.classList.contains("opacity-0")).toBe(true);
         yield* Effect.promise(() =>
           expectElement
-            .poll(() => frame()?.classList.contains("opacity-0"), { timeout: 10_000 })
+            .poll(() => frame.classList.contains("opacity-0"), { timeout: 10_000 })
             .toBe(false),
         );
       }),
@@ -208,7 +223,7 @@ it.live(
         yield* Layer.build(BrowserHost.mount(SelectionHost, {}, container)).pipe(
           Effect.provide(services),
         );
-        expect(document.querySelector("iframe")?.src).toContain(HTML_RENDER_SELECTION_PARAM);
+        expect((yield* insertedFrame(container)).src).toContain(HTML_RENDER_SELECTION_PARAM);
         yield* Effect.promise(() =>
           page
             .frameLocator(page.getByTitle("Report"))
