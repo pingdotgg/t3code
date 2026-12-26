@@ -92,8 +92,17 @@ export const processOutput = (
 const TRUNCATION_MARKER = "\n\n[truncated]";
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 
-const collectText = <E>(stream: Stream.Stream<Uint8Array, E>, maxBytes: number, marker: string) =>
-  Stream.runCollect(stream).pipe(
+const collectText = <E>(
+  stream: Stream.Stream<Uint8Array, E>,
+  maxBytes: number,
+  marker: string,
+  onChunk?: (chunk: Uint8Array) => void,
+) =>
+  Stream.runCollect(
+    onChunk === undefined
+      ? stream
+      : stream.pipe(Stream.tap((chunk) => Effect.sync(() => onChunk(chunk)))),
+  ).pipe(
     Effect.map((chunks) => {
       const bytes = Buffer.concat(Array.from(chunks));
       const truncated = bytes.byteLength > maxBytes;
@@ -131,16 +140,8 @@ const runForReal = (
     );
     const [stdout, stderr] = yield* Effect.all(
       [
-        collectText(
-          input.onStdoutChunk === undefined
-            ? child.stdout
-            : child.stdout.pipe(
-                Stream.tap((chunk) => Effect.sync(() => input.onStdoutChunk?.(chunk))),
-              ),
-          maxBytes,
-          marker,
-        ),
-        collectText(child.stderr, maxBytes, marker),
+        collectText(child.stdout, maxBytes, marker, input.onStdoutChunk),
+        collectText(child.stderr, maxBytes, marker, input.onStderrChunk),
         input.stdin === undefined
           ? Effect.void
           : Stream.run(Stream.encodeText(Stream.make(input.stdin)), child.stdin),

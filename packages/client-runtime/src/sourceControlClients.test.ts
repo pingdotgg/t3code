@@ -41,6 +41,7 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
     for (const url of [
       "https://cursor.com/codebase/Acme.Team/Web-App/pull/42",
       "http://www.cursor.com/codebase/Acme.Team/Web-App/pull/42/files?w=1#diff",
+      "https://cursor.com/origin/Acme.Team/Web-App/pull/42",
     ]) {
       expect(parse(url), url).toEqual({
         host: "origin.cursor.com",
