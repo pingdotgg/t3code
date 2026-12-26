@@ -39,7 +39,7 @@ import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshot
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NetService from "@t3tools/shared/Net";
-import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope, exitSignalFromCause } from "@t3tools/shared/AgentScope";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -751,8 +751,8 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
       Effect.forkIn(runtimeScope),
     );
 
-    const exitFiber = yield* child.exitCode.pipe(
-      Effect.flatMap((code) =>
+    const exitFiber = yield* Effect.result(child.exitCode).pipe(
+      Effect.flatMap((exited) =>
         Effect.gen(function* () {
           // Allow trailing diagnostics to drain, but descendants can keep pipes open.
           const drained = yield* Fiber.joinAll([stdoutFiber, stderrFiber]).pipe(
@@ -763,7 +763,13 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           }
           const stdout = (yield* Ref.get(stdoutRef)) ?? "";
           const stderr = (yield* Ref.get(stderrRef)) ?? "";
-          const exitCode = Number(code);
+          // A process ended by a signal has no exit code: reading it fails.
+          const signal = Result.isFailure(exited) ? exitSignalFromCause(exited.failure) : undefined;
+          const status = Result.isSuccess(exited)
+            ? `code: ${String(exited.success)}`
+            : signal
+              ? `signal: ${signal}`
+              : "no exit code";
           const reason = classifyStartupExit(stderr);
           yield* Deferred.fail(
             readyDeferred,
@@ -771,13 +777,15 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
               operation: "startOpenCodeServerProcess",
               ...(reason ? { reason } : {}),
               detail: [
-                `OpenCode server exited before startup completed (code: ${String(exitCode)}).`,
+                `OpenCode server exited before startup completed (${status}).`,
                 stdout.trim() ? `stdout:\n${stdout.trim()}` : null,
                 stderr.trim() ? `stderr:\n${stderr.trim()}` : null,
               ]
                 .filter(Boolean)
                 .join("\n\n"),
-              cause: { exitCode, stdout, stderr },
+              cause: Result.isSuccess(exited)
+                ? { exitCode: Number(exited.success), stdout, stderr }
+                : exited.failure,
             }),
           ).pipe(Effect.ignore);
         }),
