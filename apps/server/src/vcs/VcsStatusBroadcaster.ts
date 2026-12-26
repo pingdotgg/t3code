@@ -227,6 +227,11 @@ interface ActiveHeadWatcher {
   readonly subscriberCount: number;
 }
 
+interface InitialRefs {
+  /** Emptied by the poll that reads it, so the long-lived loop does not keep the snapshot. */
+  refs: string | null;
+}
+
 /** Remote reads one HEAD watch owes after its local reads; equal counts mean none is owed. */
 interface CheckedOutRemoteReads {
   requested: number;
@@ -679,7 +684,10 @@ export const make = Effect.gen(function* () {
     );
 
   const getOrLoadLocalStatusUnlocked = Effect.fn("VcsStatusBroadcaster.getOrLoadLocalStatus")(
-    function* (cwd: string, options?: { readonly reload?: boolean }) {
+    function* (
+      cwd: string,
+      options?: { readonly reload?: boolean; readonly initialRefs?: InitialRefs },
+    ) {
       const watch = yield* readyHeadWatch(cwd);
       const generation = headGenerations.get(cwd);
       const confirm = <A>(value: A) => {
@@ -700,14 +708,23 @@ export const make = Effect.gen(function* () {
         yield* workflow.invalidateLocalStatus(cwd);
         return confirm(yield* loadLocalStatus(cwd, { publish: true }));
       }
-      // GitManager can still hold totals read before this caller asked for fresh ones.
-      if (options?.reload) yield* workflow.invalidateLocalStatus(cwd);
+      // GitManager can still hold totals read before this caller asked for fresh ones, and a
+      // recorded snapshot must precede a read that comes from git rather than its short cache.
+      if (options?.reload || options?.initialRefs) yield* workflow.invalidateLocalStatus(cwd);
+      if (options?.initialRefs) {
+        // The poller compares this against its own stamp, so it must be a poll stamp, taken before the read.
+        const branch = yield* workflow.currentBranch(cwd);
+        options.initialRefs.refs =
+          (yield* workflow.readStatusPoll(cwd, branch, false))?.inputStamp ?? null;
+      }
       return confirm(yield* loadLocalStatus(cwd));
     },
   );
 
-  const getOrLoadLocalStatus = (cwd: string, options?: { readonly reload?: boolean }) =>
-    localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd, options));
+  const getOrLoadLocalStatus = (
+    cwd: string,
+    options?: { readonly reload?: boolean; readonly initialRefs?: InitialRefs },
+  ) => localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd, options));
 
   const getStatusParts = Effect.fn("VcsStatusBroadcaster.getStatusParts")(function* (cwd: string) {
     const cached = yield* getCachedStatus(cwd);
@@ -742,10 +759,16 @@ export const make = Effect.gen(function* () {
     );
   }, Effect.scoped);
 
+  const requestLocalRefresh = (cwd: string) => {
+    const requestedAt = (localRefreshRequests.get(cwd) ?? 0) + 1;
+    localRefreshRequests.set(cwd, requestedAt);
+    return requestedAt;
+  };
+
+  // `earlierRequest` lets a caller that learned of a change earlier share any read started since.
   const refreshLocalStatusCore = Effect.fn("VcsStatusBroadcaster.refreshLocalStatusCore")(
-    function* (cwd: string) {
-      const requestedAt = (localRefreshRequests.get(cwd) ?? 0) + 1;
-      localRefreshRequests.set(cwd, requestedAt);
+    function* (cwd: string, earlierRequest?: number) {
+      const requestedAt = earlierRequest ?? requestLocalRefresh(cwd);
       return yield* localRefreshLocks.withLock(
         cwd,
         Effect.gen(function* () {
@@ -768,12 +791,11 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const refreshLocalStatus: VcsStatusBroadcaster["Service"]["refreshLocalStatus"] = Effect.fn(
-    "VcsStatusBroadcaster.refreshLocalStatus",
-  )(function* (rawCwd) {
-    const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
+  const refreshLocalStatusAndDivergence = Effect.fn(
+    "VcsStatusBroadcaster.refreshLocalStatusAndDivergence",
+  )(function* (cwd: string, earlierRequest?: number) {
     upstreamReads.delete(cwd);
-    const local = yield* refreshLocalStatusCore(cwd);
+    const local = yield* refreshLocalStatusCore(cwd, earlierRequest);
     let cached = yield* getCachedStatus(cwd);
     // Divergence is local Git data; a slow forge lookup must not delay turn-end updates.
     for (let reads = 0; reads < 3 && cached?.remote?.value?.hasUpstream; reads += 1) {
@@ -801,6 +823,12 @@ export const make = Effect.gen(function* () {
       break;
     }
     return local;
+  });
+
+  const refreshLocalStatus: VcsStatusBroadcaster["Service"]["refreshLocalStatus"] = Effect.fn(
+    "VcsStatusBroadcaster.refreshLocalStatus",
+  )(function* (rawCwd) {
+    return yield* refreshLocalStatusAndDivergence(yield* withFileSystem(normalizeCwd(rawCwd)));
   });
 
   const readRemoteStatus = Effect.fn("VcsStatusBroadcaster.readRemoteStatus")(function* (
@@ -1044,9 +1072,10 @@ export const make = Effect.gen(function* () {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
     const localDone = yield* Deferred.make<void>();
     // Owned by the broadcaster so a client disconnecting mid-switch still leaves status correct.
-    yield* refreshLocalStatusCore(cwd).pipe(
+    yield* workflow.readStatusRefreshRefs(cwd).pipe(
+      Effect.tap(() => refreshLocalStatusCore(cwd)),
       Effect.ensuring(Deferred.succeed(localDone, undefined)),
-      Effect.andThen(refreshRemoteAndLocalTotals(cwd, rawCwd, null)),
+      Effect.flatMap((refs) => refreshRemoteAndLocalTotals(cwd, rawCwd, refs)),
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(broadcasterScope),
     );
@@ -1086,6 +1115,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     demandCwdsRef: Ref.Ref<ReadonlyMap<string, number>>,
     refreshImmediately: boolean,
+    initialRefs: InitialRefs,
   ) {
     const consecutiveFailuresRef = yield* Ref.make(0);
     const needsInitialRefreshRef = yield* Ref.make(refreshImmediately);
@@ -1137,6 +1167,11 @@ export const make = Effect.gen(function* () {
         return activeInterval;
       }
 
+      // The read made with this subscription vouches for the first attempt only; a failed
+      // attempt drops it, so the retry reads again.
+      const subscriptionRefs = initialRefs.refs;
+      initialRefs.refs = null;
+      if (subscriptionRefs !== null) yield* Ref.set(inputsAtLocalReadRef, subscriptionRefs);
       const exit = yield* refreshRemoteStatus(cwd, {
         refreshUpstream: !Duration.isZero(configuredInterval),
         policyCwds: [...demandCwds.keys()],
@@ -1153,6 +1188,7 @@ export const make = Effect.gen(function* () {
         });
         return activeInterval;
       }
+      if (subscriptionRefs !== null) yield* Ref.set(inputsAtLocalReadRef, null);
       yield* Ref.set(idleRef, { streak: 0, ticks: 0, activity: changes });
 
       const interruptionReasons = exit.cause.reasons.filter(Cause.isInterruptReason);
@@ -1208,6 +1244,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     demandCwd: string,
     refreshImmediately: boolean,
+    initialRefs: InitialRefs,
   ) {
     yield* SynchronizedRef.modifyEffect(pollersRef, (activePollers) => {
       const existing = activePollers.get(cwd);
@@ -1230,7 +1267,7 @@ export const make = Effect.gen(function* () {
 
       return Ref.make<ReadonlyMap<string, number>>(new Map([[demandCwd, 1]])).pipe(
         Effect.flatMap((demandCwds) =>
-          makeRemoteRefreshLoop(cwd, demandCwds, refreshImmediately).pipe(
+          makeRemoteRefreshLoop(cwd, demandCwds, refreshImmediately, initialRefs).pipe(
             Effect.forkIn(broadcasterScope),
             Effect.map((fiber) => {
               const nextPollers = new Map(activePollers);
@@ -1391,7 +1428,7 @@ export const make = Effect.gen(function* () {
   });
 
   const publishCheckedOutStatus = Effect.fn("VcsStatusBroadcaster.publishCheckedOutStatus")(
-    function* (cwd: string, remoteReads: CheckedOutRemoteReads) {
+    function* (cwd: string, remoteReads: CheckedOutRemoteReads, localRequestedAt: number) {
       if (!detailedSubscribers.has(cwd)) return;
       // Decided before the local read, which clears the remote of a branch that was left.
       if ((yield* getCachedStatus(cwd))?.remote || remoteReads.finished !== remoteReads.requested) {
@@ -1399,7 +1436,7 @@ export const make = Effect.gen(function* () {
         // A remote read starting now settles this request, so it must not reuse older details.
         upstreamReads.delete(cwd);
       }
-      yield* refreshLocalStatus(cwd);
+      yield* refreshLocalStatusAndDivergence(cwd, localRequestedAt);
     },
   );
 
@@ -1577,6 +1614,8 @@ export const make = Effect.gen(function* () {
             headGenerations.set(cwd, (headGenerations.get(cwd) ?? 0) + 1);
           }),
         ),
+        // Requested on arrival, so a checkout's own refresh that starts later also serves this move.
+        Stream.map(() => requestLocalRefresh(cwd)),
         // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
         // The watch runs in its own fiber so it closes when its directory goes, not after a refresh.
         (arrivals) =>
@@ -1586,11 +1625,13 @@ export const make = Effect.gen(function* () {
               Stream.fromQueue,
             ),
           ),
-        Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
+        Stream.tap(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
         // Each stage waits behind its own reads only: the branch, then local status, then the
         // remote, whose pull request lookup can take a second.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutStatus(cwd, remoteReads))),
+        Stream.mapEffect((requestedAt) =>
+          retryCheckedOutRef(cwd, publishCheckedOutStatus(cwd, remoteReads, requestedAt)),
+        ),
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
         Stream.runForEach(() => retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd, remoteReads))),
       );
@@ -1679,8 +1720,15 @@ export const make = Effect.gen(function* () {
         // Watch before reading so a checkout in between still publishes.
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         // Nothing reconciled index or worktree edits while no subscriber was open, so totals
-        // cached here or in GitManager may predate them.
-        const loadedLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
+        // cached here or in GitManager may predate them. A cached remote means no immediate poll,
+        // so nothing would use the recorded snapshot; otherwise a fresh load records it for that poll.
+        const initialRefs: InitialRefs = { refs: null };
+        const loadedLocal = yield* getOrLoadLocalStatus(cwd, {
+          reload: firstSubscriber,
+          ...(input.includeRemote !== false && (yield* getCachedStatus(cwd))?.remote == null
+            ? { initialRefs }
+            : {}),
+        });
         // Read the snapshot and the last published revision together: every earlier change is
         // already in this cache, so replaying it could only roll the snapshot back.
         const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => {
@@ -1693,10 +1741,13 @@ export const make = Effect.gen(function* () {
         const initialLocal = cachedStatus?.local?.value ?? loadedLocal;
         const initialRemote = cachedStatus?.remote?.value ?? null;
         if (input.includeRemote !== false) {
+          const refreshImmediately =
+            cachedStatus?.remote === null || cachedStatus?.remote === undefined;
           yield* retainRemotePoller(
             cwd,
             input.cwd,
-            cachedStatus?.remote === null || cachedStatus?.remote === undefined,
+            refreshImmediately,
+            refreshImmediately ? initialRefs : { refs: null },
           );
         }
         const release =
