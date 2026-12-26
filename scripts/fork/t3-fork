@@ -36,6 +36,7 @@ case "$1" in
   desktop)
     [ "$#" -eq 1 ] || fail 'Launch the AppImage without arguments.'
     [ -f "$T3CODE_HOME/userdata/desktop-settings.json" ] || fail 'Set up the private desktop preferences first.'
+    export T3CODE_ATTACH_LOCAL_SERVER=1
     export XDG_CONFIG_HOME="$T3CODE_HOME/config" XDG_DATA_HOME="$T3CODE_HOME/share" XDG_CACHE_HOME="$T3CODE_HOME/cache"
     exec "$T3CODE_HOME/Fork.AppImage" ;;
   serve)

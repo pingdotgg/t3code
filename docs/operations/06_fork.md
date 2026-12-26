@@ -73,9 +73,9 @@ systemctl --user cat t3code-fork.service
 ```bash
 systemctl --user start t3code-fork.service
 systemctl --user status t3code-fork.service
-~/.t3-fork/t3-fork pair
 ```
 
+- For a desktop build, start the service, then open `~/.t3-fork/t3-fork desktop`. On a setup without saved environments it checks the active server in the fork home and pairs automatically if the version and environment match. To connect manually or pair a local browser, run `~/.t3-fork/t3-fork pair`.
 - Wait for startup before pairing. Use one fresh link per client and a separate browser profile because cookies can cross ports. Name the fork with `~/.t3-fork/t3-fork environment name "Fork"`. Verify the selected environment before running an agent. The two hosts can still edit the same files and use the same provider accounts.
 - To start at login, run `systemctl --user enable t3code-fork.service`. See [lingering](../user/background-service.md#troubleshooting) for unattended operation. Use `systemctl --user edit t3code-fork.service` to add `Environment=T3_FORK_PORT=4774` under `[Service]`, then restart the fork unit. Check `journalctl --user -u t3code-fork.service -n 30` for errors. The unit discards stdout because foreground `serve` prints a credential.
 - Manage this unit with `systemctl --user`. The official `t3 service install` uses a single unit per user and can fetch an official runtime by version. The fork runs `serve` directly, bypassing the managed updater and `service.env`. The wrapper rejects `up`, bare `connect`, `service`, `install`, `uninstall`, `update` and home overrides. Never point Nightly at fork data or vice versa, even if version strings match.
@@ -84,6 +84,8 @@ systemctl --user status t3code-fork.service
 ### Reach the server from Android
 
 A loopback pairing URL works only on the host. With Connect configured at build time, run `~/.t3-fork/t3-fork connect link`, complete sign-in and run `systemctl --user restart t3code-fork.service`. Check `~/.t3-fork/t3-fork connect status` and sign in on the phone. Use `~/.t3-fork/t3-fork connect unlink` to disconnect just this host.
+
+To pair your own Tailscale devices without a QR code, use `~/.t3-fork/t3-fork pair --tailscale --tailscale-serve-port 8443 --auto-pair 3 --discover` on a trusted network. Choose a free port and the number of devices you want to admit. [Confirm each device](../user/remote-access.md#pair-your-own-devices-without-a-qr-code) before the window closes. The fork unit runs a foreground server, so use the wrapper’s `pair` command for this step.
 
 Alternatively, follow [Tailscale HTTPS setup](../user/remote-access.md#tailscale-https), check `tailscale serve status` and choose an unused HTTPS port. With both devices on your tailnet, run `~/.t3-fork/t3-fork pair --tailscale --tailscale-serve-port 8443`. Scan the QR **inside the intended app**. The route persists. Remove only this mapping with `tailscale serve --https=8443 --set-path=/ off` before reusing the port. Leave Nightly's existing mapping alone.
 

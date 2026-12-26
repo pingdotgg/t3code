@@ -61,6 +61,14 @@ describe("local service discovery", () => {
   it("accepts only loopback origins for the recorded service port", () => {
     const service = { pid: 1, port: 3773, serviceManaged: true, origin: "http://127.0.0.1:3773" };
     assert.equal(DesktopHomeOwner.serviceLoopbackOrigin(service), service.origin);
+    const standalone = { ...service, serviceManaged: false };
+    assert.equal(DesktopHomeOwner.serviceLoopbackOrigin(standalone, true), service.origin);
+    assert.isNull(
+      DesktopHomeOwner.serviceLoopbackOrigin(
+        { ...standalone, origin: "http://host.lan:3773" },
+        true,
+      ),
+    );
     for (const changes of [
       { serviceManaged: false },
       { port: 4773 },

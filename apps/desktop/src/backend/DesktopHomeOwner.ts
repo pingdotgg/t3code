@@ -113,8 +113,13 @@ const decodePairing = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.NonEmptyString })),
 );
 
-export function serviceLoopbackOrigin(owner: HomeOwner): string | null {
-  if (!owner.serviceManaged || owner.devUrl !== undefined || owner.port < 1 || owner.port > 65535) {
+export function serviceLoopbackOrigin(owner: HomeOwner, allowStandalone = false): string | null {
+  if (
+    (!owner.serviceManaged && !allowStandalone) ||
+    owner.devUrl !== undefined ||
+    owner.port < 1 ||
+    owner.port > 65535
+  ) {
     return null;
   }
   const ipv4 = `http://127.0.0.1:${owner.port}`;
@@ -129,7 +134,9 @@ export const prepareServicePairing = Effect.fn("DesktopHomeOwner.prepareServiceP
     if (environment.isDevelopment || !(yield* isHomeOwnershipLocked())) return false;
     const owner = Option.getOrNull(yield* readLiveHomeOwner());
     if (!owner) return false;
-    const host = serviceLoopbackOrigin(owner);
+    const env = yield* HostProcess.Environment;
+    const allowStandalone = !localEnabled && env.T3CODE_ATTACH_LOCAL_SERVER === "1";
+    const host = serviceLoopbackOrigin(owner, allowStandalone);
     if (!host) return false;
     const catalog = yield* (yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore).get;
     // A client-only install with a catalog has already chosen its connections. Respect removal.
@@ -156,7 +163,6 @@ export const prepareServicePairing = Effect.fn("DesktopHomeOwner.prepareServiceP
       owner.serverVersion !== descriptor.serverVersion
     )
       return false;
-    const env = yield* HostProcess.Environment;
     const issued = yield* Effect.tryPromise({
       try: (signal) =>
         execFile(
@@ -193,7 +199,11 @@ export const prepareServicePairing = Effect.fn("DesktopHomeOwner.prepareServiceP
     const pairing = decodePairing(issued.stdout);
     if (Option.isNone(pairing) || !(yield* isHomeOwnershipLocked())) return false;
     const current = Option.getOrNull(yield* readLiveHomeOwner());
-    if (!current || current.pid !== owner.pid || serviceLoopbackOrigin(current) !== host)
+    if (
+      !current ||
+      current.pid !== owner.pid ||
+      serviceLoopbackOrigin(current, allowStandalone) !== host
+    )
       return false;
     const state = yield* DesktopState.DesktopState;
     yield* Ref.set(state.hostServicePairing, {
