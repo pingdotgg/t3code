@@ -410,6 +410,7 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
 
           const setup = yield* materializeCodexShadowHome(layout).pipe(
             Effect.provideService(FileSystem.FileSystem, blockingFileSystem),
+            Effect.provideService(HostProcess.Platform, "linux"),
             Effect.forkChild,
           );
           yield* Deferred.await(renameStarted);
@@ -534,7 +535,9 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const layout = yield* resolveCodexHomeLayout(
             decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
           );
-          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
 
           // Codex adds new entries to both homes after the first setup.
           yield* writeTextFile(path.join(sharedHome, "memories_v2.lock"), "shared lock");
@@ -542,8 +545,12 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           yield* writeTextFile(path.join(sharedHome, "memories_v2", ".git", "HEAD"), "shared");
           yield* writeTextFile(path.join(shadowHome, "memories_v2", ".git", "HEAD"), "shadow");
 
-          yield* materializeCodexShadowHome(layout);
-          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+          );
 
           const runs = yield* listConflictRuns(shadowHome);
           expect(runs).toHaveLength(1);
@@ -594,6 +601,10 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             });
           const failingFileSystem = FileSystem.FileSystem.of({
             ...fileSystem,
+            readDirectory: (directory, options) =>
+              directory === sharedHome
+                ? Effect.succeed(["cache.json", "notes.json", "config.toml"])
+                : fileSystem.readDirectory(directory, options),
             rename: (fromPath, toPath) =>
               fromPath === path.join(shadowHome, "notes.json")
                 ? Effect.fail(failure("rename"))
