@@ -2051,12 +2051,15 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       const followUp = resumeSource ?? run;
-      const opensThread =
-        followUp.ordinal === 1 &&
+      const opensConversation =
+        (followUp.ordinal === 1 ||
+          (session.prefersMessageReferences === true &&
+            followUp.freshContext === true &&
+            providerMessage.scheduledTaskId !== undefined)) &&
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const promptMessage = withMessageReferences(providerMessage, session, opensConversation);
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,

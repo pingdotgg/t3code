@@ -1,4 +1,6 @@
 import { expect, it } from "@effect/vitest";
+import * as Tool from "effect/ai/Tool";
+import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
@@ -13,4 +15,10 @@ it("refuses a t3_thread_update whose fields do not fit its action", () => {
   expect(Exit.isSuccess(decode({ action: "rename", title: "New", environmentId: undefined }))).toBe(
     true,
   );
+});
+
+it("lets Codex read a referenced prompt without an approval below Full access", () => {
+  const { annotations } = OrchestratorToolkit.tools.t3_thread_read;
+  expect(Context.get(annotations, Tool.Destructive)).toBe(false);
+  expect(Context.get(annotations, Tool.OpenWorld)).toBe(false);
 });
