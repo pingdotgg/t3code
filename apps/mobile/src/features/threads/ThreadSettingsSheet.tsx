@@ -1,3 +1,4 @@
+import { nextRuntimeMode } from "@t3tools/client-runtime/state/models";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -1343,7 +1344,7 @@ export function ExistingThreadSettingsRouteScreen({
         rememberModelOptions(selection);
         updateModelSelection(selection);
       }}
-      runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
+      runtimeMode={threadDraftSettings.runtimeMode ?? nextRuntimeMode(selectedThread)}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
       onClose={() => navigation.goBack()}
     />

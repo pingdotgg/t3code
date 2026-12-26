@@ -536,9 +536,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
     if (missingWorkspace !== null) return;
+    const picks = appAtomRegistry.get(composerSettingsAtom(threadRef));
     const result = await resumeThreadRun(
       threadRef,
-      appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
+      picks.modelSelection ?? null,
+      picks.runtimeMode,
     );
     if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
       showBackgroundWork();

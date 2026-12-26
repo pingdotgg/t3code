@@ -1358,6 +1358,13 @@ export interface ProjectionStoreV2Shape {
   readonly canStartQueuedRun: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** `canStartQueuedRun`, plus whether a permission mode waits, from the same reads. */
+  readonly getQueueStart: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    { readonly canStart: boolean; readonly runtimeModePending: boolean },
+    ProjectionStoreV2Error
+  >;
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
@@ -2674,6 +2681,7 @@ export function threadShellFromProjection(
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
+    pendingRuntimeMode: projection.thread.pendingRuntimeMode ?? null,
     interactionMode: projection.thread.interactionMode,
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
@@ -2985,6 +2993,7 @@ function shellFromState(input: {
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,
+    pendingRuntimeMode: input.state.thread.pendingRuntimeMode ?? null,
     interactionMode: input.state.thread.interactionMode,
     branch: input.state.thread.branch,
     worktreePath: input.state.thread.worktreePath,
@@ -10215,11 +10224,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
-    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
+    const getQueueStart: ProjectionStoreV2Shape["getQueueStart"] = (threadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
-            yield* requireThread(threadId);
+            const [thread] = yield* sql<{ readonly pending: number }>`
+          SELECT json_extract(payload_json, '$.pendingRuntimeMode') IS NOT NULL AS pending
+          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+            if (thread === undefined) {
+              return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+            }
             const rows = yield* sql<{ readonly ready: number }>`
           SELECT 1 AS ready FROM orchestration_v2_projection_threads AS thread
           WHERE thread.thread_id = ${threadId} AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
@@ -10229,10 +10243,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND status IN ('preparing', 'starting', 'running', 'waiting'))`;
-            return rows.length > 0;
+            return { canStart: rows.length > 0, runtimeModePending: thread.pending === 1 };
           }),
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
+
+    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
+      getQueueStart(threadId).pipe(Effect.map(({ canStart }) => canStart));
 
     const getHeldQueuedRuns: ProjectionStoreV2Shape["getHeldQueuedRuns"] = (threadId) =>
       sql<PayloadRow>`
@@ -15256,6 +15273,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRun: readOnReader(getRun),
       hasRunForDelegatedTask: readOnReader(hasRunForDelegatedTask),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
+      getQueueStart: readOnReader(getQueueStart),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
       getPendingNativeRequests: readOnReader(getPendingNativeRequests),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),

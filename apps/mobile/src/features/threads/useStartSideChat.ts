@@ -7,7 +7,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { nextRuntimeMode, threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
   FORGET_SIDE_CHAT_ATTEMPT,
   FORGET_SIDE_CHAT_WARNING,
@@ -179,7 +179,7 @@ export function useStartSideChat() {
       });
     };
     const { runtimeMode } = settings;
-    if (runtimeMode !== sideChat.runtimeMode) {
+    if (runtimeMode !== nextRuntimeMode(sideChat)) {
       const mode = await setRuntimeMode({
         environmentId: source.environmentId,
         input: {

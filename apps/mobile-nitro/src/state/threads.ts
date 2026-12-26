@@ -21,7 +21,7 @@ import {
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { type EnvironmentThreadShell, nextRuntimeMode } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
@@ -347,9 +347,15 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message runs with; `sendMessage` saves them on the thread first. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+export function releaseSavedRuntimeModePick(ref: ThreadRef, saved: RuntimeMode) {
+  updateComposerSettings(ref, ({ runtimeMode: current, ...rest }) =>
+    current === undefined || current === saved ? rest : { ...rest, runtimeMode: current },
+  );
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
@@ -364,7 +370,7 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
  */
-export function sendMessage(
+export async function sendMessage(
   input: ThreadRef & {
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
@@ -385,7 +391,7 @@ export function sendMessage(
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  if (thread === null) return Promise.resolve(null);
+  if (thread === null) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
@@ -402,8 +408,17 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
+  const savedRuntimeMode = nextRuntimeMode(thread.projection.thread);
+  const runtimeMode = settings.runtimeMode ?? savedRuntimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
+  if (runtimeMode !== savedRuntimeMode) {
+    const saved = await runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+      environmentId: input.environmentId,
+      input: { threadId: input.threadId, runtimeMode, createdAt: new Date().toISOString() },
+    });
+    if (saved._tag === "Failure") return saved;
+  }
+  releaseSavedRuntimeModePick(input, runtimeMode);
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,

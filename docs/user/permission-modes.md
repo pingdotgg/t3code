@@ -11,6 +11,8 @@ Configure the default for new threads in **Settings → Threads → New threads 
 | **Auto**              | Uses the provider's automatic review to approve routine actions and ask about risky ones. |
 | **Full access**       | Runs commands and edits without approval prompts.                                         |
 
+You can change the mode while an agent works. Some providers, including Claude, can't switch modes mid-turn, so your next message sends as usual and the new mode applies from the next turn; the composer shows it as waiting until then. A stricter mode ends background work still running when the turn ends. A less strict mode waits for that work to finish, and turns until then keep the previous mode.
+
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
 ## Remembering T3 Code tool approvals

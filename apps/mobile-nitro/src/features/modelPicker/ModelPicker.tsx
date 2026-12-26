@@ -1,3 +1,4 @@
+import { nextRuntimeMode } from "@t3tools/client-runtime/state/models";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   withRememberedModelOptions,
@@ -157,9 +158,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
     /** The model saved on the thread, whatever the composer has picked since. */
     stored: shell?.modelSelection ?? null,
     current,
+    pendingRuntimeMode: shell?.pendingRuntimeMode ?? null,
     runtimeMode:
       settings.runtimeMode ??
-      shell?.runtimeMode ??
+      (shell ? nextRuntimeMode(shell) : undefined) ??
       (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
   };
 }

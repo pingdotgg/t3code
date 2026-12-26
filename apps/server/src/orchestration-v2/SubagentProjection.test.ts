@@ -100,9 +100,11 @@ function taskFixture() {
   return { projection: { ...projection, runs: [run] }, run };
 }
 
-it("starts a subagent child with none of the parent's issue links", () => {
+it("starts a subagent child without the parent's issue links or pending permission mode", () => {
   const parent: OrchestrationV2AppThread = {
     ...makeParentThread(),
+    runtimeMode: "approval-required",
+    pendingRuntimeMode: "full-access",
     issues: [
       {
         tracker: IssueTrackerKind.make("github"),
@@ -131,6 +133,7 @@ it("starts a subagent child with none of the parent's issue links", () => {
     creationSource: "mcp",
   });
   assert.deepStrictEqual(child.issues ?? [], []);
+  assert.isNull(child.pendingRuntimeMode ?? null);
 });
 
 it("truncates long subagent titles at a grapheme boundary", () => {

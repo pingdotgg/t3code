@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { nextRuntimeMode, threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -301,7 +301,7 @@ export async function startSideChat(
     );
   };
   const { runtimeMode } = input;
-  if (runtimeMode !== sideChat.runtimeMode) {
+  if (runtimeMode !== nextRuntimeMode(sideChat)) {
     const mode = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.setRuntimeMode,
