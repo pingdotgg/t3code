@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kepler · Research workspace</title>
+    <link rel="icon" href="/kepler.svg" />
+    <link rel="stylesheet" href="/theme.css" />
+  </head>
+  <body>
+    <aside>
+      <div class="brand"><img src="/kepler.svg" alt="" width="34" height="34" />Kepler</div>
+      <button id="new" class="primary">＋ New study</button>
+      <div class="eyebrow">Studies</div>
+      <nav id="studies" aria-label="Recent studies"></nav>
+      <div id="foot">
+        <button id="sample">Open sample</button>
+        <div id="mode"></div>
+        <small>Kepler · Local preview<br />Unofficial fork of T3 Code</small>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <span id="studyName">Research workspace</span><button id="download" hidden>Export ↓</button>
+      </header>
+      <div id="notice" role="status" hidden></div>
+      <div id="page">Opening Kepler…</div>
+    </main>
+    <dialog id="modal"><div id="box"></div></dialog>
+    <script type="module" src="/app.mjs"></script>
+  </body>
+</html>

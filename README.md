@@ -1,123 +1,75 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# Kepler
 
-<h1 align="center">T3 Code</h1>
+**A local research workspace for directing AI agents and checking their answers.**
 
-<p align="center">The open-source control plane for coding agents.</p>
+Kepler is an early, unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). It is maintained independently and has no affiliation with or endorsement from T3 Tools, Inc. Kepler has its own research interface. The optional agent host uses the upstream code in this checkout and still displays upstream developer tools. There is no official Kepler installer yet.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+## Try Kepler locally
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+Use Node.js 26.15.1, the version pinned in this repository. Open a terminal in the checkout and run
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
-
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
-
-## What you get
-
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
-
-## Install
-
-### Desktop app
-
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
-
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
+```sh
+node kepler/start.mjs
 ```
 
-On Windows, in PowerShell:
+Open the **private local link** printed in the terminal. Keep it private, as it grants access to the workspace. No package installation, provider sign-in, GitHub account or model calls are needed for this mode. Stop the process with Ctrl+C.
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+**Try the example.** The 24 cases and both readings are simulated. The question asks whether a second review reduced errors by 75%. Click **New errors** to find C07 and C19. Six of eight initial errors were corrected, but two new ones left four errors in total. The net decrease was 50%.
+
+1. Choose **Review wording** and save a draft.
+2. Open **Evidence**, change `C19,0,1` to `C19,0,0` and save a new revision.
+3. Kepler recalculates the relative decrease as 62.5% and flags the older draft. Inspect both revisions, update the draft, then export Markdown or the full study JSON.
+
+Use **New study** for your own public or synthetic example. Paste text or load a UTF-8 text file up to 40,000 characters after trimming. The paired CSV tool accepts the exact header `id,initialError,finalError` and up to 1,000 unique IDs with two binary flags. A 1 means an error. Use simple unquoted IDs with letters, digits, underscores, dots or hyphens, beginning with a letter, digit or underscore. For other material, use plain text. Calculations are descriptive. A matched quote only confirms that the words appear in the source.
+
+## Connect agents from this fork
+
+This is a developer preview. The optional mode uses the fork's own workflow engine, local provider settings, supervised threads and structured results. It requires the host dependencies and the web build. In the repository root, use the pinned Node version and pnpm 12.26.0.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec vp run --filter @t3tools/web build
+node kepler/start.mjs --agents
 ```
 
-To try it once without an install, run `npx t3@latest`.
+Open the new private link. To open the agent host, run the following in a second terminal at the same checkout.
 
-### Phone
+```sh
+node kepler/start.mjs --pair
+```
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+Open the one-time pairing URL locally. Use **Settings → Providers** there for provider setup and sign-in. Use your own authorized account. Review each provider's terms, effective billing method and available models. The host can contact external services and probe installed agents. It has separate application storage, but provider accounts and tools can still use existing machine settings.
 
-### Sign in to an agent
+In Kepler, select **Agents** and choose an approach.
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+| Approach | Work                                                        |
+| -------- | ----------------------------------------------------------- |
+| Ask      | One reader assesses the supplied material.                  |
+| Compare  | Two fresh threads assess the same question and source.      |
+| Split    | An analyst and a critic work in parallel on the same input. |
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+Enter the exact provider instance and model IDs used by the host. The suggested IDs are examples, not evidence that a provider is signed in. Inspect **Preview assignment** before approving. The question and full selected text revision go to each chosen provider with role instructions. Plan limits, retries and API charges may apply. Kepler does not guarantee subscription coverage.
 
-## "Wait, what are you selling me?"
+Use **Refresh** to retrieve the latest results and **Stop run** to cancel active work. Use the host's **Workflows** view to inspect a thread, respond to a tool request or resume a paused step. A recorded failure remains visible. Inspect an uncertain launch in the host before starting any replacement. Use only a trusted machine and non-sensitive inputs. Separate working directories and prompts do not establish blinding or sandbox isolation.
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+## Storage and limits
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+- The research view runs on loopback port 4466. Agent mode also uses 4467. Set `KEPLER_HOME` to use a different local profile, including when pairing. The default is `~/.kepler`. Keep this folder outside shared or synced study repositories.
+- Kepler stores study data in a local SQLite database. Stored source digests describe the trimmed text, not the original file bytes. Records are not separately encrypted. Explicitly save edits before leaving a view. Exports include saved work only.
+- Study deletion removes the local study record. Host history, task inputs, session folders, database remnants, provider records and exported files can persist. Do not enter identifiable patient data, secrets or other confidential information.
+- This preview supports one evolving source per study and manual model selection. PDF extraction, literature search, OpenDiscovery exchange, formal blinded evaluation, manuscript publishing and packaged desktop or mobile clients are outside this first version.
+- Never install a workflow from an untrusted source. Agent mode copies the bundled workflow into the dedicated host profile. If it changes, finish active runs and test the new version in a fresh profile.
 
-## Documentation
+## Development
 
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
+```sh
+node --test kepler/test/local.mjs
+```
 
-[All docs](./docs/README.md) has the full list.
+After the host build, stop any running Kepler agent host and run the integration test. It uses a temporary profile, two local simulated ACP readers, the real workflow engine and structured output transport. It does not test a paid provider.
 
-## Contributing
+```sh
+node --test kepler/test/host.mjs
+```
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
-
-## License
-
-The source code in this repository is licensed under the [MIT License](./LICENSE).
-
-## Trademarks and forks
-
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+Kepler's research code lives in [kepler/](kepler/). The host is in [apps/server](apps/server) and the existing developer client is in [apps/web](apps/web). The [upstream technical documentation](docs/README.md) describes the inherited code. Its download links, publishing workflows and release instructions belong to the upstream project. Preserve the [MIT license](LICENSE), [third-party notices](docs/user/open-source-licenses.md) and [trademark policy](TRADEMARK.md).

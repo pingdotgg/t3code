@@ -152,7 +152,7 @@ export const resolveLocalOrigin = (host: string | undefined, port: number): stri
 
 const resolveHeadlessConnectionHost = (
   host: string | undefined,
-  interfaces: NetworkInterfacesMap,
+  interfaces: NetworkInterfacesMap | undefined,
   privateNetworkOnly: boolean,
   platform: NodeJS.Platform,
 ): string => {
@@ -167,7 +167,7 @@ const resolveHeadlessConnectionHost = (
   // The private-network filter keeps non-Docker `br-*` bridges, and an isolated one can be listed
   // before the NIC. Unfiltered, a host bridge must stay ahead of `docker0`.
   const isLastResort = (name: string) => privateNetworkOnly && name.startsWith("br-");
-  const interfaceEntries = Object.entries(interfaces)
+  const interfaceEntries = Object.entries(interfaces ?? NodeOS.networkInterfaces())
     .toSorted(([a], [b]) => Number(isLastResort(a)) - Number(isLastResort(b)))
     .flatMap(([name, entries]) =>
       privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
@@ -216,7 +216,7 @@ export const resolveHeadlessConnectionString = (
 ): string => {
   const connectionHost = resolveHeadlessConnectionHost(
     host,
-    options.interfaces ?? NodeOS.networkInterfaces(),
+    options.interfaces,
     options.privateNetworkOnly === true,
     options.platform,
   );
