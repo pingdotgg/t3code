@@ -209,6 +209,8 @@ export class FilesApi extends Context.Service<
     readonly readFile: (input: {
       readonly cwd: string;
       readonly relativePath: string;
+      /** The exact bytes, base64-encoded; a server without `base64FileTransfer` ignores it. */
+      readonly encoding?: "base64";
     }) => Effect.Effect<WorkspaceFileContents, FilesRequestError>;
     /** Opens an exact path, optionally at a line, in the user's editor. */
     readonly openInEditor: (input: {
@@ -273,6 +275,8 @@ export class FilesApi extends Context.Service<
       readonly contents: string;
       /** Texts the write may replace; any other text on disk fails it with `changed_on_disk`. */
       readonly ifRevisions?: ReadonlyArray<string>;
+      /** `contents` are exact bytes, as a read with this encoding returns them. */
+      readonly encoding?: "base64";
     }) => Effect.Effect<void, FilesRequestError>;
     /** The environment's signed URL for a workspace file, for image, media and PDF previews. */
     readonly createFileUrl: (input: {
@@ -422,9 +426,12 @@ const make = Effect.gen(function* () {
   const readFile: FilesApi["Service"]["readFile"] = Effect.fn("FilesApi.readFile")(function* ({
     cwd,
     relativePath,
+    encoding,
   }) {
     return yield* client.pipe(
-      Effect.flatMap((c) => c[WS_METHODS.projectsReadFile]({ cwd, relativePath })),
+      Effect.flatMap((c) =>
+        c[WS_METHODS.projectsReadFile]({ cwd, relativePath, ...(encoding ? { encoding } : {}) }),
+      ),
       Effect.map((result): WorkspaceFileContents => ({
         relativePath: result.relativePath,
         contents: result.contents,

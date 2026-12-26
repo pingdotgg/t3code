@@ -194,6 +194,8 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
       files: Schema.Array(Schema.String),
       /** Where the project sits below its repository root, for the copied files' paths. */
       subdirectory: Schema.String,
+      /** Both servers carry exact bytes; otherwise only text files copy. */
+      base64: Schema.Boolean,
       /** Wait for the clone and the copies, failing when either fails (apps/web's waitUntilReady). */
       waitUntilReady: Schema.optional(Schema.Boolean),
     },
@@ -214,7 +216,11 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
                 .effect(
                   input.source.environmentId,
                   Effect.flatMap(FilesApi, (files) =>
-                    files.readFile({ cwd: input.sourceCwd, relativePath }),
+                    files.readFile({
+                      cwd: input.sourceCwd,
+                      relativePath,
+                      ...(input.base64 ? { encoding: "base64" as const } : {}),
+                    }),
                   ),
                 )
                 .pipe(
@@ -222,7 +228,11 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
                     onSuccess: (file): CopiedFileRead =>
                       file.truncated
                         ? { relativePath, contents: null, error: msg("Too large to copy.") }
-                        : { relativePath, contents: withDecodedBom(file), error: null },
+                        : {
+                            relativePath,
+                            contents: input.base64 ? file.contents : withDecodedBom(file),
+                            error: null,
+                          },
                     onFailure: (error): CopiedFileRead => ({
                       relativePath,
                       contents: null,
@@ -278,6 +288,7 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
                 projectId,
                 cwd,
                 subdirectory: input.subdirectory,
+                base64: input.base64,
                 reads,
                 earlierStart: earlierClones.find((clone) => clone.projectId === projectId)
                   ?.startedAt,
@@ -345,6 +356,8 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
   readonly projectId: ProjectId;
   readonly cwd: string;
   readonly subdirectory: string;
+  /** The reads hold exact bytes, base64-encoded. */
+  readonly base64: boolean;
   readonly reads: ReadonlyArray<CopiedFileRead>;
   /** When the project's earlier clone, still listed at the start, began; it isn't this one. */
   readonly earlierStart: string | undefined;
@@ -391,7 +404,12 @@ export const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function
     const { contents } = read;
     if (contents === null) return Effect.succeed([`${read.relativePath}: ${read.error ?? ""}`]);
     const write = (cwd: string, relativePath: string) =>
-      files.writeFile({ cwd, relativePath, contents });
+      files.writeFile({
+        cwd,
+        relativePath,
+        contents,
+        ...(input.base64 ? { encoding: "base64" as const } : {}),
+      });
     // The server writes only below a registered project's folder, which a nested project's is.
     return (
       input.subdirectory
@@ -445,12 +463,14 @@ const targetOf = (model: AddProjectToMachineModel, props: AddProjectToMachinePro
   props.targets[0] ??
   null;
 
+const capabilitiesOf = (config: AsyncResult.AsyncResult<ServerConfig, unknown>) =>
+  Option.getOrUndefined(AsyncResult.value(config))?.environment.capabilities;
+
 /** Whether the source machine lists its ignored files, and filters them by a search. */
 const fileListingOf = (queries: {
   readonly sourceConfig: AsyncResult.AsyncResult<ServerConfig, unknown>;
 }) => {
-  const capabilities = Option.getOrUndefined(AsyncResult.value(queries.sourceConfig))?.environment
-    .capabilities;
+  const capabilities = capabilitiesOf(queries.sourceConfig);
   const canListFiles = capabilities?.ignoredFileListing === true;
   return {
     canListFiles,
@@ -581,6 +601,9 @@ export const AddProjectToMachineDialog = Html.component({
             project.repositoryIdentity?.rootPath,
             project.workspaceRoot,
           ),
+          base64:
+            capabilitiesOf($.queries.sourceConfig)?.base64FileTransfer === true &&
+            capabilitiesOf($.queries.targetConfig)?.base64FileTransfer === true,
           ...($.props.waitUntilReady === true ? { waitUntilReady: true } : {}),
         }),
       );
