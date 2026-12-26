@@ -651,7 +651,7 @@ private final class DeviceSignals: @unchecked Sendable {
       ? "wifi"
       : path.usesInterfaceType(.cellular)
         ? "cellular" : path.usesInterfaceType(.wiredEthernet) ? "wired" : "other"
-    return NetworkPath(status: "online", kind: kind)
+    return NetworkPath(status: "online", kind: path.usesInterfaceType(.other) ? "\(kind):other" : kind)
   }
 }
 

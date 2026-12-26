@@ -991,6 +991,29 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
+  it.effect("redials a stalled Tailscale-only connection when the network path changes", () => {
+    const box = Story.Host.define("env-tailnet-only", {
+      label: "Workstation",
+      httpBaseUrl: "https://desktop.example.ts.net",
+    });
+    return Story.make({
+      name: "tailnet-path-while-socket-opening",
+      connection: { routeOrder: "saved" },
+      hosts: [box],
+    })(
+      Connection.setEndpoint(box, { socketOpenDelay: "20 seconds" }),
+      Story.Client.registerBearer(box),
+      Story.advance("100 millis"),
+      Connection.expectTransport(box, { socketCount: 1 }),
+      Connection.expectState(box, { phase: "connecting" }),
+      Connection.setEndpoint(box, { socketOpenDelay: null }),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("1 second"),
+      Connection.expectTransport(box, { socketCount: 2 }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+    );
+  });
+
   it.effect(
     "redials at once on a long wake while the interrupted retry's socket is opening",
     () => {

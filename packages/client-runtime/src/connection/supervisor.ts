@@ -1006,7 +1006,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
 
   const supervisorScope = yield* Scope.Scope;
-  // Set while a resume probe is unanswered, or once a better route connected. The next
+  // Set while a resume or VPN path probe is unanswered, or once a better route connected. The next
   // attempt adopts it unless the live socket answers first or the loop parks.
   let replacement: Replacement | undefined;
   // The replacement connected before the live socket answered, so the session
@@ -1034,15 +1034,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
-  const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
-    yield* Effect.raceAll(
-      Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
-        Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
-          Effect.andThen(driver.checkHost(lease.prepared)),
-          Effect.filterOrFail((check) => check !== "silent"),
+  const connectReplacement = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    resuming: boolean,
+  ) {
+    if (resuming) {
+      yield* Effect.raceAll(
+        Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
+          Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
+            Effect.andThen(driver.checkHost(lease.prepared)),
+            Effect.filterOrFail((check) => check !== "silent"),
+          ),
         ),
-      ),
-    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+      ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+    }
     const plan = yield* planFrom(Option.some(connectionRouteId(lease.prepared.target)));
     return yield* connectBeside(lease, plan.entry, plan.options, (progress) =>
       progress.stage === "synchronizing"
@@ -1122,6 +1127,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return exit !== undefined && Exit.isSuccess(exit) && exit.value.upgraded === true;
   };
 
+  const isVpnRoute = (kind: ConnectionRouteKind | undefined) =>
+    kind === "tailnet" || kind === "vpn";
+
   let wokeDuringSetup = false;
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
@@ -1158,6 +1166,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (next.reason === "application-active-long") {
             return true;
           }
+          // A VPN-only host has no other path to try. A dial started before the tunnel
+          // appeared can hang until the setup timeout, even though a fresh dial works.
+          if (next.reason === "network-changed") {
+            const routes = yield* currentRoutes;
+            if (routes.length === 1 && isVpnRoute(connectionRouteKind(routes[0]!))) {
+              // Initial sync starts before the socket opens. Keep it once data has arrived.
+              const opening = yield* SubscriptionRef.get(openingSession);
+              if (Option.isNone(opening) || (yield* opening.value.inboundFrames) === 0) return true;
+            }
+          }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
             wokeDuringSetup = true;
@@ -1174,9 +1192,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isRelayLease = (lease: ConnectionDriver.EnvironmentConnectionLease) =>
     lease.prepared.target._tag === "RelayConnectionTarget";
 
-  const connectedLeaseEnd = Effect.fnUntraced(function* (
+  const handleLeaseSignal = Effect.fnUntraced(function* (
     next: ConnectedLeaseSignal,
-    lease: ConnectionDriver.EnvironmentConnectionLease,
+    lease: ConnectedLease,
   ) {
     // A lease that ends on request drops its replacement, which would carry its credential.
     if (next._tag === "DisconnectRequested") {
@@ -1197,6 +1215,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* logManagedRelayAccountChange;
       yield* dropReplacement;
       return "end" as const;
+    }
+    // A tunnel can come up while another probe is still waiting for an answer.
+    if (
+      (next._tag === "NetworkChanged" && next.network !== "offline") ||
+      (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason))
+    ) {
+      yield* requestBetterRouteCheck(lease);
     }
     return undefined;
   });
@@ -1354,15 +1379,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     });
     for (;;) {
       const next: ConnectedLeaseSignal = yield* Effect.raceFirst(takeSignal, requestUnanswered);
-      const end = yield* connectedLeaseEnd(next, lease);
+      const end = yield* handleLeaseSignal(next, lease);
       if (end !== undefined) {
         return end === "reset";
-      }
-      if (
-        (next._tag === "NetworkChanged" && next.network !== "offline") ||
-        (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason))
-      ) {
-        yield* requestBetterRouteCheck(lease);
       }
       const probeTimeout = probeTimeoutFor(next, routeKind);
       if (probeTimeout === undefined) {
@@ -1400,8 +1419,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
-        if (!isResume(signal)) return;
-        replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
+        if (isResume(signal)) {
+          replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
+        } else if (signal._tag === "Wakeup" && signal.reason === "network-changed") {
+          const routes = yield* currentRoutes;
+          if (routes.length <= 1) return;
+          const lanWithVpnFallback =
+            routeKind === "lan" && routes.some((route) => isVpnRoute(connectionRouteKind(route)));
+          if (!isVpnRoute(routeKind) && !lanWithVpnFallback) return;
+          // Leaving the LAN or losing a VPN can silence both the socket and its HTTP check.
+          // Race a saved fallback without shortening the deadline of a slow, live tailnet.
+          replacementDue = yield* Effect.forkChild(
+            Effect.sleep(Duration.nanos(REMOTE_SILENT_SOCKET_MIN_NANOS)),
+          );
+        }
       });
       yield* armReplacement(next);
       const stopSilentSocketCheck = Effect.suspend(() =>
@@ -1443,7 +1474,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // A better route connected meanwhile and takes over instead.
           if (replacement !== undefined) continue;
           yield* Ref.set(replacementSynchronizedRoutes, 0);
-          replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+          replacement = yield* connectReplacement(lease, resuming).pipe(
+            Effect.forkIn(supervisorScope),
+          );
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
@@ -1494,6 +1527,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         if (probeEvent._tag === "ProbeCompleted") {
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
+          if (replacementDue) yield* Fiber.interrupt(replacementDue);
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, false);
             yield* cancelLosingReplacement;
@@ -1502,7 +1536,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* probeEvent.exit;
           break;
         }
-        const endDuringProbe = yield* connectedLeaseEnd(probeEvent.signal, lease);
+        const endDuringProbe = yield* handleLeaseSignal(probeEvent.signal, lease);
         if (endDuringProbe !== undefined) {
           yield* stopSilentSocketCheck;
           return endDuringProbe === "reset";

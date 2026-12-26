@@ -39,6 +39,13 @@ function networkStatusFromState(state: Network.NetworkState): NetworkStatus {
   return "unknown";
 }
 
+// The native Expo patch reports tunnel changes separately because the underlying Wi-Fi or
+// cellular type can stay the same. A path change is only a reason to check the saved routes.
+function networkPath(state: Network.NetworkState & { readonly pathId?: string }) {
+  if (state.isConnected !== true || state.type === undefined) return undefined;
+  return `${state.type}:${state.pathId ?? ""}`;
+}
+
 export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
   let order = 0;
   let latestResolved: {
@@ -49,7 +56,7 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
   let pendingForeground: PendingForegroundBroadcast | null = null;
 
   const statusListeners = new Set<(status: NetworkStatus) => void>();
-  const stateListeners = new Set<(state: Network.NetworkState) => void>();
+  const pathListeners = new Set<(path: string) => void>();
   let networkSubscription: RemovableSubscription | null = null;
   let appStateSubscription: RemovableSubscription | null = null;
   let attachingAppState = false;
@@ -107,8 +114,16 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
 
   const readNetworkState = () => startOrJoinRead().promise;
 
+  const publishPath = (state: Network.NetworkState) => {
+    const path = networkPath(state);
+    if (path === undefined) return;
+    for (const listener of Array.from(pathListeners)) {
+      if (pathListeners.has(listener)) listener(path);
+    }
+  };
+
   const syncNetworkSubscription = () => {
-    const needed = statusListeners.size > 0 || stateListeners.size > 0;
+    const needed = statusListeners.size > 0 || pathListeners.size > 0;
     if (needed && networkSubscription === null) {
       const subscription = adapter.addNetworkStateListener((state) => {
         const eventOrder = ++order;
@@ -121,13 +136,9 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
             listener(status);
           }
         }
-        for (const listener of Array.from(stateListeners)) {
-          if (stateListeners.has(listener)) {
-            listener(state);
-          }
-        }
+        publishPath(state);
       });
-      if (statusListeners.size === 0 && stateListeners.size === 0) {
+      if (statusListeners.size === 0 && pathListeners.size === 0) {
         subscription.remove();
       } else {
         networkSubscription = subscription;
@@ -186,6 +197,8 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
                   listener(status);
                 }
               }
+              // A VPN switch while suspended may not have delivered a native event.
+              publishPath(state);
             })
             .catch(() => {
               if (pendingForeground === broadcast) {
@@ -223,11 +236,11 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
     };
   };
 
-  const subscribeState = (listener: (state: Network.NetworkState) => void) => {
-    stateListeners.add(listener);
+  const subscribePath = (listener: (path: string) => void) => {
+    pathListeners.add(listener);
     syncNetworkSubscription();
     return () => {
-      stateListeners.delete(listener);
+      pathListeners.delete(listener);
       syncNetworkSubscription();
     };
   };
@@ -259,21 +272,17 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
     Effect.acquireRelease(
       Effect.sync(() => {
         let active = true;
-        let previous: Network.NetworkStateType | undefined;
-        const record = (state: Network.NetworkState) => {
-          const type = state.isConnected === true ? state.type : undefined;
-          if (previous !== undefined && type !== undefined && type !== previous) {
+        let previous: string | undefined;
+        const unsubscribe = subscribePath((path) => {
+          if (previous !== undefined && path !== previous) {
             Queue.offerUnsafe(queue, "network-changed");
           }
-          previous = type ?? previous;
-        };
-        const unsubscribe = subscribeState(record);
-        // Seed the current type: the listener reports only changes and would miss the first move.
+          previous = path;
+        });
+        // The listener reports only changes and would miss the first move.
         void readNetworkState()
           .then((state) => {
-            if (active && previous === undefined && state.isConnected === true) {
-              previous = state.type;
-            }
+            if (active) previous ??= networkPath(state);
           })
           .catch(() => undefined);
         return () => {

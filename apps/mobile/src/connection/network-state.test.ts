@@ -323,6 +323,7 @@ describe("createMobileNetworkState", () => {
       );
 
       const subscriber = yield* collectStream(connectivity.changes);
+      const path = yield* collectStream(mobileNetwork.networkPathChanges);
 
       fake.emitAppState("active");
       expect(fake.readCalls).toBe(1);
@@ -340,6 +341,20 @@ describe("createMobileNetworkState", () => {
       fake.emitNetworkState({ isConnected: true, type: CELLULAR });
       expect(yield* Queue.take(subscriber.queue)).toBe("online");
 
+      // A tunnel can switch while suspended without a corresponding native event.
+      fake.emitAppState("background");
+      fake.emitAppState("active");
+      expect(fake.readCalls).toBe(3);
+      const vpn = { isConnected: true, type: CELLULAR, pathId: "42" };
+      fake.reads[2]!.resolve(vpn);
+      expect(yield* Queue.take(subscriber.queue)).toBe("online");
+      expect(yield* Queue.take(path.queue)).toBe("network-changed");
+      fake.emitNetworkState(vpn);
+      fake.emitNetworkState({ isConnected: true, type: CELLULAR });
+      expect(yield* Queue.take(path.queue)).toBe("network-changed");
+      expect(yield* Queue.size(path.queue)).toBe(0);
+
+      yield* path.close;
       yield* subscriber.close;
     }),
   );
@@ -369,13 +384,22 @@ describe("createMobileNetworkState", () => {
       fake.emitAppState("active");
       expect(fake.readCalls).toBe(1);
 
+      // The same Wi-Fi can acquire a VPN, switch tunnels, and lose it without going offline.
+      const vpn = { isConnected: true, type: WIFI, pathId: "43" };
+      const otherVpn = { ...vpn, pathId: "44" };
+      fake.emitNetworkState(vpn);
+      fake.emitNetworkState(vpn);
+      fake.emitNetworkState(otherVpn);
       fake.emitNetworkState({ isConnected: true, type: WIFI });
       fake.emitNetworkState({ isConnected: false, type: NONE });
       fake.emitNetworkState({ isConnected: true, type: CELLULAR });
 
-      expect(
-        yield* Effect.forEach(subscribers, (subscriber) => Queue.take(subscriber.queue)),
-      ).toEqual(Array.from({ length: 13 }, () => "network-changed" as const));
+      for (const subscriber of subscribers) {
+        expect(yield* Queue.takeN(subscriber.queue, 4)).toEqual(
+          Array.from({ length: 4 }, () => "network-changed"),
+        );
+        expect(yield* Queue.size(subscriber.queue)).toBe(0);
+      }
 
       yield* Effect.forEach(subscribers, (subscriber) => subscriber.close, { discard: true });
       expect(fake.activeNetworkListeners).toBe(0);

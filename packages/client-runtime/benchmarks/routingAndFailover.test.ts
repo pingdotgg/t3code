@@ -17,9 +17,10 @@ interface RoutingBenchmarkMetric {
 
 const ROUTING_CEILINGS = {
   "failover-lan-to-tailnet-ms": 4_000,
-  // Tailnet intentionally uses CONNECTION_PROBE_TIMEOUT (15s) on blackhole to tolerate DERP spikes;
-  // this ceiling guards that failover adds <= 1s of overhead on top of that 15s probe.
-  "failover-tailnet-to-relay-ms": 16_000,
+  // The relay should take over while the silent tailnet probe still has time left.
+  "failover-tailnet-to-relay-ms": 2_000,
+  "failover-tailnet-to-relay-saved-ms": 4_000,
+  "recover-relay-to-tailnet-ms": 5_500,
   "failover-open-sockets": 1,
   "flapping-lan-drops-in-10m": 2,
   "refused-lan-http-requests-in-30m": 15,
@@ -84,9 +85,12 @@ const measureTimeUntil = <E>(waiter: Effect.Effect<void, E>, stepMs: number, max
     return doneAt - start;
   });
 
-const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")(function* () {
+const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")(function* (
+  routeOrder: "responsive" | "saved",
+) {
   const lanOrigin = "http://192.168.1.70:3773";
-  const tailnetOrigin = "http://100.101.102.70:3773";
+  const tailnetOrigin =
+    routeOrder === "saved" ? "https://desktop.example.ts.net" : "http://100.101.102.70:3773";
   const relayOrigin = "https://tunnel-tier3.example.test";
   const box = Story.Host.define("bench-tier3", {
     label: "3-Tier Box",
@@ -96,10 +100,12 @@ const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")
 
   let lanToTailnetMs = 0;
   let tailnetToRelayMs = 0;
+  let relayToTailnetMs = 0;
   let maxOpenSockets = 0;
 
   yield* Story.make({
     name: "bench-3-tier-failover",
+    connection: { routeOrder },
     initialCloudAccount: { accountId: "account-1" },
     hosts: [box],
   })(
@@ -111,53 +117,59 @@ const measureThreeTierFailover = Effect.fn("routingBenchmark.threeTierFailover")
     }),
     Story.Client.registerRelay(box),
     Story.Client.awaitConnected(box, { minGeneration: 1 }),
-    Story.do(
-      "blackhole LAN -> failover to Tailnet, then blackhole Tailnet -> failover to Relay",
-      (state) =>
-        Effect.gen(function* () {
-          const host = state.host(box);
-          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
-            lanOrigin,
-          );
-
-          // 1. Blackhole LAN (leave home Wi-Fi) + network-changed -> failover to Tailnet.
-          host.endpointBehavior(lanOrigin).httpSilent = true;
-          host.endpointBehavior(lanOrigin).socketSilent = true;
+    Story.do("leave the LAN, lose the tailnet, then restore the tailnet while on relay", (state) =>
+      Effect.gen(function* () {
+        const host = state.host(box);
+        const measureSwitch = Effect.fnUntraced(function* (generation: number) {
           yield* state.platform.emitWakeup("network-changed");
-          lanToTailnetMs = yield* measureTimeUntil(
+          const elapsed = yield* measureTimeUntil(
             state
-              .awaitState(box.environmentId, (s) => s.phase === "connected" && s.generation >= 2)
+              .awaitState(
+                box.environmentId,
+                (s) => s.phase === "connected" && s.generation >= generation,
+              )
               .pipe(Effect.asVoid),
             100,
             400,
           );
-          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
-            tailnetOrigin,
-          );
           yield* TestClock.adjust("500 millis");
           maxOpenSockets = Math.max(maxOpenSockets, countOpenSockets(host.sockets));
+          return elapsed;
+        });
+        expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(lanOrigin);
 
-          // 2. Blackhole Tailnet + network-changed -> failover to Relay.
-          host.endpointBehavior(tailnetOrigin).httpSilent = true;
-          host.endpointBehavior(tailnetOrigin).socketSilent = true;
-          yield* state.platform.emitWakeup("network-changed");
-          tailnetToRelayMs = yield* measureTimeUntil(
-            state
-              .awaitState(box.environmentId, (s) => s.phase === "connected" && s.generation >= 3)
-              .pipe(Effect.asVoid),
-            100,
-            400,
-          );
-          expect((yield* state.currentPrepared(box.environmentId))?.target._tag).toBe(
-            "RelayConnectionTarget",
-          );
-          yield* TestClock.adjust("500 millis");
-          maxOpenSockets = Math.max(maxOpenSockets, countOpenSockets(host.sockets));
-        }),
+        // 1. Blackhole LAN (leave home Wi-Fi) + network-changed -> failover to Tailnet.
+        host.endpointBehavior(lanOrigin).httpSilent = true;
+        host.endpointBehavior(lanOrigin).socketSilent = true;
+        lanToTailnetMs = yield* measureSwitch(2);
+        expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
+          tailnetOrigin,
+        );
+
+        // 2. Blackhole Tailnet + network-changed -> failover to Relay.
+        host.endpointBehavior(tailnetOrigin).httpSilent = true;
+        host.endpointBehavior(tailnetOrigin).socketSilent = true;
+        tailnetToRelayMs = yield* measureSwitch(3);
+        expect((yield* state.currentPrepared(box.environmentId))?.target._tag).toBe(
+          "RelayConnectionTarget",
+        );
+
+        // Restore the VPN while an earlier relay probe and LAN checks are still pending.
+        host.endpointBehavior(relayOrigin).socketSilent = true;
+        host.endpointBehavior(relayOrigin).httpSilent = true;
+        yield* state.platform.emitWakeup("application-active");
+        yield* TestClock.adjust("100 millis");
+        host.endpointBehavior(tailnetOrigin).httpSilent = false;
+        host.endpointBehavior(tailnetOrigin).socketSilent = false;
+        relayToTailnetMs = yield* measureSwitch(4);
+        expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
+          tailnetOrigin,
+        );
+      }),
     ),
   );
 
-  return { lanToTailnetMs, tailnetToRelayMs, maxOpenSockets };
+  return { lanToTailnetMs, tailnetToRelayMs, relayToTailnetMs, maxOpenSockets };
 });
 
 const measureFlappingLanOver10m = Effect.fn("routingBenchmark.flappingLan")(function* () {
@@ -701,7 +713,8 @@ const measureReconnectPastSilentLan = Effect.fn("routingBenchmark.reconnectPastS
 describe("client multi-route failover, anti-flapping & connection hygiene benchmark", () => {
   it.effect("measures routing failover, anti-flapping, resume, and disposal ceilings", () =>
     Effect.gen(function* () {
-      const tier3 = yield* measureThreeTierFailover();
+      const tier3 = yield* measureThreeTierFailover("responsive");
+      const saved = yield* measureThreeTierFailover("saved");
       const flappingDrops = yield* measureFlappingLanOver10m();
       const refusedLanHttp = yield* measureRefusedLanProbesIn30m();
       const silentDirectProbes = yield* measureSilentDirectProbesIn30m();
@@ -716,7 +729,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           id: "failover-lan-to-tailnet-ms",
           label: "LAN -> Tailnet failover time on blackhole + network-changed",
           unit: "ms",
-          observed: tier3.lanToTailnetMs,
+          observed: Math.max(tier3.lanToTailnetMs, saved.lanToTailnetMs),
           ceiling: ROUTING_CEILINGS["failover-lan-to-tailnet-ms"],
         },
         {
@@ -727,10 +740,24 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           ceiling: ROUTING_CEILINGS["failover-tailnet-to-relay-ms"],
         },
         {
+          id: "failover-tailnet-to-relay-saved-ms",
+          label: "Tailnet -> Relay failover time in saved order (Android)",
+          unit: "ms",
+          observed: saved.tailnetToRelayMs,
+          ceiling: ROUTING_CEILINGS["failover-tailnet-to-relay-saved-ms"],
+        },
+        {
+          id: "recover-relay-to-tailnet-ms",
+          label: "Return to Tailnet during an unanswered relay probe",
+          unit: "ms",
+          observed: Math.max(tier3.relayToTailnetMs, saved.relayToTailnetMs),
+          ceiling: ROUTING_CEILINGS["recover-relay-to-tailnet-ms"],
+        },
+        {
           id: "failover-open-sockets",
           label: "Max open sockets after 3-tier failover",
           unit: "count",
-          observed: tier3.maxOpenSockets,
+          observed: Math.max(tier3.maxOpenSockets, saved.maxOpenSockets),
           ceiling: ROUTING_CEILINGS["failover-open-sockets"],
         },
         {

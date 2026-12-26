@@ -1099,17 +1099,18 @@ private object AndroidDeviceSignals {
 
     try {
       val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-      updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
+      fun readPath(network: Network?) = describeNetwork(network, cm.getNetworkCapabilities(network))
+      updatePath(readPath(cm.activeNetwork))
       cm.registerDefaultNetworkCallback(
         object : ConnectivityManager.NetworkCallback() {
           override fun onAvailable(network: Network) {
-            updatePath(describeCapabilities(cm.getNetworkCapabilities(network)))
+            updatePath(readPath(network))
           }
           override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            updatePath(describeCapabilities(capabilities))
+            updatePath(describeNetwork(network, capabilities))
           }
           override fun onLost(network: Network) {
-            updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
+            updatePath(readPath(cm.activeNetwork))
           }
         },
       )
@@ -1143,7 +1144,7 @@ private object AndroidDeviceSignals {
     listener?.callAndForget(next)
   }
 
-  private fun describeCapabilities(capabilities: NetworkCapabilities?): NetworkPath {
+  private fun describeNetwork(network: Network?, capabilities: NetworkCapabilities?): NetworkPath {
     if (capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
       return NetworkPath("offline", "none")
     }
@@ -1152,6 +1153,10 @@ private object AndroidDeviceSignals {
       capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
       capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wired"
       else -> "other"
+    }
+    // A VPN may also report Wi-Fi or cellular. Keep both to notice changes to either path.
+    if (network != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+      return NetworkPath("online", "$kind:${network.networkHandle}")
     }
     return NetworkPath("online", kind)
   }

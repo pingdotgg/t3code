@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/network/NetworkModule.kt b/android/src/main/java/expo/modules/network/NetworkModule.kt
-index 5e513271533a6c99bcfe8fff245e84c80ac55621..f7353c3d2eb01798b083359e1554556303bf0f0e 100644
+index 5e513271533a6c99bcfe8fff245e84c80ac55621..1b9fda09ccc5e31a401eb27f349289e14e365c73 100644
 --- a/android/src/main/java/expo/modules/network/NetworkModule.kt
 +++ b/android/src/main/java/expo/modules/network/NetworkModule.kt
 @@ -89,6 +89,11 @@ class NetworkModule : Module() {
@@ -14,8 +14,18 @@ index 5e513271533a6c99bcfe8fff245e84c80ac55621..f7353c3d2eb01798b083359e15545563
      override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: NetworkCapabilities) {
        asyncEmitNetworkState(DELAY_MS)
      }
+@@ -186,5 +191,9 @@ class NetworkModule : Module() {
+       val connectionType = if (network != null) {
+         val netCapabilities = connectivityManager.getNetworkCapabilities(network)
++        // Android can report both VPN and Wi-Fi. Preserve changes of tunnel as well as transport.
++        if (netCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
++          result.putString("pathId", network.networkHandle.toString())
++        }
+         getConnectionType(netCapabilities)
+       } else {
+         null
 diff --git a/ios/NetworkModule.swift b/ios/NetworkModule.swift
-index ce150f792f0a717696b24d3930d8ea55b1dc12a6..ec1d2cdd11861f8862ba58c20fd7f1c75845efdb 100644
+index ce150f792f0a717696b24d3930d8ea55b1dc12a6..3200df581439d59ebef830a5bad2fbfd787aaf9f 100644
 --- a/ios/NetworkModule.swift
 +++ b/ios/NetworkModule.swift
 @@ -101,10 +101,18 @@ public final class NetworkModule: Module {
@@ -46,3 +56,10 @@ index ce150f792f0a717696b24d3930d8ea55b1dc12a6..ec1d2cdd11861f8862ba58c20fd7f1c7
      return tempPath
    }
  
+@@ -158,5 +168,6 @@ public final class NetworkModule: Module {
+     return [
+       "type": currentNetworkType.description,
++      "pathId": currentPath?.usesInterfaceType(.other) == true ? "other" : "",
+       "isConnected": isConnected,
+       "isInternetReachable": isConnected,
+     ]

@@ -62,17 +62,14 @@ const layerConnectivity = Connectivity.layer({
   ),
 });
 
-/** Wake on interface moves too; online/offline alone misses Wi-Fi to cellular. */
+/** Keep the last connected path across a brief offline event, including VPN switches. */
 const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       let previous = currentNetworkPath();
       return onNetworkPathChange((path) => {
-        if (
-          path.status === "online" &&
-          previous.status === "online" &&
-          path.kind !== previous.kind
-        ) {
+        if (path.status !== "online") return;
+        if (previous.status === "online" && path.kind !== previous.kind) {
           Queue.offerUnsafe(queue, "network-changed");
         }
         previous = path;
