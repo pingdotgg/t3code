@@ -85,6 +85,8 @@ export const ServerProviderAuth = Schema.Struct({
   subscriptionSharing: Schema.optional(Schema.Boolean),
   profileId: Schema.optional(TrimmedNonEmptyString),
   workspaceId: Schema.optional(TrimmedNonEmptyString),
+  /** True when `email` and `workspaceId` identify a first-party subscription that other instances can share. */
+  subscriptionAccount: Schema.optional(Schema.Boolean),
   /** Origin of the custom endpoint the instance sends its requests to. */
   endpoint: Schema.optional(TrimmedNonEmptyString),
   /** The instance's routing could not be read, so it may send its requests to a custom endpoint. */

@@ -58,6 +58,7 @@
     "./environment-matrix": "./src/environmentMatrix.ts",
     "./workflows": "./src/workflows.ts",
     "./locales": "./src/locales.ts",
+    "./scoped-model-selection": "./src/scopedModelSelection.ts",
     "./model-search": "./src/modelSearch.ts",
     "./speech-model-search": "./src/speechModelSearch.ts",
     "./upload-progress": "./src/uploadProgress.ts",

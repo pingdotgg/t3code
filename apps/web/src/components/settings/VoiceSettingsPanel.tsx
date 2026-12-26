@@ -145,7 +145,11 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import {
+  separateModelSeed,
+  useScopedModelDisabledReason,
+  useScopedModelMixed,
+} from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -619,8 +623,8 @@ function CleanupModelRow() {
   const modelDisabledReason = useScopedModelDisabledReason(
     "speechPostProcessingModelSelection",
     settings,
-    instanceEntries,
   );
+  const mixedCleanupModel = useScopedModelMixed("speechPostProcessingModelSelection");
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -637,6 +641,7 @@ function CleanupModelRow() {
     <SettingsRow
       serverScoped
       settingKeys={["speechPostProcessingModelSelection"]}
+      mixed={mixedCleanupModel}
       {...setting("speech-post-processing-model")}
       title={gt`Cleanup model`}
       description={gt`Model for transcript cleanup, such as a cheaper or faster one. When disabled, use the text generation model configured for this environment.`}

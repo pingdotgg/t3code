@@ -19,7 +19,11 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import {
+  separateModelSeed,
+  useScopedModelDisabledReason,
+  useScopedModelMixed,
+} from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
@@ -99,8 +103,8 @@ export function SourceControlWritingSettingsSection() {
   const instructionsMixed = styleFieldMixed("customInstructions");
   const templatesMixed = styleFieldMixed("followChangeRequestTemplates");
   const writingStyleMixed = modeMixed || instructionsMixed;
-  const mixedWriterModel = useScopedSettingsMixed(["sourceControlWriterModelSelection"]);
-  const mixedReviewGuideModel = useScopedSettingsMixed(["reviewGuideModelSelection"]);
+  const mixedWriterModel = useScopedModelMixed("sourceControlWriterModelSelection");
+  const mixedReviewGuideModel = useScopedModelMixed("reviewGuideModelSelection");
   const mixedReviewGuideInstructions = useScopedSettingsMixed(["reviewGuideInstructions"]);
   const reviewGuideInstructionsEdited = useRef(false);
   const scopeKey = targets.map((target) => `${target.environmentId}:${target.projectId}`).join(",");
@@ -171,7 +175,6 @@ export function SourceControlWritingSettingsSection() {
   const writerModelDisabledReason = useScopedModelDisabledReason(
     "sourceControlWriterModelSelection",
     settings,
-    writerEntries,
   );
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
@@ -203,7 +206,6 @@ export function SourceControlWritingSettingsSection() {
   const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
     "reviewGuideModelSelection",
     settings,
-    instanceEntries,
   );
   const canEnableReviewGuideModel = instanceEntries.some(
     (entry) =>
@@ -354,6 +356,7 @@ export function SourceControlWritingSettingsSection() {
           <SettingsRow
             serverScoped
             settingKeys={["reviewGuideModelSelection"]}
+            mixed={mixedReviewGuideModel}
             {...setting("review-guide-model")}
             description={gt`Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex or Claude if that model is a text generator.`}
             control={
@@ -554,6 +557,7 @@ export function SourceControlWritingSettingsSection() {
         <SettingsRow
           serverScoped
           settingKeys={["sourceControlWriterModelSelection"]}
+          mixed={mixedWriterModel}
           {...setting("source-control-writer-model")}
           description={gt`Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.`}
           control={

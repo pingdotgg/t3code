@@ -1236,6 +1236,7 @@ function accountProbeStatus(
     ...(authLabel ? { label: authLabel } : {}),
     ...(authEmail ? { email: authEmail } : {}),
     ...(workspaceId ? { workspaceId } : {}),
+    ...(account.account?.type === "chatgpt" ? { subscriptionAccount: true } : {}),
   } satisfies ServerProvider["auth"];
 
   if (account.account) {

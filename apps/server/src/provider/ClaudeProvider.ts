@@ -192,7 +192,9 @@ function claudeAuthMetadata(input: {
   readonly subscriptionType: string | undefined;
   readonly authMethod: string | undefined;
   readonly apiKeySource: string | undefined;
-}): { readonly type: string; readonly label: string } | undefined {
+}):
+  | { readonly type: string; readonly label: string; readonly subscriptionAccount?: true }
+  | undefined {
   if (normalizeClaudeAuthMethod(input.authMethod) === "apiKey" || hasApiKey(input.apiKeySource)) {
     return {
       type: "apiKey",
@@ -204,6 +206,7 @@ function claudeAuthMetadata(input: {
     return {
       type: input.subscriptionType,
       label: formatClaudeSubscriptionAuthLabel(input.subscriptionType),
+      subscriptionAccount: true,
     };
   }
 

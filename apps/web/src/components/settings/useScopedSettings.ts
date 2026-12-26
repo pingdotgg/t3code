@@ -1,3 +1,4 @@
+import { targetsLackingModel } from "@t3tools/client-runtime/scoped-model-selection";
 import { AuthSettingsWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -20,6 +21,7 @@ import { readEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../ui/toast";
+import { readScopedModelSource } from "./useScopedModelAvailability";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import {
   createScopedSettingsWriter,
@@ -36,7 +38,6 @@ import {
   type ScopedSettingsTarget,
   type SettingField,
 } from "./scopedSettings";
-import { targetsLackingModel } from "./useScopedModelAvailability";
 
 const readSettings = (environmentId: EnvironmentId) =>
   readEnvironment(environmentId)?.serverConfig?.settings ?? null;
@@ -114,14 +115,12 @@ function useRunScopedPlan() {
                 }),
               ),
             )
-          : await persistServer(request).catch((error: unknown) => {
-              settle(request.environmentId);
-              throw error;
-            });
+          : await persistServer(request);
         settle(request.environmentId, result._tag === "Success" ? result.value : undefined);
         return result;
       },
       persistClientSettingsPatch,
+      settle,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
       if (failedEnvironments.length === 0) return;
       onFailed?.();
@@ -158,10 +157,18 @@ export function useUpdateScopedSettings() {
    */
   return (
     patch: ScopedSettingsPatch,
-    options?: { readonly onFailed?: () => void; readonly source?: ScopedSettingsTarget },
+    options?: {
+      readonly onFailed?: () => void;
+      readonly source?: ScopedSettingsTarget;
+      readonly resetTextGenerationModel?: boolean;
+    },
   ) => {
     const source = options?.source ?? target;
-    const lacking = source && targets.length > 1 ? targetsLackingModel(targets, source, patch) : [];
+    const resetTextGenerationModel = options?.resetTextGenerationModel === true;
+    const modelSource = source && targets.length > 1 ? readScopedModelSource(source) : undefined;
+    const lacking = modelSource
+      ? targetsLackingModel(targets, modelSource, patch, resetTextGenerationModel)
+      : [];
     if (lacking.length > 0) {
       toastManager.add({
         type: "warning",
@@ -183,7 +190,14 @@ export function useUpdateScopedSettings() {
           );
     run(
       environments,
-      (current) => planScopedSettingsPatch(receivingScope, current, patch, { deviceOnly }, m),
+      (current) =>
+        planScopedSettingsPatch(
+          receivingScope,
+          current,
+          patch,
+          { deviceOnly, resetTextGenerationModel, ...(modelSource ? { modelSource } : {}) },
+          m,
+        ),
       options?.onFailed,
     );
   };
