@@ -51,6 +51,9 @@ describe("resolvePullRequestDetailChecks", () => {
     ).toBe(2);
     expect(resolved?.observedAt).toBe(1_000);
     expect(
+      resolvePullRequestDetailChecks(cached, { ...checks, state: "closed" }, false)?.observedAt,
+    ).toBe(2_000);
+    expect(
       resolvePullRequestDetailChecks(cached, { state: checks.state, checks: checks.checks }, true)
         ?.workflowApprovalsRequired,
     ).toBe(0);

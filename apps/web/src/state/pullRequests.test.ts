@@ -475,7 +475,9 @@ describe("pull request list answers across a reload", () => {
       ],
       null,
     );
-    expect(first.summaries.size).toBe(1);
+    expect([...first.summaries.values()].map((saved) => saved.observedAt)).toEqual([
+      Date.parse("2026-09-10T00:00:00Z"),
+    ]);
 
     // Adding or updating threads without PR links, or keeping the same pullRequests reference,
     // preserves the exact state and summary Map reference.

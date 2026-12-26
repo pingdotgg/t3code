@@ -85,6 +85,7 @@ import {
   pullRequests,
 } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { useDetailWithNewerDraft } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -822,10 +823,11 @@ export function PullRequestScreen() {
   const liveChecksSupported = pullRequestChecksSupported && baseDetail !== null;
   const checksResult = useAtomValue(liveChecksSupported ? pullRequests.checks(target) : NO_CHECKS);
   const checks = AsyncResult.getOrElse(checksResult, () => null);
-  const pr = useMemo(
+  const live = useMemo(
     () => resolvePullRequestDetailChecks(baseDetail, checks, true),
     [baseDetail, checks],
   );
+  const pr = useDetailWithNewerDraft(target.environmentId, target.input, live);
   const summary = useMemo(
     () =>
       params.initialSummary ??

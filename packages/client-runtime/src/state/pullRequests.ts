@@ -36,7 +36,10 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type {
+  ThreadPullRequestKey,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -70,6 +73,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
+import { threadPullRequestKeysEqual } from "../threadPullRequests.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -517,6 +521,59 @@ export type ObservedPullRequestStatus = Pick<
   "state" | "isDraft" | "title" | "updatedAt" | "observedAt"
 >;
 
+function savedPullRequestStatus(
+  snapshot: NonNullable<ThreadPullRequestLink["snapshot"]>,
+): ObservedPullRequestStatus {
+  return {
+    state: snapshot.state,
+    isDraft: snapshot.isDraft,
+    title: snapshot.title,
+    // Undated snapshots still count, so a saved merged state is never replaced by an open one.
+    updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    // Azure DevOps never moves an open pull request's date, so only the read time orders those.
+    observedAt: Date.parse(snapshot.syncedAt),
+  };
+}
+
+/** The newest of `observed` and the status any of these threads saved for the pull request. */
+export function newestThreadPullRequestStatus(
+  pullRequest: ThreadPullRequestKey,
+  threads: Iterable<{ readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined }>,
+  observed: ObservedPullRequestStatus | undefined,
+): ObservedPullRequestStatus | undefined {
+  let newest = observed;
+  for (const thread of threads) {
+    for (const link of thread.pullRequests ?? []) {
+      if (
+        link.number !== pullRequest.number ||
+        link.snapshot === null ||
+        link.source === "stack-dismissed" ||
+        !threadPullRequestKeysEqual(link, pullRequest)
+      )
+        continue;
+      const saved = savedPullRequestStatus(link.snapshot);
+      if (newest === undefined || comparePullRequestSummaries(newest, saved) > 0) newest = saved;
+    }
+  }
+  return newest;
+}
+
+/** A detail restored from storage can predate the thread's saved link while its re-read runs. */
+export function withNewerPullRequestDraft<
+  T extends PullRequestStatusOrder & { readonly isDraft?: boolean | undefined },
+>(
+  detail: T,
+  newest: (PullRequestStatusOrder & { readonly isDraft?: boolean | undefined }) | null | undefined,
+): T {
+  return newest?.isDraft !== undefined &&
+    newest.isDraft !== detail.isDraft &&
+    detail.state === "open" &&
+    newest.state === "open" &&
+    comparePullRequestSummaries(detail, newest) > 0
+    ? { ...detail, isDraft: newest.isDraft }
+    : detail;
+}
+
 /**
  * Overlays each saved link snapshot with a host answer at least as new, so a pull request that
  * merged since the thread last synced its links shows it. Returns `links` when nothing changes.
@@ -530,14 +587,7 @@ export function reconcileThreadPullRequestSnapshots(
     const snapshot = link.snapshot;
     const answer = observed(link);
     if (snapshot === null || answer === undefined) return link;
-    // Undated snapshots still count, so a saved merged state is never replaced by an open one.
-    const saved = {
-      state: snapshot.state,
-      updatedAt: snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
-      // Azure DevOps never moves an open pull request's date, so only the read time orders those.
-      observedAt: Date.parse(snapshot.syncedAt),
-    };
-    if (comparePullRequestSummaries(saved, answer) < 0) return link;
+    if (comparePullRequestSummaries(savedPullRequestStatus(snapshot), answer) < 0) return link;
     const isDraft = answer.isDraft ?? snapshot.isDraft;
     if (
       answer.state === snapshot.state &&
