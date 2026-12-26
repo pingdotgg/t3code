@@ -102,7 +102,9 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
-  const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata);
+  const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -308,13 +310,15 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "prompt-suggestions":
-          await updateMetadata({
-            environmentId: threadRef.environmentId,
-            input: {
-              threadId: thread.id,
-              promptSuggestionsDisabled: !thread.promptSuggestionsDisabled,
-            },
-          });
+          await reportFailure(m(msg("The settings could not be saved.")), () =>
+            updateMetadata({
+              environmentId: threadRef.environmentId,
+              input: {
+                threadId: thread.id,
+                promptSuggestionsDisabled: !thread.promptSuggestionsDisabled,
+              },
+            }),
+          );
           return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":

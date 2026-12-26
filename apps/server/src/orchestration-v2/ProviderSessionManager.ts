@@ -387,6 +387,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   }) => Effect.Effect<void>;
+  readonly clearPromptSuggestion: (threadId: ThreadId) => Effect.Effect<void>;
   /** The thread's latest predicted next prompt, then each replacement. */
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
@@ -634,6 +635,15 @@ export const layerWithOptions = (
           return thread.deletedAt === null && !thread.promptSuggestionsDisabled;
         },
         Effect.orElseSucceed(() => false),
+      );
+      const clearPromptSuggestion = Effect.fn("ProviderSessionManagerV2.clearPromptSuggestion")(
+        (threadId: ThreadId) =>
+          SubscriptionRef.update(promptSuggestionStore, (current) => {
+            if (!current.has(threadId)) return current;
+            const next = new Map(current);
+            next.delete(threadId);
+            return next;
+          }),
       );
       // Labs flag, read live: Codex picks it up when a thread loads, the others at once.
       const backgroundCompactionEnabled = Option.isNone(serverSettings)
@@ -3817,20 +3827,26 @@ export const layerWithOptions = (
               );
             }
             if (nativeEvent.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(nativeEvent.threadId);
-                if (nativeEvent.text === "") return next;
-                next.set(nativeEvent.threadId, {
-                  runId: nativeEvent.runId,
-                  text: nativeEvent.text,
-                });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              if (nativeEvent.text === "") return clearPromptSuggestion(nativeEvent.threadId);
+              // Serialize the live check with opt-out so an in-flight offer cannot refill the cache.
+              return SubscriptionRef.updateEffect(promptSuggestionStore, (current) =>
+                promptSuggestionsEnabled(nativeEvent.threadId).pipe(
+                  Effect.map((enabled) => {
+                    if (!enabled) return current;
+                    const next = new Map(current);
+                    next.delete(nativeEvent.threadId);
+                    next.set(nativeEvent.threadId, {
+                      runId: nativeEvent.runId,
+                      text: nativeEvent.text,
+                    });
+                    for (const threadId of next.keys()) {
+                      if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+                      next.delete(threadId);
+                    }
+                    return next;
+                  }),
+                ),
+              );
             }
             const tracked = retryStalls.track(nativeEvent);
             const event = tracked.event;
@@ -4761,6 +4777,7 @@ export const layerWithOptions = (
             loadedProviderThreadKeyByThread.delete(input.threadId);
             return new Map(current).set(key, { ...entry, loadedProviderThreadKeyByThread });
           }),
+        clearPromptSuggestion,
         // A stored suggestion can outlive the thread or its opt-in.
         subscribePromptSuggestion: (threadId) =>
           SubscriptionRef.changes(promptSuggestionStore).pipe(

@@ -35,6 +35,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -122,6 +123,79 @@ const liveSessionAdapter: typeof adapter = {
     ),
 };
 const layerLiveSessionTest = makeTestLayer(undefined, liveSessionAdapter);
+
+it.effect("opting out withdraws the current suggestion from open and future subscriptions", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread:suggestions");
+    const runId = RunId.make("run:suggestions");
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+    const testAdapter: typeof adapter = {
+      ...liveSessionAdapter,
+      openSession: (input) =>
+        liveSessionAdapter
+          .openSession(input)
+          .pipe(Effect.map((session) => ({ ...session, events: Stream.fromQueue(events) }))),
+    };
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-suggestions"),
+        threadId,
+        projectId: ProjectId.make("project:suggestions"),
+        title: "Suggestions",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* sessions.open({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session:suggestions"),
+        modelSelection,
+        runtimePolicy: {
+          cwd: process.cwd(),
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        },
+      });
+      const subscription = sessions.subscribePromptSuggestion(threadId);
+      const updates = yield* Stream.toQueue(subscription, { capacity: "unbounded" });
+      assert.isNull(yield* Queue.take(updates));
+      const suggestion = { runId, text: "Show the answer" };
+      yield* Queue.offer(events, {
+        type: "prompt_suggestion.updated",
+        driver: adapter.driver,
+        threadId,
+        ...suggestion,
+      });
+      assert.deepEqual(yield* Queue.take(updates), suggestion);
+      for (const disabled of [true, false]) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`toggle-suggestions-${disabled}`),
+          threadId,
+          promptSuggestionsDisabled: disabled,
+        });
+        if (disabled) assert.isNull(yield* Queue.take(updates));
+        assert.deepEqual(yield* Stream.runHead(subscription), Option.some(null));
+      }
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "prompt-suggestions" },
+          ProviderAdapterRegistry.layerFromAdapters([testAdapter]),
+          { settings: { promptSuggestionsEnabled: true }, runEffectWorker: false },
+        ),
+      ),
+      Effect.scoped,
+    );
+  }),
+);
 
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>

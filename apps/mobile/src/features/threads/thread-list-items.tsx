@@ -46,7 +46,10 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -1702,7 +1705,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       : `${baseAccessibilityLabel}, ${hostPressure.title}`;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
-  const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
+  const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
   const showPromptSuggestions = useAtomValue(environmentServerConfigsAtom, (configs) =>
     canTogglePromptSuggestions(configs.get(thread.environmentId)),
   );
@@ -2187,6 +2190,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             threadId: thread.id,
             promptSuggestionsDisabled: !thread.promptSuggestionsDisabled,
           },
+        }).then((result) => {
+          if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+          const error = squashAtomCommandFailure(result);
+          Dialog.alert(
+            m(msg("Could not update thread")),
+            (error instanceof Error ? errorDisplayMessage(error, m) : null) ?? m(msg("Try again.")),
+          );
         });
       }
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);

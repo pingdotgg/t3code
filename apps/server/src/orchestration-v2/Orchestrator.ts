@@ -20487,6 +20487,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandThreadId: commandThreadId(command),
       });
     }
+    if (
+      committed.committed &&
+      command.type === "thread.metadata.update" &&
+      command.promptSuggestionsDisabled === true
+    ) {
+      yield* providerSessions.clearPromptSuggestion(command.threadId);
+    }
     // No run update follows a Stop that reaches a failed restart continuation before its retry
     // or a restart-cancelled run held open by a recovered question.
     if (command.type === "thread.stop" || command.type === "run.interrupt") {
