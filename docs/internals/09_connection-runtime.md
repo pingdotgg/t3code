@@ -10,6 +10,13 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets only after a connection stays up;
   offline and auth failures wait for an explicit wakeup.
+- After a stable session is lost, the normal delay stays unless the host's public descriptor
+  answers. That answer permits an early try; it does not promise that the socket opens (a new tunnel
+  answers before it is stable), so the scheduled retry keeps its time and replaces an early try that
+  is still running, and early tries that fail come at growing gaps. A 429 on this check ends the
+  asking. The answer must name the expected environment, because a tunnel edge or another server can
+  answer at the same address. Clients spread the early try, because all of them see the host return
+  together.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:
   otherwise a LAN address the device has left delays every reconnect.

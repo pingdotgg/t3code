@@ -154,12 +154,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "probes on foreground wakeups, reconnects on failed probe, and seamlessly swaps on slow mobile resume",
+    "probes on foreground wakeups, reconnects on failed probe, seamlessly swaps on slow mobile resume, and connects early when a lost host answers",
     () => {
       const box = Story.Host.define("env-wakeups", {
         label: "Workstation",
         httpBaseUrl: "http://192.168.1.20:3773",
       });
+
+      const loseHost = [
+        Story.advance("100 millis"),
+        Story.Client.awaitConnected(box),
+        Story.advance("31 seconds"),
+        Connection.setEndpoint(box, { descriptorStatus: 503 }),
+        Auth.rememberCounts(box),
+        Story.Host.dropSockets(box),
+        Story.Client.awaitPhase(box, "backoff"),
+        Story.advance("250 millis"),
+        Story.Client.awaitPhase(box, "backoff", (state) => state.attempt === 2),
+      ];
 
       return Story.make({ name: "foreground-wakeups-and-mobile-resume-swap", hosts: [box] })(
         Story.Client.registerBearer(box),
@@ -194,6 +206,45 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+
+        ...loseHost,
+        Auth.setHostFault(box, { wsTicket: { status: 429, once: true } }),
+        Auth.setIdentity(box, "env-other"),
+        Connection.setEndpoint(box, { descriptorStatus: null }),
+        Story.advance("1250 millis"),
+        Auth.setIdentity(box, null),
+        Story.advance("1 second"),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 1 }),
+        Story.advance("2 seconds"),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 2 }),
+        // The scheduled retry replaces an early try whose socket stalls.
+        ...loseHost,
+        Connection.setEndpoint(box, { descriptorStatus: null, socketOpenDelay: "10 seconds" }),
+        Story.advance("1500 millis"),
+        Auth.expectCounts(box, { socketsDelta: 1 }),
+        Connection.setEndpoint(box, { socketOpenDelay: null }),
+        Story.advance("2500 millis"),
+        // A new tunnel answers before it carries sockets, long after the retry timer has grown.
+        ...loseHost,
+        Story.advance("75 seconds"),
+        Auth.setHostFault(box, { wsTicket: { status: 503 } }),
+        Auth.rememberCounts(box),
+        Connection.setEndpoint(box, { descriptorStatus: null }),
+        Story.advance("20 seconds"),
+        // Three early tries at growing gaps, two of them with a hedged ticket request.
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 5 }),
+        Auth.setHostFault(box, { wsTicket: null }),
+        Story.advance("15 seconds"),
+        ...loseHost,
+        Connection.setEndpoint(box, { descriptorStatus: 429, httpDelay: "1500 millis" }),
+        Story.advance("64400 millis"),
+        Auth.expectCounts(box, { descriptorFetchesDelta: 19 }),
+        Connection.setEndpoint(box, { descriptorStatus: null, httpDelay: null }),
+        ...loseHost,
+        Story.Client.setEnabled(box, false),
+        Story.Client.setEnabled(box, true),
+        Story.advance("1900 millis"),
+        Auth.expectCounts(box, { descriptorFetchesDelta: 2 }),
       );
     },
   );

@@ -2,7 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -107,6 +107,10 @@ export class ConnectionDriver extends Context.Service<
     ) => Effect.Effect<RoutePreflight>;
     /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
     readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
+    /** Asks a lost session's host whether it is back. Any other environment's answer is silence. */
+    readonly checkHostReturn: (
+      prepared: PreparedConnection,
+    ) => Effect.Effect<"answered" | "silent" | "rate-limited">;
   }
 >()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
 
@@ -372,27 +376,31 @@ export const make = Effect.gen(function* () {
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+  const readDescriptor = (httpBaseUrl: string, keepsItsHost: boolean) =>
     fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
       // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
       hedge: false,
     }).pipe(
-      Effect.option,
+      Effect.result,
       // The connect this check leads to skips its own read. Every answer, even a
       // failure, replaces what an older check remembered.
       Effect.tap((descriptor) =>
-        remote.rememberCheckedDescriptor(httpBaseUrl, descriptor, keepsItsHost),
-      ),
-      Effect.map((descriptor): RouteCheck =>
-        Option.exists(descriptor, (value) => value.environmentId === environmentId)
-          ? "answered"
-          : "silent",
+        remote.rememberCheckedDescriptor(httpBaseUrl, Result.getSuccess(descriptor), keepsItsHost),
       ),
       // A cached descriptor would answer for a host that cannot be reached.
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+
+  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
+    readDescriptor(httpBaseUrl, keepsItsHost).pipe(
+      Effect.map((descriptor): RouteCheck =>
+        Result.isSuccess(descriptor) && descriptor.success.environmentId === environmentId
+          ? "answered"
+          : "silent",
+      ),
     );
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
@@ -414,6 +422,22 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("ConnectionDriver.checkHost", {
         attributes: { "connection.target.kind": prepared.target._tag },
       }),
+    );
+
+  const checkHostReturn = (prepared: PreparedConnection) =>
+    readDescriptor(prepared.httpBaseUrl, prepared.httpBaseUrl.startsWith("https:")).pipe(
+      Effect.map((descriptor) => {
+        if (Result.isSuccess(descriptor)) {
+          return descriptor.success.environmentId === prepared.environmentId
+            ? "answered"
+            : "silent";
+        }
+        return "status" in descriptor.failure && descriptor.failure.status === 429
+          ? "rate-limited"
+          : "silent";
+      }),
+      // The supervisor repeats this for minutes while a host is away.
+      Effect.withTracerEnabled(false),
     );
 
   const probeDirectBearerHandshakeFailure = (
@@ -520,7 +544,7 @@ export const make = Effect.gen(function* () {
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  return ConnectionDriver.of({ connect, preflight, checkHost, checkHostReturn });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);
