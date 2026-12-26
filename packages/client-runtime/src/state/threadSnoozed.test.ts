@@ -13,7 +13,15 @@ import {
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
-import { isExpiredSnoozeRestoreFailure, planThreadUndo, restoreSnooze } from "./threadUndo.ts";
+import {
+  begin,
+  canUndoOnceSaved,
+  isExpiredSnoozeRestoreFailure,
+  offerUndoOnceShown,
+  planThreadUndo,
+  restoreSnooze,
+  showsSettle,
+} from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
 const SNOOZED_AT = "2026-04-10T09:00:00.000Z";
@@ -382,5 +390,55 @@ describe("planThreadUndo snooze restoration", () => {
     expect(await restoreSnooze([step], step, send)).toBe("wake");
     expect(await restoreSnooze([{ action: "pin" }, step], step, send)).toBe("skip");
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("offerUndoOnceShown", () => {
+  it("offers a batch before the replies and drops a thread the server then refuses", async () => {
+    const reply = Promise.withResolvers<boolean>();
+    const offers: string[][] = [];
+    const firstOffer = Promise.withResolvers<void>();
+    const entries = [Promise.resolve(true), reply.promise].map((succeeded, index) => {
+      const threadKey = `batch-${index}`;
+      return {
+        claim: begin("settle", threadKey),
+        sent: { kind: "settle" as const, threadKey, succeeded },
+        shown: Promise.resolve(true),
+      };
+    });
+
+    const done = offerUndoOnceShown(entries, (offered) => {
+      offers.push(
+        offered.filter(({ claim }) => claim.isCurrent()).map(({ sent }) => sent.threadKey),
+      );
+      firstOffer.resolve();
+    });
+    await firstOffer.promise;
+    expect(offers).toEqual([["batch-0", "batch-1"]]);
+
+    const undo = canUndoOnceSaved(entries[1]!.sent);
+    reply.resolve(false);
+
+    expect(await undo).toBe(false);
+    expect(await done).toEqual([entries[0]]);
+    expect(offers).toEqual([["batch-0", "batch-1"], ["batch-0"]]);
+  });
+});
+
+describe("showsSettle", () => {
+  it.each([
+    ["an awaited command", { taskId: "command", kind: "command", awaited: true }, false],
+    [
+      "a pull request watch",
+      { taskId: "pull-request-watch:github.com/a/b#1", kind: "monitor", awaited: true },
+      true,
+    ],
+  ] as const)("a settle the server could refuse waits for the reply: %s", (_name, task, shows) => {
+    expect(
+      showsSettle({ settledOverride: null })({
+        settledOverride: "settled",
+        pendingBackgroundTasks: [task],
+      }),
+    ).toBe(shows);
   });
 });

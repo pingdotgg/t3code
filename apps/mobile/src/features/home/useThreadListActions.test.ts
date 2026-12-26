@@ -122,6 +122,7 @@ vi.mock("../../state/atom-registry", async () => {
         typeof atom === "string"
           ? stub.get(atom)
           : registry.get(atom as Parameters<typeof registry.get>[0]),
+      subscribe: () => () => {},
       set: (atom: unknown, value: unknown) =>
         typeof atom === "string"
           ? stub.set(atom, value as boolean)
@@ -150,7 +151,10 @@ vi.mock("../../state/thread-order", () => ({
   },
 }));
 vi.mock("../../state/threads", () => ({
-  environmentThreadShells: { threadShellsAtom: "thread-shells" },
+  environmentThreadShells: {
+    threadShellsAtom: "thread-shells",
+    threadShellAtom: () => "thread-shell",
+  },
   showLatestThreadRows: () => {
     state.holdingRows = state.heldReplay;
   },

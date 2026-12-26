@@ -1,3 +1,8 @@
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
@@ -45,6 +50,104 @@ export function begin(kind: string, threadKey: string) {
 export function invalidate(kind: string, threadKey: string) {
   currentActions.delete(JSON.stringify([kind, threadKey]));
   notify();
+}
+
+type ShownThread = ThreadSnoozeShell & { readonly settledOverride: string | null };
+
+/**
+ * Call with the row as it is before the settle is sent. The server refuses to settle over
+ * background work it waits on, so a row that has some does not count until the reply. Work
+ * delegated to another thread looks the same here, though the server accepts it.
+ */
+export function showsSettle(
+  before: { readonly settledOverride: string | null } | null | undefined,
+) {
+  const wasSettled = before?.settledOverride === "settled";
+  return (
+    thread: Pick<ShownThread, "settledOverride"> &
+      Pick<OrchestrationV2ThreadShell, "pendingBackgroundTasks">,
+  ): boolean =>
+    !wasSettled &&
+    thread.settledOverride === "settled" &&
+    !backgroundWorkHoldsCompletion(
+      (thread.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+    );
+}
+
+export const showsSnooze =
+  (snoozedUntil: string) =>
+  (thread: ShownThread): boolean =>
+    thread.snoozedUntil === snoozedUntil &&
+    // oxlint-disable-next-line effecttsgo/global-date -- compares a wake time with the wall clock
+    effectiveSnoozed(thread, { now: new Date().toISOString() });
+
+/**
+ * Resolves as soon as the thread's row shows a change, which is usually before the server
+ * replies; `false` when the change failed without showing.
+ */
+export async function onceShown<Thread>(input: {
+  readonly subscribe: (listener: (thread: Thread | null) => void) => () => void;
+  readonly isShown: (thread: Thread) => boolean;
+  readonly succeeded: Promise<boolean>;
+}): Promise<boolean> {
+  let unsubscribe = () => {};
+  const shown = new Promise<boolean>((resolve) => {
+    unsubscribe = input.subscribe((thread) => {
+      if (thread !== null && input.isShown(thread)) resolve(true);
+    });
+  });
+  try {
+    return await Promise.race([shown, input.succeeded]);
+  } finally {
+    unsubscribe();
+  }
+}
+
+export type SentThreadAction = {
+  readonly kind: "settle" | "snooze";
+  readonly threadKey: string;
+  readonly succeeded: Promise<boolean>;
+};
+
+/**
+ * An Undo can be asked for before the server has answered the action it undoes. Resolves with
+ * the answer: `false` when the action was refused or a newer one replaced it meanwhile.
+ */
+export async function canUndoOnceSaved(sent: SentThreadAction): Promise<boolean> {
+  const claim = begin(sent.kind, sent.threadKey);
+  const succeeded = await sent.succeeded;
+  const current = claim.isCurrent();
+  claim.finish();
+  return succeeded && current;
+}
+
+/**
+ * Offers one Undo when every row shows its change, and offers it again without the threads the
+ * server then refused. Resolves with the entries that succeeded.
+ */
+export async function offerUndoOnceShown<
+  Entry extends {
+    readonly claim: ReturnType<typeof begin>;
+    readonly sent: SentThreadAction;
+    readonly shown: Promise<boolean>;
+  },
+>(entries: readonly Entry[], offer: (entries: readonly Entry[]) => void): Promise<Entry[]> {
+  const shown = await Promise.all(entries.map((entry) => entry.shown));
+  offer(entries.filter((_, index) => shown[index]));
+  const results = await Promise.all(entries.map((entry) => entry.sent.succeeded));
+  const succeeded = entries.filter((_, index) => results[index]);
+  const refusedAfterShown = entries.some((_, index) => shown[index] && !results[index]);
+  const current = succeeded.filter((entry) => entry.claim.isCurrent());
+  entries.forEach((entry, index) => {
+    if (!results[index]) entry.claim.finish();
+  });
+  if (refusedAfterShown) {
+    // Replacing a notice ends its claims, so the new one needs its own.
+    offer(
+      current.map((entry) => ({ ...entry, claim: begin(entry.sent.kind, entry.sent.threadKey) })),
+    );
+  }
+  return succeeded;
 }
 
 export type ThreadUndoStep =
