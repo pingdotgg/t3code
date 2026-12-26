@@ -5824,8 +5824,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     });
 
-    // The full projection retains every decoded item. Page the JSON inside its read
-    // transaction so the entire encoded history need not stay live alongside it.
+    // A full projection keeps every decoded item. Paging the JSON keeps the encoded history from
+    // being live next to it. Call inside one transaction so rowids stay stable across pages.
     const readFullTurnItems = Effect.fnUntraced(function* (threadId: ThreadId) {
       const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
         SELECT rowid, octet_length(payload_json) AS bytes
@@ -5836,7 +5836,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const items: OrchestrationV2TurnItem[] = [];
       yield* visitPayloadPages(keys, (_key, payload) =>
         decodeTurnItemPayload(payload).pipe(
-          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
           Effect.map((item) => {
             items.push(item);
           }),
