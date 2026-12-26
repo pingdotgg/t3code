@@ -21,7 +21,6 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
-import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
 
@@ -91,27 +90,27 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   );
 }
 
-export function joinThreadGroup(input: Thread, groupId: string, m: M) {
+export function joinThreadGroup(input: ReadonlyArray<Thread>, groupId: string, m: M) {
   const group = appAtomRegistry
     .get(environmentThreadShells.listedThreadGroupsAtom)
     .find((candidate) => candidate.id === groupId);
   if (!group) return;
-  const thread = liveThread(input);
-  if (thread.group?.id === group.id || !canChange([thread], m)) return;
-  void setThreadGroups([{ thread, group }]);
+  const threads = input.map(liveThread).filter((thread) => thread.group?.id !== group.id);
+  if (threads.length === 0 || !canChange(threads, m)) return;
+  void setThreadGroups(threads.map((thread) => ({ thread, group })));
 }
 
-export function removeThreadFromGroup(input: Thread, m: M) {
-  const thread = liveThread(input);
-  if (!thread.group || !canChange([thread], m)) return;
-  void setThreadGroups([{ thread, group: null }]);
+export function removeThreadsFromGroup(input: ReadonlyArray<Thread>, m: M) {
+  const threads = input.map(liveThread).filter((thread) => thread.group);
+  if (threads.length === 0 || !canChange(threads, m)) return;
+  void setThreadGroups(threads.map((thread) => ({ thread, group: null })));
 }
 
 /** Asks for a name. Typing the name of a listed group joins it. */
-export function addThreadToNewGroup(input: Thread, m: M) {
+export function addThreadsToNewGroup(input: ReadonlyArray<Thread>, m: M) {
   // Read before prompting so a move synced while the prompt is open is refused, not overwritten.
-  const thread = liveThread(input);
-  if (!canChange([thread], m)) return;
+  const threads = input.map(liveThread);
+  if (!canChange(threads, m)) return;
   Dialog.prompt({
     title: m(msg("New group")),
     message: m(msg("Threads in a group list together, also across projects and machines.")),
@@ -128,8 +127,8 @@ export function addThreadToNewGroup(input: Thread, m: M) {
         id: uuidv4(),
         name,
       };
-      if (thread.group?.id === group.id) return;
-      void setThreadGroups([{ thread, group }]);
+      const joining = threads.filter((thread) => thread.group?.id !== group.id);
+      void setThreadGroups(joining.map((thread) => ({ thread, group })));
     },
   });
 }
@@ -156,6 +155,28 @@ export function ungroupThreadGroup(group: ThreadGroup, m: M) {
       void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
     },
   });
+}
+
+export interface BulkThreadListHandlers {
+  readonly settleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly snoozeThreads: (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    snoozedUntil: string,
+  ) => Promise<number>;
+  readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly unpinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly regenerateThreadTitles: (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+  ) => Promise<number>;
+  readonly markThreadsUnread: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly archiveThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly confirmDeleteThreads: (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    onDeleted?: (deletedKeys: ReadonlySet<string>) => void,
+    onSettled?: (deletedKeys: ReadonlySet<string>) => void,
+  ) => void;
 }
 
 export type ThreadGroupHeadingChoice =

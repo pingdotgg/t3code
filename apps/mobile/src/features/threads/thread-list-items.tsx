@@ -131,14 +131,14 @@ import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regenerati
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
 import {
-  addThreadToNewGroup,
+  addThreadsToNewGroup,
   joinThreadGroup,
-  removeThreadFromGroup,
+  removeThreadsFromGroup,
   runThreadGroupHeadingAction,
   ungroupThreadGroup,
+  type BulkThreadListHandlers,
   type ThreadGroupHeadingChoice,
 } from "./threadGroupActions";
-import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,
@@ -2145,11 +2145,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         return;
       }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
-      if (nativeEvent.event === "group:new") addThreadToNewGroup(thread, m);
-      if (nativeEvent.event === "group:remove") removeThreadFromGroup(thread, m);
+      if (nativeEvent.event === "group:new") addThreadsToNewGroup([thread], m);
+      if (nativeEvent.event === "group:remove") removeThreadsFromGroup([thread], m);
       if (nativeEvent.event.startsWith("group:join:")) {
         const id = nativeEvent.event.slice("group:join:".length);
-        joinThreadGroup(thread, id, m);
+        joinThreadGroup([thread], id, m);
       }
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();

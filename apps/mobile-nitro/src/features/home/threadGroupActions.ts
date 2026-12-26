@@ -95,25 +95,29 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   );
 }
 
-export function joinThreadGroup(input: Thread, group: ThreadGroup) {
-  const thread = liveThread(input);
-  if (thread.group?.id === group.id || !canChange([thread])) return;
+export function joinThreadGroup(input: ReadonlyArray<Thread>, groupId: string) {
+  const group = appAtomRegistry
+    .get(environmentThreadShells.listedThreadGroupsAtom)
+    .find((candidate) => candidate.id === groupId);
+  if (!group) return;
+  const threads = input.map(liveThread).filter((thread) => thread.group?.id !== group.id);
+  if (threads.length === 0 || !canChange(threads)) return;
   impactHaptic();
-  void setThreadGroups([{ thread, group }]);
+  void setThreadGroups(threads.map((thread) => ({ thread, group })));
 }
 
-export function removeThreadFromGroup(input: Thread) {
-  const thread = liveThread(input);
-  if (!thread.group || !canChange([thread])) return;
+export function removeThreadsFromGroup(input: ReadonlyArray<Thread>) {
+  const threads = input.map(liveThread).filter((thread) => thread.group);
+  if (threads.length === 0 || !canChange(threads)) return;
   impactHaptic();
-  void setThreadGroups([{ thread, group: null }]);
+  void setThreadGroups(threads.map((thread) => ({ thread, group: null })));
 }
 
 /** Asks for a name. Typing the name of a listed group joins it. */
-export async function addThreadToNewGroup(input: Thread) {
+export async function addThreadsToNewGroup(input: ReadonlyArray<Thread>) {
   // Read before prompting so a move synced while the prompt is open is refused, not overwritten.
-  const thread = liveThread(input);
-  if (!canChange([thread])) return;
+  const threads = input.map(liveThread);
+  if (!canChange(threads)) return;
   const entered = await prompt({
     title: m(msg("New group")),
     message: m(msg("Threads in a group list together, also across projects and machines.")),
@@ -131,9 +135,10 @@ export async function addThreadToNewGroup(input: Thread) {
     id: randomUUID(),
     name,
   };
-  if (thread.group?.id === group.id) return;
+  const joining = threads.filter((thread) => thread.group?.id !== group.id);
+  if (joining.length === 0) return;
   impactHaptic();
-  await setThreadGroups([{ thread, group }]);
+  await setThreadGroups(joining.map((thread) => ({ thread, group })));
 }
 
 export function threadGroupDraft(group: ThreadGroup) {

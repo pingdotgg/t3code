@@ -141,10 +141,8 @@ import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { OpenThread } from "./HostPressurePill";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
-import {
-  useThreadListSelection,
-  type BulkThreadListHandlers,
-} from "../threads/ThreadListSelectionBar";
+import type { BulkThreadListHandlers } from "../threads/threadGroupActions";
+import { useThreadListSelection } from "../threads/ThreadListSelectionBar";
 
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */

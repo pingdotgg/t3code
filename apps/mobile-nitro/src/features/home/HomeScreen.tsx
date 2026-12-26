@@ -166,6 +166,11 @@ import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
+import {
+  addThreadsToNewGroup,
+  joinThreadGroup,
+  removeThreadsFromGroup,
+} from "./threadGroupActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
 import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
@@ -1824,6 +1829,13 @@ function ChatsContent() {
     cancelSelection();
     void Actions.unpinThreads(bulkPlan.unpin);
   };
+  const handleBulkGroup = (id: string) => {
+    if (deletingSelection) return;
+    cancelSelection();
+    if (id === "group:new") void addThreadsToNewGroup(selectedThreads);
+    else if (id === "group:remove") removeThreadsFromGroup(selectedThreads);
+    else joinThreadGroup(selectedThreads, id.slice("group:join:".length));
+  };
   const handleBulkRegenerateTitles = () => {
     if (deletingSelection || bulkPlan.regenerateTitle.length === 0) return;
     cancelSelection();
@@ -1927,7 +1939,10 @@ function ChatsContent() {
       {selectionMode ? (
         <ThreadListSelectionBar
           plan={bulkPlan}
-          selectedCount={selectedThreads.length}
+          selectedThreads={selectedThreads}
+          canOperateSelected={selectedThreads.every(
+            (thread) => operateScopes.get(thread.environmentId)?.canOperate,
+          )}
           visibleCount={visibleThreads.length}
           allVisibleSelected={allVisibleSelected}
           busy={deletingSelection}
@@ -1943,6 +1958,7 @@ function ChatsContent() {
           onUnpin={handleBulkUnpin}
           onRegenerateTitles={handleBulkRegenerateTitles}
           onMarkUnread={handleBulkMarkUnread}
+          onGroup={handleBulkGroup}
           onArchive={handleBulkArchive}
           onDelete={handleBulkDelete}
           onClearanceChange={setNoticeClearance}
