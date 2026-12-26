@@ -19,6 +19,7 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { StoredProjectIcon } from "@t3tools/contracts/project";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,6 +77,7 @@ export class OrchestrationEventStore extends Context.Service<
           readonly ordinal?: number;
         }>;
         readonly payloadJson: string;
+        readonly mayStoreSuffix?: boolean;
       },
       OrchestrationEventStoreError
     >;
@@ -464,6 +466,38 @@ const makeEventStore = Effect.gen(function* () {
       WHERE projection_name = ${EVENT_LOG_RUN_PREFIX + runs[0]!.id}
     `.pipe(Effect.orDie);
   }
+  const compactReplies = yield* Config.Boolean("T3CODE_COMPACT_REPLY_EVENTS").pipe(
+    Config.withDefault(false),
+    Effect.orElseSucceed(() => false),
+  );
+  const replyHints = new Map<string, { id: EventId; length: number }>();
+  const replyPrefix = (event: OrchestrationV2DomainEvent) => {
+    const reply =
+      event.type === "message.updated" && event.payload.role === "assistant"
+        ? event.payload
+        : event.type === "turn-item.updated" && event.payload.type === "assistant_message"
+          ? event.payload
+          : undefined;
+    if (!reply) return;
+    const key = JSON.stringify([event.threadId, event.type, reply.id]);
+    const hint = replyHints.get(key);
+    const { text } = reply;
+    if (!reply.streaming || text.length < 4096 || !text.isWellFormed() || text.includes("\0")) {
+      replyHints.delete(key);
+      return;
+    }
+    // Keep only offsets and event ids. Periodic full rows bound the suffix copied per update.
+    if (
+      hint &&
+      text.length > hint.length &&
+      text.length - hint.length <= Math.max(4096, hint.length / 10)
+    ) {
+      const suffix = text.slice(hint.length);
+      if (suffix.isWellFormed()) return { id: hint.id, suffix, replyId: reply.id };
+    }
+    if (replyHints.size >= 512) replyHints.delete(replyHints.keys().next().value!);
+    replyHints.set(key, { id: event.id, length: text.length });
+  };
   const promptHints = new Map<string, number>();
   const hasPromptReference = sql`orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'`;
@@ -671,10 +705,30 @@ const makeEventStore = Effect.gen(function* () {
       : yield* encodeV2EventJson(event);
     const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
     const payloadJson = yield* encodeJson(encoded.payload);
+    const prefix = compactReplies && ordinal === undefined ? replyPrefix(event) : undefined;
+    // A stale hint (rollback, prune or provider rewrite) simply stores another full event.
+    // Validate the exact text in the insert, on the writer connection.
+    const source =
+      prefix === undefined
+        ? sql``
+        : sql`
+      FROM (SELECT ${payloadJson} AS payload) incoming
+      LEFT JOIN orchestration_events AS anchor
+        ON anchor.event_id = ${prefix.id}
+        AND anchor.aggregate_kind = 'thread'
+        AND anchor.stream_id = ${event.threadId}
+        AND anchor.event_type = ${event.type}
+        AND anchor.text_prefix_sequence IS NULL
+        AND json_extract(anchor.payload_json, '$.id') = ${prefix.replyId}
+        AND json_extract(anchor.payload_json, '$.text') || ${prefix.suffix} = json_extract(incoming.payload, '$.text')
+    `;
     // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
     const storedPayload =
-      hint !== undefined && subagent !== undefined
-        ? sql`CASE WHEN EXISTS (
+      prefix !== undefined
+        ? sql`CASE WHEN anchor.sequence IS NULL THEN incoming.payload
+            ELSE json_set(json_remove(incoming.payload, '$.text'), '$.textSuffix', ${prefix.suffix}) END`
+        : hint !== undefined && subagent !== undefined
+          ? sql`CASE WHEN EXISTS (
                   SELECT 1 FROM orchestration_events
                   WHERE sequence = ${hint}
                     AND aggregate_kind = 'thread'
@@ -683,7 +737,7 @@ const makeEventStore = Effect.gen(function* () {
                     AND json_extract(payload_json, '$.prompt') = ${subagent.prompt}
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))
                 ELSE ${payloadJson} END`
-        : sql`${payloadJson}`;
+          : sql`${payloadJson}`;
     const compareNode =
       skipUnchangedNode && event.type === "node.updated" ? event.payload.id : undefined;
     const statement = sql<{
@@ -705,6 +759,7 @@ const makeEventStore = Effect.gen(function* () {
         payload_json,
         metadata_json,
         application_event_version
+        ${prefix ? sql`, text_prefix_sequence, restored_payload_bytes` : sql``}
       )
       SELECT
         ${event.id},
@@ -727,9 +782,10 @@ const makeEventStore = Effect.gen(function* () {
         ${compareNode !== undefined ? sql`incoming.payload` : ordinal ? sql`json_set(${storedPayload}, '$.ordinal', ${ordinal})` : storedPayload},
         ${yield* encodeJson(metadataForV2Event(event))},
         2
+        ${prefix ? sql`, anchor.sequence, octet_length(incoming.payload)` : sql``}
       ${
         compareNode === undefined
-          ? sql``
+          ? source
           : sql`
         FROM (SELECT ${storedPayload} AS payload) incoming
         WHERE NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes
@@ -742,7 +798,7 @@ const makeEventStore = Effect.gen(function* () {
           : sql`, json_type(payload_json, '$.promptSequence') IS NULL AS stores_full_prompt`
       }
     `;
-    return { statement, promptKey, hint, event, payloadJson };
+    return { statement, promptKey, hint, event, payloadJson, mayStoreSuffix: prefix !== undefined };
   });
 
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] =

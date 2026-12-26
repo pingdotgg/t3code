@@ -907,7 +907,8 @@ const layerBase: Layer.Layer<
           );
           const projections = yield* projectionStore.prepareProgress(
             event,
-            insert.payloadJson,
+            // A compact event cannot stand in for the full current projection.
+            insert.mayStoreSuffix ? undefined : insert.payloadJson,
             position?.ordinal,
           );
           return yield* coordinator.barrier(

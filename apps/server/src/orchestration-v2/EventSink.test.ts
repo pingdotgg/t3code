@@ -94,6 +94,64 @@ const {
   layerAll: layerTest,
 } = makePersistenceLayers();
 
+it.effect(
+  "keeps full live projections and exact replay through reply appends, rewrites and completion",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const store = yield* EventStore.EventStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:reply");
+      const messageId = MessageId.make("message:reply");
+      const itemId = TurnItemId.make("item:reply");
+      yield* sink.write({ events: [threadCreatedEvent("created", makeThread(threadId, now))] });
+      const prefix = "First paragraph.\n\n".repeat(512);
+      const rewritten = "B" + prefix.slice(1);
+      for (const [index, text] of [
+        prefix,
+        prefix + "👍🏽",
+        rewritten + "!",
+        rewritten,
+        rewritten + "?",
+        rewritten + "?!",
+      ].entries()) {
+        const streaming = index !== 5;
+        const message = makeMessage(threadId, messageId, now, { text, streaming });
+        const item = makeTurnItem(threadId, itemId, now, {
+          type: "assistant_message",
+          messageId,
+          text,
+          streaming,
+          status: streaming ? "running" : "completed",
+        });
+        const afterSequence = yield* store.latestSequence();
+        const a = yield* sink.write({ events: [messageUpdatedEvent(`message:${index}`, message)] });
+        const b = yield* sink.write({ events: [turnItemUpdatedEvent(`item:${index}`, item)] });
+        const rows = yield* sql<{
+          compact: number;
+        }>`SELECT text_prefix_sequence IS NOT NULL AS compact
+        FROM orchestration_events WHERE sequence > ${afterSequence} ORDER BY sequence`;
+        const compact = index === 1 || index === 4 ? 1 : 0;
+        assert.deepEqual(rows, [{ compact }, { compact }]);
+        assert.deepEqual(yield* store.read({ afterSequence }).pipe(Stream.runCollect), [
+          ...a,
+          ...b,
+        ]);
+        const projection = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"]);
+        assert.deepEqual(projection.messages, [message]);
+        assert.deepEqual(projection.turnItems, [item]);
+      }
+    }).pipe(
+      Effect.provide(layerTest),
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromUnknown({ T3CODE_COMPACT_REPLY_EVENTS: true }),
+      ),
+    ),
+);
+
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
