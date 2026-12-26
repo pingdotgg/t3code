@@ -1932,6 +1932,14 @@ it.live("keeps nested submodule files protected by the current keep rule", () =>
         (yield* service.runNow).entries.find((entry) => entry.path === worktree),
       ).toMatchObject({ outcome: "kept" });
       expect(yield* fs.readFileString(`${child}/tracked.txt`)).toBe("local edit\n");
+      const pause = ["-c", "sequence.editor=echo break >", "rebase", "--autostash", "-i", "HEAD"];
+      yield* command(child, pause);
+      expect((yield* command(child, ["status", "--porcelain"])).stdout).toBe("");
+      expect(
+        (yield* service.runNow).entries.find((entry) => entry.path === worktree),
+      ).toMatchObject({ outcome: "kept", reason: expect.stringContaining("in progress") });
+      yield* command(child, ["rebase", "--abort"]);
+      expect(yield* fs.readFileString(`${child}/tracked.txt`)).toBe("local edit\n");
       yield* fs.writeFileString(`${child}/tracked.txt`, "original\n");
       setPolicy("any-local-files");
       yield* fs.writeFileString(`${child}/.env`, "local secret\n");
@@ -3565,9 +3573,36 @@ describe("storage cleanup reports and local file policies", () => {
         yield* command(worktree, ["bisect", "start"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["bisect", "reset"]);
+        // Picking a commit the branch already has stops with nothing to commit.
+        yield* Effect.flip(command(worktree, ["cherry-pick", "main"]));
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        yield* command(worktree, ["cherry-pick", "--abort"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
       }),
     ),
+  );
+  it.live.each([["with its Git link broken"], ["with its Git link repaired"]] as const)(
+    "keeps a worktree %s when its project folder was moved",
+    ([state]) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, fs, repo, worktree, command } = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeOnMerge: true,
+            worktreeAfterDays: null,
+          });
+          const moved = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-moved-" })}/repo`;
+          yield* fs.rename(repo, moved);
+          if (state === "with its Git link repaired")
+            yield* command(moved, ["worktree", "repair", worktree]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            kind: "worktree",
+            outcome: "kept",
+            reason: "Project folder is missing",
+          });
+          expect(yield* fs.exists(worktree)).toBe(true);
+        }),
+      ),
   );
   it.live("keeps a worktree whose branch ref was deleted instead of failing", () =>
     runCleanupTest(
