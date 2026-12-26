@@ -130,6 +130,7 @@ describe("isCommandMissingCause", () => {
         yield* fileSystem.makeDirectory(`${root}/bin`);
         yield* fileSystem.writeFileString(`${root}/bin/refused-cli`, "");
         yield* fileSystem.chmod(`${root}/bin/refused-cli`, 0o644);
+        yield* fileSystem.makeDirectory(`${root}/bin/directory-cli`);
         yield* Effect.acquireRelease(fileSystem.chmod(locked, 0o000), () =>
           fileSystem.chmod(locked, 0o700).pipe(Effect.orDie),
         );
@@ -140,6 +141,7 @@ describe("isCommandMissingCause", () => {
           ).pipe(Effect.flip, Effect.map(isCommandMissingCause));
 
         expect(yield* missing("absent-cli")).toBe(true);
+        expect(yield* missing("directory-cli")).toBe(true);
         expect(yield* missing("refused-cli")).toBe(false);
       }).pipe(Effect.provide(NodeServices.layer)),
   );

@@ -177,8 +177,8 @@ const missingWhenOnlyPathDenied = Effect.fnUntraced(function* (
   for (const entry of searched.split(":")) {
     const directory = entry.startsWith("/") ? entry : `${cwd ?? "."}/${entry || "."}`;
     const present = yield* Effect.promise(() =>
-      NodeFSP.access(`${directory}/${command.command}`).then(
-        () => true,
+      NodeFSP.stat(`${directory}/${command.command}`).then(
+        (stats) => stats.isFile(),
         () => false,
       ),
     );
