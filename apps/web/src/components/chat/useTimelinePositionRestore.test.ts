@@ -1,5 +1,24 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+import {
+  lastUserMessageRowIndex,
+  measuredEndOffset,
+  settleListScroll,
+} from "./useTimelinePositionRestore";
+
+describe("lastUserMessageRowIndex", () => {
+  it("skips messages other agents sent in the user role", () => {
+    const rows = [
+      { kind: "message", message: { role: "user", createdBy: "user", text: "Fix it" } },
+      { kind: "message", message: { role: "assistant", text: "Done" } },
+      {
+        kind: "message",
+        message: { role: "user", createdBy: "agent", creationSource: "mcp", text: "Status?" },
+      },
+    ] as ReadonlyArray<unknown> as ReadonlyArray<MessagesTimelineRow>;
+    expect(lastUserMessageRowIndex(rows)).toBe(0);
+  });
+});
 
 describe("settleListScroll", () => {
   it("hands off when a streaming reply keeps moving the end", async () => {
