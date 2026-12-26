@@ -47,7 +47,7 @@ import { Confirmations } from "../src/ui/Confirmations.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { thread, WORKSPACE_FILES } from "../testkit/FakeServer.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { APPS_WEB_DRAFT_IMAGE_PREFIX } from "../testkit/fixtures/AppsWebDrafts.ts";
 import { COMPOSER_DRAFTS_KEY } from "../src/components/composer/composerDraftFile.ts";
@@ -514,6 +514,34 @@ it.effect(
         .toExist();
       assert.lengthOf(server.attachments.uploads, 2);
     }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.never } }))),
+);
+
+it.effect(
+  "an answer's @ search stays open across a space while a name still fits, as the prompt's does",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      const notes = HtmlLocator.role("option", { name: /My Notes\.md/ });
+      yield* play.mounted(MountPromptEditor, edited("Look at @My"));
+      yield* play.expect(notes).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Look at @My "));
+      yield* play.mounted(MountPromptEditor, edited("Look at @My No"));
+      yield* play.expect(notes).toExist();
+      assert.strictEqual(yield* threadDraftText, "");
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          workspace: {
+            files: { ...WORKSPACE_FILES, "docs/My Notes.md": "# Notes\n" },
+            searches: {
+              My: ["docs/My Notes.md"],
+              "My ": ["docs/My Notes.md"],
+              "My No": ["docs/My Notes.md"],
+            },
+          },
+        }),
+      ),
+    ),
 );
 
 it.effect("a question refuses files while it cannot take them, as apps/web", () =>
