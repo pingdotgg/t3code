@@ -102,7 +102,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
   readonly id: ThreadId;
   readonly providerThreadId?: ProviderThreadId;
   readonly providerSessionId?: ProviderSessionId;
-  readonly runningRun?: boolean;
+  readonly activeRun?: "starting" | "running";
 }) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   yield* projections.apply({
@@ -159,7 +159,7 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
       },
     });
   }
-  if (options.runningRun) {
+  if (options.activeRun !== undefined) {
     const runId = RunId.make(`run:${options.id}`);
     const rootNodeId = NodeId.make(`node:${options.id}`);
     const attemptId = RunAttemptId.make(`attempt:${options.id}`);
@@ -179,9 +179,9 @@ const seedThread = Effect.fn("seedSignInThread")(function* (options: {
         userMessageId: MessageId.make(`msg:${options.id}`),
         rootNodeId,
         activeAttemptId: attemptId,
-        status: "running",
+        status: options.activeRun,
         requestedAt: now,
-        startedAt: now,
+        startedAt: options.activeRun === "running" ? now : null,
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
@@ -238,6 +238,8 @@ const withHarness = <A, E>(
     readonly noReconnect?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
+    /** The thread's own next turn is starting and has not marked the session busy yet. */
+    readonly turnStarting?: boolean;
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -358,7 +360,12 @@ const withHarness = <A, E>(
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
-    yield* seedThread({ id: threadId, providerThreadId, providerSessionId });
+    yield* seedThread({
+      id: threadId,
+      providerThreadId,
+      providerSessionId,
+      ...(options.turnStarting ? { activeRun: "starting" as const } : {}),
+    });
     yield* providerSessions.open({
       threadId,
       providerSessionId,
@@ -370,7 +377,7 @@ const withHarness = <A, E>(
       },
     });
     if (options.othersWorking) {
-      yield* seedThread({ id: otherThreadId, runningRun: true });
+      yield* seedThread({ id: otherThreadId, activeRun: "running" });
       yield* providerSessions.open({
         threadId: otherThreadId,
         providerSessionId,
@@ -513,15 +520,17 @@ it.effect("checks the server against current settings, and spares a session alre
   }),
 );
 
-it.effect("keeps a provider session another thread still works on", () =>
-  withHarness({ enabled: true, othersWorking: true }, ({ service, calls }) =>
-    Effect.gen(function* () {
-      yield* service.start(input);
-      yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-      assert.strictEqual(calls.released(), 0);
-    }),
-  ),
+it.effect.each([{ othersWorking: true }, { turnStarting: true }])(
+  "keeps a provider session a turn still needs (%o)",
+  (options) =>
+    withHarness({ enabled: true, ...options }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        assert.strictEqual(calls.released(), 0);
+      }),
+    ),
 );
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
@@ -676,7 +685,7 @@ const withToolsHarness = <A, E, R = never>(
   const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
+    yield* seedThread({ id: threadId, providerThreadId, activeRun: "running" });
     const service = yield* McpSignIn.McpSignIn;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const readNotices = projections

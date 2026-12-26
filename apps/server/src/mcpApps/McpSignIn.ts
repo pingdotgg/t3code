@@ -252,10 +252,16 @@ const make = Effect.gen(function* () {
         if (others.length > 0) return true;
         const records = yield* projections.getThreadRecords(
           input.threadId,
-          ["runtimeRequests", "providerThreads"],
-          { runtimeRequestStatuses: ["pending"] },
+          ["runs", "runtimeRequests", "providerThreads"],
+          {
+            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+            runtimeRequestStatuses: ["pending"],
+          },
         );
         return (
+          // A turn still starting on the session has not marked it busy yet. One that opens the
+          // session after this read replaces its live entry, so the release checks again.
+          records.runs.length > 0 ||
           records.runtimeRequests.some(
             (request) =>
               request.responseCapability.type === "live" &&
