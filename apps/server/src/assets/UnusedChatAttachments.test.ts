@@ -4,32 +4,25 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  chatAttachmentStableKey,
-  createAttachmentId,
-  createDeterministicAttachmentId,
-} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { sweepUnusedChatAttachments } from "./UnusedChatAttachments.ts";
+import { sweepUnusedChatAttachments, trackSavedChatAttachment } from "./UnusedChatAttachments.ts";
 
 const layerTest = SqlitePersistence.layerMemory.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-unused-attachments-" })),
   Layer.provideMerge(NodeServices.layer),
 );
 
+const encodePayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const NOW_MS = Date.parse("2026-12-01T00:00:00.000Z");
 const DAY_SECONDS = 24 * 60 * 60;
-const THREAD_ID = "Thread 1";
-
-const persistedId = (index: number) =>
-  createDeterministicAttachmentId(
-    THREAD_ID,
-    chatAttachmentStableKey("message-1", index, new Uint8Array([index])),
-  )!;
+const AT = "2026-11-01T00:00:00.000Z";
+// Every image was saved for thread-a; thread-b is where two of them were used.
+const id = (name: string) => `thread-a-00000000-0000-4000-8000-${name.padEnd(12, "0")}`;
 
 const setup = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -38,55 +31,82 @@ const setup = Effect.gen(function* () {
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
   yield* TestClock.setTime(NOW_MS);
-  const old = NOW_MS / 1000 - 40 * DAY_SECONDS;
-  const write = Effect.fn("test.write")(function* (name: string, mtime: number) {
-    const file = path.join(attachmentsDir, name);
-    yield* fileSystem.writeFileString(file, "x");
-    yield* fileSystem.utimes(file, mtime, mtime);
-    return file;
+  const save = Effect.fn("test.save")(function* (name: string, ageDays: number) {
+    const fileName = `${id(name)}.png`;
+    yield* trackSavedChatAttachment(fileName);
+    yield* fileSystem.writeFileString(path.join(attachmentsDir, fileName), "x");
+    const savedAt = NOW_MS / 1000 - ageDays * DAY_SECONDS;
+    yield* fileSystem.utimes(
+      path.join(attachmentsDir, "saved-chat-attachments", fileName),
+      savedAt,
+      savedAt,
+    );
+    return [name, fileName] as const;
   });
-  const files = {
-    sent: yield* write(`${persistedId(0)}.png`, old),
-    unused: yield* write(`${persistedId(1)}.png`, old),
-    recent: yield* write(`${persistedId(2)}.png`, NOW_MS / 1000 - DAY_SECONDS / 2),
-    upload: yield* write(`${createAttachmentId(THREAD_ID)!}.png`, old),
-  };
-  yield* sql`
-    INSERT INTO orchestration_v2_projection_threads (
-      thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-      created_at, updated_at, archived_at, deleted_at, payload_json
-    ) VALUES (
-      ${THREAD_ID}, 'project-1', 'Thread', 'codex', 'full-access', 'default',
-      '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', null, null, '{}'
-    )
-  `;
+  const files = [
+    yield* save("a5e17", 40),
+    yield* save("a115e4ed", 40),
+    yield* save("0ff", 40),
+    yield* save("4ece17", 0.5),
+  ];
+  for (const threadId of ["thread-a", "thread-b"]) {
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, archived_at, deleted_at, payload_json
+      ) VALUES (
+        ${threadId}, 'project-1', 'Thread', 'codex', 'full-access', 'default',
+        ${AT}, ${AT}, null, null, '{}'
+      )
+    `;
+  }
   yield* sql`
     INSERT INTO orchestration_v2_projection_messages (
       message_id, thread_id, role, streaming, created_at, updated_at, payload_json
     ) VALUES (
-      'message-1', ${THREAD_ID}, 'user', 0, '2026-11-01T00:00:00.000Z',
-      '2026-11-01T00:00:00.000Z', ${JSON.stringify({ attachments: [{ id: persistedId(0) }] })}
+      'message-1', 'thread-b', 'user', 0, ${AT}, ${AT},
+      ${encodePayload({ attachments: [{ id: id("a5e17") }] })}
     )
   `;
-  const remaining = Effect.forEach(Object.entries(files), ([name, file]) =>
-    fileSystem.exists(file).pipe(Effect.map((exists) => (exists ? [name] : []))),
-  ).pipe(Effect.map((names) => names.flat()));
-  return { remaining, sql };
+  yield* sql`
+    INSERT INTO orchestration_v2_projection_turn_items (
+      turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json
+    ) VALUES (
+      'item-1', 'thread-b', 1, 'user_input_request', 'completed', ${AT},
+      ${encodePayload({
+        questionAnswer: { attachmentsByQuestionId: { q1: [{ id: id("a115e4ed") }] } },
+      })}
+    )
+  `;
+  const listing = (directory: string) =>
+    Effect.forEach(files, ([name, fileName]) =>
+      fileSystem
+        .exists(path.join(directory, fileName))
+        .pipe(Effect.map((exists) => (exists ? [name] : []))),
+    ).pipe(Effect.map((names) => names.flat()));
+  return {
+    images: listing(attachmentsDir),
+    unchecked: listing(path.join(attachmentsDir, "saved-chat-attachments")),
+    sql,
+  };
 });
 
-it.effect("removes only old persisted images that no message of their thread holds", () =>
+it.effect("removes a saved image only when it is a day old and no thread uses it", () =>
   Effect.gen(function* () {
-    const { remaining } = yield* setup;
+    const { images, unchecked } = yield* setup;
     expect(yield* sweepUnusedChatAttachments()).toBe(1);
-    expect(yield* remaining).toEqual(["sent", "recent", "upload"]);
+    // The message and the answer are both in another thread than the one the images name.
+    expect(yield* images).toEqual(["a5e17", "a115e4ed", "4ece17"]);
+    expect(yield* unchecked).toEqual(["4ece17"]);
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("removes nothing when the messages cannot be read", () =>
+it.effect("removes nothing when the database cannot be read", () =>
   Effect.gen(function* () {
-    const { remaining, sql } = yield* setup;
-    yield* sql`UPDATE orchestration_v2_projection_messages SET payload_json = '{'`;
+    const { images, unchecked, sql } = yield* setup;
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{'`;
     expect((yield* Effect.exit(sweepUnusedChatAttachments()))._tag).toBe("Failure");
-    expect(yield* remaining).toEqual(["sent", "unused", "recent", "upload"]);
+    expect(yield* images).toEqual(["a5e17", "a115e4ed", "0ff", "4ece17"]);
+    expect(yield* unchecked).toEqual(["a5e17", "a115e4ed", "0ff", "4ece17"]);
   }).pipe(Effect.provide(layerTest)),
 );

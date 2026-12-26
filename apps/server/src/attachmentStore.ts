@@ -107,22 +107,8 @@ export function createDeterministicAttachmentId(
     .update(JSON.stringify([threadId, stableKey]))
     .digest("hex")
     .slice(0, 32);
-  // Version 8 tells these apart from the random version 4 ids of every other stored file.
-  const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`;
+  const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`;
   return `${threadSegment}-${uuid}`;
-}
-
-/** A file `assets.persistChatAttachments` wrote: the only writer of version 8 ids. */
-export function parsePersistedChatAttachmentFile(
-  fileName: string,
-): { readonly attachmentId: string; readonly threadSegment: string } | null {
-  if (!ATTACHMENT_FILENAME_EXTENSIONS.includes(NodePath.extname(fileName))) return null;
-  const attachmentId = parseAttachmentIdFromRelativePath(fileName);
-  if (!attachmentId || parseAttachmentUuid(attachmentId)?.[14] !== "8") return null;
-  const threadSegment = parseThreadSegmentFromAttachmentId(attachmentId);
-  return threadSegment === null || threadSegment === PENDING_ATTACHMENT_THREAD_SEGMENT
-    ? null
-    : { attachmentId, threadSegment };
 }
 
 /** Retries keep ids; changed bytes must get new ids because clients cache images by id. */
