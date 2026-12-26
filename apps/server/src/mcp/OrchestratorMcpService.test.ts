@@ -3351,6 +3351,66 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect("replays an accepted creation after its model leaves the catalog", () =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const cwd = yield* checkpointWorkspace("mcp-create-retry-model");
+      const snapshot = (model: string) =>
+        providerSnapshot({ instanceId: codexInstanceId, driver, model });
+      const providers = [snapshot("gpt-5.5")];
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "MCP parent",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("parent:message"),
+          text: "Create a thread.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const request = {
+          threads: [{ target: { providerInstanceId: codexInstanceId, model: "gpt-5.5" } }],
+          clientRequestId: "replay",
+        };
+        const first = yield* service.createThreads(scope, request);
+
+        providers[0] = snapshot("gpt-5.4");
+        const fresh = yield* service
+          .createThreads(scope, { ...request, clientRequestId: "fresh" })
+          .pipe(Effect.flip);
+        assert.equal(fresh.code, "model_unavailable");
+        assert.deepEqual(yield* service.createThreads(scope, request), first);
+      }).pipe(
+        Effect.provide(
+          layerIsolatedMcpEnvironment({
+            name: "mcp-create-retry-model",
+            runtimePolicyOverride: { cwd },
+            adapters: [makeStubAdapter(codexInstanceId, driver)],
+            providers,
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect.each(["local", "remote"] as const)(
     "a blocking %s delegation cancelled mid-wait wakes its parent like an async task",
     (placement) =>
