@@ -5921,7 +5921,11 @@ function providerFailureFromResult(
     });
   }
   const failureClass =
-    (message.subtype === "success" && message.api_error_status === 429) || usageLimited
+    (message.subtype === "success" &&
+      (message.api_error_status === 429 ||
+        // An API key without prepaid credit is refused with a 400.
+        (message.is_error && /credit balance is too low/i.test(message.result)))) ||
+    usageLimited
       ? "usage_limit"
       : "provider_error";
   const listedError = resultUserFacingError(message);

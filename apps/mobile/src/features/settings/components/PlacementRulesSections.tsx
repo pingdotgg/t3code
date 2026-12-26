@@ -175,6 +175,11 @@ function AccountRuleSection(props: {
             props.onChange({ minWeeklyPercent }),
           )
         : null}
+      {account.hasCredit
+        ? minimum(gt`Credit minimum`, account.rule?.minCreditPercent ?? 0, (minCreditPercent) =>
+            props.onChange({ minCreditPercent }),
+          )
+        : null}
       {account.bankedResets === null ? null : (
         <SettingsSwitchRow
           label={gt`Schedule banked reset`}

@@ -14,7 +14,7 @@ import {
   placementBankedCount,
   placementReading,
 } from "@t3tools/shared/placement";
-import { hubModelSlug } from "@t3tools/shared/usageLimits";
+import { hubModelSlug, isCreditWindow } from "@t3tools/shared/usageLimits";
 import { type M, msg } from "gt-i18n";
 
 /** Why a rule for an account would do nothing. */
@@ -32,6 +32,8 @@ export interface PlacementRuleAccount {
   /** Whether it reports a 5-hour and a weekly limit, or its rule already names one. */
   readonly hasSession: boolean;
   readonly hasWeekly: boolean;
+  /** Whether it spends a prepaid API credit, or its rule already keeps part of one. */
+  readonly hasCredit: boolean;
   /** Resets banked now; null when the account never banks any. */
   readonly bankedResets: number | null;
   /** Null until the account is added; an added account starts with an empty rule. */
@@ -99,6 +101,7 @@ export function placementRuleAccounts(input: {
       .find((count) => count !== undefined);
     const session = windows.some(isPlacementSession);
     const weekly = windows.some((window) => window.kind === "weekly");
+    const credit = windows.some(isCreditWindow);
     return {
       key,
       driver: provider?.driver ?? null,
@@ -107,10 +110,11 @@ export function placementRuleAccounts(input: {
       hasSession:
         session || rule?.minSessionPercent !== undefined || rule?.autoStartSession === true,
       hasWeekly: weekly || rule?.minWeeklyPercent !== undefined,
+      hasCredit: credit || rule?.minCreditPercent !== undefined,
       bankedResets: banked ?? (rule?.useBankedResets === true ? 0 : null),
       rule,
       block:
-        !session && !weekly && banked === undefined
+        !session && !weekly && !credit && banked === undefined
           ? listed.some((selection) => usageUnread(selection, provider, sources))
             ? "unread"
             : "no-limits"
@@ -186,6 +190,7 @@ export function placementRulePatch(
   const rule: PlacementRule = {
     ...(next.minSessionPercent ? { minSessionPercent: next.minSessionPercent } : {}),
     ...(next.minWeeklyPercent ? { minWeeklyPercent: next.minWeeklyPercent } : {}),
+    ...(next.minCreditPercent ? { minCreditPercent: next.minCreditPercent } : {}),
     ...(next.useBankedResets ? { useBankedResets: true } : {}),
     ...(next.autoStartSession ? { autoStartSession: true } : {}),
   };

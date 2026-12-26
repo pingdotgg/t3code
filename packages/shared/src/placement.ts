@@ -32,6 +32,7 @@ import {
   accountIdentity,
   hubModelSlug,
   instanceHubs,
+  isCreditWindow,
   isModelScopedWindow,
   isUsageSpent,
   modelUsageWindows,
@@ -62,6 +63,8 @@ export interface PlacementEntryDecision {
   readonly reason: string;
   readonly session?: PlacementWindowReading;
   readonly weekly?: PlacementWindowReading;
+  /** The prepaid credit of an API key. */
+  readonly credit?: PlacementWindowReading;
   /** For an exhausted entry: when the window that spent it resets, which may be neither above. */
   readonly resetsAt?: string;
   /** Session windows to spare before the weekly reset; absent without a weekly reset time. */
@@ -794,7 +797,16 @@ function placementPreemptReason(
 }
 
 /** Percent of a window left above a minimum at which its threads start to leave, at least. */
-const MINIMUM_FLOOR_PERCENT = { session: PLACEMENT_PREEMPT_FLOOR_PERCENT, weekly: 1 } as const;
+const MINIMUM_FLOOR_PERCENT = {
+  session: PLACEMENT_PREEMPT_FLOOR_PERCENT,
+  weekly: 1,
+  credit: 1,
+} as const;
+const MINIMUM_WINDOW_NAME = {
+  session: "5-hour limit",
+  weekly: "weekly limit",
+  credit: "API credit",
+} as const;
 
 /**
  * Why `threads` running threads would take the account below a minimum its rule keeps: what is
@@ -804,17 +816,19 @@ function placementMinimumReached(input: {
   readonly rule: PlacementRule | undefined;
   readonly session: Reading | undefined;
   readonly weekly: Reading | undefined;
+  readonly credit: Reading | undefined;
   readonly sessionPace: number | undefined;
   readonly weeklyPace: number | undefined;
   readonly threads: number;
   readonly readingIntervalMs: number;
 }): PlacementEntryDecision["keepsMinimum"] {
-  const { rule, session, weekly } = input;
+  const { rule, session, weekly, credit } = input;
   if (rule === undefined) return undefined;
   const leadHours = (Math.max(0, input.readingIntervalMs) + PLACEMENT_COMPACT_ALLOWANCE_MS) / HOUR;
   const reached = [
     { kind: "session", window: session, keep: rule.minSessionPercent, pace: input.sessionPace },
     { kind: "weekly", window: weekly, keep: rule.minWeeklyPercent, pace: input.weeklyPace },
+    { kind: "credit", window: credit, keep: rule.minCreditPercent, pace: undefined },
   ] as const;
   const held = reached.flatMap(({ kind, window, keep, pace }) => {
     if (window === undefined || keep === undefined) return [];
@@ -827,7 +841,7 @@ function placementMinimumReached(input: {
     if (usable - window.usedPercent > reserve) return [];
     return [
       {
-        text: `${percent(100 - window.usedPercent)} of the ${kind === "session" ? "5-hour" : "weekly"} limit is left and the account keeps at least ${percent(keep)}`,
+        text: `${percent(100 - window.usedPercent)} of the ${MINIMUM_WINDOW_NAME[kind]} is left and the account keeps at least ${percent(keep)}`,
         resetsAt: window.resetsAt,
       },
     ];
@@ -859,8 +873,10 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     windows.filter((window) => window.kind === "weekly"),
     input.now,
   );
+  const credit = worst(windows.filter(isCreditWindow), input.now);
   const all = worst(windows, input.now);
   const readings = {
+    ...(credit === undefined ? {} : { credit }),
     ...(session === undefined ? {} : { session }),
     ...(weekly === undefined ? {} : { weekly }),
   };
@@ -893,6 +909,7 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
       rule,
       session,
       weekly,
+      credit,
       sessionPace,
       weeklyPace,
       threads: count,
@@ -906,6 +923,15 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
       keepsMinimum: minimum,
       state: "over_threshold",
       reason: minimum.reason,
+    };
+  }
+  // Requests are refused once the credit cannot pay for them, so threads leave before that.
+  if (credit !== undefined && credit.usedPercent >= input.policy.switchAtPercent) {
+    return {
+      ...base,
+      ...readings,
+      state: "over_threshold",
+      reason: `The API credit is ${percent(credit.usedPercent)} used, at or past the ${percent(input.policy.switchAtPercent)} switch point.`,
     };
   }
   const minimumWithNext = minimumFor(threads);
@@ -1009,7 +1035,9 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     state: "ok",
     reason: session
       ? `Session window at ${percent(session.usedPercent)}.`
-      : "No usage reported; used in profile order.",
+      : credit
+        ? `API credit ${percent(credit.usedPercent)} used.`
+        : "No usage reported; used in profile order.",
   };
 }
 

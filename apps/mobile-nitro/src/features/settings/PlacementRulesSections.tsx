@@ -170,6 +170,13 @@ function AccountRuleSection(props: {
             (minWeeklyPercent) => props.onChange({ minWeeklyPercent }),
           )
         : null}
+      {account.hasCredit
+        ? minimum(
+            m(msg("Credit minimum")),
+            account.rule?.minCreditPercent ?? 0,
+            (minCreditPercent) => props.onChange({ minCreditPercent }),
+          )
+        : null}
       {account.bankedResets === null ? null : (
         <ToggleRow
           title={m(msg("Schedule banked reset"))}

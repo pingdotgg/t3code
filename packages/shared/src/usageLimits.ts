@@ -850,7 +850,16 @@ function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["ki
 }
 
 // Codex primary/secondary ids name slots; its individual credit cap is a separate allowance.
+/** The prepaid credit an API key spends, which has no session or weekly window. */
+export const API_CREDIT_WINDOW_ID = "api_credit";
+
+export function isCreditWindow(window: Pick<ServerProviderUsageWindow, "id">) {
+  return window.id === API_CREDIT_WINDOW_ID;
+}
+
 function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWindow): string {
+  // Credits differ in size, so their percentages do not average; the label carries the amount.
+  if (isCreditWindow(window)) return `${window.id}:${window.label}`;
   return driver === "codex" && window.id !== "individual"
     ? window.kind
     : `${window.kind}:${window.id}`;
