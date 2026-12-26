@@ -461,6 +461,24 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(blocked.changes, []);
   });
 
+  it("reports required checks passing while an optional app check waits for action", () => {
+    const required = { ...check("test", "pending"), required: true };
+    const app = check("snapshots", "action-required");
+    const running = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [required, app] }),
+      noRemarks,
+    );
+    assert.deepEqual(running.changes, [{ kind: "checks-awaiting-approval", checks: [app] }]);
+
+    const passed = evaluatePullRequestWatch(
+      running.next,
+      detail({ checks: [{ ...required, status: "success" }, app] }),
+      noRemarks,
+    );
+    assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
+  });
+
   it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
     const job = (name: string, status: PullRequestCheck["status"], id: number) => ({
       ...check(name, status),
