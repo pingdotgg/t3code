@@ -87,7 +87,7 @@ export function sourceControlTokenFormText(
         ),
       ),
       savedTokenUse: resolve(
-        msg("each organization signs in with its own token, in az and in direct reads"),
+        msg("Each organization signs in with its own token, in az and in direct reads."),
       ),
       keyLabel: resolve(msg("Organization")),
     };

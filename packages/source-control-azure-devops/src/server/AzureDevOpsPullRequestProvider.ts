@@ -26,6 +26,7 @@ import {
   type AzureDevOpsFileTexts,
 } from "./azureDevOpsDiff.ts";
 import {
+  PullRequestCheckoutRemote,
   PullRequestProviderError,
   type PullRequestProviderFailure,
   type ProviderChangeRequest,
@@ -231,13 +232,12 @@ export const make = Effect.gen(function* () {
   const EMPTY_DIFF_SLICE: ProviderDiffSlice = { patch: "", truncated: false, nextCursor: null };
 
   // PR locations are immutable; caching avoids full PR reads for viewed-file checks. Keys hold the
-  // repository, which names the organization, so a checkout pointed at another organization cannot
-  // reuse the old one's location, REST URL, or iterations.
-  const pullRequestKey = (input: {
-    readonly cwd: string;
-    readonly repository: string;
-    readonly number: number;
-  }) => JSON.stringify([input.cwd, input.repository.toLowerCase(), input.number]);
+  // checkout's remote, so one pointed at another organization cannot reuse the old one's location,
+  // REST URL, or iterations. The repository passed in is a bare name and does not tell them apart.
+  const pullRequestKey = (input: { readonly cwd: string; readonly number: number }) =>
+    Effect.map(PullRequestCheckoutRemote, (remote) =>
+      JSON.stringify([remote ?? null, input.cwd, input.number]),
+    );
   const locations = new Map<string, AzureDevOpsRepositoryLocation>();
   // A pushed iteration never changes, so neither do its commits nor its change list.
   const knownIterations = new Map<string, ReadonlyArray<AzureDevOpsIteration>>();
@@ -252,13 +252,8 @@ export const make = Effect.gen(function* () {
     >
   >();
 
-  const readPullRequest = (input: {
-    readonly cwd: string;
-    readonly repository: string;
-    readonly number: number;
-  }) =>
-    Effect.suspend(() => {
-      const key = pullRequestKey(input);
+  const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
+    Effect.flatMap(pullRequestKey(input), (key) => {
       const pending = Deferred.makeUnsafe<
         AzureDevOpsRepositoryLocation | null,
         AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
@@ -283,13 +278,8 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const locationOf = (input: {
-    readonly cwd: string;
-    readonly repository: string;
-    readonly number: number;
-  }) =>
-    Effect.suspend(() => {
-      const key = pullRequestKey(input);
+  const locationOf = (input: { readonly cwd: string; readonly number: number }) =>
+    Effect.flatMap(pullRequestKey(input), (key) => {
       const held = recall(locations, key);
       if (held !== undefined) return Effect.succeed(held);
       const ownRead = readPullRequest(input).pipe(
@@ -323,13 +313,12 @@ export const make = Effect.gen(function* () {
   /** A later slice names its iteration, which the list it was cut from already holds. */
   const diffScope = Effect.fn("AzureDevOpsPullRequestProvider.diffScope")(function* (input: {
     readonly cwd: string;
-    readonly repository: string;
     readonly number: number;
     readonly iterationId?: number;
   }) {
     const location = yield* locationOf(input);
     if (location === null) return null;
-    const key = pullRequestKey(input);
+    const key = yield* pullRequestKey(input);
     const held = recall(knownIterations, key);
     if (
       input.iterationId !== undefined &&
@@ -348,21 +337,23 @@ export const make = Effect.gen(function* () {
 
   const changesOf = (input: {
     readonly cwd: string;
-    readonly repository: string;
     readonly location: AzureDevOpsRepositoryLocation;
     readonly number: number;
     readonly iterationId: number;
-  }) => {
-    const key = `${pullRequestKey(input)} ${input.iterationId}`;
-    const held = recall(iterationChanges, key);
-    return held !== undefined
-      ? Effect.succeed(held)
-      : cli
-          .listIterationChanges(input)
-          .pipe(
-            Effect.map((listed) => remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed)),
-          );
-  };
+  }) =>
+    Effect.flatMap(pullRequestKey(input), (pullRequest) => {
+      const key = `${pullRequest} ${input.iterationId}`;
+      const held = recall(iterationChanges, key);
+      return held !== undefined
+        ? Effect.succeed(held)
+        : cli
+            .listIterationChanges(input)
+            .pipe(
+              Effect.map((listed) =>
+                remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed),
+              ),
+            );
+    });
 
   const EMPTY_ITEM: AzureDevOpsItemContent = { contents: "", isBinary: false };
 
@@ -404,7 +395,6 @@ export const make = Effect.gen(function* () {
 
   const listLatestChanges = (input: {
     readonly cwd: string;
-    readonly repository: string;
     readonly location: AzureDevOpsRepositoryLocation;
     readonly number: number;
     readonly iterations: ReadonlyArray<AzureDevOpsIteration>;
@@ -417,7 +407,6 @@ export const make = Effect.gen(function* () {
         } as AzureDevOpsPullRequestCli.AzureDevOpsIterationChanges)
       : changesOf({
           cwd: input.cwd,
-          repository: input.repository,
           location: input.location,
           number: input.number,
           iterationId: latest.id,
@@ -520,7 +509,6 @@ export const make = Effect.gen(function* () {
                   const headSha = iterations.at(-1)?.headCommit;
                   return listLatestChanges({
                     cwd: input.cwd,
-                    repository: input.repository,
                     location,
                     number: input.number,
                     iterations,
@@ -614,7 +602,6 @@ export const make = Effect.gen(function* () {
         const cursor = parseAzureDevOpsDiffCursor(input.cursor);
         const scope = yield* diffScope({
           cwd: input.cwd,
-          repository: input.repository,
           number: input.number,
           ...(cursor === null ? {} : { iterationId: cursor.iterationId }),
         });
@@ -626,7 +613,6 @@ export const make = Effect.gen(function* () {
         if (iteration === undefined) return EMPTY_DIFF_SLICE;
         const listed = yield* changesOf({
           cwd: input.cwd,
-          repository: input.repository,
           location: scope.location,
           number: input.number,
           iterationId: iteration.id,
@@ -777,7 +763,6 @@ export const make = Effect.gen(function* () {
         const listed = yield* listLatestChanges({
           ...scope,
           cwd: input.cwd,
-          repository: input.repository,
           number: input.number,
         });
         const marked = new Set(input.paths);

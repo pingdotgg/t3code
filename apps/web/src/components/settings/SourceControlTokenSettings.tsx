@@ -122,7 +122,7 @@ export function SourceControlTokenSettings({
               <code className="rounded bg-muted px-1 py-px text-2xs">
                 <Var>{credentials.cliName}</Var>
               </code>{" "}
-              login, so <Var>{savedTokenUse}</Var>. Give it <Var>{tokenAccess}</Var>.
+              login. <Var>{savedTokenUse}</Var> Give it <Var>{tokenAccess}</Var>.
             </T>
           )}{" "}
           {normalizedHost || defaultHost ? (

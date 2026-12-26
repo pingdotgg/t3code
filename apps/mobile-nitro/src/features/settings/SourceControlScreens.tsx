@@ -691,7 +691,7 @@ function SourceControlTokenForm(props: {
                   msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
                 )
               : m(
-                  msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ use: savedTokenUse }}. Give it ${{ access: tokenAccess }}.`,
+                  msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login. ${{ use: savedTokenUse }} Give it ${{ access: tokenAccess }}.`,
                 ),
           ]}
         />

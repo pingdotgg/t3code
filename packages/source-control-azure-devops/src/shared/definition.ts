@@ -121,7 +121,7 @@ export const definition = defineSourceControl({
       placeholder: "dev.azure.com/organization",
       normalize: azureDevOpsOrganizationKey,
     },
-    savedTokenUse: "each organization signs in with its own token, in az and in direct reads",
+    savedTokenUse: "Each organization signs in with its own token, in az and in direct reads.",
   },
   // `az repos` reads need the checkout's organization and project, so a bare hostname names no
   // repository this client can act on.

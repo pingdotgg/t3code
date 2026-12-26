@@ -2067,9 +2067,16 @@ const make = Effect.gen(function* () {
     ),
     readSourceControlSecret: Effect.fn("serverSettings.readSourceControlSecret")(function* (slot) {
       const provider = "secret store";
-      const stored = yield* secretStore
+      const read = secretStore
         .get(sourceControlHostSecretName(slot))
         .pipe(Effect.mapError((cause) => new SettingsSecretUnresolvedError({ provider, cause })));
+      const generation = secretWriteGeneration;
+      const overlapping = yield* Effect.exit(read);
+      // A save still changing secrets may roll this one back, so read again once it settles.
+      const stored =
+        generation % 2 === 0 && generation === secretWriteGeneration
+          ? yield* overlapping
+          : yield* writeSemaphore.withPermits(1)(read);
       if (Option.isNone(stored)) return yield* new SettingsSecretUnresolvedError({ provider });
       return textDecoder.decode(stored.value);
     }),

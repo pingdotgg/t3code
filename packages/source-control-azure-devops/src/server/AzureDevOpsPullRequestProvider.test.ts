@@ -866,65 +866,71 @@ describe("what one diff slice spends", () => {
 });
 
 describe("pull request locations", () => {
-  it.effect(
-    "reads the location again when the checkout's repository names another organization",
-    () =>
-      Effect.gen(function* () {
-        const acme = {
-          project: "platform",
-          repository: "web",
-          apiUrl: "https://dev.azure.com/acme/platform/_apis/git/repositories/r1",
-        };
-        const globex = {
-          ...acme,
-          apiUrl: "https://dev.azure.com/globex/platform/_apis/git/repositories/r2",
-        };
-        let checkoutLocation = acme;
-        let locationReads = 0;
-        let iterationReads = 0;
-        let changeReads = 0;
-        const provider = yield* make.pipe(
-          Effect.provide(
-            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
-              getPullRequest: () =>
-                Effect.sync(() => {
-                  locationReads += 1;
-                  return { ...PULL_REQUEST, location: checkoutLocation };
-                }),
-              listIterations: () =>
-                Effect.sync(() => {
-                  iterationReads += 1;
-                  return [ITERATION];
-                }),
-              listIterationChanges: ({ location }) =>
-                Effect.sync(() => {
-                  changeReads += 1;
-                  const path = location.apiUrl === acme.apiUrl ? "acme.ts" : "globex.ts";
-                  return { changes: [change(path, "new")], truncated: false };
-                }),
-              readItemContent: ({ location }) =>
-                Effect.succeed({ contents: `${location.apiUrl}\n`, isBinary: false }),
-              ...NO_BLOBS,
-            }),
-          ),
-        );
-        const readDiff = (repository: string) =>
-          provider.getDiff({ cwd: "/w", repository, host: "dev.azure.com", number: 7 });
+  it.effect("reads the location again when the checkout's remote names another organization", () =>
+    Effect.gen(function* () {
+      const acme = {
+        project: "platform",
+        repository: "web",
+        apiUrl: "https://dev.azure.com/acme/platform/_apis/git/repositories/r1",
+      };
+      const globex = {
+        ...acme,
+        apiUrl: "https://dev.azure.com/globex/platform/_apis/git/repositories/r2",
+      };
+      let checkoutLocation = acme;
+      let locationReads = 0;
+      let iterationReads = 0;
+      let changeReads = 0;
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+            getPullRequest: () =>
+              Effect.sync(() => {
+                locationReads += 1;
+                return { ...PULL_REQUEST, location: checkoutLocation };
+              }),
+            listIterations: () =>
+              Effect.sync(() => {
+                iterationReads += 1;
+                return [ITERATION];
+              }),
+            listIterationChanges: ({ location }) =>
+              Effect.sync(() => {
+                changeReads += 1;
+                const path = location.apiUrl === acme.apiUrl ? "acme.ts" : "globex.ts";
+                return { changes: [change(path, "new")], truncated: false };
+              }),
+            readItemContent: ({ location }) =>
+              Effect.succeed({ contents: `${location.apiUrl}\n`, isBinary: false }),
+            ...NO_BLOBS,
+          }),
+        ),
+      );
+      // Both organizations hold a repository of this name, which is all the service passes.
+      const readDiff = (organization: string) =>
+        provider
+          .getDiff({ cwd: "/w", repository: "web", host: "dev.azure.com", number: 7 })
+          .pipe(
+            Effect.provideService(
+              PullRequestCheckoutRemote,
+              `https://dev.azure.com/${organization}/platform/_git/web`,
+            ),
+          );
 
-        const first = yield* readDiff("acme/platform/_git/web");
-        const repeated = yield* readDiff("acme/platform/_git/web");
-        checkoutLocation = globex;
-        const second = yield* readDiff("globex/platform/_git/web");
+      const first = yield* readDiff("acme");
+      const repeated = yield* readDiff("acme");
+      checkoutLocation = globex;
+      const second = yield* readDiff("globex");
 
-        expect(patchedPaths(first.patch)).toEqual(["acme.ts"]);
-        expect(repeated.patch).toBe(first.patch);
-        expect(patchedPaths(second.patch)).toEqual(["globex.ts"]);
-        expect(second.patch).toContain(`+${globex.apiUrl}`);
-        // A first page always lists iterations again, to see a new push.
-        expect(locationReads).toBe(2);
-        expect(iterationReads).toBe(3);
-        expect(changeReads).toBe(2);
-      }),
+      expect(patchedPaths(first.patch)).toEqual(["acme.ts"]);
+      expect(repeated.patch).toBe(first.patch);
+      expect(patchedPaths(second.patch)).toEqual(["globex.ts"]);
+      expect(second.patch).toContain(`+${globex.apiUrl}`);
+      // A first page always lists iterations again, to see a new push.
+      expect(locationReads).toBe(2);
+      expect(iterationReads).toBe(3);
+      expect(changeReads).toBe(2);
+    }),
   );
 });
 

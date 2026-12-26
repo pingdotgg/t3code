@@ -223,8 +223,8 @@ export interface SourceControlHostCredentials {
     readonly normalize: (input: string) => string | null;
   };
   /**
-   * Completes "A token saved here is used before … and the … login, so …". By default, that the
-   * forge works without the CLI.
+   * A complete sentence on what saved tokens do, shown after "A token saved here is used before …
+   * and the … login.". By default, that sentence ends by saying the forge works without the CLI.
    */
   readonly savedTokenUse?: string;
   /** Signing in through the forge's own app instead of a token or CLI login. */

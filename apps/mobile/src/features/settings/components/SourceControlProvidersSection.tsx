@@ -207,7 +207,7 @@ export function SourceControlTokenForm(props: {
       <Text className="text-xs leading-relaxed text-foreground-muted">
         {savedTokenUse === undefined
           ? gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`
-          : gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ use: savedTokenUse }}. Give it ${{ access: tokenAccess }}.`}
+          : gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login. ${{ use: savedTokenUse }} Give it ${{ access: tokenAccess }}.`}
       </Text>
       <ConnectionFormField
         label={keyLabel ?? gt({ context: "source control host name field" })`Host`}

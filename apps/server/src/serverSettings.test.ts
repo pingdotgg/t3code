@@ -19,6 +19,7 @@ import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -2029,6 +2030,74 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           "apiKey",
           "config-kept",
         );
+      }).pipe(Effect.provide(layerSettings));
+    }),
+  );
+
+  it.effect("does not hand out a source-control token that a failing save rolls back", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const slot = {
+        kind: "azure-devops",
+        field: "tokens",
+        serverHost: "dev.azure.com/acme",
+      } as const;
+      const tokenRead = yield* Deferred.make<void>();
+      let settingsPathToFail: string | undefined;
+      let duringCommit: Effect.Effect<unknown> = Effect.void;
+      let reading = false;
+      const layerSettings = layerServerSettings().pipe(
+        Layer.provideMerge(
+          Layer.succeed(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              readFile: (path) =>
+                fileSystem
+                  .readFile(path)
+                  .pipe(
+                    Effect.tap(() =>
+                      reading ? Deferred.succeed(tokenRead, undefined) : Effect.void,
+                    ),
+                  ),
+              rename: (fromPath, toPath) =>
+                toPath === settingsPathToFail
+                  ? duringCommit.pipe(
+                      Effect.andThen(
+                        Effect.fail(
+                          PlatformError.systemError({
+                            _tag: "PermissionDenied",
+                            module: "FileSystem",
+                            method: "rename",
+                          }),
+                        ),
+                      ),
+                    )
+                  : fileSystem.rename(fromPath, toPath),
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const save = (token: string) =>
+          serverSettings.updateSettings({
+            sourceControlHosts: { "azure-devops": { tokens: { [slot.serverHost]: token } } },
+          });
+        yield* save("kept-pat");
+        settingsPathToFail = (yield* ServerConfig.ServerConfig).settingsPath;
+        const read = yield* Deferred.make<Fiber.Fiber<string>>();
+        duringCommit = Effect.suspend(() => {
+          reading = true;
+          return serverSettings.readSourceControlSecret!(slot);
+        }).pipe(
+          Effect.orDie,
+          Effect.forkDetach({ startImmediately: true }),
+          Effect.flatMap((fiber) => Deferred.succeed(read, fiber)),
+          Effect.andThen(Deferred.await(tokenRead)),
+        );
+        assert.equal((yield* Effect.result(save("rejected-pat")))._tag, "Failure");
+        assert.equal(yield* Fiber.join(yield* Deferred.await(read)), "kept-pat");
       }).pipe(Effect.provide(layerSettings));
     }),
   );
