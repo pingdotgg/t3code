@@ -19,11 +19,13 @@ import {
   FILE_PREVIEW_SCROLL_METHOD,
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_RESTORED_METHOD,
+  NATIVE_FRAME_METHOD,
 } from "./htmlRender/protocol.ts";
 import {
   base as baseCss,
   bootstrap,
   escape,
+  nativeFrame,
   nativeOpenImage,
   selection,
   filePreviewScroll,
@@ -554,6 +556,30 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
+
+/**
+ * For an inline native frame: reports whether the page overflows it, and the page's height while
+ * the reader is acting in it. Read its messages with `readHtmlRenderNativeFrame`.
+ */
+export const HTML_RENDER_NATIVE_FRAME_SCRIPT = `${nativeFrame}true;`;
+
+export function readHtmlRenderNativeFrame(data: unknown) {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== NATIVE_FRAME_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { x, y, height } = params as Record<string, unknown>;
+  if (typeof x !== "boolean" || typeof y !== "boolean") return undefined;
+  return {
+    x,
+    y,
+    // Mobile frames scroll internally past the smaller height limit.
+    height:
+      typeof height === "number" && Number.isFinite(height) && height > 0
+        ? clampHtmlRenderHeight(height)
+        : undefined,
+  };
+}
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

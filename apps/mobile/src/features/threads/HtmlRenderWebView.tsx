@@ -7,8 +7,10 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_FRAME_SCRIPT,
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
+  readHtmlRenderNativeFrame,
   readHtmlRenderSelection,
   htmlRenderFileName,
   htmlRenderFrameHeight,
@@ -69,26 +71,9 @@ function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   );
 }
 
-const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
-
-const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
-
 type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
-
-function readOverflowMessage(message: unknown): Overflow | null {
-  return typeof message === "object" &&
-    message !== null &&
-    "type" in message &&
-    message.type === OVERFLOW_MESSAGE_TYPE &&
-    "x" in message &&
-    typeof message.x === "boolean" &&
-    "y" in message &&
-    typeof message.y === "boolean"
-    ? { x: message.x, y: message.y }
-    : null;
-}
 
 function parseMessage(data: string): unknown {
   try {
@@ -117,6 +102,8 @@ export function HtmlRenderWebView(props: {
   readonly title: string;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
+  /** The page's height after the reader changed it, or undefined once the page starts over. */
+  readonly onContentHeight?: (height: number | undefined) => void;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
@@ -153,6 +140,7 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = null;
     setLoaded(false);
     setOverflow(NO_OVERFLOW);
+    props.onContentHeight?.(undefined);
     setGeneration((value) => value + 1);
   };
   const cutLoad = useCutWebViewLoad(() => props.onLoadError?.());
@@ -212,7 +200,7 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
+          (props.nested ? HTML_RENDER_NATIVE_FRAME_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
@@ -236,8 +224,10 @@ export function HtmlRenderWebView(props: {
               ),
             );
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
-          if (next !== null) setOverflow(next);
+          const next = props.nested ? readHtmlRenderNativeFrame(message) : undefined;
+          if (next === undefined) return;
+          if (next.x !== overflow.x || next.y !== overflow.y) setOverflow({ x: next.x, y: next.y });
+          if (next.height !== undefined) props.onContentHeight?.(next.height);
         }}
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
@@ -290,12 +280,26 @@ export function ThreadHtmlRender(props: {
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
   readonly frameWidth: number;
+  readonly rowId: string;
+  /** The frame's height while it follows the page, or undefined once it is back at the stored one. */
+  readonly onLiveHeight: (rowId: string, height: number | undefined) => void;
   readonly iconColor: ColorValue;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
-  const height = htmlRenderFrameHeight(props.render, props.frameWidth);
+  const { rowId, render, frameWidth, onLiveHeight } = props;
+  // Dropped at another width: the page reflows there without reporting.
+  const [live, setLive] = useState<{ readonly width: number; readonly height: number }>();
+  if (live !== undefined && live.width !== frameWidth) setLive(undefined);
+  const height =
+    live?.width === frameWidth ? live.height : htmlRenderFrameHeight(render, frameWidth);
+  const handleContentHeight = (next: number | undefined) => {
+    setLive(next === undefined ? undefined : { width: frameWidth, height: next });
+    onLiveHeight(rowId, next);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the list holds this row's size, and a page mounted again starts at its stored height
+  useEffect(() => () => onLiveHeight(rowId, undefined), [onLiveHeight, rowId]);
   const fileName = htmlRenderFileName(title);
   const resource = {
     _tag: "attachment" as const,
@@ -313,6 +317,7 @@ export function ThreadHtmlRender(props: {
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
   const handleLoadError = () => {
+    handleContentHeight(undefined);
     if (retried.current) {
       setFailed(true);
       return;
@@ -370,6 +375,7 @@ export function ThreadHtmlRender(props: {
             title={title}
             onCite={props.onCite}
             nested
+            onContentHeight={handleContentHeight}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

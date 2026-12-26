@@ -2384,6 +2384,7 @@ function renderFeedEntry(
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
+    readonly onHtmlRenderLiveHeight: (rowId: string, height: number | undefined) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
@@ -2538,6 +2539,8 @@ function renderFeedEntry(
         threadId={props.threadId}
         render={entry.render}
         frameWidth={props.contentWidth}
+        rowId={entry.id}
+        onLiveHeight={props.onHtmlRenderLiveHeight}
         iconColor={iconSubtleColor}
       />
     );
@@ -4677,6 +4680,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     () => new Map<string, ThreadWorkGroupScrollPosition>(),
   );
   const [expandedWorkRowHeights] = useState(() => new Map<string, number>());
+  const [htmlRenderLiveHeights] = useState(() => new Map<string, number>());
 
   // Opening at a message: once the filled list has loaded, the render that sees
   // the jump unfolds a run hiding the message and stops following the end, so
@@ -5308,6 +5312,31 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }));
   };
 
+  const onHtmlRenderLiveHeight = useStableCallback((rowId: string, height: number | undefined) => {
+    if (htmlRenderLiveHeights.get(rowId) === height) return;
+    const list = listRef.current;
+    if (height === undefined) {
+      htmlRenderLiveHeights.delete(rowId);
+    } else {
+      htmlRenderLiveHeights.set(rowId, height);
+      // The reader just acted in this page, so it stays put and the rows after it move, also in
+      // a chat resting at its end.
+      if (!isDraggingRef.current) {
+        list?.cancelScroll();
+        list?.anchorVisibleContent({ key: rowId });
+      }
+    }
+    const index = list?.getState().indexByKey(rowId);
+    const entry = index === undefined ? undefined : groupedFeed[index];
+    // The list ignores layouts of a row it holds a fixed size for, so it is told the new one.
+    if (entry?.type === "html-render" && !gapSeamsByRow.has(rowId)) {
+      list?.setItemSize(rowId, {
+        width: 0,
+        height: htmlRenderRowHeight(height ?? htmlRenderFrameHeight(entry.render, contentWidth)),
+      });
+    }
+  });
+
   const onPressPreview = useStableCallback((source: FilePreviewSource) => {
     markdownLinkRequest.current?.abort();
     openPreview(markdownLinkScope, { file: source });
@@ -5325,7 +5354,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         : resolveThreadFeedFixedItemSize("run-fold");
     }
     if (entry.type === "html-render") {
-      return htmlRenderRowHeight(htmlRenderFrameHeight(entry.render, contentWidth));
+      return htmlRenderRowHeight(
+        htmlRenderLiveHeights.get(entry.id) ?? htmlRenderFrameHeight(entry.render, contentWidth),
+      );
     }
     if (workRowSizing.fixedRowHeight === undefined) {
       return undefined;
@@ -5406,6 +5437,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         );
       }
     }
+    // Pages reflow at another width without reporting, so their rows return to the stored heights.
+    if (previous.contentWidth !== contentWidth) htmlRenderLiveHeights.clear();
     if (
       previous.textSizeKey !== textSizeKey ||
       previous.gapRowsKey !== gapRowsKey ||
@@ -5436,6 +5469,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     anchorTopInset,
     groupedFeed,
     reflowAnchorRef,
+    htmlRenderLiveHeights,
   ]);
 
   const renderItem = (info: { item: GroupedThreadFeedRow; index: number }) => (
@@ -5506,6 +5540,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onToggleToolRow,
             onToggleUserMessage,
             onToggleTurnFold,
+            onHtmlRenderLiveHeight,
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,
