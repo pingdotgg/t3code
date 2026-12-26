@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -119,7 +120,8 @@ export class ManagedProjectFolders extends Context.Service<
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     /**
      * Points the No project and its threads at today's scratch folder when the data folder was
-     * moved or renamed. Settles once per process; a failed move, or one waiting for Scratch to be
+     * moved or renamed, or remembers the path they are stored under when it still leads to that
+     * folder. Settles once per process; a failed move, or one waiting for Scratch to be
      * available, is tried again by the next caller.
      */
     readonly relocateScratchProject: Effect.Effect<void>;
@@ -307,21 +309,19 @@ const make = Effect.gen(function* () {
     ),
     Effect.onInterrupt(() => invalidate),
   );
+  // Found once by relocateOnce, so resolving the root never has to search the projects.
+  const scratchAlias = yield* Ref.make(Option.none<string>());
+  const hasProject = (root: string) =>
+    projects.getByWorkspaceRoot(root).pipe(Effect.map(Option.isSome));
   // The No project may be stored under another path to this folder: a symlinked scratch folder or its
   // target, or the name the T3 home had before a rename left a symlink behind.
   const scratchProjectRoot = Effect.fnUntraced(
     function* (root: string) {
       const target = yield* fileSystem.realPath(root);
-      for (const candidate of target === root ? [root] : [target, root]) {
-        if (Option.isSome(yield* projects.getByWorkspaceRoot(candidate))) return candidate;
-      }
-      for (const { workspaceRoot } of yield* projects.listShells()) {
-        // Skips resolving every project folder, which may sit on a slow or dead mount.
-        if (path.basename(workspaceRoot) !== path.basename(root)) continue;
-        const resolved = yield* fileSystem.realPath(workspaceRoot).pipe(Effect.option);
-        if (Option.contains(resolved, target)) return workspaceRoot;
-      }
-      return root;
+      if (target !== root && (yield* hasProject(target))) return target;
+      const alias = yield* Ref.get(scratchAlias);
+      if (Option.isNone(alias) || (yield* hasProject(root))) return root;
+      return (yield* hasProject(alias.value)) ? alias.value : root;
     },
     (effect, root) => Effect.orElseSucceed(effect, () => root),
   );
@@ -351,6 +351,12 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.succeed(error.reason._tag === "NotFound")),
     );
 
+  const isSameFolder = (left: string, right: string) =>
+    Effect.all([fileSystem.realPath(left), fileSystem.realPath(right)]).pipe(
+      Effect.map(([leftTarget, rightTarget]) => leftTarget === rightTarget),
+      Effect.orElseSucceed(() => false),
+    );
+
   /** False when a needed move did not happen and can be tried again. */
   const relocateIfMoved = Effect.fn("ManagedProjectFolders.relocateIfMoved")(
     function* (project: ProjectStore.ProjectRow, root: string) {
@@ -360,7 +366,15 @@ const make = Effect.gen(function* () {
         scratchProjectCommandId(project.projectId),
       );
       if (!Option.exists(receipt, ({ status }) => status === "accepted")) return true;
-      if (!(yield* isMissing(previousRoot))) return true;
+      if (!(yield* isMissing(previousRoot))) {
+        if (yield* isSameFolder(previousRoot, root)) {
+          yield* Ref.update(
+            scratchAlias,
+            Option.orElse(() => Option.some(previousRoot)),
+          );
+        }
+        return true;
+      }
       if (Result.isFailure(yield* scratchProbe)) return false;
       yield* makeScratchFolder(root);
       yield* projects.update({
