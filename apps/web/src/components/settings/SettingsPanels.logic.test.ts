@@ -1,4 +1,3 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import {
   autoSettleDaysField,
@@ -6,50 +5,7 @@ import {
   commitAutoSettleDaysField,
   editAutoSettleDaysField,
   syncAutoSettleDaysField,
-  workflowSettingStatusValues,
 } from "./SettingsPanels.logic";
-
-describe("mixed workflow setting status", () => {
-  it("preserves each resolved target's value, including same-environment targets", () => {
-    const laptopId = EnvironmentId.make("laptop");
-    const serverId = EnvironmentId.make("server");
-    const checkoutAId = ProjectId.make("laptop-checkout-a");
-    const checkoutBId = ProjectId.make("laptop-checkout-b");
-    expect(
-      workflowSettingStatusValues([
-        {
-          environmentId: laptopId,
-          projectId: null,
-          label: "Laptop",
-          settings: { workflowsEnabled: true },
-        },
-        {
-          environmentId: serverId,
-          projectId: null,
-          label: "Server",
-          settings: { workflowsEnabled: false },
-        },
-        {
-          environmentId: laptopId,
-          projectId: checkoutAId,
-          label: "Laptop",
-          settings: { workflowsEnabled: true },
-        },
-        {
-          environmentId: laptopId,
-          projectId: checkoutBId,
-          label: "Laptop",
-          settings: { workflowsEnabled: false },
-        },
-      ]),
-    ).toEqual([
-      { environmentId: laptopId, projectId: null, label: "Laptop", enabled: true },
-      { environmentId: serverId, projectId: null, label: "Server", enabled: false },
-      { environmentId: laptopId, projectId: checkoutAId, label: "Laptop", enabled: true },
-      { environmentId: laptopId, projectId: checkoutBId, label: "Laptop", enabled: false },
-    ]);
-  });
-});
 
 describe("auto-settle days field", () => {
   const type = (field: AutoSettleDaysField, ...drafts: string[]) =>

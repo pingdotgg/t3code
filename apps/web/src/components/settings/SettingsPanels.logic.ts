@@ -1,4 +1,3 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import {
   type BackgroundActivityProfile,
@@ -20,22 +19,6 @@ import * as Equal from "effect/Equal";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-
-export function workflowSettingStatusValues(
-  targets: readonly {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId | null;
-    readonly label: string;
-    readonly settings: Pick<ServerSettings, "workflowsEnabled">;
-  }[],
-) {
-  return targets.map(({ environmentId, projectId, label, settings }) => ({
-    environmentId,
-    projectId,
-    label,
-    enabled: settings.workflowsEnabled,
-  }));
-}
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";

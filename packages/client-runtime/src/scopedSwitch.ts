@@ -78,7 +78,7 @@ export function scopedSwitch<Environment extends MatrixEnvironment>(
 }
 
 /** What a mixed switch says: the one that differs, or how many have it on. Null when all agree. */
-function mixedSwitchNote(
+export function mixedSwitchNote(
   targets: ReadonlyArray<{ readonly label: string; readonly on: boolean }>,
   resolve: M,
 ): string | null {

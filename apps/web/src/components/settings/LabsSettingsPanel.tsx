@@ -2,6 +2,7 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
+import { mixedSwitchNote } from "@t3tools/client-runtime/scoped-switch";
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
@@ -9,7 +10,7 @@ import {
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts/settings";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
@@ -25,7 +26,6 @@ import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
-import { workflowSettingStatusValues } from "./SettingsPanels.logic";
 import { ScopedSwitch } from "./ScopedSwitch";
 import {
   SettingResetButton,
@@ -349,40 +349,23 @@ function WorkflowsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["workflowsEnabled"]);
   const { targets } = useSettingsScope();
   const gt = useGT();
-  const status = mixed
-    ? workflowSettingStatusValues(targets).map(
-        ({ environmentId, projectId, label, enabled }, index) => (
-          <span key={JSON.stringify([environmentId, projectId])}>
-            {index > 0 ? " · " : null}
-            {enabled ? (
-              <T>
-                On for{" "}
-                <Var>
-                  <bdi dir="auto">{label}</bdi>
-                </Var>
-              </T>
-            ) : (
-              <T>
-                Off for{" "}
-                <Var>
-                  <bdi dir="auto">{label}</bdi>
-                </Var>
-              </T>
-            )}
-          </span>
-        ),
-      )
-    : undefined;
+  const m = useMessages();
+  // A project's checkouts on one environment share its value and count once.
+  const environments = new Map(
+    targets.map(({ environmentId, label, settings }) => [
+      environmentId,
+      { label, on: settings.workflowsEnabled },
+    ]),
+  );
   return (
     <SettingsRow
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
       description={gt`Run multi-step workflows from files in the workflows folder of this server's T3 home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
-      status={status}
+      status={mixedSwitchNote([...environments.values()], m)}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}
