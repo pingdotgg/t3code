@@ -12,8 +12,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -23,13 +25,16 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +200,145 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("a finished sign-in releases delegates held by the previous login's limit", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const driver = ProviderDriverKind.make("antigravity");
+    const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+    let signedInAt: number | undefined;
+    // Without usage access the snapshot names no account, so every login looks the same.
+    let snapshot: ServerProvider = {
+      instanceId,
+      driver,
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated", type: "oauth-personal", label: "Google account" },
+      checkedAt: DateTime.formatIso(yield* DateTime.now),
+      models: [],
+      slashCommands: [],
+      skills: [],
+    };
+    const publish = Effect.fnUntraced(function* (
+      usage?: Omit<NonNullable<ServerProvider["usageLimits"]>, "checkedAt">,
+    ) {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      const { usageLimits: _previous, ...rest } = snapshot;
+      snapshot = { ...rest, checkedAt, ...(usage && { usageLimits: { ...usage, checkedAt } }) };
+      yield* PubSub.publish(changes, [snapshot]);
+      yield* TestClock.adjust("5 seconds");
+    });
+    const noAccess = { windows: [], needsUsageAccess: true } as const;
+    const instance = {
+      instanceId,
+      driverKind: driver,
+      snapshot: {
+        getSnapshot: Effect.sync(() => snapshot),
+        signedInAt: Effect.sync(() => signedInAt),
+      },
+    } as unknown as ProviderInstance;
+    const layer = DelegateLaunches.layer.pipe(
+      Layer.provide(
+        Layer.effect(
+          ProviderInstanceRegistry.ProviderInstanceRegistry,
+          Effect.map(ProviderInstanceRegistry.ProviderInstanceRegistry, (registry) => ({
+            ...registry,
+            getInstance: () => Effect.succeed(instance),
+          })),
+        ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+      Layer.provide(
+        Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+            ...registry,
+            getProviders: Effect.sync(() => [snapshot]),
+            streamChanges: Stream.fromPubSub(changes),
+          })),
+        ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const refuse = Effect.fnUntraced(function* () {
+        const now = yield* DateTime.now;
+        yield* launches.observe(instanceId, {
+          id: TurnItemId.make("quota"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: "RESOURCE_EXHAUSTED",
+            message: "Quota exhausted",
+            retryable: true,
+            resetAt: "1970-01-05T00:00:00.000Z",
+          },
+        });
+        yield* TestClock.adjust("5 seconds");
+      });
+      yield* publish(noAccess);
+      yield* refuse();
+      const started: string[] = [];
+      yield* Effect.forEach(
+        ["first", "second"],
+        (name) =>
+          Effect.gen(function* () {
+            const attempt = RunAttemptId.make(name);
+            const parent = ThreadId.make(`parent-${name}`);
+            const slot = { capacity: 2, release: Effect.void };
+            const { valid } = yield* launches.acquire(instanceId, parent, attempt, slot);
+            assert.isTrue(yield* valid);
+            started.push(name);
+            yield* launches.accepted(attempt);
+            return yield* Effect.never;
+          }).pipe(Effect.scoped),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped);
+      yield* publish(noAccess);
+      assert.deepEqual(started, []);
+
+      // With usage access, the new login's own reading decides. This one has no room.
+      signedInAt = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* publish();
+      yield* publish({
+        windows: [
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 100,
+            resetsAt: "1970-01-05T00:00:00.000Z",
+          },
+        ],
+      });
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(started, []);
+
+      // A reading that never comes cannot hold them for long. One start finds out.
+      signedInAt = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* publish();
+      yield* TestClock.adjust("24 seconds");
+      assert.deepEqual(started, []);
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(started, ["first"]);
+      yield* refuse();
+      yield* launches.finish(RunAttemptId.make("first"), false);
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual(started, ["first"]);
+
+      // Without usage access no reading comes, even if the queue learns that a moment later.
+      signedInAt = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* publish();
+      assert.deepEqual(started, ["first"]);
+      yield* publish(noAccess);
+      assert.deepEqual(started, ["first", "second"]);
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 const lockedIndexMessage =
