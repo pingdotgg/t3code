@@ -101,6 +101,9 @@ fun videoPosterJpeg(url: String, maxEdge: Int): ByteArray {
   }
 }
 
+private fun MediaMetadataRetriever.pixels(key: Int) =
+  extractMetadata(key)?.toIntOrNull() ?: 0
+
 private fun firstFrameJpeg(url: String, maxEdge: Int): ByteArray {
   val retriever = MediaMetadataRetriever()
   try {
@@ -109,10 +112,16 @@ private fun firstFrameJpeg(url: String, maxEdge: Int): ByteArray {
     } else {
       retriever.setDataSource(RangedVideo(URL(url)))
     }
+    // Android enlarges a small frame up to the limits, so there the limit is the video's own size.
+    val ownEdge = maxOf(
+      retriever.pixels(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH),
+      retriever.pixels(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT),
+    )
+    val edge = if (ownEdge > 0) minOf(ownEdge, maxEdge) else maxEdge
     // A scaled decode keeps a 4K frame from costing tens of MB per poster.
     val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       val closest = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-      retriever.getScaledFrameAtTime(0, closest, maxEdge, maxEdge)
+      retriever.getScaledFrameAtTime(0, closest, edge, edge)
     } else {
       retriever.getFrameAtTime(0)
     }

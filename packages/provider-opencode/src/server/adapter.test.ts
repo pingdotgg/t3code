@@ -1751,6 +1751,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             "WAKE_OK",
             "FOREGROUND_OK",
           ]);
+          // Fork and rollback cut before the wake, whose output this turn shows.
+          const turns = fx.harness.providerTurns();
+          assert.equal(
+            openCodeBoundaryAfterProviderTurn(turns, turns[0]!.id),
+            "msg_background_result",
+          );
           assert.deepEqual(fx.aborted, []);
           assert.isTrue(Option.isNone(yield* fx.dispatchOffer()));
         }),
