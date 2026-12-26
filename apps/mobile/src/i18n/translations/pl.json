@@ -4602,6 +4602,8 @@
   "27c857ea3a48247a": ["Akcja kontroli wersji '", ["action"], "' zakończyła się bez wyniku końcowego."],
   "958ec4f90d68fdc9": "Akcja kontroli wersji nie powiodła się.",
   "826ca2fdfddfd546": ["Wykonywanie ", ["hook"], "..."],
+  "3ff30220a3e9459c": ["Nie można połączyć się z ", ["environment"]],
+  "b7fd1857f997efbb": [["count", "plural", { "few": ["Nie można połączyć się z ", ["count"], " środowiskami"], "many": ["Nie można połączyć się z ", ["count"], " środowiskami"], "one": ["Nie można połączyć się z ", ["count"], " środowiskiem"], "other": ["Nie można połączyć się z ", ["count"], " środowiskami"] }]],
   "73ae933280f91012": "Synchronizowanie wątków...",
   "4b1d10bc052bf149": "Wczytywanie wątków...",
   "b657e8b493467eb8": ["Łączenie ponownie z ", ["environment"]],

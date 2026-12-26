@@ -1253,6 +1253,8 @@
   "db435cff553147fd": "Versionskontrollaktion wird ausgeführt",
   "958ec4f90d68fdc9": "Die Versionskontrollaktion ist fehlgeschlagen.",
   "826ca2fdfddfd546": [["hook"], " wird ausgeführt..."],
+  "3ff30220a3e9459c": ["Keine Verbindung zu ", ["environment"]],
+  "b7fd1857f997efbb": [["count", "plural", { "one": ["Keine Verbindung zu ", ["count"], " Umgebung"], "other": ["Keine Verbindung zu ", ["count"], " Umgebungen"] }]],
   "710b4429b8e77959": "Du bist offline",
   "73ae933280f91012": "Threads werden synchronisiert...",
   "4b1d10bc052bf149": "Threads werden geladen...",

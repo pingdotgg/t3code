@@ -4287,6 +4287,8 @@
   "27c857ea3a48247a": ["La acción de control de versiones '", ["action"], "' terminó sin un resultado final."],
   "958ec4f90d68fdc9": "Falló la acción de control de versiones.",
   "826ca2fdfddfd546": ["Ejecutando ", ["hook"], "..."],
+  "3ff30220a3e9459c": ["No se puede conectar con ", ["environment"]],
+  "b7fd1857f997efbb": [["count", "plural", { "one": ["No se puede conectar con ", ["count"], " entorno"], "other": ["No se puede conectar con ", ["count"], " entornos"] }]],
   "73ae933280f91012": "Sincronizando hilos...",
   "4b1d10bc052bf149": "Cargando hilos...",
   "b657e8b493467eb8": ["Reconectando con ", ["environment"]],

@@ -1237,6 +1237,8 @@
   "db435cff553147fd": "Exécution de l’action de gestion de versions",
   "958ec4f90d68fdc9": "Échec de l’action de gestion de versions.",
   "826ca2fdfddfd546": ["Exécution de ", ["hook"], "..."],
+  "3ff30220a3e9459c": ["Connexion à ", ["environment"], " impossible"],
+  "b7fd1857f997efbb": [["count", "plural", { "one": ["Connexion à ", ["count"], " environnement impossible"], "other": ["Connexion à ", ["count"], " environnements impossible"] }]],
   "710b4429b8e77959": "Vous êtes hors ligne",
   "73ae933280f91012": "Synchronisation des fils...",
   "4b1d10bc052bf149": "Chargement des fils...",

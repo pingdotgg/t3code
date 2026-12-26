@@ -1247,6 +1247,8 @@
   "db435cff553147fd": "Kör versionshanteringsåtgärd",
   "958ec4f90d68fdc9": "Versionshanteringsåtgärden misslyckades.",
   "826ca2fdfddfd546": ["Kör ", ["hook"], "..."],
+  "3ff30220a3e9459c": ["Det går inte att ansluta till ", ["environment"]],
+  "b7fd1857f997efbb": [["count", "plural", { "one": ["Det går inte att ansluta till ", ["count"], " miljö"], "other": ["Det går inte att ansluta till ", ["count"], " miljöer"] }]],
   "710b4429b8e77959": "Du är offline",
   "73ae933280f91012": "Synkroniserar trådar...",
   "4b1d10bc052bf149": "Läser in trådar...",

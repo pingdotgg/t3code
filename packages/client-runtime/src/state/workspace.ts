@@ -188,6 +188,35 @@ export function createWorkspaceConnectionAtoms(input: {
   return { environmentsAtom, stateAtom, isReadyAtom, leftOutEnvironmentIdsAtom };
 }
 
+/**
+ * The environments being retried, once an attempt has failed for each of them. A session that
+ * just dropped has no error until its reconnect fails, so a brief drop is not a failure.
+ */
+function failingEnvironments(state: WorkspaceState): ReadonlyArray<WorkspaceEnvironment> {
+  return state.connectingEnvironments.every(
+    (environment) => environment.connectionError !== null && !environment.awaitingApproval,
+  )
+    ? state.connectingEnvironments
+    : [];
+}
+
+function failingEnvironmentsLabel(
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+  resolve: M,
+): string {
+  return environments.length === 1
+    ? resolve(msg`Can't connect to ${{ environment: environments[0]!.environmentLabel }}`)
+    : resolve(
+        msg`${plural(
+          { count: environments.length },
+          {
+            one: part`Can't connect to ${{ count: environments.length }} environment`,
+            other: part`Can't connect to ${{ count: environments.length }} environments`,
+          },
+        )}`,
+      );
+}
+
 export interface WorkspaceConnectionStatusPresentation {
   readonly label: string;
   readonly showsProgress: boolean;
@@ -213,6 +242,8 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: M): stri
       ? resolve(msg("Syncing threads..."))
       : resolve(msg("Loading threads..."));
   }
+  const failing = failingEnvironments(state);
+  if (failing.length > 0) return failingEnvironmentsLabel(failing, resolve);
   if (state.connectingEnvironments.length === 1) {
     return resolve(
       msg`Reconnecting to ${{ environment: state.connectingEnvironments[0]!.environmentLabel }}`,
@@ -339,6 +370,14 @@ function deriveEmptyState(
   }
 
   if (isWorkspaceCatalogPending(catalogState)) {
+    const failing = catalogState.hasReadyEnvironment ? [] : failingEnvironments(catalogState);
+    if (failing.length > 0) {
+      return {
+        title: failingEnvironmentsLabel(failing, resolve),
+        detail: resolve(msg("Retrying…")),
+        loading: true,
+      };
+    }
     return {
       title: catalogState.hasReadyEnvironment
         ? resolve(msg("Loading threads"))

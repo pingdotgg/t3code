@@ -1248,6 +1248,8 @@
   "db435cff553147fd": "Executando ação de controle de versão",
   "958ec4f90d68fdc9": "A ação de controle de versão falhou.",
   "826ca2fdfddfd546": ["Executando ", ["hook"], "..."],
+  "3ff30220a3e9459c": ["Não é possível conectar a ", ["environment"]],
+  "b7fd1857f997efbb": [["count", "plural", { "one": ["Não é possível conectar a ", ["count"], " ambiente"], "other": ["Não é possível conectar a ", ["count"], " ambientes"] }]],
   "710b4429b8e77959": "Você está offline",
   "73ae933280f91012": "Sincronizando threads...",
   "4b1d10bc052bf149": "Carregando threads...",
