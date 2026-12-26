@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-timers -- The native discovery callback owns its timeout outside the Effect runtime.
 import { isSharedAddressSpaceHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import { getPairingTokenFromUrl, readHostedPairingRequest } from "@t3tools/shared/remote";
 
@@ -9,6 +10,58 @@ const MOBILE_PAIRING_DEEP_LINK_PROTOCOLS = new Set([
   "t3nitro:",
   "t3nitro-dev:",
 ]);
+
+// A service on the LAN can say anything. Only a complete, ASCII MagicDNS name and
+// its SRV port can become a suggestion. Never use the instance name or an advertised URL.
+const MAGIC_DNS_NAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net\.?$/i;
+
+export function nearbyPairingOrigin(host: string, port: number) {
+  if (typeof host !== "string" || host.length > 253 || !MAGIC_DNS_NAME.test(host)) return null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  const name = host.toLowerCase().replace(/\.$/, "");
+  return `https://${name}${port === 443 ? "" : `:${port}`}`;
+}
+
+type DiscoverPairingServices = (
+  found: (host: string, port: number) => void,
+) => (() => void) | undefined;
+
+export function browseNearbyPairingHosts(
+  discover: DiscoverPairingServices,
+  update: (origins: readonly string[] | null) => void,
+) {
+  const origins = new Set<string>();
+  let active = true;
+  update(null);
+  let unsubscribe: (() => void) | undefined;
+  try {
+    unsubscribe = discover((host, port) => {
+      if (!active || origins.size >= 5) return;
+      const origin = nearbyPairingOrigin(host, port);
+      if (!origin || origins.has(origin)) return;
+      origins.add(origin);
+      update([...origins]);
+    });
+  } catch {
+    // A build without the native browser still supports QR and manual pairing.
+  }
+  if (!unsubscribe) {
+    active = false;
+    update([]);
+    return;
+  }
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+    unsubscribe?.();
+  };
+  const timer = setTimeout(() => {
+    stop();
+    if (origins.size === 0) update([]);
+  }, 5_000);
+  return stop;
+}
 
 function isIpLiteral(host: string): boolean {
   try {

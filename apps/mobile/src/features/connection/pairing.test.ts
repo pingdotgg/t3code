@@ -1,6 +1,10 @@
-import { mobilePairingAddress } from "@t3tools/client-runtime/mobile-pairing";
+import {
+  browseNearbyPairingHosts,
+  mobilePairingAddress,
+  nearbyPairingOrigin,
+} from "@t3tools/client-runtime/mobile-pairing";
 import { buildPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 
@@ -90,5 +94,71 @@ describe("mobilePairingAddress", () => {
         suggestTailscale: true,
       },
     );
+  });
+});
+
+describe("nearby pairing suggestions", () => {
+  it("accepts only a MagicDNS machine name and SRV port, never a URL or credential", () => {
+    expect(nearbyPairingOrigin("Work-PC.tail42.ts.net.", 443)).toBe(
+      "https://work-pc.tail42.ts.net",
+    );
+    expect(nearbyPairingOrigin("pc.my-net.ts.net", 8443)).toBe("https://pc.my-net.ts.net:8443");
+    for (const host of [
+      "100.101.102.103",
+      "pc.local",
+      "pc.ts.net",
+      "pc.tail.ts.net.example.com",
+      "https://pc.tail.ts.net",
+      "user@pc.tail.ts.net",
+      "pc.tail.ts.net#token=secret",
+      "pc.tail.ts.net/?token=secret",
+      "pc.tail.ts.net:80",
+      "-pc.tail.ts.net",
+      "pc..ts.net",
+      "рс.tail.ts.net",
+      `${"x".repeat(64)}.tail.ts.net`,
+    ]) {
+      expect(nearbyPairingOrigin(host, 443)).toBeNull();
+    }
+    for (const port of [0, -1, 0.5, 65536, NaN]) {
+      expect(nearbyPairingOrigin("pc.tail.ts.net", port)).toBeNull();
+    }
+  });
+
+  it("bounds a discovery burst, deduplicates it and ignores reports after cleanup", () => {
+    vi.useFakeTimers();
+    try {
+      const stop = vi.fn();
+      const publish = vi.fn();
+      let report!: (host: string, port: number) => void;
+      const close = browseNearbyPairingHosts((found) => {
+        report = found;
+        return stop;
+      }, publish);
+      report("pc.tail.ts.net", 443);
+      report("PC.TAIL.TS.NET.", 443);
+      report("pc.local", 443);
+      expect(publish).toHaveBeenCalledTimes(2);
+      expect(publish).toHaveBeenLastCalledWith(["https://pc.tail.ts.net"]);
+      for (let i = 0; i < 20; i++) report(`other${i}.tail.ts.net`, 443);
+      expect(publish).toHaveBeenCalledTimes(6);
+      vi.advanceTimersByTime(5_000);
+      expect(stop).toHaveBeenCalledOnce();
+      close?.();
+      expect(stop).toHaveBeenCalledOnce();
+      const cancel = browseNearbyPairingHosts((found) => {
+        report = found;
+        return stop;
+      }, publish);
+      cancel?.();
+      report("late.tail.ts.net", 443);
+      vi.runAllTimers();
+      expect(publish).toHaveBeenLastCalledWith(null);
+      expect(stop).toHaveBeenCalledTimes(2);
+      browseNearbyPairingHosts(() => undefined, publish);
+      expect(publish).toHaveBeenLastCalledWith([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

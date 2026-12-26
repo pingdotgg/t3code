@@ -47,6 +47,18 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     DeviceSignals.shared.networkPathListener = listener
   }
 
+  private let pairingDiscovery = T3PairingDiscovery()
+
+  func setPairingDiscoveryListener(listener: (any Callback<(String, Double), Void>)?) throws {
+    guard let listener else {
+      pairingDiscovery.stop()
+      return
+    }
+    pairingDiscovery.start { host, port in
+      listener.callAndForget(host, Double(port))
+    }
+  }
+
   private static let keychainService = "com.t3tools.nitrotrial.secure-store"
 
   func randomBytes(length: Double) throws -> ArrayBuffer {

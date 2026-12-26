@@ -36,6 +36,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.tasks.Task
+import com.t3tools.discovery.T3PairingDiscovery
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
 import com.google.android.play.core.install.model.UpdateAvailability
 import com.google.android.play.core.review.ReviewManagerFactory
@@ -292,6 +293,18 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) {
     AndroidDeviceSignals.networkPathListener = listener
+  }
+
+  private val pairingDiscovery = T3PairingDiscovery()
+
+  override fun setPairingDiscoveryListener(listener: Callback<(host: String, port: Double) -> Unit>?) {
+    if (listener == null) {
+      pairingDiscovery.stop()
+    } else {
+      pairingDiscovery.start(AndroidHost.context) { host, port ->
+        listener.callAndForget(host, port.toDouble())
+      }
+    }
   }
 
   override fun openURL(url: String): Promise<Boolean> =

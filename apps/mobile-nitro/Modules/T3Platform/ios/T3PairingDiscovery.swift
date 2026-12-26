@@ -1,0 +1,1 @@
+../../../../mobile/modules/t3-native-controls/ios/T3PairingDiscovery.swift

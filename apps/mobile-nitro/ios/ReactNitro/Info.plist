@@ -25,11 +25,12 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nitroui._tcp</string>
+		<string>_t3code._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Find NitroUI dev servers on your network.</string>
+	<string>Allow T3 Code to find nearby computers for pairing and connect to servers on your local network or tailnet.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allow T3 Code to use your microphone for voice input and video recording.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

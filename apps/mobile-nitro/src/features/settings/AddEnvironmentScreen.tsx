@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
-import { mobilePairingAddress } from "@t3tools/client-runtime/mobile-pairing";
+import {
+  browseNearbyPairingHosts,
+  mobilePairingAddress,
+} from "@t3tools/client-runtime/mobile-pairing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -11,6 +14,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { currentNetworkPath, onNetworkPathChange } from "../../platform/deviceSignals.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -76,7 +80,7 @@ export function AddEnvironmentScreen() {
   const signInFirst = showSignIn && !linkedPairingUrl && !tailscale;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
-  const connectDisabled = connecting || host.trim() === "";
+  const connectDisabled = connecting || host.trim() === "" || (tailscale && !code.trim());
 
   const fill = (next: { readonly host: string; readonly code: string }) => {
     setHost(next.host);
@@ -190,17 +194,11 @@ export function AddEnvironmentScreen() {
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
-        actions={{
-          items: [
-            {
-              id: "add",
-              title: connecting
-                ? m(msg({ context: "connection status" })`Connecting`)
-                : m(msg("Add environment")),
-              systemImage: "checkmark",
-            },
-          ],
-          onSelect: submit,
+        confirm={{
+          label: m(msg("Add environment")),
+          onPress: submit,
+          disabled: connectDisabled,
+          busyLabel: connecting ? m(msg({ context: "connection status" })`Connecting`) : undefined,
         }}
       />
       <ScrollPage
@@ -213,7 +211,15 @@ export function AddEnvironmentScreen() {
       >
         {signInFirst ? signIn : null}
         {tailscale ? (
-          <TailscaleSetup key="tailscale" onClose={() => setTailscaleChoice(false)} />
+          <TailscaleSetup
+            key="tailscale"
+            onClose={() => setTailscaleChoice(false)}
+            discover={tailscaleChoice === true && !cameraActive && !host.trim() && !code.trim()}
+            onChoose={(origin) => {
+              fill({ host: origin, code: "" });
+              setError(null);
+            }}
+          />
         ) : (
           <Button
             key="tailscale"
@@ -365,9 +371,16 @@ function androidVpnDetected() {
   return Platform.OS === "android" && path.status === "online" ? path.kind.includes(":") : null;
 }
 
-function TailscaleSetup({ onClose }: { readonly onClose: () => void }) {
+function TailscaleSetup(props: {
+  readonly onClose: () => void;
+  readonly discover: boolean;
+  readonly onChoose: (origin: string) => void;
+}) {
+  const [search, setSearch] = useState(0);
   const theme = useTheme();
   const m = useMessages();
+  const foreground = useAppForeground();
+  const focused = useIsFocused();
   const vpn = useSyncExternalStore(onNetworkPathChange, androidVpnDetected);
   const hint =
     vpn === null
@@ -387,11 +400,72 @@ function TailscaleSetup({ onClose }: { readonly onClose: () => void }) {
         <Text fontWeight="medium" fontSize={16} color={theme.foreground} layout={{ flex: 1 }}>
           Tailscale
         </Text>
-        <Button compact tone="text" label={m(msg("Hide"))} onPress={onClose} />
+        <Button compact tone="text" label={m(msg("Hide"))} onPress={props.onClose} />
       </View>
       <Text fontSize={14} lineHeight={20} numberOfLines={0} color={theme.secondary}>
         {hint}
       </Text>
+      {focused && foreground && props.discover ? (
+        <NearbyComputers key={search} onChoose={props.onChoose} onRetry={() => setSearch(search + 1)} />
+      ) : null}
+    </View>
+  );
+}
+
+function NearbyComputers({ onChoose, onRetry }: { readonly onChoose: (origin: string) => void; readonly onRetry: () => void }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const [hosts, setHosts] = useState<readonly string[] | null>(null);
+  useEffect(
+    () =>
+      browseNearbyPairingHosts((found) => {
+        const platform = t3Platform();
+        if (typeof platform.setPairingDiscoveryListener !== "function") return;
+        platform.setPairingDiscoveryListener(found);
+        return () => platform.setPairingDiscoveryListener(undefined);
+      }, setHosts),
+    [],
+  );
+
+  const choose = async (origin: string) => {
+    const choice = await showAlert(
+      m(msg("Use this address?")),
+      m(msg`Only continue if ${{ address: origin }} matches the address shown on your computer.`),
+      [{ title: m(msg("Cancel")), style: "cancel" }, { title: m(msg("Continue")) }],
+    );
+    if (choice === 1) onChoose(origin);
+  };
+  return (
+    <View layout={{ marginTop: 8, gap: 4 }}>
+      <View layout={{ height: 1, marginBottom: 8 }} style={{ background: theme.separator }} />
+      <Text fontSize={14} lineHeight={20} numberOfLines={0} color={theme.secondary}>
+        {hosts === null
+          ? m(msg("Looking for nearby computers…"))
+          : hosts.length === 0
+            ? m(msg("No computers found. Try the same Wi-Fi network or use a pairing link."))
+            : m(msg("Nearby computers"))}
+      </Text>
+      {hosts?.map((origin) => (
+        <Pressable
+          key={origin}
+          accessibilityTitle={origin}
+          onPress={() => void choose(origin)}
+          layout={{ flexDirection: "row", gap: 12, minHeight: 48, alignItems: "center" }}
+        >
+          <Text fontSize={16} numberOfLines={0} color={theme.primaryText} layout={{ flex: 1 }}>
+            {origin}
+          </Text>
+          <Icon name="chevron.right" size={16} color={theme.chevron} />
+        </Pressable>
+      ))}
+      {hosts?.length === 0 ? (
+        <Button
+          tone="text"
+          compact
+          label={m(msg("Try again"))}
+          onPress={onRetry}
+        />
+      ) : null}
     </View>
   );
 }

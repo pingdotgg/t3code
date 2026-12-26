@@ -1,5 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { mobilePairingAddress } from "@t3tools/client-runtime/mobile-pairing";
+import {
+  browseNearbyPairingHosts,
+  mobilePairingAddress,
+} from "@t3tools/client-runtime/mobile-pairing";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
@@ -7,6 +10,7 @@ import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
+import { requireOptionalNativeModule } from "expo";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Haptics from "expo-haptics";
 import * as Network from "expo-network";
@@ -23,6 +27,7 @@ import { Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
+import { useAppForeground } from "../../lib/appState";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
@@ -139,7 +144,8 @@ function PairingForm({
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
-  const connectDisabled = connecting || hostInput.trim().length === 0;
+  const connectDisabled =
+    connecting || hostInput.trim().length === 0 || (tailscale && !codeInput.trim());
 
   const clearError = () => {
     setSubmitError(null);
@@ -288,7 +294,21 @@ function PairingForm({
         <View collapsable={false} className="gap-6.5">
           {signInFirst ? signIn : null}
           {tailscale ? (
-            <TailscaleSetup onClose={() => setTailscaleChoice(false)} />
+            <TailscaleSetup
+              onClose={() => setTailscaleChoice(false)}
+              discover={
+                tailscaleChoice === true &&
+                screenFocused &&
+                !cameraActive &&
+                !hostInput.trim() &&
+                !codeInput.trim()
+              }
+              onChoose={(origin) => {
+                setHostInput(origin);
+                setCodeInput("");
+                clearError();
+              }}
+            />
           ) : (
             <Button
               fullWidth
@@ -374,8 +394,14 @@ function PairingForm({
   );
 }
 
-function TailscaleSetup({ onClose }: { readonly onClose: () => void }) {
+function TailscaleSetup(props: {
+  readonly onClose: () => void;
+  readonly discover: boolean;
+  readonly onChoose: (origin: string) => void;
+}) {
+  const [search, setSearch] = useState(0);
   const gt = useGT();
+  const foreground = useAppForeground();
   const state: Network.NetworkState & { readonly pathId?: string } = Network.useNetworkState();
   const hint =
     Platform.OS !== "android" || state.isConnected !== true
@@ -392,7 +418,7 @@ function TailscaleSetup({ onClose }: { readonly onClose: () => void }) {
           tintColorClassName="accent-icon"
         />
         <Text className="flex-1 font-t3-medium text-base">Tailscale</Text>
-        <Button size="compact" tone="text" label={gt`Hide`} onPress={onClose} />
+        <Button size="compact" tone="text" label={gt`Hide`} onPress={props.onClose} />
       </View>
       <Text
         accessibilityLiveRegion="polite"
@@ -400,6 +426,73 @@ function TailscaleSetup({ onClose }: { readonly onClose: () => void }) {
       >
         {hint}
       </Text>
+      {foreground && props.discover ? <NearbyComputers key={search} onChoose={props.onChoose} onRetry={() => setSearch(search + 1)} /> : null}
+    </View>
+  );
+}
+
+function NearbyComputers({ onChoose, onRetry }: { readonly onChoose: (origin: string) => void; readonly onRetry: () => void }) {
+  const gt = useGT();
+  const [hosts, setHosts] = useState<readonly string[] | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listen to native DNS-SD only while this setup is visible
+  useEffect(
+    () =>
+      browseNearbyPairingHosts((found) => {
+        const native = requireOptionalNativeModule<{
+          addListener(
+            name: "onPairingService",
+            listener: (service: { host: string; port: number }) => void,
+          ): { remove(): void };
+        }>("T3PairingDiscovery");
+        const subscription = native?.addListener("onPairingService", ({ host, port }) =>
+          found(host, port),
+        );
+        return subscription ? () => subscription.remove() : undefined;
+      }, setHosts),
+    [],
+  );
+
+  const choose = (origin: string) =>
+    Dialog.alert(
+      gt`Use this address?`,
+      gt`Only continue if ${{ address: origin }} matches the address shown on your computer.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        { text: gt`Continue`, onPress: () => onChoose(origin) },
+      ],
+    );
+  return (
+    <View className="mt-2 gap-1 border-t border-border-subtle pt-3">
+      <Text
+        accessibilityLiveRegion="polite"
+        className="text-sm leading-normal text-foreground-muted"
+      >
+        {hosts === null
+          ? gt`Looking for nearby computers…`
+          : hosts.length === 0
+            ? gt`No computers found. Try the same Wi-Fi network or use a pairing link.`
+            : gt`Nearby computers`}
+      </Text>
+      {hosts?.map((origin) => (
+        <Pressable
+          key={origin}
+          accessibilityRole="button"
+          accessibilityLabel={origin}
+          onPress={() => choose(origin)}
+          className="min-h-12 flex-row items-center gap-3 active:opacity-70"
+        >
+          <Text className="flex-1 text-base text-primary-text">{origin}</Text>
+          <SymbolView name="chevron.right" size={16} tintColorClassName="accent-chevron" />
+        </Pressable>
+      ))}
+      {hosts?.length === 0 ? (
+        <Button
+          tone="text"
+          size="compact"
+          label={gt`Try again`}
+          onPress={onRetry}
+        />
+      ) : null}
     </View>
   );
 }
