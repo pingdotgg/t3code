@@ -62,7 +62,7 @@ export const ApnsDeliveryJobPayload = Schema.Struct({
   notification: Schema.NullOr(ApnsNotificationPayload),
   alert: Schema.optional(Schema.NullOr(ApnsLiveActivityAlert)),
   /** The result `alert` announces, when the aggregate has no row for it. */
-  finishedResult: Schema.optional(RelayAgentActivityAggregateRow),
+  hiddenResult: Schema.optional(RelayAgentActivityAggregateRow),
   createdAt: Schema.String,
   expiresAt: Schema.String,
 });
@@ -238,7 +238,7 @@ export function makeApnsDeliveryJobPayload(input: {
   readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
   readonly notification?: ApnsNotificationPayload | null;
   readonly alert?: ApnsLiveActivityAlert | null | undefined;
-  readonly finishedResult?: RelayAgentActivityAggregateRow | null | undefined;
+  readonly hiddenResult?: RelayAgentActivityAggregateRow | null | undefined;
   readonly createdAt: string;
   readonly expiresAt: string;
   readonly jobId: string;
@@ -258,7 +258,7 @@ export function makeApnsDeliveryJobPayload(input: {
     notification: input.notification ?? null,
     // Omit absent fields to preserve signatures from older relay builds.
     ...(input.alert ? { alert: input.alert } : {}),
-    ...(input.finishedResult ? { finishedResult: input.finishedResult } : {}),
+    ...(input.hiddenResult ? { hiddenResult: input.hiddenResult } : {}),
     createdAt: input.createdAt,
     expiresAt: input.expiresAt,
   };

@@ -111,6 +111,7 @@ export interface AgentAwarenessState {
   readonly detail?: string;
   readonly modelTitle: string;
   readonly updatedAt: string;
+  readonly runCompletedAt?: string;
   readonly deepLink: string;
 }
 
@@ -130,6 +131,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "delegatedFrom"
     | "id"
     | "lineage"
+    | "latestRunCompletedAt"
     | "latestRunBackgroundWake"
     | "latestRunQuiet"
     | "latestRunStopRequested"
@@ -195,6 +197,10 @@ export function projectThreadAwarenessV2(
     headline: headlineForPhase(phase),
     ...(detail === undefined ? {} : { detail }),
     modelTitle: thread.modelSelection.model,
+    // A rename changes updatedAt but still describes the same result.
+    ...((phase === "completed" || phase === "failed") && thread.latestRunCompletedAt != null
+      ? { runCompletedAt: DateTime.formatIso(thread.latestRunCompletedAt) }
+      : {}),
     // A child's request leaves the parent's own timestamp alone. Alerts are
     // keyed by phase and time, so a second wait needs the child's time.
     updatedAt: DateTime.formatIso(

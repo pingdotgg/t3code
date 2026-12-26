@@ -48,8 +48,6 @@ export const FcmDeliveryJob = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
-  /** Set when the publish of `state` ended a run. */
-  finished: Schema.optional(Schema.Boolean),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodePreferences = Schema.decodeUnknownOption(
@@ -137,7 +135,6 @@ export class FcmDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly state: RelayAgentActivityState | null;
       readonly replay?: boolean;
-      readonly finished?: boolean;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
       job: FcmDeliveryJob,
@@ -188,7 +185,6 @@ const make = Effect.gen(function* () {
           token: input.target.push_token,
           state: input.state,
           ...(input.replay ? { replay: true } : {}),
-          ...(input.finished ? { finished: true } : {}),
           queuedAt: now.epochMilliseconds,
         })
         .pipe(Effect.mapError((cause) => new FcmDeliveryError({ operation: "enqueue", cause })));
@@ -287,11 +283,8 @@ const make = Effect.gen(function* () {
             }
           }
           // The card has five rows, so a result can finish without ever getting one.
-          const finishedResult =
-            job.finished === true &&
-            deliveryUser.notificationsEnabled &&
-            state?.phase === job.state.phase &&
-            state.updatedAt === job.state.updatedAt
+          const publishedRow =
+            state && deliveryUser.notificationsEnabled
               ? sanitizeAgentActivityAggregateRow(aggregateRowForState(state))
               : null;
           const alertRows = alertRowsForTransition({
@@ -304,11 +297,11 @@ const make = Effect.gen(function* () {
             },
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
-            finishedResult,
+            publishedRow,
           });
           alert = androidAlertForRows(alertRows);
-          if (finishedResult !== null && alertRows.includes(finishedResult)) {
-            alertedResult = finishedResult;
+          if (publishedRow !== null && alertRows.includes(publishedRow)) {
+            alertedResult = publishedRow;
           }
         } else if (
           deliveryUser?.notificationsEnabled &&
@@ -367,7 +360,8 @@ const make = Effect.gen(function* () {
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
           aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
           ...alertedResultsAfter({
-            previous: previousAggregate?.alertedResults,
+            previous: previousAggregate,
+            next: aggregate,
             alerted: alertedResult,
             nowMs: now.epochMilliseconds,
           }),

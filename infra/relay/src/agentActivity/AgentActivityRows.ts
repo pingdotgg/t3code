@@ -11,7 +11,7 @@ import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
-import { isTerminalPhase, MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
+import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<AgentActivityRowUpsertPersistenceError>()(
   "AgentActivityRowUpsertPersistenceError",
@@ -59,10 +59,8 @@ export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
     /**
-     * Stores a published state, or a tombstone for `null`. `applied` is false when the proof was
-     * already applied to the thread, in which case nothing is written. `finished` is true when the
-     * write moved a stored unfinished run to completed or failed, which a rename of a finished
-     * thread or a result whose row was pruned does not.
+     * Stores a published state, or a tombstone for `null`. False when the proof was already
+     * applied to the thread, in which case nothing is written.
      */
     readonly write: (input: {
       readonly environmentId: string;
@@ -70,10 +68,7 @@ export class AgentActivityRows extends Context.Service<
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
       readonly proofJti: string;
-    }) => Effect.Effect<
-      { readonly applied: boolean; readonly finished: boolean },
-      AgentActivityRowUpsertPersistenceError
-    >;
+    }) => Effect.Effect<boolean, AgentActivityRowUpsertPersistenceError>;
     /** Deletes finished rows after a short grace and any row the read side already treats as expired. */
     readonly prune: Effect.Effect<void, AgentActivityRowPrunePersistenceError>;
     readonly listForUser: (input: {
@@ -123,18 +118,6 @@ const make = Effect.gen(function* () {
               Effect.mapError(persistenceError),
             );
       const row = relayAgentActivityRows;
-      // A subquery in RETURNING reads the row as it was before this statement. Only a result
-      // needs it, so other publishes skip the lookup.
-      const finished =
-        input.state !== null && isTerminalPhase(input.state)
-          ? sql<boolean>`coalesce((
-              select prior.state_json ->> 'phase' not in ('completed', 'failed')
-              from ${row} as prior
-              where prior.environment_id = ${input.environmentId}
-                and prior.environment_public_key = ${input.environmentPublicKey}
-                and prior.thread_id = ${input.threadId}
-            ), false)`
-          : sql<boolean>`false`;
       const inWindow = sql`${row.proofWindowStart} > excluded.proof_window_start - ${sql.raw(String(PROOF_WINDOW_SECONDS))}`;
       const written = yield* (
         db
@@ -162,10 +145,10 @@ const make = Effect.gen(function* () {
             },
             setWhere: sql`not coalesce(${row.proofJtis} @> excluded.proof_jtis, false) and not coalesce(${row.previousProofJtis} @> excluded.proof_jtis, false)`,
           })
-          .returning({ finished })
+          .returning({ threadId: row.threadId })
           .pipe(Effect.mapError(persistenceError))
       );
-      return { applied: written.length > 0, finished: written[0]?.finished === true };
+      return written.length > 0;
     }),
 
     prune: Effect.gen(function* () {

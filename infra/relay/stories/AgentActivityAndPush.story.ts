@@ -336,7 +336,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   });
 
   it.effect(
-    "alerts once for a result that finishes while five other threads fill the card, on Android and on a Live Activity",
+    "alerts once per run for results that five busier threads keep off the card, on Android and on a Live Activity",
     () => {
       const alice = Story.User.ref("user_full_card");
       const box = Story.Host.ref("env-full-card");
@@ -348,7 +348,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         label: "iPhone",
         pushToken: "push-full-card",
       });
-      const threads = ["t1", "t2", "t3", "t4", "t5", "t6"];
+      const threads = ["t1", "t2", "t3", "t4", "t5"];
       const fcmData = (request: { readonly bodyText: string }) =>
         (decodeJson(request.bodyText) as { readonly message: { readonly data: FcmData } }).message
           .data;
@@ -381,6 +381,15 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.External.clearRecorded("fcm"),
         Story.External.clearRecorded("apns"),
       ] as const;
+      // A side chat publishes only its results, each with the time its run ended.
+      const sideChatResult = (run: number, threadTitle: string) =>
+        Story.Host.publishActivity(box, "side", {
+          phase: "completed",
+          threadTitle,
+          runCompletedAt: DateTime.formatIso(
+            DateTime.makeUnsafe(Story.DEFAULT_START_TIME + run * 10_000),
+          ),
+        });
 
       return story(
         Story.User.link(alice, box, { managedTunnelsEnabled: false }),
@@ -394,39 +403,66 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         ...drained,
         ...cleared,
 
-        // Five threads keep running, so the finished one never gets a row.
-        Story.Host.publishActivity(box, "t6", { phase: "completed", threadTitle: "Sixth" }),
+        // Five threads keep running, so the result never gets a row.
+        sideChatResult(1, "Side question"),
         Story.ok(),
         ...drained,
-        expectAlerts("the hidden result alerts", { android: ["Sixth"], ios: ["Sixth"] }),
+        expectAlerts("the hidden result alerts", {
+          android: ["Side question"],
+          ios: ["Side question"],
+        }),
         Story.expect("the card still shows the five running threads", ({ ctx }) => {
           expect(cardRows(fcmData(ctx.http.fcmRequests.at(-1)!))).toEqual(
             Array.from({ length: 5 }, () => "Working Ship feature"),
           );
         }),
 
-        // A rename republishes the result with a new time. It is not a new result.
+        // A rename republishes the same run with a new time. It is not a new result.
         ...cleared,
-        Story.Host.publishActivity(box, "t6", { phase: "completed", threadTitle: "Renamed" }),
+        sideChatResult(1, "Renamed"),
         Story.ok(),
         ...drained,
         expectAlerts("a rename stays silent", { android: [], ios: [] }),
 
-        // Two rows open up and the result appears on the card. Only the new result alerts.
-        Story.Host.publishActivity(box, "t2", { removed: true }),
+        // The next run's result is new, though the thread already alerted.
+        sideChatResult(2, "Renamed"),
         Story.ok(),
         ...drained,
-        Story.Host.publishActivity(box, "t1", { phase: "completed", threadTitle: "First" }),
-        Story.ok(),
-        ...drained,
-        expectAlerts("the shown result does not alert again", {
-          android: ["First"],
-          ios: ["First"],
+        expectAlerts("a second run alerts", { android: ["Renamed"], ios: ["Renamed"] }),
+
+        // Two results queue together. The third run takes the open row, where another thread's
+        // job finds it first, and pushes the other result off the card.
+        ...cleared,
+        Story.Host.publishActivity(box, "t5", {
+          phase: "completed",
+          threadTitle: "Fifth",
+          runCompletedAt: DateTime.formatIso(
+            DateTime.makeUnsafe(Story.DEFAULT_START_TIME + 30_000),
+          ),
         }),
+        Story.ok(),
+        Story.advance("1 second"),
+        sideChatResult(3, "Renamed"),
+        Story.ok(),
+        ...drained,
+        expectAlerts("both queued results alert once", {
+          android: ["2 agents finished"],
+          ios: ["Fifth", "Renamed"],
+        }),
+
+        // A row opens up for the result that was pushed off. It already alerted.
+        ...cleared,
+        Story.Host.publishActivity(box, "t1", { removed: true }),
+        Story.ok(),
+        ...drained,
+        Story.Host.publishActivity(box, "t2", { headline: "Still going" }),
+        Story.ok(),
+        ...drained,
+        expectAlerts("the shown result does not alert again", { android: [], ios: [] }),
         Story.expect("the card shows both results", ({ ctx }) => {
           expect(cardRows(fcmData(ctx.http.fcmRequests.at(-1)!)).slice(3)).toEqual([
-            "Done First",
             "Done Renamed",
+            "Done Fifth",
           ]);
         }),
       );

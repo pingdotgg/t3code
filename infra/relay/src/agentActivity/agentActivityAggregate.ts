@@ -42,6 +42,7 @@ export function aggregateRowForState(state: RelayAgentActivityState) {
     phase: state.phase,
     status: statusForPhase(state.phase),
     updatedAt: state.updatedAt,
+    ...(state.runCompletedAt ? { runCompletedAt: state.runCompletedAt } : {}),
     deepLink: state.deepLink,
   };
 }

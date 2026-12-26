@@ -7,11 +7,10 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS } from "./agentActivityAggregate.ts";
-
 /**
- * What a device was last sent. `alertedResults` names results that alerted while the card had no
- * row for them, so they stay quiet when a row opens up. It is absent unless that happened.
+ * What a device was last sent. `alertedResults` names runs whose result the device already
+ * handled but that have no row on the card: they alerted without one, or lost theirs to a busier
+ * thread. It is absent unless that happened.
  */
 export const DeliveredAgentActivity = Schema.Struct({
   ...RelayAgentActivityAggregateState.fields,
@@ -20,7 +19,7 @@ export const DeliveredAgentActivity = Schema.Struct({
       Schema.Struct({
         environmentId: Schema.String,
         threadId: Schema.String,
-        updatedAt: Schema.String,
+        runCompletedAt: Schema.String,
       }),
     ),
   ),
@@ -100,38 +99,52 @@ export function attentionTransitionRows(input: TransitionInput) {
   );
 }
 
-type ThreadRef = { readonly environmentId: string; readonly threadId: string };
+type RunRef = {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly runCompletedAt?: string | undefined;
+};
 
-function sameThread(a: ThreadRef, b: ThreadRef): boolean {
+function sameThread(a: RunRef, b: RunRef): boolean {
   return a.environmentId === b.environmentId && a.threadId === b.threadId;
+}
+
+/** Hosts that predate `runCompletedAt` name no run, so their results never match. */
+function sameRun(a: RunRef, b: RunRef): boolean {
+  return (
+    a.runCompletedAt !== undefined && a.runCompletedAt === b.runCompletedAt && sameThread(a, b)
+  );
+}
+
+function isTerminalRow(row: Pick<RelayAgentActivityAggregateRow, "phase">): boolean {
+  return row.phase === "completed" || row.phase === "failed";
 }
 
 type TerminalTransitionInput = TransitionInput & {
   readonly nowMs: number;
   readonly includeUnobserved?: boolean;
   /**
-   * The published row, when the publish ended a run. It alerts even without a row on the card,
-   * and is a new result whatever `alertedResults` says about the thread.
+   * The row a publish just stored. Its result alerts even when five busier threads leave it no
+   * row on the card.
    */
-  readonly finishedResult?: RelayAgentActivityAggregateRow | null;
+  readonly publishedRow?: RelayAgentActivityAggregateRow | null;
 };
 
 function newlyTerminalRows(
   input: TerminalTransitionInput,
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
-  const { previousAggregate, finishedResult } = input;
+  const { previousAggregate } = input;
   if (previousAggregate === null) return [];
   const previousPhases = new Map(
     previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
   return input.nextAggregate.activities.filter((row) => {
-    if (row.phase !== "completed" && row.phase !== "failed") return false;
+    if (!isTerminalRow(row)) return false;
     const previousPhase = previousPhases.get(rowKey(row));
     if (previousPhase === undefined) {
       return (
         input.includeUnobserved === true &&
-        ((finishedResult != null && sameThread(finishedResult, row)) ||
-          previousAggregate.alertedResults?.some((alerted) => sameThread(alerted, row)) !== true)
+        previousAggregate.alertedResults?.some((alerted) => sameRun(alerted, row)) !== true
       );
     }
     return previousPhase !== "completed" && previousPhase !== "failed";
@@ -145,6 +158,26 @@ export function terminalTransitionRows(input: TerminalTransitionInput) {
       isFreshTerminalNotification(row.updatedAt, input.nowMs)
     );
   });
+}
+
+/**
+ * The published result, when it has no row on the card and the device has not handled its run.
+ * The run must have just ended: a rename republishes an old result with a new `updatedAt`.
+ */
+function hiddenResult(input: TerminalTransitionInput): RelayAgentActivityAggregateRow | null {
+  const { previousAggregate, publishedRow: row } = input;
+  return row != null &&
+    previousAggregate !== null &&
+    isTerminalRow(row) &&
+    row.runCompletedAt !== undefined &&
+    isFreshTerminalNotification(row.runCompletedAt, input.nowMs) &&
+    isFreshTerminalNotification(row.updatedAt, input.nowMs) &&
+    alertAllowedForPhase(input.preferences, row.phase) &&
+    !input.nextAggregate.activities.some((shown) => sameThread(shown, row)) &&
+    !previousAggregate.activities.some((shown) => isTerminalRow(shown) && sameRun(shown, row)) &&
+    previousAggregate.alertedResults?.some((alerted) => sameRun(alerted, row)) !== true
+    ? row
+    : null;
 }
 
 export function alertForActivityRows(
@@ -163,7 +196,7 @@ export function alertForActivityRows(
 
 /**
  * The rows a delivery alerts for: threads that newly need attention, else newly finished ones.
- * Holds `finishedResult` itself when that result has no row on the card.
+ * Holds `publishedRow` itself when that result has no row on the card.
  */
 export function alertRowsForTransition(
   input: TerminalTransitionInput,
@@ -171,43 +204,43 @@ export function alertRowsForTransition(
   const attention = attentionTransitionRows(input);
   if (attention.length > 0) return attention;
   const terminal = terminalTransitionRows({ ...input, includeUnobserved: true });
-  const result = input.finishedResult;
-  return result != null &&
-    (result.phase === "completed" || result.phase === "failed") &&
-    !input.nextAggregate.activities.some((row) => sameThread(row, result)) &&
-    alertAllowedForPhase(input.preferences, result.phase) &&
-    isFreshTerminalNotification(result.updatedAt, input.nowMs)
-    ? [...terminal, result]
-    : terminal;
+  const hidden = hiddenResult(input);
+  return hidden === null ? terminal : [...terminal, hidden];
 }
 
 /**
- * `alertedResults` for the next delivered baseline. An entry lasts as long as a finished row
- * stays on a card, and is left out once empty so the common baseline is unchanged.
+ * `alertedResults` for the next delivered baseline: the one that alerted without a row, finished
+ * rows the card just dropped, and earlier entries. An entry lasts as long as its run counts as
+ * just ended, and the key is left out when empty so the common baseline is unchanged.
  */
 export function alertedResultsAfter(input: {
-  readonly previous: AlertedResults | undefined;
+  readonly previous: TransitionInput["previousAggregate"];
+  readonly next: Pick<RelayAgentActivityAggregateState, "activities"> | null;
   readonly alerted: RelayAgentActivityAggregateRow | null;
   readonly nowMs: number;
 }): { readonly alertedResults?: AlertedResults } {
-  const { alerted } = input;
-  if (input.previous === undefined && alerted === null) return {};
-  const kept = (input.previous ?? []).filter(
-    (entry) =>
-      (alerted === null || !sameThread(entry, alerted)) &&
-      input.nowMs - Date.parse(entry.updatedAt) <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
-  );
-  const alertedResults =
-    alerted === null
-      ? kept
-      : [
-          ...kept,
+  const next = input.next?.activities ?? [];
+  const runs: ReadonlyArray<RunRef> = [
+    ...(input.previous?.alertedResults ?? []),
+    ...(input.previous?.activities ?? []).filter(
+      (row) => isTerminalRow(row) && !next.some((shown) => sameThread(shown, row)),
+    ),
+    ...(input.alerted === null ? [] : [input.alerted]),
+  ];
+  if (runs.length === 0) return {};
+  const alertedResults = runs.flatMap((run, index) =>
+    run.runCompletedAt !== undefined &&
+    isFreshTerminalNotification(run.runCompletedAt, input.nowMs) &&
+    !runs.slice(index + 1).some((later) => sameThread(later, run))
+      ? [
           {
-            environmentId: alerted.environmentId,
-            threadId: alerted.threadId,
-            updatedAt: alerted.updatedAt,
+            environmentId: run.environmentId,
+            threadId: run.threadId,
+            runCompletedAt: run.runCompletedAt,
           },
-        ];
+        ]
+      : [],
+  );
   return alertedResults.length > 0 ? { alertedResults } : {};
 }
 
