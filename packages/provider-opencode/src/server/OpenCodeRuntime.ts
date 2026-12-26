@@ -37,6 +37,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
+import { splitServerUrl } from "./serverUrl.ts";
 import { collectStreamAsString } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NetService from "@t3tools/shared/Net";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
@@ -608,14 +609,26 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           cause,
         }),
     });
+    const { baseUrl, query } = splitServerUrl(input.baseUrl);
     return createOpencodeClient({
-      baseUrl: input.baseUrl,
+      baseUrl,
       directory: input.directory,
       ...(input.serverPassword
         ? {
             headers: {
               Authorization: `Basic ${Buffer.from(`opencode:${input.serverPassword}`, "utf8").toString("base64")}`,
             },
+          }
+        : {}),
+      // The SDK joins paths onto baseUrl verbatim, so the configured query is re-applied per request.
+      ...(query.size > 0
+        ? {
+            fetch: ((request: Request) => {
+              const url = new URL(request.url);
+              for (const [key, value] of query) url.searchParams.append(key, value);
+              // oxlint-disable-next-line effecttsgo/global-fetch -- the SDK sends each built Request here.
+              return globalThis.fetch(new Request(url, request));
+            }) as typeof fetch,
           }
         : {}),
       throwOnError: true,
