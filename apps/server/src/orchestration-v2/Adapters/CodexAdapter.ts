@@ -2648,6 +2648,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         ),
       );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const subscriptionSharing = adapterOptions.settings.setupMode === "managed";
   const continuationRequests = adapterOptions.continuationRequests;
   const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
   // Lets promotion find a loaded thread's skills without I/O.
@@ -9565,7 +9566,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
                 (flags) => flags.homeWidgets,
               ),
-              subscriptionSharing: adapterOptions.settings.setupMode === "managed",
+              subscriptionSharing,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
@@ -10109,10 +10110,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           threadId: string,
           modelSelection: ModelSelection | undefined,
         ) {
-          const serviceTier =
-            adapterOptions.resolveRuntime === undefined
-              ? getCodexServiceTierOptionValue(modelSelection)
-              : undefined;
+          if (subscriptionSharing) return;
+          const serviceTier = getCodexServiceTierOptionValue(modelSelection);
           if (serviceTier === undefined) return;
           const applied = yield* client
             .request("thread/settings/update", { threadId, serviceTier })

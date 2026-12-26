@@ -530,9 +530,12 @@ export function EnvironmentProviderSettings({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.codexGateways === true,
   );
+  const showGatewaySettings = supportsGateways && projectIds.length === 0;
   const rows = deriveProviderInstanceRows(settings, serverProviders, openInstanceId).filter(
     (row) =>
-      !supportsGateways || !isApiGateway(row.explicitInstance) || row.instanceId === openInstanceId,
+      !showGatewaySettings ||
+      !isApiGateway(row.explicitInstance) ||
+      row.instanceId === openInstanceId,
   );
   // A provider that was asked for but is gone is not swapped for another account.
   const openRow = rows.find(
@@ -804,7 +807,7 @@ export function EnvironmentProviderSettings({
         </SettingsGroup>
       </SettingsSection>
 
-      {supportsGateways ? (
+      {showGatewaySettings ? (
         <ApiGatewaysSettings
           environmentId={environmentId}
           readOnly={readOnly || !canManageProviders}

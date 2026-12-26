@@ -15,7 +15,7 @@ import {
 } from "@t3tools/provider-core/server/usage";
 
 import * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
-import { resolveCodexHomeLayout } from "./CodexHomeLayout.ts";
+import { codexGatewayHome, resolveCodexHomeLayout } from "./CodexHomeLayout.ts";
 
 const TokenCount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const CodexTokenUsage = Schema.Struct({
@@ -570,7 +570,7 @@ export const codexUsageReader: ProviderUsageReader<
     const stateDir = (yield* ServerConfig).stateDir;
     const home =
       config.setupMode === "gateway"
-        ? path.join(stateDir, "codex-gateways", instanceId)
+        ? codexGatewayHome(path, stateDir, instanceId)
         : (yield* resolveCodexHomeLayout(
             config.setupMode !== "managed" && !config.homePath.trim() && environmentHome
               ? { ...config, homePath: environmentHome }

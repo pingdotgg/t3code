@@ -704,6 +704,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
   options: {
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
+    readonly resolvedSettings?: CodexSettings;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
@@ -730,7 +731,14 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     : baseServerConfig;
   const adapter = yield* CodexAdapter.makeCodexAdapter({
     instanceId: CODEX_DEFAULT_INSTANCE_ID,
-    settings: DEFAULT_CODEX_SETTINGS,
+    settings: options.resolvedSettings ?? DEFAULT_CODEX_SETTINGS,
+    ...(options.resolvedSettings && {
+      resolveRuntime: Effect.succeed({
+        config: options.resolvedSettings,
+        environment: {},
+        revision: scenario,
+      }),
+    }),
     environment: {},
     clientFactory: {
       open: () =>
@@ -1483,13 +1491,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect(
-    "a steer changing the service tier still steers when Codex rejects settings update",
-    () =>
+  it.effect.each(["gateway", "managed"] as const)(
+    "a %s turn respects service tiers on start and steer, even if the update is rejected",
+    (setupMode) =>
       Effect.gen(function* () {
         const release = yield* Deferred.make<void>();
-        const { thread, controller } = yield* openCodexHarness({
-          scenario: "steer-service-tier",
+        const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: `steer-service-tier-${setupMode}`,
+          resolvedSettings: { ...DEFAULT_CODEX_SETTINGS, setupMode },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Deferred.await(release).pipe(
@@ -1506,7 +1515,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
             },
           },
         });
-        const turn = yield* thread.startTurn("Work.");
+        const turn = yield* thread.startTurn("Work.", {
+          modelSelection: {
+            ...CODEX_TEST_MODEL_SELECTION,
+            options: [{ id: "serviceTier", value: "default" }],
+          },
+        });
         yield* turn.awaitStarted();
         yield* turn.steer("Hurry up.", {
           modelSelection: {
@@ -1515,6 +1529,18 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           },
         });
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const start = controller.requests().find((request) => request.method === "turn/start");
+        assert.equal(
+          Predicate.hasProperty(start?.params, "serviceTier")
+            ? start.params.serviceTier
+            : undefined,
+          setupMode === "gateway" ? "default" : undefined,
+        );
+        const updates = controller.requests().filter((r) => r.method === "thread/settings/update");
+        assert.deepEqual(
+          updates.map((r) => r.params),
+          setupMode === "gateway" ? [{ threadId: nativeThreadId(), serviceTier: "fast" }] : [],
+        );
         assert.isTrue(controller.requests().some((request) => request.method === "turn/steer"));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

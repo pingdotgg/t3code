@@ -1,9 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { CodexSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -17,6 +18,19 @@ export interface CodexHomeLayout {
   readonly sharedHomePath: string;
   readonly effectiveHomePath: string | undefined;
   readonly continuationKey: string;
+}
+
+export function codexGatewayHome(
+  path: Path.Path,
+  stateDir: string,
+  instanceId: ProviderInstanceId,
+) {
+  // Keep existing generated homes. Custom IDs can differ only by case, so encode them
+  // as hex, which always starts with a digit for the ASCII letters that start an ID.
+  const directory = /^gateway-[0-9a-f-]{36}$/.test(instanceId)
+    ? instanceId
+    : Hex.encode(instanceId);
+  return path.join(stateDir, "codex-gateways", directory);
 }
 
 const KNOWN_SHARED_DIRECTORIES = [

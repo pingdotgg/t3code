@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -42,7 +42,9 @@ vi.mock(import("../../state/server"), async (original) => {
   const Effect = await import("effect/Effect");
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
-  const config = Atom.make({ environment: { capabilities: { codexGateways: true } } });
+  const config = Atom.make({
+    environment: { capabilities: { codexGateways: true, projectProviderInstanceOverrides: true } },
+  });
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
   const commandLabels = {
@@ -133,6 +135,11 @@ vi.mock(import("../../state/session"), async (original) => {
     ...(await original()),
     useEnvironmentScope: scope as never,
     readEnvironmentScope: scope as never,
+    useEnvironmentSessionState: (() => ({
+      data: { authenticated: true, permissions: state.canWriteSettings ? ["settings:write"] : [] },
+      hasError: false,
+      isPending: false,
+    })) as never,
   };
 });
 vi.mock(import("../../state/entities"), async (original) => ({
@@ -214,6 +221,7 @@ const setProviders = (providers: ReadonlyArray<ServerProvider>) =>
 function panel(options?: {
   readonly readOnly?: boolean;
   readonly openInstanceId?: ProviderInstanceId;
+  readonly projectIds?: readonly ProjectId[];
 }) {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
@@ -223,6 +231,7 @@ function panel(options?: {
           environmentLabel="Remote device"
           {...(options?.readOnly === undefined ? {} : { readOnly: options.readOnly })}
           openInstanceId={options?.openInstanceId}
+          projectIds={options?.projectIds ?? []}
           onOpenInstance={state.openInstance}
         />
       </div>
@@ -341,6 +350,36 @@ describe("EnvironmentProviderSettings routing", () => {
     await expect.element(dialog.getByRole("textbox", { name: "API key" })).toHaveValue("");
     await userEvent.fill(dialog.getByRole("textbox", { name: "Name", exact: true }), "Third");
     await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+  });
+
+  it("limits the gateway switch to the selected project", async () => {
+    await setup();
+    const projectId = ProjectId.make("project");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Lab",
+          config: { setupMode: "gateway", gatewayUrl: "https://lab.test/v1" },
+        },
+      },
+    };
+    const projectIds = [projectId];
+    await using screen = await render(panel({ projectIds }));
+    await expect
+      .element(screen.getByRole("button", { name: "Add gateway" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("navigation").getByRole("button", { name: /Lab/ }));
+    expect(state.openInstance).toHaveBeenCalledWith(customId);
+    await screen.rerender(panel({ projectIds, openInstanceId: customId }));
+    await userEvent.click(screen.getByRole("switch", { name: "Enable Lab" }));
+    expect(state.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [customId]: { enabled: false } } },
+      },
+    });
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
   });
 

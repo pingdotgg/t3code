@@ -48,7 +48,6 @@ const MAX_ERROR_DETAIL_LENGTH = 300;
 const ApiErrorBody = Schema.Struct({
   error: Schema.Struct({ message: Schema.String }),
 });
-const decodeApiErrorBody = Schema.decodeUnknownOption(ApiErrorBody);
 
 const describeStatus = (label: string, status: number, message: string | undefined) => {
   const reason =
@@ -83,7 +82,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
   request: HttpClientRequest.HttpClientRequest,
   schema: S,
 ) {
-  const http = yield* HttpClient.HttpClient;
+  const http = HttpClient.withScope(yield* HttpClient.HttpClient);
   const response: HttpClientResponse.HttpClientResponse = yield* http.execute(request).pipe(
     // A redirect could carry the key to another origin.
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
@@ -96,16 +95,23 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
         }),
     ),
   );
-  const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
   if (response.status < 200 || response.status >= 300) {
-    const message = decodeApiErrorBody(body).pipe((option) =>
-      option._tag === "Some" ? option.value.error.message : undefined,
-    );
+    // Discovery must block a rejected key on headers even if the gateway never finishes the body.
+    const message =
+      request.method === "GET"
+        ? undefined
+        : yield* response.json.pipe(
+            Effect.timeout("1 second"),
+            Effect.flatMap(Schema.decodeUnknownEffect(ApiErrorBody)),
+            Effect.map((body) => body.error.message),
+            Effect.orElseSucceed(() => undefined),
+          );
     return yield* new TextGeneratorRequestError({
       status: response.status,
       detail: describeStatus(label, response.status, message),
     });
   }
+  const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => undefined));
   return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
     Effect.mapError(
       (cause) =>
@@ -115,7 +121,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
         }),
     ),
   );
-});
+}, Effect.scoped);
 
 const withTimeout =
   (label: string, duration: typeof GENERATE_TIMEOUT | typeof LIST_MODELS_TIMEOUT) =>

@@ -11,6 +11,7 @@ import type {
   ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
@@ -19,6 +20,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import { providerModelsFromSettings } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Sse from "effect/encoding/Sse";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -39,6 +41,7 @@ import { TEXT_GENERATOR_DRIVERS } from "../../textGeneration/textGeneratorDriver
 import * as CodexInstallation from "../CodexInstallation.ts";
 import { makePendingCodexProvider } from "../CodexProvider.ts";
 import { ProviderDriverError } from "../Errors.ts";
+import { codexGatewayHome } from "./CodexHomeLayout.ts";
 
 const driver = ProviderDriverKind.make("codex");
 const decodeSettings = Schema.decodeSync(CodexSettings);
@@ -63,14 +66,22 @@ function gatewayLaunch(baseUrl: string, apiKey: string, host: NodeJS.ProcessEnv)
   return { launchArgs, environment: { ...environment, [keyName]: apiKey } };
 }
 
-// Use the same streaming API as Codex. A proxy can return a 200 HTML page or stream
-// a response.failed event after accepting the request, so check the final event.
-const completedResponse = Schema.decodeUnknownOption(
+const failureType = Schema.Literals([
+  "error",
+  "response.failed",
+  "response.incomplete",
+  "response.cancelled",
+]);
+const isFailureType = Schema.is(failureType);
+const terminalResponse = Schema.decodeUnknownResult(
   Schema.fromJsonString(
-    Schema.Struct({
-      type: Schema.Literal("response.completed"),
-      response: Schema.Struct({ status: Schema.Literal("completed") }),
-    }),
+    Schema.Union([
+      Schema.Struct({ type: failureType }),
+      Schema.Struct({
+        type: Schema.Literal("response.completed"),
+        response: Schema.Struct({ status: Schema.Literal("completed") }),
+      }),
+    ]),
   ),
 );
 const failedTest: ApiGatewayTestResult = { status: "failed" };
@@ -84,12 +95,11 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
   const installation = yield* CodexInstallation.CodexInstallation;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const homePath = path.join(
-    (yield* ServerConfig.ServerConfig).stateDir,
-    "codex-gateways",
-    instanceId,
+  const homePath = codexGatewayHome(path, (yield* ServerConfig.ServerConfig).stateDir, instanceId);
+  const instanceEnvironment = yield* mergeProviderInstanceEnvironment(
+    input.environment,
+    yield* HostProcess.Environment,
   );
-  const hostEnvironment = yield* HostProcess.Environment;
   const apiKey = typeof config.gatewayKey === "string" ? config.gatewayKey.trim() : "";
   const baseUrl = config.gatewayUrl
     ? new URL(config.gatewayUrl).href.replace(/[?#]*$/, "").replace(/\/+$/, "")
@@ -116,6 +126,7 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
     })),
   );
   let lastModels: ReadonlyArray<ServerProviderModel> = [];
+  let rejected = false;
   const check = Effect.gen(function* (): Effect.fn.Return<ServerProvider> {
     const base = yield* pending;
     if (!enabled) return base;
@@ -136,7 +147,9 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
       ],
       { concurrency: 2 },
     );
+    const status = Result.isFailure(result) ? result.failure.status : undefined;
     if (Result.isSuccess(result)) {
+      rejected = false;
       const byId = new Map<string, ServerProviderModel>();
       for (const { id, name } of result.success) {
         // Some gateways repeat the same ID for different backends. Prefer a display name.
@@ -144,10 +157,10 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
         byId.set(id, { slug: id, name, isCustom: false, capabilities: null });
       }
       lastModels = [...byId.values()];
+    } else if (status === 401 || status === 403) {
+      rejected = true;
     }
     const models = providerModelsFromSettings(lastModels, config.customModels, null);
-    const status = Result.isFailure(result) ? result.failure.status : undefined;
-    const rejected = status === 401 || status === 403;
     const gatewayStatus = Result.isSuccess(result)
       ? lastModels.length
         ? "listed"
@@ -230,32 +243,37 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
         max_output_tokens: 64,
       }),
     );
-    return yield* http.execute(request).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-      Effect.flatMap((response) => {
-        if (response.status < 200 || response.status >= 300) {
-          return Effect.succeed<ApiGatewayTestResult>({
-            status: "failed",
-            httpStatus: response.status,
-          });
-        }
-        return response.stream.pipe(
-          Stream.decodeText(),
-          Stream.splitLines,
-          Stream.filter(
-            (line) =>
-              line.startsWith("data:") && Option.isSome(completedResponse(line.slice(5).trim())),
-          ),
-          Stream.runHead,
-          Effect.map((complete): ApiGatewayTestResult =>
-            Option.isSome(complete) ? { status: "ok" } : failedTest,
-          ),
-        );
-      }),
-      Effect.timeout("30 seconds"),
-      Effect.orElseSucceed(() => failedTest),
-    );
+    return yield* HttpClient.withScope(http)
+      .execute(request)
+      .pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.flatMap((response) => {
+          if (response.status < 200 || response.status >= 300) {
+            return Effect.succeed<ApiGatewayTestResult>({
+              status: "failed",
+              httpStatus: response.status,
+            });
+          }
+          return response.stream.pipe(
+            Stream.decodeText(),
+            Stream.pipeThroughChannel(Sse.decode({ dispatchEmptyNamedEvents: true })),
+            // A gateway may append a completion after an upstream failure. The first terminal event wins.
+            Stream.filterMap(({ event, data }) =>
+              isFailureType(event) ? Result.succeed({ type: event }) : terminalResponse(data),
+            ),
+            Stream.runHead,
+            Effect.map((complete): ApiGatewayTestResult =>
+              Option.exists(complete, (event) => event.type === "response.completed")
+                ? { status: "ok" }
+                : failedTest,
+            ),
+          );
+        }),
+        Effect.scoped,
+        Effect.timeout("30 seconds"),
+        Effect.orElseSucceed(() => failedTest),
+      );
   });
   const resolveRuntime = Effect.gen(function* () {
     if ((yield* snapshot.getSnapshot).gatewayStatus === "rejected")
@@ -292,7 +310,7 @@ export const makeCodexGateway = Effect.fn("CodexGateway.make")(function* (
           }),
       ),
     );
-    const { environment, launchArgs } = gatewayLaunch(baseUrl, apiKey, hostEnvironment);
+    const { environment, launchArgs } = gatewayLaunch(baseUrl, apiKey, instanceEnvironment);
     return {
       config: { ...settings, binaryPath: executable.executablePath, launchArgs },
       environment: { ...environment, CODEX_HOME: homePath },
