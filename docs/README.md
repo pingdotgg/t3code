@@ -1,6 +1,13 @@
-# T3 Code docs
+# AK Code & T3 Code docs
 
-## Using T3 Code
+## AK Code (unofficial fork)
+
+- **[What AK Code Adds](./AKCODE.md)** — live btop-style System Performance monitor, Storage analyzer, Provider fallback & subagent takeover, Migration Wizard + one-scan mobile QR, Markdown preview modes, Worktrees, Default Git clone folder, and companion `akcode-progress` crate
+- **[Switching, Rollback & Parallel Releases](./operations/06_fork.md)** — in-place profile reuse with T3 Code, isolated Linux setup, Android builds, `scripts/fork/release`, and upstream sync workflow
+
+---
+
+## Using T3 Code / AK Code
 
 New to T3 Code? Start with the **[User Guide & Index](./user/README.md)** for how T3 Code works, prerequisites, expectations, and the complete directory of feature guides.
 

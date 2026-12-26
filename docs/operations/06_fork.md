@@ -60,7 +60,7 @@ Keep the official installation in place. The fork gets its own T3 home, launcher
 
 Use a terminal outside either T3 server, as your regular user. Check `type -a t3`, `t3 --version`, `systemctl --user is-active t3code.service` and `systemctl --user is-enabled t3code.service`. A desktop-only installation may have no unit. Record the original launcher, version, service state and T3 home (default `~/.t3`). Check the unit's `T3CODE_HOME` with `systemctl --user cat t3code.service` if customized. Leave its `service.env`, runtime, credentials and `userdata/statev2.sqlite` in place. Never symlink or copy live state into the fork.
 
-Start in a trusted checkout of [akshaynexus/t3code](https://github.com/akshaynexus/t3code). Run commands from its root in Bash. Follow [first checkout](./00_development.md#first-checkout) for Vite+ and the pinned Node version, then run `vp i`. For optional T3 Connect, use the public values from [the example](../../.env.example) in the repo-root `.env` or `.env.local` **before building**. On a fresh clone with neither file, `cp -n .env.example .env` works. Keep existing files and secrets private. Local pairing works without Connect.
+Start in a trusted checkout of [akshaynexus/akcode](https://github.com/akshaynexus/akcode). Run commands from its root in Bash. Follow [first checkout](./00_development.md#first-checkout) for Vite+ and the pinned Node version, then run `vp i`. For optional T3 Connect, use the public values from [the example](../../.env.example) in the repo-root `.env` or `.env.local` **before building**. On a fresh clone with neither file, `cp -n .env.example .env` works. Keep existing files and secrets private. Local pairing works without Connect.
 
 Only on a fresh machine without a T3 home or launcher, use `T3CODE_CHANNEL=nightly sh scripts/install.sh` to install the [official CLI](../user/install.md#command-line) into `~/.local/bin` with runtimes under `~/.t3/runtime/versions`. Unset inherited `T3CODE_VERSION`, `T3CODE_HOME`, `T3CODE_INSTALL_BIN_DIR` and `T3CODE_RELEASE_BASE_URL` first. Keep the [official Nightly AppImage](https://github.com/pingdotgg/t3code/releases?q=nightly) in a separate directory. For an official install on another track, follow [switching tracks](../user/updating.md#switch-between-stable-and-nightly).
 
@@ -124,7 +124,7 @@ scripts/fork/release --build-version 0.1.18-fork.4 --xtool-sdk /path/to/Xcode.xi
 
 The script discovers xtool’s Darwin Swift SDK on subsequent builds. Set `T3_FORK_MACOS_SDK` to select a specific macOS SDK directory, such as `MacOSX27.sdk` from [Xcode 27](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes). The SDK is used for Apple Speech and the resource monitor. Electron supplies the app runtime. The iOS client still requires Xcode on macOS.
 
-On a host without a complete SDK, keep the two original DMGs from [the first personal release](https://github.com/akshaynexus/t3code/releases/tag/personal-0.1.18-fork.1) in `release/personal-0.1.18-fork.1/` and install 7-Zip with DMG and HFS support. The fallback verifies each image checksum and compares the native sources with the original commit before extracting only the two helpers. If either source tree has changed, rebuild the helpers. To supply your own trusted binaries, point `T3_FORK_MACOS_HELPERS_ARM64` or `T3_FORK_MACOS_HELPERS_X64` at a directory containing `t3-apple-speech` and `t3-resource-monitor` for that architecture.
+On a host without a complete SDK, keep the two original DMGs from [the first personal release](https://github.com/akshaynexus/akcode/releases/tag/personal-0.1.18-fork.1) in `release/personal-0.1.18-fork.1/` and install 7-Zip with DMG and HFS support. The fallback verifies each image checksum and compares the native sources with the original commit before extracting only the two helpers. If either source tree has changed, rebuild the helpers. To supply your own trusted binaries, point `T3_FORK_MACOS_HELPERS_ARM64` or `T3_FORK_MACOS_HELPERS_X64` at a directory containing `t3-apple-speech` and `t3-resource-monitor` for that architecture.
 
 ## Set up Linux once
 
@@ -252,7 +252,7 @@ For later Preview builds, repeat the signing and verification steps, check the c
 
 ## Merge upstream and refresh the fork
 
-Keep `origin` on `akshaynexus/t3code`. Verify with `git remote -v` and check `git status --short` is empty. Add upstream **once**, only if missing, with `git remote add upstream https://github.com/pingdotgg/t3code.git`. Verify both URLs before proceeding. Use an integration branch so a bad merge leaves fork `main` intact.
+Keep `origin` on `akshaynexus/akcode`. Verify with `git remote -v` and check `git status --short` is empty. Add upstream **once**, only if missing, with `git remote add upstream https://github.com/pingdotgg/t3code.git`. Verify both URLs before proceeding. Use an integration branch so a bad merge leaves fork `main` intact.
 
 ```bash
 git switch main &&
