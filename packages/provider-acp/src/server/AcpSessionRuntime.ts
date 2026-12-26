@@ -531,7 +531,9 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     .spawn(
       ChildProcess.make(scopedSpawnCommand.command, scopedSpawnCommand.args, {
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
-        ...(options.spawn.env ? { env: options.spawn.env } : {}),
+        ...(options.spawn.env || scopedLaunch.env
+          ? { env: { ...options.spawn.env, ...scopedLaunch.env } }
+          : {}),
         extendEnv: spawnExtendsEnv(options.spawn),
         shell: scopedSpawnCommand.shell,
         // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.

@@ -11,6 +11,7 @@ import {
   WRAPPED_UNTIL,
 } from "@t3tools/shared/wrappedEveryone";
 import {
+  retiredVendorName,
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
@@ -86,18 +87,24 @@ function makeModels(providers: ServerConfig["providers"]) {
       if (shown !== undefined) names.set(slug, shown);
     }
   }
+  const listedName = (id: string) => names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
+  // A custom id of the retired provider can hold another lab's name.
+  const familyOf = (driver: string, id: string) =>
+    wrappedFamilyOf(driver, listedName(id) === undefined && retiredVendorName(driver) ? "" : id);
   const models: WrappedModel[] = [];
   const indexes = new Map<string, number>();
   return {
     models,
-    driverOf: (instanceId: string) => drivers.get(instanceId) ?? null,
-    indexOf: (driver: string | null, id: string) => {
-      const name = names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
+    familyOf,
+    // A retired provider is only listed while its settings are, and by default its id is its driver.
+    driverOf: (instanceId: string) => drivers.get(instanceId) ?? instanceId,
+    indexOf: (driver: string, id: string) => {
+      const name = listedName(id) ?? retiredVendorName(driver);
       if (name === undefined) return undefined;
       const known = indexes.get(name);
       if (known !== undefined) return known;
       indexes.set(name, models.length);
-      return models.push({ name, family: wrappedFamilyOf(driver, id) }) - 1;
+      return models.push({ name, family: familyOf(driver, id) }) - 1;
     },
   };
 }
@@ -112,7 +119,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
-  const { models, driverOf, indexOf } = makeModels(providers);
+  const { models, driverOf, familyOf, indexOf } = makeModels(providers);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -141,9 +148,13 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     else addTurn(shell.id, shell.latestRunStartedAt, shell.latestRunCompletedAt);
   }
 
+  let isComplete = true;
   const read = Effect.fnUntraced(function* (id: OrchestrationV2ThreadShell["id"]) {
     const projection = yield* readThread(id);
-    if (projection === null) return true;
+    if (projection === null) {
+      isComplete = false;
+      return true;
+    }
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
     if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
@@ -156,7 +167,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: wrappedFamilyOf(driver, run.modelSelection.model),
+        f: familyOf(driver, run.modelSelection.model),
         ...(m === undefined ? {} : { m }),
       });
     }
@@ -187,5 +198,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
+    ...(isComplete ? { namesRetired: 1 } : {}),
   } satisfies WrappedHistory;
 });
