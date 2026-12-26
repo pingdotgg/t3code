@@ -1,4 +1,5 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Unbundled Node loads the extension as text in dev and tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Match the Node HMAC at the Pi bridge boundary; unbundled Node loads the extension as text in dev and tests.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -18,6 +19,16 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_DELEGATED_RESULT_COMMAND = "t3-delegated-result";
+export const T3_PI_DELEGATED_RESULT_KEY_ENV = "T3_PI_DELEGATED_RESULT_KEY";
+
+export const createPiDelegatedResultKey = () => NodeCrypto.randomBytes(32).toString("hex");
+
+export function piDelegatedResultPrompt(key: string, id: string, text: string): string {
+  const encoded = Buffer.from(JSON.stringify({ id, text })).toString("base64url");
+  const signature = NodeCrypto.createHmac("sha256", key).update(encoded).digest("hex");
+  return `/${PI_T3_DELEGATED_RESULT_COMMAND} ${signature} ${encoded}`;
+}
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
 // point as this status whenever a turn starts or the model changes.
@@ -110,6 +121,8 @@ export const piMcpConfig = {
   DELEGATE_ONLY_INSTRUCTIONS: t3CodeOrchestrationSections(false).join("\n\n"),
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   SERVICE_TIER_COMMAND: PI_T3_SERVICE_TIER_COMMAND,
+  DELEGATED_RESULT_COMMAND: PI_T3_DELEGATED_RESULT_COMMAND,
+  DELEGATED_RESULT_KEY_ENV: T3_PI_DELEGATED_RESULT_KEY_ENV,
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,
   COMPACTION_POINT_STATUS: PI_T3_COMPACTION_POINT_STATUS,
   COMPACTION_POINT_COMMAND: PI_T3_COMPACTION_POINT_COMMAND,

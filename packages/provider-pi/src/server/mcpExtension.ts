@@ -387,6 +387,44 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     };
   });
 
+  // Pi RPC's prompt has no origin field. Authenticate this internal command before
+  // accepting any payload as host context rather than ordinary user input.
+  const delegatedResultKey = env(piMcpConfig.DELEGATED_RESULT_KEY_ENV);
+  if (delegatedResultKey !== undefined) {
+    const received = new Set<string>();
+    pi.registerCommand(piMcpConfig.DELEGATED_RESULT_COMMAND, {
+      description: "Internal T3 delegated result delivery",
+      handler: async (args) => {
+        const [signature, encoded, ...extra] = args.split(" ");
+        if (!signature || !encoded || extra.length || !/^[a-f0-9]{64}$/.test(signature)) {
+          throw new Error("Invalid T3 delegated result envelope");
+        }
+        const expected = NodeCrypto.createHmac("sha256", delegatedResultKey)
+          .update(encoded)
+          .digest();
+        if (!NodeCrypto.timingSafeEqual(Buffer.from(signature, "hex"), expected)) {
+          throw new Error("Invalid T3 delegated result signature");
+        }
+        const data = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+        if (typeof data?.id !== "string" || typeof data?.text !== "string") {
+          throw new Error("Invalid T3 delegated result payload");
+        }
+        if (received.has(data.id)) return;
+        received.add(data.id);
+        // T3 only steers turns it still holds open, so a settled Pi must run again to answer.
+        pi.sendMessage(
+          {
+            customType: "t3-delegated-result",
+            content: data.text,
+            details: { messageId: data.id },
+            display: false,
+          },
+          { deliverAs: "steer", triggerTurn: true },
+        );
+      },
+    });
+  }
+
   // Pi has no service tier setting, so T3 sets one through this command before each turn.
   // Only a tier the active model offers is sent; Standard sends none.
   let serviceTier: string | undefined;

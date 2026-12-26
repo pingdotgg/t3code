@@ -98,6 +98,9 @@ import {
 } from "./mcpInjection.ts";
 import {
   PI_FILE_CHANGE_TOOLS,
+  createPiDelegatedResultKey,
+  piDelegatedResultPrompt,
+  T3_PI_DELEGATED_RESULT_KEY_ENV,
   PI_T3_COMPACTION_EXTENSION_SOURCE,
   PI_T3_SUGGESTION_GUARD_EXTENSION_SOURCE,
   T3_PI_CACHE_SESSION_ID_ENV,
@@ -356,8 +359,10 @@ interface ActivePiTurn {
   activeProviderRetry: PiProviderRetryState | null;
   failure: ReturnType<typeof makeProviderFailure> | null;
   rejectedPromptFailure: ReturnType<typeof makeProviderFailure> | null;
-  /** Steers Pi queued in send order; it reads them at a step boundary, after running tools return. */
-  readonly unreadSteers: Array<MessageId>;
+  /** User steers are read in order; delegated custom messages are matched by ID. */
+  readonly unreadSteers: Array<{ messageId: MessageId; delegated: boolean }>;
+  /** Pi suppresses duplicate deliveries, but acknowledges every retry, even after a read. */
+  readonly delegatedReceipts: Set<MessageId>;
   stopTreeRefs?: PiTurnTreeRefs | null;
   /** The provider/model Pi reported on its latest assistant message. */
   reportedModel?: string;
@@ -409,6 +414,7 @@ interface PiPromptSend {
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
   readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
+  readonly delegated?: boolean;
 }
 
 interface PiThreadState {
@@ -514,6 +520,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
+          const delegatedResultKey = createPiDelegatedResultKey();
           const launch = buildPiRpcLaunch({
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
@@ -521,6 +528,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               ...options.environment,
               ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
               T3CODE_THREAD_ID: input.threadId,
+              [T3_PI_DELEGATED_RESULT_KEY_ENV]: delegatedResultKey,
             },
             mcpSession,
             extensionPath,
@@ -575,6 +583,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               ),
             },
             scope: connectionScope,
+            delegatedResultKey,
           };
         }).pipe(
           Effect.provideService(Scope.Scope, connectionScope),
@@ -2305,7 +2314,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         yield* cancelPendingPrompts(completedAt);
         // Stop or process exit drops Pi's queue, so an unread steer was lost; otherwise Pi read it before settling.
-        for (const messageId of turn.unreadSteers.splice(0)) {
+        for (const { messageId } of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(
             turn,
             messageId,
@@ -2598,9 +2607,34 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turn.sawAgentActivity = true;
               turn.messageOrdinal += 1;
             }
-            const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
-            if (turn !== null && readSteer !== undefined) {
-              yield* emitSteerStatus(turn, readSteer, "completed", true);
+            if (turn === null) return;
+            const delegatedId =
+              role === "custom" &&
+              recordString(event["message"], "customType") === "t3-delegated-result"
+                ? recordString(recordField(event["message"], "details"), "messageId")
+                : undefined;
+            if (role !== "user" && delegatedId === undefined) return;
+            const index = turn.unreadSteers.findIndex((steer) =>
+              steer.delegated ? steer.messageId === delegatedId : role === "user",
+            );
+            if (index >= 0) {
+              const [read] = turn.unreadSteers.splice(index, 1);
+              if (read) yield* emitSteerStatus(turn, read.messageId, "completed", true);
+            } else if (delegatedId !== undefined) {
+              // Waking an idle Pi can start the custom message before the command returns.
+              const pending = pendingPromptResponses.find(
+                (prompt) =>
+                  prompt.delegated &&
+                  prompt.providerTurnId === turn.providerTurn.id &&
+                  prompt.steer?.messageId === delegatedId,
+              );
+              if (
+                pending?.steer?.messageId !== undefined &&
+                !turn.delegatedReceipts.has(pending.steer.messageId)
+              ) {
+                turn.delegatedReceipts.add(pending.steer.messageId);
+                yield* emitSteerStatus(turn, pending.steer.messageId, "completed", true);
+              }
             }
             return;
           }
@@ -3018,13 +3052,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 (pending) => pending.providerTurnId === responseTurn.providerTurn.id,
               );
             if (event["success"] === true) {
+              const disposition = recordString(recordField(event, "data"), "disposition");
+              const delegated = pendingPrompt?.delegated === true;
+              const steer = pendingPrompt?.steer;
               if (
-                pendingPrompt?.steer !== undefined &&
+                steer !== undefined &&
                 responseTurn !== null &&
-                disposition === "queued"
+                (disposition === "queued" || (delegated && disposition === "handled"))
               ) {
-                responseTurn.unreadSteers.push(pendingPrompt.steer.messageId);
-                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending");
+                const { messageId } = steer;
+                if (!delegated || !responseTurn.delegatedReceipts.has(messageId)) {
+                  if (delegated) responseTurn.delegatedReceipts.add(messageId);
+                  responseTurn.unreadSteers.push({ messageId, delegated });
+                  yield* emitSteerStatus(responseTurn, messageId, "pending");
+                }
               }
               // Consumed input may emit no agent_settled; probe idle behind preceding native events.
               if (
@@ -4426,6 +4467,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               failure: null,
               rejectedPromptFailure: null,
               unreadSteers: [],
+              delegatedReceipts: new Set<MessageId>(),
             };
             // Lock only install/send/start events; correlated setup must leave the pump free for dialogs.
             while (true) {
@@ -4539,7 +4581,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             if (turn === null || turn.providerTurn.id !== steerInput.providerTurnId) {
               return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
             }
-            const compactCommand = parsePiCompactCommand(steerInput.message.text);
+            const delegatedCompletion = steerInput.message.delegatedCompletion;
+            const compactCommand =
+              delegatedCompletion === undefined
+                ? parsePiCompactCommand(steerInput.message.text)
+                : null;
             const payload =
               compactCommand === null
                 ? yield* resolvePromptPayload(
@@ -4554,6 +4600,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 if (threadState?.activeTurn !== turn) {
                   return yield* protocolError(`Pi turn ${steerInput.providerTurnId} is not active`);
                 }
+                if (delegatedCompletion !== undefined && turn.interrupted) {
+                  return yield* protocolError(
+                    "Pi turn was stopped before the delegated result arrived",
+                  );
+                }
                 if (compactCommand !== null) {
                   turn.manualCompactInFlight = true;
                   yield* connection.send(compactRpcRecord(compactCommand));
@@ -4562,13 +4613,22 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     kind: "steer",
                   });
                 } else if (payload !== null) {
+                  const message =
+                    delegatedCompletion === undefined
+                      ? payload.message
+                      : piDelegatedResultPrompt(
+                          started.delegatedResultKey,
+                          steerInput.message.messageId,
+                          payload.message,
+                        );
                   yield* sendPrompt({
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
                     steer: steerInput.message,
+                    delegated: delegatedCompletion !== undefined,
                     record: {
                       type: "prompt",
-                      message: payload.message,
+                      message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
