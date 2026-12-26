@@ -17,6 +17,7 @@ import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
   normalizeProviderAccentColor,
+  resolveAcpRegistryBranding,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
@@ -114,8 +115,7 @@ export function deriveProviderEntriesByEnvironment(
 ): ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>> {
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
   for (const [environmentId, providers, settings] of providersByEnvironment) {
-    const derived = deriveProviderInstanceEntries(providers);
-    const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+    const entries = deriveBrandedProviderInstanceEntries(providers, settings);
     byEnvironment.set(
       environmentId,
       new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
@@ -130,6 +130,14 @@ export function brandProviderInstanceEntries(
   settings: Pick<ServerSettings, "providerInstances">,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => applyProviderInstanceBranding(entry, settings));
+}
+
+export function deriveBrandedProviderInstanceEntries(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Pick<ServerSettings, "providerInstances"> | null | undefined,
+): ReadonlyArray<ProviderInstanceEntry> {
+  const derived = deriveProviderInstanceEntries(providers);
+  return settings ? brandProviderInstanceEntries(derived, settings) : derived;
 }
 
 /** projectId applies project overrides; explicit null uses machine settings. */
@@ -151,28 +159,8 @@ function applyProviderInstanceBranding(
   entry: ProviderInstanceEntry,
   settings: Pick<ServerSettings, "providerInstances">,
 ): ProviderInstanceEntry {
-  const explicitInstance = Object.hasOwn(settings.providerInstances, entry.instanceId)
-    ? settings.providerInstances[entry.instanceId]
-    : undefined;
-  if (entry.driverKind !== "acpRegistry" || explicitInstance === undefined) return entry;
-  const config =
-    explicitInstance.config !== null && typeof explicitInstance.config === "object"
-      ? (explicitInstance.config as Readonly<Record<string, unknown>>)
-      : null;
-  if (config?.source === "local") {
-    return { ...entry, acpRegistryAgentId: undefined, acpRegistryIconUrl: undefined };
-  }
-  const agentId = config?.agentId;
-  const iconUrl = config?.registryIconUrl;
-  return {
-    ...entry,
-    ...(typeof agentId === "string" && agentId.trim()
-      ? { acpRegistryAgentId: agentId.trim() }
-      : {}),
-    ...(typeof iconUrl === "string" && iconUrl.trim()
-      ? { acpRegistryIconUrl: iconUrl.trim() }
-      : {}),
-  };
+  if (!Object.hasOwn(settings.providerInstances, entry.instanceId)) return entry;
+  return { ...entry, ...resolveAcpRegistryBranding(entry.snapshot, settings) };
 }
 
 export function providerInstanceEntriesFor(

@@ -53,6 +53,10 @@ import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
+import {
+  deriveBrandedProviderInstanceEntries,
+  type ProviderInstanceEntry,
+} from "~/providerInstances";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -72,6 +76,7 @@ import {
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, threadFamilies } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -114,6 +119,7 @@ interface PanelCtxValue {
   readonly projectsById: ReadonlyMap<string, ReturnType<typeof useProjects>[number]>;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly providersByInstanceId: ReadonlyMap<string, ServerProvider>;
+  readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>;
   readonly openSurfaceIds: ReadonlySet<string>;
   readonly workflowMemberDescendants: ReadonlyMap<
@@ -614,6 +620,7 @@ function SubagentRowItem(props: {
                         modelSelection={workflowMemberModelSelection(member, providerInstanceId)}
                         provider={provider}
                         providers={ctx.providers}
+                        providerEntries={ctx.providerEntries}
                         driver={driver}
                         elapsed={
                           <WorkflowMemberElapsed
@@ -663,6 +670,7 @@ function SubagentRowItem(props: {
               <ThreadRelationshipIcon
                 driver={driver}
                 provider={provider}
+                providerEntries={ctx.providerEntries}
                 fallbackIcon={BotIcon}
                 status={status}
               />
@@ -726,6 +734,7 @@ function SubagentRowItem(props: {
                 modelSelection={metadataSelection}
                 provider={provider}
                 providers={ctx.providers}
+                providerEntries={ctx.providerEntries}
                 driver={driver}
                 elapsed={
                   hasElapsed ? (
@@ -881,6 +890,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const currentShell = useQuietThreadShell(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const hiddenKeys = useHiddenThreadKeys();
   const allProjects = useProjects();
   const reopenedRemoteTasks = useReopenedRemoteTasks(threadRef);
@@ -930,6 +940,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     if (project.environmentId === environmentId) projectsById.set(project.id, project);
   }
   const providers = providersByEnvironment.get(environmentId);
+  const providerEntries = deriveBrandedProviderInstanceEntries(providers ?? [], settings);
   const providersByInstanceId = new Map<string, ServerProvider>();
   for (const provider of providers ?? []) {
     providersByInstanceId.set(provider.instanceId, provider);
@@ -1012,6 +1023,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           projectsById,
           providers,
           providersByInstanceId,
+          providerEntries,
           providersByEnvironment,
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,
