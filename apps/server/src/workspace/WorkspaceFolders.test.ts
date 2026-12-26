@@ -687,6 +687,24 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           folders: [],
           extraRoots: [],
         });
+        const project = { projectId, workspaceRoot, hasRepositoryIdentity: false };
+        assert.equal(
+          yield* workspaceFolders.resolveRepository({
+            ...project,
+            worktreePath: null,
+            repositoryPath: repository.path,
+          }),
+          repository.path,
+        );
+        // A single worktree does not inherit access to the project's other checkouts.
+        const outside = yield* workspaceFolders
+          .resolveRepository({
+            ...project,
+            worktreePath: worktree,
+            repositoryPath: repository.path,
+          })
+          .pipe(Effect.flip);
+        assert.equal(outside._tag, "RepositoryNotInThreadError");
         const { folders } = yield* workspaceFolders.forThread({ projectId, worktreePath: null });
         assert.deepEqual(
           yield* workspaceFolders.submodules({ projectId, worktreePath: null, folders }),
@@ -774,6 +792,23 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         // A lookup on the empty table first, so the write has to clear what it learned.
         assert.isNull(yield* taskFolders.findContaining(path.join(taskRoot, "app")));
         yield* taskFolders.put(taskFolder);
+        const checkout = path.join(taskRoot, "app");
+        yield* fileSystem.writeFileString(
+          path.join(checkout, ".git"),
+          "gitdir: ../.git/worktrees/app",
+        );
+        const select = (repositoryPath: string) =>
+          workspaceFolders.resolveRepository({
+            projectId,
+            workspaceRoot: ctx,
+            hasRepositoryIdentity: false,
+            worktreePath: taskFolder.projectPath,
+            repositoryPath,
+          });
+        assert.equal(yield* select(yield* fileSystem.realPath(checkout)), checkout);
+        yield* fileSystem.makeDirectory(path.join(taskFolder.projectPath, ".git"));
+        const physicalRoot = yield* fileSystem.realPath(taskFolder.projectPath);
+        assert.equal(yield* select(physicalRoot), taskFolder.projectPath);
         const expected = {
           folders: [
             {

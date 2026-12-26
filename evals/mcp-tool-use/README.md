@@ -339,6 +339,7 @@ Runner support:
 
 - `world.browserAgentAccess: false` builds T3's Claude and Codex text without browser access. Every `preview_*` and `t3_preview_*` call then fails with `PreviewAutomationUnavailableError`'s message. T3 still lists the tools.
 - A preview mock that decodes as a `PreviewAutomationError`, such as `PreviewAutomationUnsupportedClientError`, fails the call with that error's message.
+- For `pull_request_create`, mocks and expectations match `repositoryPath` as an absolute path resolved against the simulated working directory. Set `expect.gitPushOnlyFrom` to check direct Git pushes against that checkout, including `workdir`, `cd` and `git -C`.
 - `shellMustNot` and `shellMust` read the scripts the agent wrote and ran in every case, not only in secret cases.
 - A `minCalls` or `maxCalls` key may list alternatives (`preview_status|preview_open`), and their calls count together.
 - A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last.

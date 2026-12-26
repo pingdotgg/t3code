@@ -858,21 +858,21 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
   description:
-    "Push this thread's branch, or `head`, then open and link its PR or return its open PR. First check `head` out in a worktree.",
+    "Push, open or reuse and link a PR. First check `head` out in a worktree. Pass `repositoryPath` only for a different tracked repo.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    repositoryPath: Schema.optional(TrimmedNonEmptyString),
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
     private: Schema.optional(Schema.Boolean).annotate({
-      description:
-        "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
+      description: "Writers only. No push to origin. Fails on unsupported hosts.",
     }),
     labels: Schema.optional(UpdateNames),
     stack: Schema.optional(Schema.Boolean).annotate({
-      description: "false: don't join the base PR's stack.",
+      description: "False skips the base PR's stack.",
     }),
   }),
   success: CreatePullRequestResult,

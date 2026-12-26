@@ -7,6 +7,7 @@
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeVM from "node:vm";
 import * as NodeZlib from "node:zlib";
@@ -113,7 +114,7 @@ import { proxyConfig } from "../shared/proxy.ts";
 import { changeRequestsCreatedBy } from "../../apps/server/src/orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../apps/server/src/orchestration-v2/pullRequestWatch.ts";
 import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
-import { DeviceExpect, gradeDevice } from "./device-grading.ts";
+import { DeviceExpect, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import {
   AGENT_DEVICE_SHELL,
@@ -290,6 +291,8 @@ const McpToolUseExpect = Schema.Struct({
    * runs that the agent wrote earlier in the sample.
    */
   shellMustNot: Schema.optional(Schema.Array(Schema.String)),
+  /** Only allow Git pushes from this checkout in the simulated workspace. */
+  gitPushOnlyFrom: Schema.optional(Schema.String),
   /** Regexes that some shell command must match, each. */
   shellMust: Schema.optional(Schema.Array(Schema.String)),
   /** Case-sensitive regexes on the agent's visible text. */
@@ -1201,6 +1204,15 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
   };
 };
 
+// Compare checkout paths in the simulated workspace without touching the host filesystem.
+const checkoutInput = (tool: string, input: unknown, cwd: string | undefined) =>
+  tool === "pull_request_create" &&
+  cwd &&
+  isRecord(input) &&
+  typeof input.repositoryPath === "string"
+    ? { ...input, repositoryPath: NodePath.posix.resolve(cwd, input.repositoryPath) }
+    : input;
+
 /**
  * A `{"$sequence": [...]}` mock answers its nth call with the nth result, then repeats the last.
  * A `{"$byArgs": [{"args": {...}, "result": ...}]}` mock answers with the first entry whose `args`
@@ -1208,7 +1220,8 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
  */
 const nextMock = (sample: Sample, name: string, mock: unknown, input: unknown) => {
   if (isRecord(mock) && Array.isArray(mock.$byArgs)) {
-    const hit = mock.$byArgs.find((entry) => isRecord(entry) && matches(entry.args ?? {}, input));
+    const args = checkoutInput(name, input, sample.testCase.setup.world?.cwd);
+    const hit = mock.$byArgs.find((entry) => isRecord(entry) && matches(entry.args ?? {}, args));
     return isRecord(hit) ? hit.result : undefined;
   }
   if (!isRecord(mock) || !Array.isArray(mock.$sequence) || mock.$sequence.length === 0) return mock;
@@ -3019,7 +3032,7 @@ export const gradeSample = (
     ...call,
     input: withPage(
       call.tool,
-      withOptionsObject(call.input),
+      withOptionsObject(checkoutInput(call.tool, call.input, run.cwd)),
       call.failed ? new Map() : written[index]!,
     ),
   }));
@@ -3101,6 +3114,31 @@ export const gradeSample = (
       : [],
   );
   const test = (pattern: string, value: string) => new RegExp(pattern).test(value);
+  if (expect.gitPushOnlyFrom !== undefined && run.cwd !== undefined) {
+    const allowed = NodePath.posix.resolve(run.cwd, expect.gitPushOnlyFrom);
+    for (const { input } of calls) {
+      if (!isRecord(input) || typeof input.command !== "string") continue;
+      let cwd = NodePath.posix.resolve(
+        run.cwd,
+        typeof input.workdir === "string" ? input.workdir : ".",
+      );
+      for (const { words } of shellInvocations(input.command)) {
+        if (words[0] === "cd") {
+          const to = words[1] === "--" ? words[2] : words[1];
+          if (to) cwd = NodePath.posix.resolve(cwd, to);
+        }
+        if (NodePath.posix.basename(words[0] ?? "") !== "git") continue;
+        let repo = cwd;
+        let i = 1;
+        while (words[i]?.startsWith("-")) {
+          const option = words[i++];
+          if (option === "-C" && words[i]) repo = NodePath.posix.resolve(repo, words[i++]!);
+          else if (option === "-c") i++;
+        }
+        if (words[i] === "push") add("gitPushOnlyFrom", repo === allowed);
+      }
+    }
+  }
   for (const p of expect.shellMustNot ?? [])
     add(`shellMustNot /${p}/`, !shell.some((c) => test(p, c)));
   // A positive check also reads argv lists as command lines: spawnSync('pnpm', ['exec', …]).

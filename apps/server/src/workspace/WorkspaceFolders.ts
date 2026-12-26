@@ -55,6 +55,24 @@ const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
 // Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX = 32;
 
+export class RepositoryNotInThreadError extends Schema.TaggedError<RepositoryNotInThreadError>()(
+  "RepositoryNotInThreadError",
+  { repositoryPath: Schema.String },
+) {
+  override get message(): string {
+    return "The selected path is not a Git checkout in this thread.";
+  }
+}
+
+export class SeveralRepositoriesError extends Schema.TaggedError<SeveralRepositoriesError>()(
+  "SeveralRepositoriesError",
+  { candidates: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `This folder holds several repositories (${this.candidates.join(", ")}).`;
+  }
+}
+
 export class WorkspaceFolders extends Context.Service<
   WorkspaceFolders,
   {
@@ -66,6 +84,17 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    /** Resolve against this thread's checkouts, never the project copies they came from. */
+    readonly resolveRepository: (input: {
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly hasRepositoryIdentity: boolean;
+      readonly worktreePath: string | null;
+      readonly repositoryPath?: string | undefined;
+    }) => Effect.Effect<
+      string,
+      WorkspaceFoldersError | RepositoryNotInThreadError | SeveralRepositoriesError
+    >;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -768,6 +797,44 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
+  const resolveRepository: WorkspaceFolders["Service"]["resolveRepository"] = Effect.fn(
+    "WorkspaceFolders.resolveRepository",
+  )(function* (input) {
+    const root = input.worktreePath ?? input.workspaceRoot;
+    if (input.repositoryPath === undefined && input.hasRepositoryIdentity) return root;
+    const selected =
+      input.repositoryPath === undefined
+        ? undefined
+        : yield* realPath(path.resolve(root, input.repositoryPath));
+    if (
+      (selected === undefined || selected === (yield* realPath(root))) &&
+      (yield* exists(path.join(root, ".git")))
+    ) {
+      return root;
+    }
+
+    const { folders } = yield* forThread(input);
+    const repositories = folders.filter((folder) => folder.isGitRepository);
+    if (selected !== undefined) {
+      // Git can report a physical path for a checkout registered through a symlink.
+      // Only return the registered path, and never let Git fall back to its parent.
+      for (const folder of repositories) {
+        if (folder.path !== selected && (yield* realPath(folder.path)) !== selected) continue;
+        if (yield* exists(path.join(folder.path, ".git"))) return folder.path;
+      }
+      return yield* new RepositoryNotInThreadError({ repositoryPath: selected });
+    }
+    if (repositories.length === 0) return root;
+    if (repositories.length === 1) {
+      const checkout = repositories[0]!.path;
+      if (yield* exists(path.join(checkout, ".git"))) return checkout;
+      return yield* new RepositoryNotInThreadError({ repositoryPath: checkout });
+    }
+    return yield* new SeveralRepositoriesError({
+      candidates: repositories.map((folder) => path.relative(root, folder.path)),
+    });
+  });
+
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
   )(function* (input) {
@@ -827,7 +894,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, resolveRepository, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);
