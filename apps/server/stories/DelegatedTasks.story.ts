@@ -765,16 +765,15 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  const releases: ReadonlyArray<"refusal-clears" | "work-ends" | "turn-starts"> = [
-    "refusal-clears",
-    "work-ends",
-    "turn-starts",
-  ];
+  const releases: ReadonlyArray<
+    "refusal-clears" | "work-ends" | "turn-starts" | "sibling-finishes"
+  > = ["refusal-clears", "work-ends", "turn-starts", "sibling-finishes"];
   it.effect.each(releases)(
     "[#66258] delivers a wake refused for background work once when %s",
     (release) => {
       const parent = Thread.ref(`wake-held-${release}-parent`);
       const child = Thread.ref(`wake-held-${release}-child`);
+      const sibling = Thread.ref(`wake-held-${release}-sibling`);
       let working = true;
       const heldStory = Story.make({
         name: `delegated-wake-held-${release}`,
@@ -809,6 +808,14 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.runningTurn(parent, "Delegate work"),
         Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
         Story.turnStarts(child, /Run checks/),
+        ...(release === "sibling-finishes"
+          ? [
+              Story.when(
+                Thread.delegate(parent, "Run lint", { as: sibling, completionWake: "always" }),
+              ),
+              Story.turnStarts(sibling, /Run lint/),
+            ]
+          : []),
         Story.emit(Provider.backgroundTasks(parent, [{ taskId: "build", kind: "command" }])),
         Story.emit(Provider.turnCompleted(parent)),
         Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
@@ -825,22 +832,38 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
                 Story.emit(Provider.backgroundTasks(parent, [])),
                 Story.turnStarts(parent, /CHECKS_PASSED/),
               ]
-            : [
-                ...heldAfterRetries,
-                Story.when(Thread.send(parent, "How is it going?")),
-                Story.turnStarts(parent, /How is it going\?/),
-                Story.call(Provider.steerTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
-                Story.succeed(Provider.steerTurn),
-              ]),
+            : release === "sibling-finishes"
+              ? [
+                  ...heldAfterRetries,
+                  // A new result is tried at once, with its own retries, and carries the held one.
+                  Story.emit(Provider.assistantMessage(sibling, "LINT_PASSED")),
+                  Story.emit(Provider.turnCompleted(sibling)),
+                  Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+                  Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+                  Story.advance("5 seconds"),
+                  Story.turnStarts(parent, /CHECKS_PASSED[^]*LINT_PASSED/),
+                ]
+              : [
+                  ...heldAfterRetries,
+                  Story.when(Thread.send(parent, "How is it going?")),
+                  Story.turnStarts(parent, /How is it going\?/),
+                  Story.call(Provider.steerTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+                  Story.succeed(Provider.steerTurn),
+                ]),
         Story.emit(Provider.turnCompleted(parent)),
         Story.runs(
           parent,
           release === "refusal-clears"
             ? ["completed", "failed", "completed"]
-            : ["completed", "failed", "failed", "failed", "completed"],
+            : release === "sibling-finishes"
+              ? ["completed", "failed", "failed", "failed", "failed", "completed"]
+              : ["completed", "failed", "failed", "failed", "completed"],
         ),
         Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            release === "sibling-finishes" ? ["delivered", "delivered"] : ["delivered"],
+          );
         }),
       );
     },
