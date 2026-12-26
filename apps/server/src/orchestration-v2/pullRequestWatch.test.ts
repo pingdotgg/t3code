@@ -475,6 +475,27 @@ describe("evaluatePullRequestWatch", () => {
       }
     }
 
+    // An older version saved a run linked in another app's URL as the check's own run or job.
+    for (const [link, saved] of [
+      [run(9), `${app.url}?source=${run(9)}/`],
+      [`${run(9)}/job/4`, `${app.url}?source=${run(9)} snapshots`],
+    ] as const) {
+      const hold = { ...app, url: `${app.url}?source=${link}` };
+      const before = watch({
+        headSha: "aaaaaaaaaa",
+        checksPending: true,
+        awaitingApproval: [saved],
+      });
+      const same = evaluatePullRequestWatch(before, detail({ checks: [waiting, hold] }), noRemarks);
+      assert.deepEqual(same.changes, []);
+      const passed = evaluatePullRequestWatch(
+        same.next,
+        detail({ checks: [required, hold] }),
+        noRemarks,
+      );
+      assert.deepEqual(passed.changes[0], { kind: "checks-passed", count: 1, required: true });
+    }
+
     // A hold without a URL may be a workflow run, whatever else carries its name, also in a read
     // that misses it. An older version saved another app's hold under the same bare name.
     const workflow = { ...check("CI", "action-required"), url: null };

@@ -60,14 +60,15 @@ const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d
 // break.
 const APP_HOLD = "app\n";
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
-// Older versions saved the bare run URL for both. Another app's URL can name a run in its query,
-// so only the path counts.
-const approvalKey = ({ name, url }: PullRequestCheck) => {
-  const path = url?.replace(/[?#].*/s, "") ?? null;
-  const run = workflowRunOf(path);
-  if (run === null) return path === null ? name : `${APP_HOLD}${name}`;
-  return /\/runs\/\d+\/job/.test(path ?? "") ? `${run} ${name}` : `${run}/`;
+// Older versions saved the bare run URL for both.
+const runKey = (name: string, url: string) => {
+  const run = workflowRunOf(url);
+  if (run === null) return null;
+  return /\/runs\/\d+\/job/.test(url) ? `${run} ${name}` : `${run}/`;
 };
+// Another app's URL can name a run in its query, so only the path counts.
+const approvalKey = ({ name, url }: PullRequestCheck) =>
+  url === null ? name : (runKey(name, url.replace(/[?#].*/s, "")) ?? `${APP_HOLD}${name}`);
 // A held run lists no jobs yet, and any of them may be required.
 const mayHideJobs = (key: string) => {
   const run = workflowRunOf(key);
@@ -210,6 +211,14 @@ export function evaluatePullRequestWatch(
     }
     failedChecks = failed.map((check) => check.name);
 
+    // Older versions took a run linked in another app's URL for the check's own.
+    if (awaitingApproval.some((key) => /[?#]/.test(key))) {
+      for (const check of checks) {
+        const saved = check.url === null ? null : runKey(check.name, check.url);
+        const at = saved === null ? -1 : awaitingApproval.indexOf(saved);
+        if (at !== -1) awaitingApproval = awaitingApproval.with(at, approvalKey(check));
+      }
+    }
     // Even the first read can find blocked CI. Runs on one head can appear in separate reads.
     const awaitingNow = new Set<string>();
     for (const check of held) {
