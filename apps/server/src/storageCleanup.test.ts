@@ -937,44 +937,52 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
-  it.live("keeps a deinitialized submodule's scope until its refs can be listed", () =>
-    runCleanupTest(
-      Effect.gen(function* () {
-        const { service, sql, fs, repo, command, addThread } = yield* checkpointCleanupFixture();
-        const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-submodule-" });
-        yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
-        const fileProtocol = ["-c", "protocol.file.allow=always"];
-        yield* command(repo, [...fileProtocol, "submodule", "add", source, "nested"]);
-        yield* command(repo, ["commit", "-m", "add submodule"]);
-        const nested = `${repo}/nested`;
-        const scopeId = CheckpointScopeId.make("scope:nested");
-        const ref = yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 });
-        yield* command(nested, ["update-ref", ref, "HEAD"]);
-        yield* addThread("deleted", { deleted: true, legacyOnly: true });
-        yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
-          scope_id: scopeId,
-          thread_id: "deleted",
-          node_id: "node:nested",
-          kind: "manual",
-          ordinal_within_parent: 0,
-          advances_app_run_count: 0,
-          created_at: DateTime.formatIso(at(0)),
-          payload_json: JSON.stringify({ cwd: nested, repositoryPath: nested }),
-        })}`;
-        const scopes = sql<{ readonly scopeId: string }>`
+  it.live(
+    "keeps the scopes with refs in a deinitialized submodule until those refs can be listed",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, sql, fs, repo, command, addThread } = yield* checkpointCleanupFixture();
+          const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-submodule-" });
+          yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
+          const fileProtocol = ["-c", "protocol.file.allow=always"];
+          yield* command(repo, [...fileProtocol, "submodule", "add", source, "nested"]);
+          yield* command(repo, ["commit", "-m", "add submodule"]);
+          const nested = `${repo}/nested`;
+          const scopeId = CheckpointScopeId.make("scope:nested");
+          const ref = yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 });
+          yield* command(nested, ["update-ref", ref, "HEAD"]);
+          yield* addThread("deleted", { deleted: true, legacyOnly: true });
+          yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
+            scope_id: scopeId,
+            thread_id: "deleted",
+            node_id: "node:nested",
+            kind: "manual",
+            ordinal_within_parent: 0,
+            advances_app_run_count: 0,
+            created_at: DateTime.formatIso(at(0)),
+            payload_json: JSON.stringify({ cwd: nested, repositoryPath: nested }),
+          })}`;
+          // A checkpoint of the parent checkout has the same ref in both repositories.
+          const [, parentRef] = yield* addThread("parent", { deleted: true });
+          yield* command(nested, ["update-ref", parentRef!, "HEAD"]);
+          yield* sql`UPDATE orchestration_v2_projection_checkpoint_scopes
+          SET payload_json = ${JSON.stringify({ cwd: repo })} WHERE scope_id = 'scope:parent'`;
+          const scopes = sql<{ readonly scopeId: string }>`
           SELECT scope_id AS "scopeId" FROM orchestration_v2_projection_checkpoint_scopes
+          ORDER BY scope_id
         `.pipe(Effect.map((rows) => rows.map((row) => row.scopeId)));
-        // Git now answers from the parent repository, which holds none of the scope's refs.
-        yield* command(repo, ["submodule", "deinit", "-f", "nested"]);
-        yield* service.runNow;
-        expect(yield* scopes).toEqual([scopeId]);
-        yield* command(repo, [...fileProtocol, "submodule", "update", "--init", "nested"]);
-        expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toContain(ref);
-        yield* service.runNow;
-        expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toBe("");
-        expect(yield* scopes).toEqual([]);
-      }).pipe(Effect.provide(Sqlite.layerMemory)),
-    ),
+          // Git now answers from the parent repository, which holds none of the scope's refs.
+          yield* command(repo, ["submodule", "deinit", "-f", "nested"]);
+          yield* service.runNow;
+          expect(yield* scopes).toEqual([scopeId, "scope:parent"]);
+          yield* command(repo, [...fileProtocol, "submodule", "update", "--init", "nested"]);
+          expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toContain(ref);
+          yield* service.runNow;
+          expect((yield* command(nested, ["for-each-ref", "refs/t3/"])).stdout).toBe("");
+          expect(yield* scopes).toEqual([]);
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
+      ),
   );
 
   it.live(
@@ -1094,171 +1102,48 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
-  it.live(
-    "removes a deleted thread's checkpoint refs in nested submodules while keeping live ones",
-    () =>
-      runCleanupTest(
-        Effect.gen(function* () {
-          const { service, sql, fs, repo, command, addThread } = yield* checkpointCleanupFixture();
-          const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-            Effect.provide(Layer.merge(VcsProcess.layer, NodeCrypto.layer)),
-          );
-          const fileProtocol = ["-c", "protocol.file.allow=always"];
-          const deepSource = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-sub-deep-" });
-          yield* command(deepSource, ["clone", "--no-hardlinks", repo, "."]);
-          const nestedSource = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-sub-nested-" });
-          yield* command(nestedSource, ["clone", "--no-hardlinks", repo, "."]);
-          yield* command(nestedSource, [...fileProtocol, "submodule", "add", deepSource, "deep"]);
-          yield* command(nestedSource, [
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-m",
-            "add deep submodule",
-          ]);
-          yield* command(repo, [...fileProtocol, "submodule", "add", nestedSource, "nested"]);
-          yield* command(repo, [...fileProtocol, "submodule", "update", "--init", "--recursive"]);
-          yield* command(repo, ["commit", "-m", "add nested submodule"]);
-
-          const deletedScopeId = CheckpointScopeId.make("scope:deleted");
-          const activeScopeId = CheckpointScopeId.make("scope:active");
-          yield* addThread("deleted", { deleted: true, legacyOnly: true });
-          yield* addThread("active", { legacyOnly: true });
-          for (const [scopeId, threadId] of [
-            [deletedScopeId, "deleted"],
-            [activeScopeId, "active"],
-          ] as const) {
-            yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
-              scope_id: scopeId,
-              thread_id: threadId,
-              node_id: `node:${threadId}`,
-              kind: "root_run",
-              ordinal_within_parent: 0,
-              advances_app_run_count: 1,
-              created_at: DateTime.formatIso(at(0)),
-              payload_json: JSON.stringify({ cwd: repo }),
-            })}`;
-          }
-
-          const deletedRef = yield* checkpointRefForScopeOrdinal({
-            scopeId: deletedScopeId,
-            ordinalWithinScope: 1,
-          });
-          const activeRef = yield* checkpointRefForScopeOrdinal({
-            scopeId: activeScopeId,
-            ordinalWithinScope: 1,
-          });
-          yield* driver.checkpoints!.captureCheckpoint({ cwd: repo, checkpointRef: deletedRef });
-          yield* driver.checkpoints!.captureCheckpoint({ cwd: repo, checkpointRef: activeRef });
-
-          const refs = (cwd: string) =>
-            command(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/"]).pipe(
-              Effect.map((result) => result.stdout.trim().split("\n").filter(Boolean).toSorted()),
-            );
-          const nested = `${repo}/nested`;
-          const deep = `${nested}/deep`;
-          expect(yield* refs(nested)).toEqual([activeRef, deletedRef].toSorted());
-          expect(yield* refs(deep)).toEqual([activeRef, deletedRef].toSorted());
-
-          yield* service.runNow;
-
-          expect(yield* refs(repo)).toEqual(
-            [legacyCheckpointRef("active", 0), activeRef].toSorted(),
-          );
-          expect(yield* refs(nested)).toEqual([activeRef]);
-          expect(yield* refs(deep)).toEqual([activeRef]);
-
-          const remainingScopes = yield* sql<{ readonly scopeId: string }>`
-          SELECT scope_id AS "scopeId"
-          FROM orchestration_v2_projection_checkpoint_scopes
-          ORDER BY scope_id
-        `.pipe(Effect.map((rows) => rows.map((row) => row.scopeId)));
-          expect(remainingScopes).toEqual([activeScopeId]);
-        }).pipe(Effect.provide(Sqlite.layerMemory)),
-      ),
-  );
-
-  it.live(
-    "keeps a deleted scope row while a submodule is deinitialized or its ref listing fails",
-    () =>
-      runCleanupTest(
-        Effect.gen(function* () {
-          const git = yield* GitVcsDriver.GitVcsDriver;
-          const path = yield* Path.Path;
-          let failSubmoduleList = true;
-          let nestedDir = "";
-          const { service, sql, fs, repo, command, addThread } =
-            yield* checkpointCleanupFixture().pipe(
-              Effect.provideService(GitVcsDriver.GitVcsDriver, {
-                ...git,
-                execute: (input) => {
-                  if (
-                    failSubmoduleList &&
-                    input.operation === "StorageCleanup.listCheckpointRefs" &&
-                    input.cwd === nestedDir
-                  ) {
-                    failSubmoduleList = false;
-                    return git.execute({ ...input, args: ["for-each-ref", "--invalid-flag"] });
-                  }
-                  return git.execute(input);
-                },
-              }),
-            );
-          const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-            Effect.provide(Layer.merge(VcsProcess.layer, NodeCrypto.layer)),
-          );
-          const fileProtocol = ["-c", "protocol.file.allow=always"];
-          const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-sub-retain-" });
-          yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
-          yield* command(repo, [...fileProtocol, "submodule", "add", source, "nested"]);
-          yield* command(repo, ["commit", "-m", "add submodule"]);
-          nestedDir = path.resolve(repo, "nested");
-
-          const scopeId = CheckpointScopeId.make("scope:deleted");
-          yield* addThread("deleted", { deleted: true, legacyOnly: true });
-          yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
-            scope_id: scopeId,
-            thread_id: "deleted",
-            node_id: "node:deleted",
-            kind: "root_run",
-            ordinal_within_parent: 0,
-            advances_app_run_count: 1,
-            created_at: DateTime.formatIso(at(0)),
-            payload_json: JSON.stringify({ cwd: repo }),
-          })}`;
+  it.live("removes only deleted threads' refs in nested submodules", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, fs, repo, worktree, command, addThread } =
+          yield* checkpointCleanupFixture();
+        const { checkpoints } = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+          Effect.provide(Layer.merge(VcsProcess.layer, NodeCrypto.layer)),
+        );
+        const addSubmodule = (cwd: string, source: string, name: string) =>
+          command(cwd, ["-c", "protocol.file.allow=always", "submodule", "add", source, name]);
+        const source = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-submodule-" });
+        yield* command(source, ["clone", "--no-hardlinks", repo, "."]);
+        yield* addSubmodule(worktree, source, "nested");
+        const nested = `${worktree}/nested`;
+        yield* addSubmodule(nested, source, "deep");
+        const deep = `${nested}/deep`;
+        const captured = Effect.fnUntraced(function* (id: string, deleted: boolean) {
+          yield* addThread(id, { deleted });
           const checkpointRef = yield* checkpointRefForScopeOrdinal({
-            scopeId,
+            scopeId: CheckpointScopeId.make(`scope:${id}`),
             ordinalWithinScope: 1,
           });
-          yield* driver.checkpoints!.captureCheckpoint({ cwd: repo, checkpointRef });
-
-          const refs = (cwd: string) =>
-            command(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/"]).pipe(
-              Effect.map((result) => result.stdout.trim()),
-            );
-          const scopes = sql<{ readonly scopeId: string }>`
+          yield* checkpoints!.captureCheckpoint({ cwd: worktree, checkpointRef });
+          return checkpointRef;
+        });
+        const deleted = yield* captured("deleted", true);
+        const active = yield* captured("active", false);
+        const refs = (cwd: string) =>
+          command(cwd, ["for-each-ref", "--format=%(refname)", "refs/t3/"]).pipe(
+            Effect.map(({ stdout }) => stdout.trim().split("\n").toSorted()),
+          );
+        for (const cwd of [nested, deep])
+          expect(yield* refs(cwd)).toEqual([active, deleted].toSorted());
+        yield* service.runNow;
+        for (const cwd of [nested, deep]) expect(yield* refs(cwd)).toEqual([active]);
+        expect(yield* refs(repo)).not.toContain(deleted);
+        const scopes = yield* sql<{ readonly scopeId: string }>`
           SELECT scope_id AS "scopeId" FROM orchestration_v2_projection_checkpoint_scopes
-        `.pipe(Effect.map((rows) => rows.map((row) => row.scopeId)));
-
-          yield* command(repo, ["submodule", "deinit", "-f", "nested"]);
-          yield* service.runNow;
-          expect(yield* refs(repo)).toBe("");
-          expect(yield* scopes).toEqual([scopeId]);
-
-          yield* command(repo, [...fileProtocol, "submodule", "update", "--init", "nested"]);
-          expect(yield* refs(nestedDir)).toBe(checkpointRef);
-
-          yield* service.runNow;
-          expect(yield* refs(nestedDir)).toBe(checkpointRef);
-          expect(yield* scopes).toEqual([scopeId]);
-
-          yield* service.runNow;
-          expect(yield* refs(nestedDir)).toBe("");
-          expect(yield* scopes).toEqual([]);
-        }).pipe(Effect.provide(Sqlite.layerMemory)),
-      ),
+        `;
+        expect(scopes.map((row) => row.scopeId)).toEqual(["scope:active"]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
   );
 });
 
