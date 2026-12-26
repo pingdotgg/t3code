@@ -10,7 +10,11 @@ import {
   type NodeId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { withMessageSenderNote } from "@t3tools/contracts/orchestrationV2";
+import {
+  withMessageSenderNote,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -34,6 +38,7 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     threadId: ThreadId,
     operation: Schema.Literals(["interrupt", "restart", "steer"]),
     providerTurnId: ProviderTurnId,
+    // Also set for an interrupted turn: the follow-up dispatch checks whether Stop ended it.
     turnCompleted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
@@ -99,6 +104,12 @@ export interface ProviderTurnControlServiceV2Shape {
   }) => Effect.Effect<void, ProviderTurnControlError>;
 }
 
+/** The run still owns this turn's attempt, so a steer can reach it. */
+const runContinues = (
+  run: OrchestrationV2Run | undefined,
+  turn: OrchestrationV2ProviderTurn | undefined,
+) => run?.status === "running" && run.activeAttemptId === turn?.runAttemptId;
+
 export class ProviderTurnControlServiceV2 extends Context.Service<
   ProviderTurnControlServiceV2,
   ProviderTurnControlServiceV2Shape
@@ -155,17 +166,15 @@ export const layer: Layer.Layer<
       const interruptProviderThread = targetsRecordedSession
         ? providerThread
         : { ...providerThread, providerSessionId: input.providerSessionId };
-      const continuingRun =
-        input.operation === "steer" &&
-        context.run?.status === "running" &&
-        context.run.activeAttemptId === providerTurn.runAttemptId;
+      const continuingRun = input.operation === "steer" && runContinues(context.run, providerTurn);
       if (providerTurn.status !== "running" && !continuingRun) {
         if (input.operation === "steer") {
           return yield* new ProviderTurnControlError({
             threadId: input.threadId,
             operation: "steer",
             providerTurnId: input.providerTurnId,
-            turnCompleted: providerTurn.status === "completed",
+            turnCompleted:
+              providerTurn.status === "completed" || providerTurn.status === "interrupted",
             cause: "The provider turn ended before the steering message was delivered.",
           });
         }
@@ -491,11 +500,14 @@ export const layer: Layer.Layer<
                     input,
                   );
                   const status = current.providerTurn?.status;
+                  // An interrupted turn whose run goes on, as after a replaced turn, is retried.
+                  const interrupted =
+                    status === "interrupted" && !runContinues(current.run, current.providerTurn);
                   return yield* new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
-                    turnCompleted: status === "completed",
+                    turnCompleted: status === "completed" || interrupted,
                     cause,
                   });
                 }),
