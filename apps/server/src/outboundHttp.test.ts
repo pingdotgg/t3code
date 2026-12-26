@@ -12,6 +12,9 @@ import {
   builtinFetchUsesHttp2,
   ignoreMacosTypeOfServiceEinval,
   installHttp1FetchDispatcher,
+  keepOutboundFetchOnHttp1,
+  makeHttp1Dispatcher,
+  shouldUseEnvProxy,
   trustSystemCertificates,
 } from "./outboundHttp.ts";
 
@@ -52,6 +55,7 @@ beforeAll(async () => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   Undici.setGlobalDispatcher(defaultDispatcher);
   NodeNet.setDefaultAutoSelectFamilyAttemptTimeout(defaultAttemptTimeout);
 });
@@ -92,6 +96,90 @@ describe("installHttp1FetchDispatcher", () => {
         expect(yield* versionViaBuiltinFetch()).toBe("1.1");
       }),
   );
+
+  it("keepOutboundFetchOnHttp1 installs the env proxy agent when the environment names a proxy", () => {
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ NODE_USE_ENV_PROXY: "0", HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ https_proxy: "", HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
+    Undici.setGlobalDispatcher(new Undici.Agent());
+    keepOutboundFetchOnHttp1({ http_proxy: "", HTTP_PROXY: "http://127.0.0.1:9" });
+    expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+
+    for (const invalid of [
+      "socks5h://127.0.0.1:1080",
+      "127.0.0.1:8080",
+      "proxy.corp:8080",
+      "http://[::1",
+      "http://127.0.0.1:8080/path",
+    ]) {
+      Undici.setGlobalDispatcher(new Undici.Agent());
+      expect(() => keepOutboundFetchOnHttp1({ HTTPS_PROXY: invalid })).not.toThrow();
+      expect(Undici.getGlobalDispatcher()).not.toBeInstanceOf(Undici.EnvHttpProxyAgent);
+    }
+  });
+
+  it("keeps loopback requests off an automatic env proxy when NO_PROXY is unset", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
+    vi.stubEnv("NO_PROXY", undefined);
+    vi.stubEnv("no_proxy", undefined);
+    keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    expect(await versionViaGlobalDispatcher()).toBe("1.1");
+  });
+
+  it("keeps loopback requests off an automatic env proxy in a derived dispatcher", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
+    vi.stubEnv("NO_PROXY", undefined);
+    vi.stubEnv("no_proxy", undefined);
+    keepOutboundFetchOnHttp1({ HTTPS_PROXY: "http://127.0.0.1:9" });
+    const derived = makeHttp1Dispatcher(Undici);
+    try {
+      const response = await Undici.request(origin, { dispatcher: derived });
+      expect(await response.body.text()).toBe("1.1");
+    } finally {
+      await derived.destroy();
+    }
+  });
+
+  it("shouldUseEnvProxy requires a proxy variable and no explicit NODE_USE_ENV_PROXY", () => {
+    expect(shouldUseEnvProxy({})).toBe(false);
+    expect(shouldUseEnvProxy({ http_proxy: "http://proxy:3128" })).toBe(true);
+    expect(shouldUseEnvProxy({ HTTPS_PROXY: "  " })).toBe(false);
+    expect(shouldUseEnvProxy({ NODE_USE_ENV_PROXY: "1" })).toBe(false);
+    expect(shouldUseEnvProxy({ NODE_USE_ENV_PROXY: "0", HTTPS_PROXY: "http://proxy:3128" })).toBe(
+      false,
+    );
+    expect(shouldUseEnvProxy({ HTTPS_PROXY: "http://user:pass@proxy:3128" })).toBe(true);
+    expect(shouldUseEnvProxy({ HTTPS_PROXY: "socks5h://127.0.0.1:1080" })).toBe(false);
+    expect(shouldUseEnvProxy({ HTTP_PROXY: "127.0.0.1:8080" })).toBe(false);
+    expect(shouldUseEnvProxy({ HTTPS_PROXY: "proxy.corp:8080" })).toBe(false);
+    expect(shouldUseEnvProxy({ HTTPS_PROXY: "http://[::1" })).toBe(false);
+    expect(shouldUseEnvProxy({ HTTPS_PROXY: "http://proxy:3128/path" })).toBe(false);
+    expect(
+      shouldUseEnvProxy({
+        HTTP_PROXY: "http://proxy:3128",
+        HTTPS_PROXY: "socks5h://127.0.0.1:1080",
+      }),
+    ).toBe(false);
+    expect(shouldUseEnvProxy({ https_proxy: "", HTTPS_PROXY: "http://proxy:3128" })).toBe(false);
+    expect(shouldUseEnvProxy({ https_proxy: "  ", HTTPS_PROXY: "http://proxy:3128" })).toBe(false);
+    expect(shouldUseEnvProxy({ http_proxy: "", HTTP_PROXY: "http://proxy:3128" })).toBe(false);
+    expect(
+      shouldUseEnvProxy({
+        https_proxy: "",
+        HTTPS_PROXY: "socks5h://127.0.0.1:1080",
+        HTTP_PROXY: "http://proxy:3128",
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("trustSystemCertificates", () => {
