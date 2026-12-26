@@ -148,8 +148,10 @@ private final class T3SocksConnection {
   private var toServer = T3HostSwap(from: T3Loopback.standInHost, to: "localhost")
   private var toPage = T3HostSwap(from: "localhost", to: T3Loopback.standInHost)
   private let numericToServer = T3HostSwap(from: T3Loopback.numericStandInHost, to: "127.0.0.1")
-  // On once the page names the numeric stand-in, so a localhost page's 127.0.0.1 stays as written.
-  private var numericToPage = T3HostSwap(from: "127.0.0.1", to: T3Loopback.numericStandInHost)
+  // Only as a URL's host, since a page can also use the address as data. On once the page names the
+  // numeric stand-in, so a localhost page's 127.0.0.1 stays as written.
+  private var numericToPage = T3HostSwap(
+    from: "//127.0.0.1", to: "//" + T3Loopback.numericStandInHost)
 
   init(
     connection: NWConnection,
@@ -362,7 +364,9 @@ struct T3HostSwap {
     var bytes = [UInt8](data)
     var index = 0
     while index + from.count <= bytes.count {
-      if bytes[index..<(index + from.count)].elementsEqual(from) {
+      if bytes[index..<(index + from.count)].elementsEqual(from),
+        !continuesNumber(bytes, at: index + from.count)
+      {
         bytes.replaceSubrange(index..<(index + from.count), with: to)
         index += from.count
       } else {
@@ -370,6 +374,12 @@ struct T3HostSwap {
       }
     }
     return Data(bytes)
+  }
+
+  /// 127.0.0.1 also starts 127.0.0.10, which is another host.
+  private func continuesNumber(_ bytes: [UInt8], at end: Int) -> Bool {
+    let digits = UInt8(ascii: "0")...UInt8(ascii: "9")
+    return end < bytes.count && digits.contains(bytes[end]) && from.last.map(digits.contains) == true
   }
 }
 
