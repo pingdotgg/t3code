@@ -258,6 +258,10 @@ function rowAction(detail: PullRequestDetail | null): RowAction | null {
   return allowed.has("merge") && mergeMethods(detail).length > 0 ? "merge" : null;
 }
 
+/** apps/web: a host that won't merge over unresolved threads blocks the row's Merge. */
+const mergeBlockedByThreads = (detail: PullRequestDetail | null) =>
+  detail?.unresolvedThreadsBlockMerge === true;
+
 const mergeMethods = (detail: PullRequestDetail) =>
   detail.capabilities.mergeMethods.filter((method) => detail.mergeCapabilities[method]);
 
@@ -294,7 +298,9 @@ export const DetailsPullRequest = Html.component({
         ),
       PressedChip: ($) => {
         const action = rowAction($.model.detail);
-        if (action === "merge") return $.evolve({ overlay: "merge" });
+        if (action === "merge") {
+          return mergeBlockedByThreads($.model.detail) ? $ : $.evolve({ overlay: "merge" });
+        }
         const detail = $.model.detail;
         if (action === "resolve" && detail !== null && $.props.inThisThread) {
           return $.emit(
@@ -450,6 +456,10 @@ export const DetailsPullRequest = Html.component({
         });
 
       const chip = action === null ? null : chipFor(m, action, term, props.inThisThread);
+      const mergeBlocked =
+        action === "merge" && mergeBlockedByThreads(detail)
+          ? m(msg("Resolve all threads before merging"))
+          : null;
       const body =
         detail !== null && (showChecks || chip !== null || watching)
           ? h.div.class("pb-1.5").children(
@@ -478,13 +488,15 @@ export const DetailsPullRequest = Html.component({
                     ? null
                     : Tooltip.Trigger(h, {
                         key: "chip",
-                        label: chip.tooltip,
+                        label: mergeBlocked ?? chip.tooltip,
                         render: (trigger) =>
                           PlainButton(h, {
                             element: trigger(h.button),
                             props: { disabled: model.busy },
                             onPress: DetailsPullRequestMessage.PressedChip(),
                           })
+                            .attr("aria-disabled", mergeBlocked === null ? undefined : "true")
+                            .attr("aria-description", mergeBlocked ?? undefined)
                             .class(chip.destructive ? TONE_DESTRUCTIVE : TONE_PRIMARY)
                             .children(
                               model.busy && action === "merge" ? m(msg("Merging...")) : chip.label,
