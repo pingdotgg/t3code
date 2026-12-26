@@ -543,10 +543,8 @@ it.effect("sql: lists only active threads with pull request links, oldest first"
     const withArchived = yield* store
       .getThreadsWithPullRequests(undefined, { includeArchived: true })
       .pipe(Effect.withTracer(tracer));
-    const sweepQueries = statements.filter(
-      (statement) =>
-        statement.includes("FROM orchestration_v2_projection_threads") &&
-        statement.includes("ORDER BY updated_at ASC, thread_id ASC"),
+    const sweepQueries = statements.filter((statement) =>
+      statement.includes("FROM orchestration_v2_projection_threads"),
     );
     assert.lengthOf(sweepQueries, 2);
     const sql = yield* SqlClient.SqlClient;

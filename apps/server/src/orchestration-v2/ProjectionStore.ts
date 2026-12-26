@@ -83,6 +83,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
@@ -3106,7 +3107,7 @@ const OWED_DELIVERY_STATES =
     (state) => !SETTLED_DELIVERY_STATES.includes(state),
   );
 
-type ProjectionStoreServices = SqlClient.SqlClient;
+type ProjectionStoreServices = SqlClient.SqlClient | Digest.Digest;
 
 /**
  * Adds back the finished step nodes that `StepRetention.deleteStepNodes` removed. Clients follow a
@@ -3163,10 +3164,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const decodedPullRequestThreads = new Map<
-      string,
-      { readonly updatedAt: string; readonly thread: ProjectionThreadPullRequests }
-    >();
+    const digests = yield* Digest.Digest;
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -3481,9 +3479,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             : event.type === "provider-thread.updated"
               ? event.payload.appThreadId
               : null;
-          if (rewrittenThreadId !== null) {
-            decodedPullRequestThreads.delete(rewrittenThreadId);
-          }
           const deferredUpdatedAt =
             rewrittenThreadId === null ? undefined : batch?.threadTouches.get(rewrittenThreadId);
           if (
@@ -14022,8 +14017,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its
-    // indexed updated_at matches and ProjectionStore has not rewritten the thread row.
+    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
+    const textEncoder = new TextEncoder();
+    const decodedPullRequestThreads = new Map<
+      string,
+      { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
+    >();
     const pullRequestSweepIds = {
       active: new Set<string>(),
       includeArchived: new Set<string>(),
@@ -14035,124 +14034,62 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             options?.watchCandidatesOnly === true &&
             threadId === undefined &&
             options?.includeArchived !== true;
-          const useCoveringCache =
-            !watchCandidatesOnly && threadId === undefined && decodedPullRequestThreads.size > 0;
-          let cacheHits = 0;
-          let rowCount = 0;
-          const threads: Array<ProjectionThreadPullRequests> = [];
-          const sweepIds: Array<string> = [];
-          if (useCoveringCache) {
-            // Keep the pull request filter identical to migration 123's WHERE so sweeps walk that
-            // covering index (updated_at, thread_id, archived_at) without reading unchanged payloads.
-            const indexRows = yield* sql<{
-              readonly thread_id: string;
-              readonly updated_at: string;
-            }>`
-              SELECT thread_id, updated_at
-              FROM orchestration_v2_projection_threads
-              WHERE deleted_at IS NULL
-                ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
-                AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
-              ORDER BY updated_at ASC, thread_id ASC
-            `;
-            rowCount = indexRows.length;
-            const missIds: Array<string> = [];
-            for (const row of indexRows) {
-              sweepIds.push(row.thread_id);
-              const cached = decodedPullRequestThreads.get(row.thread_id);
-              if (cached?.updatedAt === row.updated_at) {
-                cacheHits++;
-              } else {
-                missIds.push(row.thread_id);
-              }
-            }
-            const decodedById = new Map<string, ProjectionThreadPullRequests>();
-            for (let offset = 0; offset < missIds.length; offset += 500) {
-              const batchIds = missIds.slice(offset, offset + 500);
-              const payloadRows = yield* sql<
-                PayloadRow & { readonly thread_id: string; readonly updated_at: string }
-              >`
-                SELECT thread_id, updated_at, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
+          // Keep the pull request filter identical to migration 123's WHERE so sweeps walk that index.
+          const rows = watchCandidatesOnly
+            ? yield* sql<PayloadRow & { readonly thread_id: string }>`
+                SELECT thread_id, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
                 FROM orchestration_v2_projection_threads
-                WHERE thread_id IN ${sql.in(batchIds)}
+                  INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
+                WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
+                  AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+                ORDER BY updated_at ASC, thread_id ASC
+              `
+            : yield* sql<PayloadRow & { readonly thread_id: string }>`
+                SELECT thread_id, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
+                FROM orchestration_v2_projection_threads
+                WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
+                  ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
+                  AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
+                ORDER BY updated_at ASC, thread_id ASC
               `;
-              for (const row of payloadRows) {
-                const thread = yield* decodeSweepThread(row.payload_json).pipe(
-                  Effect.map((decoded): ProjectionThreadPullRequests => ({
-                    id: decoded.id,
-                    projectId: decoded.projectId,
-                    lineage: decoded.lineage,
-                    settledOverride: decoded.settledOverride,
-                    settledAt: decoded.settledAt,
-                    ...(decoded.handoff === undefined ? {} : { handoff: decoded.handoff }),
-                    pullRequests: decoded.pullRequests ?? [],
-                  })),
-                );
-                decodedPullRequestThreads.set(row.thread_id, { updatedAt: row.updated_at, thread });
-                decodedById.set(row.thread_id, thread);
-              }
-            }
-            for (const row of indexRows) {
-              const thread =
-                decodedById.get(row.thread_id) ??
-                decodedPullRequestThreads.get(row.thread_id)?.thread;
-              if (thread !== undefined) threads.push(thread);
-            }
-          } else {
-            // Keep the pull request filter identical to migration 123's WHERE so sweeps walk that index.
-            const rows = watchCandidatesOnly
-              ? yield* sql<
-                  PayloadRow & { readonly thread_id: string; readonly updated_at: string }
-                >`
-                  SELECT thread_id, updated_at, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
-                  FROM orchestration_v2_projection_threads
-                    INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
-                  WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
-                    AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
-                  ORDER BY updated_at ASC, thread_id ASC
-                `
-              : yield* sql<
-                  PayloadRow & { readonly thread_id: string; readonly updated_at: string }
-                >`
-                  SELECT thread_id, updated_at, json_remove(payload_json, ${unusedSweepPaths}) AS payload_json
-                  FROM orchestration_v2_projection_threads
-                  WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
-                    ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
-                    AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL
-                  ORDER BY updated_at ASC, thread_id ASC
-                `;
-            rowCount = rows.length;
-            for (const row of rows) {
-              sweepIds.push(row.thread_id);
-              const cached = decodedPullRequestThreads.get(row.thread_id);
-              if (cached?.updatedAt === row.updated_at) {
-                cacheHits++;
-                threads.push(cached.thread);
-                continue;
-              }
-              const thread = yield* decodeSweepThread(row.payload_json).pipe(
-                Effect.map((decoded): ProjectionThreadPullRequests => ({
-                  id: decoded.id,
-                  projectId: decoded.projectId,
-                  lineage: decoded.lineage,
-                  settledOverride: decoded.settledOverride,
-                  settledAt: decoded.settledAt,
-                  ...(decoded.handoff === undefined ? {} : { handoff: decoded.handoff }),
-                  pullRequests: decoded.pullRequests ?? [],
-                })),
+          let cacheHits = 0;
+          const threads = yield* Effect.forEach(rows, (row) =>
+            Effect.gen(function* () {
+              const digest = yield* digests.digestHex(
+                Digest.sha256,
+                textEncoder.encode(row.payload_json),
               );
-              decodedPullRequestThreads.set(row.thread_id, { updatedAt: row.updated_at, thread });
-              threads.push(thread);
-            }
-          }
+              const cached = decodedPullRequestThreads.get(row.thread_id);
+              if (cached?.digest === digest) {
+                cacheHits++;
+                return cached.thread;
+              }
+              return yield* decodeSweepThread(row.payload_json).pipe(
+                Effect.map((thread): ProjectionThreadPullRequests => ({
+                  id: thread.id,
+                  projectId: thread.projectId,
+                  lineage: thread.lineage,
+                  settledOverride: thread.settledOverride,
+                  settledAt: thread.settledAt,
+                  ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+                  pullRequests: thread.pullRequests ?? [],
+                })),
+                Effect.tap((thread) =>
+                  Effect.sync(() =>
+                    decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
+                  ),
+                ),
+              );
+            }),
+          );
           yield* Effect.annotateCurrentSpan({
-            "orchestration_v2.projection_row_count": rowCount,
+            "orchestration_v2.projection_row_count": rows.length,
             "orchestration_v2.decode_cache_hit_count": cacheHits,
-            "orchestration_v2.decode_cache_miss_count": rowCount - cacheHits,
+            "orchestration_v2.decode_cache_miss_count": rows.length - cacheHits,
           });
           if (threadId === undefined && !watchCandidatesOnly) {
             pullRequestSweepIds[options?.includeArchived === true ? "includeArchived" : "active"] =
-              new Set(sweepIds);
+              new Set(rows.map((row) => row.thread_id));
             for (const id of decodedPullRequestThreads.keys()) {
               if (
                 !pullRequestSweepIds.active.has(id) &&
