@@ -126,6 +126,10 @@ type SupervisorSignal =
 // a request that the socket never answered.
 type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
 
+// What asked for a probe that is still unanswered: a request the socket left
+// unanswered, or a wake, retry, or network report from outside.
+type ProbeCause = "request" | "signal";
+
 interface PendingRetryTrace {
   readonly previousAttempt: Tracer.Span;
   readonly failureCount: number;
@@ -402,7 +406,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
   const resetRetryState = yield* Ref.make(false);
-  const probeUnanswered = yield* Ref.make(false);
+  const unansweredProbe = yield* Ref.make<ProbeCause | undefined>(undefined);
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
       ? availableState(initialIntent, 0)
@@ -1365,7 +1369,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
-      yield* Ref.set(probeUnanswered, true);
+      yield* Ref.set(unansweredProbe, next._tag === "RequestUnanswered" ? "request" : "signal");
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       let probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1492,7 +1496,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ProbeCompleted") {
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
-            yield* Ref.set(probeUnanswered, false);
+            yield* Ref.set(unansweredProbe, undefined);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
           }
@@ -1507,6 +1511,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         resuming ||= isResume(probeEvent.signal);
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
         if (signalTimeout !== undefined) {
+          yield* Ref.set(unansweredProbe, "signal");
           // A retry or network signal wants a definite answer, even when its
           // own deadline lands after the foreground one.
           if (!isForegroundProbe(probeEvent.signal)) toleratesMiss = false;
@@ -1796,6 +1801,33 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       pendingRetry = Option.none();
     };
     let replacing = false;
+    // The first session that stops answering is replaced at once. It counts toward
+    // backoff but not as an attempt, so a one-off loss does not show as a retry.
+    const replacesAtOnce = (cause: ProbeCause | undefined) => {
+      const handover = replacement !== undefined;
+      if (handover || cause === "signal") resetRetryLadder();
+      if (failureCount > 0 || backoffFailures > 0) return false;
+      if (!handover) backoffFailures = 1;
+      return true;
+    };
+    const backOff = Effect.fnUntraced(function* (attempt: number, delayMs: number) {
+      const currentIntent = yield* Ref.get(intent);
+      yield* setState({
+        desired: currentIntent.desired,
+        network: currentIntent.network,
+        phase: "backoff",
+        stage: null,
+        attempt,
+        generation,
+        lastFailure: latestFailure,
+        retryAt: (yield* Clock.currentTimeMillis) + delayMs,
+        refusedRouteIds: NO_REFUSED_ROUTES,
+      });
+      const applicationActivated = yield* waitForRetrySignal(delayMs);
+      if (applicationActivated) {
+        resetRetryLadder();
+      }
+    });
 
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
@@ -1851,7 +1883,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         },
       );
       replacing = false;
-      const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
+      const failedProbe = yield* Ref.getAndSet(unansweredProbe, undefined);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
@@ -1863,9 +1895,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
       }
       if (outcome._tag === "Interrupted") {
-        if (outcome.resetRetry) {
+        if (!outcome.resetRetry) continue;
+        replacing = true;
+        if (!outcome.established) {
           resetRetryLadder();
-          replacing = true;
+        } else if (!replacesAtOnce(failedProbe)) {
+          failureCount += 1;
+          backoffFailures += 1;
+          pendingRetry = Option.none();
+          yield* backOff(attempt, retryDelayMs(backoffFailures - 1, yield* Random.next));
         }
         continue;
       }
@@ -1895,15 +1933,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
-      if (failedProbe) {
-        resetRetryLadder();
+      if (failedProbe !== undefined && replacesAtOnce(failedProbe)) {
         yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
         continue;
       }
 
       // The first loss of a live session retries almost at once; the ladder
       // still counts it, so a host that keeps dropping sessions backs off.
-      const firstLoss = outcome.established && failureCount === 0;
+      const firstLoss = outcome.established && failureCount === 0 && backoffFailures === 0;
       failureCount += 1;
       if (error.reason === "approval-pending") approvalWaits += 1;
       const awaitingApproval =
@@ -1934,22 +1971,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         delayMs,
         reason: error.reason,
       }));
-      const failedIntent = yield* Ref.get(intent);
-      yield* setState({
-        desired: failedIntent.desired,
-        network: failedIntent.network,
-        phase: "backoff",
-        stage: null,
-        attempt,
-        generation,
-        lastFailure: latestFailure,
-        retryAt: (yield* Clock.currentTimeMillis) + delayMs,
-        refusedRouteIds: NO_REFUSED_ROUTES,
-      });
-      const applicationActivated = yield* waitForRetrySignal(delayMs);
-      if (applicationActivated) {
-        resetRetryLadder();
-      }
+      yield* backOff(attempt, delayMs);
     }
   });
 
