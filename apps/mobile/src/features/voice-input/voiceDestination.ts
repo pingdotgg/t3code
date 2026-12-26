@@ -94,9 +94,14 @@ export function pendingCloudVoiceChoice(
 }
 
 const native = requireOptionalNativeModule<{
+  isOtherAudioPlaying?: () => boolean;
   decodeRecording?: (uri: string) => Promise<Uint8Array>;
 }>("T3VoiceTranscription");
 export const hasEnvironmentVoiceCapture = typeof native?.decodeRecording === "function";
+
+export function canMixRecordingWithOthers() {
+  return native?.isOtherAudioPlaying?.() === false;
+}
 
 export function decodeRecording(uri: string) {
   if (!native?.decodeRecording)

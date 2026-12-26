@@ -325,14 +325,19 @@ class GlobalVoiceSession {
         const voice = getNativeVoice();
         const knownOrder = deviceMicrophoneOrder(readPreferences().microphones);
         const builtInFirst = Platform.OS === "ios" && knownOrder[0]?.kind === "builtIn";
-        await voice.configureRecordingSession(!builtInFirst);
-        const inputs = voice.availableInputs();
-        const updatedOrder = rememberMicrophones(knownOrder, inputs);
-        if (updatedOrder !== knownOrder) {
-          void savePreferences({ microphones: updatedOrder });
+        try {
+          await voice.configureRecordingSession(!builtInFirst, false);
+          const inputs = voice.availableInputs();
+          const updatedOrder = rememberMicrophones(knownOrder, inputs);
+          if (updatedOrder !== knownOrder) {
+            void savePreferences({ microphones: updatedOrder });
+          }
+          const preferred = preferredMicrophoneInput(inputs, updatedOrder);
+          await voice.setPreferredInput(preferred?.uid ?? "");
+        } catch (error) {
+          await voice.releaseRecording().catch(() => {});
+          throw error;
         }
-        const preferred = preferredMicrophoneInput(inputs, updatedOrder);
-        await voice.setPreferredInput(preferred?.uid ?? "");
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),

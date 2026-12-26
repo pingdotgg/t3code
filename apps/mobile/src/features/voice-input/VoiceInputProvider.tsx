@@ -32,6 +32,7 @@ import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { VoiceInputSession } from "./voiceInputSession";
 import { createVoiceRecordingPermission } from "./voiceRecordingPermission";
 import {
+  canMixRecordingWithOthers,
   cloudVoiceKeysAtom,
   voiceGrantAtom,
   voiceRouteAtom,
@@ -200,7 +201,7 @@ export const voiceInputAtom = Atom.make((get) => {
         // iOS doNotMix adds ~800 ms to AVAudioSession.setActive(true) even when idle.
         await activateAudioSession(token, {
           allowBluetoothRecording: !builtInMicFirst,
-          mixWithOthers: Platform.OS === "ios",
+          mixWithOthers: Platform.OS === "ios" && canMixRecordingWithOthers(),
         });
       } catch (error) {
         await releaseAudioSession(token).catch(() => {});
