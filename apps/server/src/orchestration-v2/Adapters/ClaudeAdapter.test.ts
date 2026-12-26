@@ -2002,6 +2002,27 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           toolUseID: "tool-question-full-access",
         });
 
+        // Released unanswered, a question must not look answered to Claude.
+        const releasedResult = yield* h.claude
+          .requestToolPermission({
+            toolName: "AskUserQuestion",
+            toolInput: { questions: [{ header: "Ship", question: "Ship it?", options: [] }] },
+            toolUseID: "tool-question-released",
+          })
+          .pipe(Effect.forkScoped);
+        const releasedReq = yield* h.harness.awaitRequest(
+          (r) => r.kind === "user_input" && r.id !== questionReq.id,
+        );
+        assert.propertyVal(releasedReq.responseCapability, "releasable", true);
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: releasedReq.id,
+          feedback: "Not answered yet.",
+        });
+        assert.deepEqual(yield* Fiber.join(releasedResult), {
+          behavior: "deny",
+          message: "Not answered yet.",
+        });
+
         const longPlan = `# Deployment plan\n\n${"Validate every region before promotion.\n".repeat(120)}`;
         const exitPlanResult = yield* h.claude.requestToolPermission({
           toolName: "ExitPlanMode",
@@ -2030,8 +2051,10 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           )
           .pipe(Effect.forkScoped);
         const dialogReq = yield* h.harness.awaitRequest(
-          (r) => r.kind === "user_input" && r.id !== questionReq.id,
+          (r) => r.kind === "user_input" && r.id !== questionReq.id && r.id !== releasedReq.id,
         );
+        // A message sent later cannot answer this dialog, so it keeps waiting.
+        assert.notProperty(dialogReq.responseCapability, "releasable");
         const dialogNode = h.harness
           .eventsOf("node.updated")
           .find((e) => e.node.id === dialogReq.nodeId);

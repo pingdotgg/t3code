@@ -56,6 +56,7 @@ import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
+import * as QueuedInputQuestionReactor from "./QueuedInputQuestionReactor.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
@@ -406,6 +407,18 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
   ),
 );
 
+const layerQueuedInputQuestionReactorProvided = QueuedInputQuestionReactor.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerOrchestratorProvided,
+      layerEventSink,
+      layerProviderSessionManagerProvided,
+      ThreadCommandExecutor.layer,
+      IdAllocator.layer,
+    ),
+  ),
+);
+
 /**
  * The orchestration graph over the services it reads and drives but does not own: provider
  * adapters and their continuation queue, runtime policy, projections, command output, text
@@ -427,6 +440,7 @@ export const layerCore = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
   layerProviderContinuationWorkerProvided,
   layerThreadTitleRegenerationProvided,
+  layerQueuedInputQuestionReactorProvided,
 );
 
 const layerLeaves = Layer.mergeAll(

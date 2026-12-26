@@ -1,7 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
+import { UNANSWERED_QUESTION } from "../src/orchestration-v2/QueuedInputQuestionReactor.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
@@ -9,6 +10,77 @@ const altModel = { instanceId: ProviderInstanceId.make("codex_alt"), model: "gpt
 const claudeModel = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet-4-6" };
 
 describe("Spec: Queue and Holds", () => {
+  it.effect("an open question stops holding the queue and takes its answer later", () => {
+    const story = Story.make({ name: "queue-question" });
+    const t1 = Thread.ref("queue-question");
+    const question = (id: string, text: string) => ({
+      id,
+      header: id,
+      question: text,
+      options: [{ label: "Yes", description: "Agree" }],
+    });
+    const requestIs = (id: string, status: string, capability: string) =>
+      Story.projection(t1, (p) => {
+        const request = p.runtimeRequests.find((candidate) => candidate.id === id);
+        assert.equal(request?.status, status);
+        assert.equal(request?.responseCapability.type, capability);
+      });
+    const releases = (id: string) => [
+      Story.call(Provider.respondToRuntimeRequest, {
+        threadId: t1,
+        requestId: RuntimeRequestId.make(id),
+        feedback: UNANSWERED_QUESTION,
+        decision: undefined,
+        answers: undefined,
+      }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      requestIs(id, "pending", "message"),
+    ];
+    return story(
+      Story.runningTurn(t1, "ask the user"),
+      Story.emit(
+        Provider.userInputRequest(t1, {
+          id: "q-first",
+          questions: [question("db", "Use Postgres?"), question("ship", "Ship it?")],
+        }),
+      ),
+      requestIs("q-first", "pending", "live"),
+      Story.when(Thread.queue(t1, "worker one", { createdBy: "agent", creationSource: "mcp" })),
+      ...releases("q-first"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /worker one/),
+
+      // A question that opens over a waiting message is released too. An approval is not.
+      Story.when(Thread.queue(t1, "worker two", { createdBy: "agent", creationSource: "mcp" })),
+      Story.emit(Provider.approvalRequest(t1, { id: "approval" })),
+      Story.emit(
+        Provider.userInputRequest(t1, { id: "q-second", questions: [question("ok", "OK?")] }),
+      ),
+      ...releases("q-second"),
+      requestIs("approval", "pending", "live"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /worker two/),
+      Story.emit(Provider.turnCompleted(t1)),
+      requestIs("q-first", "pending", "message"),
+
+      Story.when(Thread.respond(t1, "q-first", { answers: { db: "No", ship: "Yes" } })),
+      Story.turnStarts(t1, /Use Postgres\?\s+No\s+Ship it\?\s+Yes/),
+      Story.emit(Provider.turnCompleted(t1)),
+      requestIs("q-first", "resolved", "message"),
+      Story.runs(t1, ["completed", "completed", "completed", "completed"]),
+
+      // A person's own follow-up runs after their answer, so the question keeps waiting for it.
+      Story.when(Thread.send(t1, "add a database")),
+      Story.turnStarts(t1, /add a database/),
+      Story.when(Thread.queue(t1, "worker three", { createdBy: "agent", creationSource: "mcp" })),
+      Story.when(Thread.queue(t1, "then commit")),
+      Story.emit(
+        Provider.userInputRequest(t1, { id: "q-third", questions: [question("db", "Postgres?")] }),
+      ),
+      requestIs("q-third", "pending", "live"),
+    );
+  });
+
   it.effect.each(["provider_error", "usage_limit"] as const)(
     "holds a queued message after a %s failure until resumed or reset passes",
     (failureClass) => {

@@ -8390,11 +8390,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      // User steers unblock a waiting `request_secret` call; background wakes and scheduled runs leave the card open.
+      // User steers unblock a waiting `request_secret` call; background wakes, scheduled runs and
+      // answers to an earlier question leave the card open.
       if (
         steerCarriesSelection &&
         input.createdBy === "user" &&
-        input.scheduledTaskId === undefined
+        input.scheduledTaskId === undefined &&
+        !input.messageId.startsWith("async-answer:")
       ) {
         yield* dismissPendingSecretRequests({
           command: input.command,
