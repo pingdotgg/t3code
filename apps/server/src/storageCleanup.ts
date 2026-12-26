@@ -1861,22 +1861,32 @@ const make = Effect.gen(function* () {
     // Keys are only compared, never opened, so they take pathKey's Windows case folding.
     const canonicalPaths = new Map<string, string>();
     const missingPaths = new Set<string>();
-    const canonical = Effect.fnUntraced(function* (target: string) {
-      if (isWslSharePath(target)) return pathKey(target);
-      const resolved = path.resolve(target);
-      const cached = canonicalPaths.get(resolved);
-      if (cached !== undefined) return cached;
-      const realPath = yield* realPathIfPresent(resolved, realPathOnDisk);
-      if (realPath === null) missingPaths.add(resolved);
-      const key = pathKey(realPath ?? resolved);
-      canonicalPaths.set(resolved, key);
-      return key;
-    });
+    const canonical: (target: string) => Effect.Effect<string> = Effect.fnUntraced(
+      function* (target) {
+        if (isWslSharePath(target)) return pathKey(target);
+        const resolved = path.resolve(target);
+        const cached = canonicalPaths.get(resolved);
+        if (cached !== undefined) return cached;
+        const realPath = yield* realPathIfPresent(resolved, realPathOnDisk);
+        let key = pathKey(realPath ?? resolved);
+        if (realPath === null) {
+          // Threads, terminals and sessions outlive their folder, so its parent places it on disk.
+          // A disconnected Windows drive has no parent.
+          const parent = path.dirname(resolved);
+          if (parent !== resolved)
+            key = pathKey(path.join(yield* canonical(parent), path.basename(resolved)));
+          canonicalPaths.set(key, key);
+          missingPaths.add(resolved).add(key);
+        }
+        canonicalPaths.set(resolved, key);
+        return key;
+      },
+    );
     // A path inside the folder that is gone or links elsewhere has no spelling on disk to compare,
     // so on macOS keep the adapter's spelling too, always last.
     const spellings = Effect.fnUntraced(function* (target: string) {
       const key = yield* canonical(target);
-      if (platform !== "darwin" || key === target) return [target, key];
+      if (platform !== "darwin" || key === target || missingPaths.has(target)) return [target, key];
       return [target, key, yield* fs.realPath(target).pipe(Effect.orElseSucceed(() => target))];
     });
     // Restoring a scratch folder compares the adapter's spelling, so only that one counts here.
@@ -1941,7 +1951,7 @@ const make = Effect.gen(function* () {
       defaultBranches.set(defaultBranchKey, branch);
       return branch;
     });
-    // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
+    // A cwd behind a removed link cannot be resolved, so stored spellings are compared too.
     const occupiesKey = (
       worktreeKeys: ReadonlyArray<string>,
       targetKey: string,

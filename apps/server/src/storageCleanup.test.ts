@@ -3222,6 +3222,21 @@ describe("storage cleanup reports and local file policies", () => {
         }),
       ),
   );
+  it.live("keeps a worktree for a terminal in a deleted subfolder behind a symlink", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree, config, openTerminal } = yield* cleanupFixture();
+        const linkedParent = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-link-" })}/worktrees`;
+        yield* fs.symlink(config.worktreesDir, linkedParent);
+        yield* openTerminal({ cwd: `${linkedParent}/feature/deleted`, worktreePath: null });
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Open terminal",
+        });
+        expect(yield* fs.exists(worktree)).toBe(true);
+      }),
+    ),
+  );
   // An agent can write this manifest. Statting its store sent the Windows
   // user's NTLM credentials to attacker.test during a background sweep.
   it.live.each([
