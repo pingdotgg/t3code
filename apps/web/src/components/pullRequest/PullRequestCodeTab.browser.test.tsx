@@ -1,6 +1,7 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestDetailView, PullRequestDiffResult } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { cloneElement } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -32,7 +33,7 @@ const diffAtoms = await vi.hoisted(async () => {
     nextCursor: null,
   };
   const pagedDiffAtom = Atom.family((shortPages: boolean) => {
-    const pages: Record<string, PullRequestDiffResult> = {
+    const pages = (): Record<string, PullRequestDiffResult> => ({
       first: {
         patch: Array.from({ length: shortPages ? 2 : 40 }, (_, index) =>
           filePatch(index === 1 ? "early-1.test.ts" : `early-${index}.ts`),
@@ -41,12 +42,18 @@ const diffAtoms = await vi.hoisted(async () => {
         nextCursor: "page-2",
       },
       "page-2": {
-        patch: (shortPages ? filePatch("late.ts") : "") + filePatch("late.test.ts"),
+        patch:
+          (shortPages ? filePatch("late.ts") : "") +
+          filePatch("late.test.ts") +
+          (mocks.refreshed ? filePatch("later.ts") : ""),
         truncated: false,
         nextCursor: null,
       },
-    };
-    return Atom.family((cursor: string) => Atom.make(AsyncResult.success(pages[cursor]!)));
+    });
+    return Atom.family((cursor: string) =>
+      // Cached while no page reads it, as the environment query is.
+      Atom.make(() => AsyncResult.success(pages()[cursor]!)).pipe(Atom.keepAlive),
+    );
   });
   return {
     // An environment query whose refetch returns equal content hands back the previous value
@@ -304,6 +311,20 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
     .element(screen.getByText("This pull request has no file changes."))
     .not.toBeInTheDocument();
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+});
+
+it("shows a push to a later diff page after a turn leaves the first page unchanged", async () => {
+  const { tab } = setup({ paged: true });
+  mocks.shortPages = true;
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await expect.element(screen.getByText("late.test.ts", { exact: true }).first()).toBeVisible();
+
+  mocks.refreshed = true;
+  await screen.rerender(cloneElement(tab(0), { backgroundRefreshToken: 1 }));
+
+  await expect.element(screen.getByText("later.ts", { exact: true }).first()).toBeVisible();
 });
 
 it("restores saved Viewed folds, follows cleared marks, and allows explicit expansion", async () => {

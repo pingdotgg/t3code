@@ -6292,6 +6292,7 @@
   "c9ad21889a59a7f5": "此差异的一部分未显示",
   "8a52f98a7c002b34": "请基于完整更改添加行内评论",
   "e92e5e418cebaf3e": "差异选项",
+  "f331876888701ae1": "无法刷新此差异。",
   "e6aa7d6cb8c10fb1": ["正在加载 ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 差异..."],
   "7c7b5c33688f7dbc": ["此 ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], " 没有文件更改。"],
   "3d254f51c3c13c52": "此提交没有文件更改。",

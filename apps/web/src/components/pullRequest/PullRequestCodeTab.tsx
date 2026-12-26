@@ -51,7 +51,7 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
 } from "lucide-react";
-import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
@@ -226,6 +226,37 @@ interface DiffSlice {
 }
 
 const NO_SLICES: ReadonlyArray<DiffSlice> = [];
+
+function toDiffSlice(source: PullRequestDiffResult, cursor: string | null): DiffSlice {
+  return {
+    source,
+    cursor,
+    patch: source.patch,
+    truncated: source.truncated,
+    nextCursor: source.nextCursor,
+    omittedFileStats: source.omittedFileStats ?? [],
+  };
+}
+
+function isSameSlice(left: DiffSlice, right: DiffSlice) {
+  return (
+    left.cursor === right.cursor &&
+    left.patch === right.patch &&
+    left.truncated === right.truncated &&
+    left.nextCursor === right.nextCursor &&
+    left.source.withheldFilesReadable === right.source.withheldFilesReadable &&
+    left.omittedFileStats.length === right.omittedFileStats.length &&
+    left.omittedFileStats.every((file, index) => {
+      const other = right.omittedFileStats[index];
+      return (
+        other !== undefined &&
+        other.path === file.path &&
+        other.additions === file.additions &&
+        other.deletions === file.deletions
+      );
+    })
+  );
+}
 
 // Query results outlive the panel's slices, so their parses survive closing and reopening
 // without retaining anything beyond the query cache's lifetime.
@@ -564,7 +595,9 @@ function PullRequestCodeTab({
     readonly key: string;
     readonly cursor: string | null;
     readonly slices: ReadonlyArray<DiffSlice>;
-  }>({ key: "", cursor: null, slices: NO_SLICES });
+    /** Pages a refresh has read again so far; they replace `slices` together. */
+    readonly reread: ReadonlyArray<DiffSlice> | null;
+  }>({ key: "", cursor: null, slices: NO_SLICES, reread: null });
 
   const referenceKey = pullRequestReviewKey(reference);
   // A commit opened from the timeline or left selected across a force-push may no longer be
@@ -602,30 +635,81 @@ function PullRequestCodeTab({
     setFoldsState(foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS);
     setVisibleCommitCount(COMMIT_PAGE_SIZE);
     setOrphansOpen(false);
-    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
+    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES, reread: null });
   }
 
   const loadedSlices = sliceState.key === scopeKey ? sliceState.slices : NO_SLICES;
   const cursor = sliceState.key === scopeKey ? sliceState.cursor : null;
-  const diffQuery = useEnvironmentQuery(
+  const reread = sliceState.key === scopeKey ? sliceState.reread : null;
+  const diffPage = (pageCursor: string | null) =>
     pullRequestEnvironment.diff({
       environmentId,
       input: {
         ...reference,
-        ...(cursor === null ? {} : { cursor }),
+        ...(pageCursor === null ? {} : { cursor: pageCursor }),
         ...(commit === null ? {} : { commit }),
       },
-    }),
-    messages,
-  );
+    });
+  const diffQuery = useEnvironmentQuery(diffPage(cursor), messages);
   const [appliedPage, setAppliedPage] = useState<{
     readonly data: typeof diffQuery.data;
     readonly cursor: string | null;
     readonly scopeKey: string;
   } | null>(null);
   const data = diffQuery.data;
-  if (
-    data !== null &&
+  const page = data === null ? null : toDiffSlice(data, cursor);
+  const atomRegistry = useContext(RegistryContext);
+  // Pages past the loaded ones may be cached from before a refresh and must be read again.
+  const [refreshedScopeKeys, setRefreshedScopeKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  if (reread !== null) {
+    if (!diffQuery.isPending && diffQuery.error !== null) {
+      // Show the pages read so far, so the footer offers a retry for the one that failed.
+      if (reread.length > 0) {
+        setSliceState((previous) =>
+          previous.reread === reread ? { ...previous, slices: reread, reread: null } : previous,
+        );
+      }
+    } else if (!diffQuery.isPending && page !== null) {
+      const pages = [...reread];
+      let last = page;
+      let done = false;
+      // One update for every settled page: an update per page trips React's re-render limit.
+      while (true) {
+        const read = last;
+        // An unchanged page keeps its identity, and with it the parsed diff.
+        pages.push(loadedSlices.find((slice) => isSameSlice(slice, read)) ?? read);
+        done = read.nextCursor === null || pages.length >= loadedSlices.length;
+        if (done) break;
+        const next = atomRegistry.get(diffPage(read.nextCursor));
+        if (next._tag !== "Success" || next.waiting) break;
+        last = toDiffSlice(next.value, read.nextCursor);
+      }
+      const { source, cursor: lastCursor, nextCursor: unreadCursor } = last;
+      const unchanged =
+        pages.length === loadedSlices.length &&
+        pages.every((slice, index) => slice === loadedSlices[index]);
+      setAppliedPage({ data: source, cursor: lastCursor, scopeKey });
+      setSliceState((previous) =>
+        // A newer refresh starts its own list.
+        previous.reread !== reread
+          ? previous
+          : done
+            ? {
+                ...previous,
+                cursor: lastCursor,
+                slices: unchanged ? previous.slices : pages,
+                reread: null,
+              }
+            : { ...previous, cursor: unreadCursor, reread: pages },
+      );
+    }
+  } else if (
+    page !== null &&
+    // A later page still carries its old patch while a refresh reads it, and if that fails.
+    (cursor === null ||
+      (diffQuery.error === null && !(diffQuery.isPending && refreshedScopeKeys.has(scopeKey)))) &&
     (appliedPage?.data !== data ||
       appliedPage.cursor !== cursor ||
       appliedPage.scopeKey !== scopeKey)
@@ -633,48 +717,18 @@ function PullRequestCodeTab({
     setAppliedPage({ data, cursor, scopeKey });
     setSliceState((previous) => {
       const slices = previous.key === scopeKey ? previous.slices : NO_SLICES;
-      const next = {
-        source: data,
-        cursor,
-        patch: data.patch,
-        truncated: data.truncated,
-        nextCursor: data.nextCursor,
-        omittedFileStats: data.omittedFileStats ?? [],
-      };
-      const index = slices.findIndex((slice) => slice.cursor === cursor);
-      if (index === -1) {
-        return { key: scopeKey, cursor, slices: [...slices, next] };
+      const existing = slices.find((slice) => slice.cursor === cursor);
+      if (existing === undefined) {
+        return { key: scopeKey, cursor, slices: [...slices, page], reread: null };
       }
-      const existing = slices[index];
-      if (
-        existing !== undefined &&
-        existing.patch === next.patch &&
-        existing.truncated === next.truncated &&
-        existing.nextCursor === next.nextCursor &&
-        existing.source.withheldFilesReadable === next.source.withheldFilesReadable &&
-        existing.omittedFileStats.length === next.omittedFileStats.length &&
-        existing.omittedFileStats.every((file, index) => {
-          const refreshed = next.omittedFileStats[index];
-          return (
-            refreshed !== undefined &&
-            refreshed.path === file.path &&
-            refreshed.additions === file.additions &&
-            refreshed.deletions === file.deletions
-          );
-        })
-      ) {
-        return previous;
-      }
-      // Drop later slices when replacing a changed page; their cursors target the old diff.
-      return { key: scopeKey, cursor, slices: [...slices.slice(0, index), next] };
+      if (isSameSlice(existing, page)) return previous;
+      // Later slices belong to the old diff, as do earlier ones when another reader of these
+      // queries refreshed this page.
+      return cursor === null
+        ? { key: scopeKey, cursor, slices: [page], reread: null }
+        : { key: scopeKey, cursor: null, slices, reread: [] };
     });
   }
-  const refreshFirstDiffPage = useAtomRefresh(
-    pullRequestEnvironment.diff({
-      environmentId,
-      input: { ...reference, ...(commit === null ? {} : { commit }) },
-    }),
-  );
   const pendingComments = usePendingReviewComments(reference);
   const addComment = usePullRequestReviewStore((store) => store.addComment);
   const removeComment = usePullRequestReviewStore((store) => store.removeComment);
@@ -713,36 +767,29 @@ function PullRequestCodeTab({
   }>({ scope: "", paths: NO_PATHS, shownKeys: new Map() });
   const withheldPaths = withheldLoads.scope === scopeKey ? withheldLoads.paths : NO_PATHS;
   const withheldInput = { ...reference, ...(commit === null ? {} : { commit }) };
-  const atomRegistry = useContext(RegistryContext);
   const withheldFileDiff = (path: string) =>
     pullRequestEnvironment.diff({ environmentId, input: { ...withheldInput, path } });
-  const refreshWithheldFiles = useEffectEvent(() => {
+  const refreshDiff = useEffectEvent(() => {
+    // Keeping slices mounted preserves scroll while every one of them is read again.
+    setSliceState({ key: scopeKey, cursor: null, slices: loadedSlices, reread: [] });
+    setRefreshedScopeKeys((keys) => (keys.has(scopeKey) ? keys : new Set(keys).add(scopeKey)));
+    for (const pageCursor of new Set([null, cursor, ...loadedSlices.map((slice) => slice.cursor)]))
+      atomRegistry.refresh(diffPage(pageCursor));
     for (const path of withheldPaths) atomRegistry.refresh(withheldFileDiff(path));
+    refreshFilesViewed();
   });
-  const appliedRefreshToken = useRef(refreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token clears loaded slices and refetches the first diff page and viewed files
+  const appliedRefresh = useRef({ refreshToken, backgroundRefreshToken });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new refresh token refetches the loaded diff pages and viewed files
   useEffect(() => {
-    if (appliedRefreshToken.current === refreshToken) return;
-    appliedRefreshToken.current = refreshToken;
-    setSliceState({ key: scopeKey, cursor: null, slices: NO_SLICES });
-    // An equal refetch keeps the answer's identity, so the emptied slices refill only if the
-    // applied page is forgotten too.
-    setAppliedPage(null);
-    refreshFirstDiffPage();
-    refreshWithheldFiles();
-    refreshFilesViewed();
-  }, [refreshToken, scopeKey, refreshFirstDiffPage, refreshFilesViewed]);
-  const appliedBackgroundRefreshToken = useRef(backgroundRefreshToken);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a background refresh token refetches the first diff page and viewed files while keeping slices
-  useEffect(() => {
-    if (appliedBackgroundRefreshToken.current === backgroundRefreshToken) return;
-    appliedBackgroundRefreshToken.current = backgroundRefreshToken;
-    // Keeping slices mounted preserves scroll; the page merge invalidates changed pages.
-    setSliceState((previous) => ({ ...previous, cursor: null }));
-    refreshFirstDiffPage();
-    refreshWithheldFiles();
-    refreshFilesViewed();
-  }, [backgroundRefreshToken, refreshFirstDiffPage, refreshFilesViewed]);
+    const applied = appliedRefresh.current;
+    if (
+      applied.refreshToken === refreshToken &&
+      applied.backgroundRefreshToken === backgroundRefreshToken
+    )
+      return;
+    appliedRefresh.current = { refreshToken, backgroundRefreshToken };
+    refreshDiff();
+  }, [refreshToken, backgroundRefreshToken]);
 
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);
@@ -1109,6 +1156,7 @@ function PullRequestCodeTab({
     diffQuery.error === null;
   const loadNextSlice = () => {
     if (nextCursor === null) return;
+    if (refreshedScopeKeys.has(scopeKey)) atomRegistry.refresh(diffPage(nextCursor));
     setSliceState((previous) => ({ ...previous, cursor: nextCursor }));
   };
   const codeViewScroll = useCodeViewScrollRestore(
@@ -2014,9 +2062,28 @@ function PullRequestCodeTab({
     revealLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries the reveal as diff pages and viewer items arrive
   }, [revealUrl, pendingLinkPath, canLoadNextSlice, items]);
+  const refreshFailure =
+    reread === null || diffQuery.error === null || loadedSlices.length === 0 ? null : (
+      <div
+        role="alert"
+        className="flex shrink-0 items-center gap-2 bg-warning/8 px-3 py-2 text-xs text-warning-foreground"
+      >
+        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+        <span>{gt`Couldn't refresh this diff.`}</span>
+        <Button
+          size="micro"
+          variant="warning-outline"
+          disabled={diffQuery.isPending}
+          onClick={() => diffQuery.refresh()}
+        >
+          {gt`Retry`}
+        </Button>
+      </div>
+    );
   const withToolbar = (body: ReactNode) => (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
+      {refreshFailure}
       {/* Keyed so the diff replaces this node: a reused one keeps focus without its tabIndex. */}
       <div
         key="status"
@@ -2104,6 +2171,7 @@ function PullRequestCodeTab({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
+      {refreshFailure}
       {orphanFiles.size > 0 ? (
         <div className="shrink-0 border-b border-border/60">
           <Collapsible open={orphansOpen} onOpenChange={setOrphansOpen}>

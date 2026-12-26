@@ -7168,6 +7168,7 @@
   "c9ad21889a59a7f5": "Parte deste diff não foi mostrada",
   "8a52f98a7c002b34": "Os comentários de linha são escritos a partir da alteração inteira",
   "e92e5e418cebaf3e": "Opções do diff",
+  "f331876888701ae1": "Não foi possível atualizar este diff.",
   "e6aa7d6cb8c10fb1": ["Carregando o diff ", ["term", "select", { "cr": "da solicitação de alteração", "mr": "do merge request", "other": "do pull request" }], "..."],
   "7c7b5c33688f7dbc": [["term", "select", { "cr": "Esta solicitação de alteração", "mr": "Este merge request", "other": "Este pull request" }], " não tem alterações em arquivos."],
   "3d254f51c3c13c52": "Este commit não tem alterações de arquivos.",

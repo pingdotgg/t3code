@@ -6963,6 +6963,7 @@
   "c9ad21889a59a7f5": "En del av den här diffen visades inte",
   "8a52f98a7c002b34": "Radkommentarer skrivs utifrån hela ändringen",
   "e92e5e418cebaf3e": "Diff-alternativ",
+  "f331876888701ae1": "Det gick inte att uppdatera den här diffen.",
   "e6aa7d6cb8c10fb1": ["Läser in diff för ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }], "..."],
   "7c7b5c33688f7dbc": ["Den här ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }], " har inga filändringar."],
   "3d254f51c3c13c52": "Den här commiten har inga filändringar.",
