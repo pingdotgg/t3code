@@ -27,6 +27,7 @@ import { environmentSession } from "./server.ts";
 export type { AssetUrlState };
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
+const NO_SESSION_GENERATION_ATOM = Atom.make(0);
 const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
 
@@ -148,8 +149,11 @@ export function useUnloadedAssetUrl(url: string | null) {
 }
 
 /** Runs `onSession` each time the environment has connected again. */
-export function useNewSession(environmentId: EnvironmentId, onSession: () => void) {
-  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
+export function useNewSession(environmentId: EnvironmentId | null, onSession: () => void) {
+  const sessionGeneration =
+    environmentId === null
+      ? NO_SESSION_GENERATION_ATOM
+      : environmentCatalog.sessionGenerationAtom(environmentId);
   // A listener alone does not compute the atom, so nothing would follow the connection.
   useAtomMount(sessionGeneration);
   useAtomSubscribe(sessionGeneration, onSession);

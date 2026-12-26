@@ -308,6 +308,31 @@ export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
+/** Asks the server to append `HTML_DOCUMENT_END_SCRIPT`; needs the `htmlDocumentEnd` capability. */
+export const HTML_DOCUMENT_END_PARAM = "t3-document-end";
+
+const DOCUMENT_END_METHOD = "t3/notifications/document-end";
+
+/**
+ * Appended after a page, so it runs only once the whole document has arrived. A frame's `load`
+ * cannot tell: it also fires for the error page of a cut download, and waits for every image.
+ */
+export const HTML_DOCUMENT_END_SCRIPT = `<script>if(window.parent!==window)window.parent.postMessage(${JSON.stringify({ jsonrpc: "2.0", method: DOCUMENT_END_METHOD })},"*")</script>`;
+
+export function isHtmlDocumentEnd(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as Record<string, unknown>).jsonrpc === "2.0" &&
+    (data as Record<string, unknown>).method === DOCUMENT_END_METHOD
+  );
+}
+
+export const htmlDocumentEndUrl = (url: string) =>
+  `${url}${url.includes("?") ? "&" : "?"}${HTML_DOCUMENT_END_PARAM}=1`;
+
+export const reportsHtmlDocumentEnd = (url: string) => url.includes(`${HTML_DOCUMENT_END_PARAM}=`);
+
 export function readHtmlRenderContentSize(data: unknown) {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
@@ -554,6 +579,16 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
+
+/** What `HTML_RENDER_NATIVE_LOADED_SCRIPT` posts. */
+export const HTML_RENDER_NATIVE_LOADED_MESSAGE = "t3-html-render-loaded";
+
+/**
+ * Tells a native WebView that the whole document has arrived. Android also ends a load when the
+ * page changes its own address, which every render does at its start, and the page's `load` event
+ * can wait forever for an outside image.
+ */
+export const HTML_RENDER_NATIVE_LOADED_SCRIPT = `(function(){function done(){window.ReactNativeWebView.postMessage(${JSON.stringify(HTML_RENDER_NATIVE_LOADED_MESSAGE)});}if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",done,{once:true});else done();})();true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

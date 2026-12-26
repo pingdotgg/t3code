@@ -269,6 +269,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Answers `server.getWrappedHistory`. */
   wrappedHistory: Schema.optionalKey(Schema.Boolean),
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
+  /** Tells the frame's host when an HTML asset asked for with `t3-document-end` has fully arrived. */
+  htmlDocumentEnd: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
   /** Honors the `agentFeedback` setting; older servers drop it, so hide its switch where absent. */

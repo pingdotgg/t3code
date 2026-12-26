@@ -1,3 +1,5 @@
+import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -7,9 +9,11 @@ import {
   HTML_RENDER_FULLSCREEN_PARAM,
   HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_SELECTION_PARAM,
+  htmlDocumentEndUrl,
   htmlRenderFileName,
   htmlRenderFitHeight,
   type HtmlRenderReference,
+  reportsHtmlDocumentEnd,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
@@ -18,6 +22,8 @@ import { type ComponentProps, useEffect, useState } from "react";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
+import { environmentCatalog } from "~/connection/catalog";
+import { readEnvironmentReportsHtmlDocumentEnd } from "~/state/entities";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -28,6 +34,14 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
+
+/** A page's URL that tells when all of it has arrived, where the server can. */
+const pageUrl = (environmentId: EnvironmentId, url: string) =>
+  readEnvironmentReportsHtmlDocumentEnd(environmentId) ? htmlDocumentEndUrl(url) : url;
+
+/** A new try, only of a page that can tell it is unfinished. */
+const retryUrl = (url: string, attempt: number) =>
+  reportsHtmlDocumentEnd(url) ? pageAttemptUrl(url, attempt) : url;
 
 function previewSrc(url: string, fullscreen: boolean) {
   const src = new URL(url, window.location.href);
@@ -48,11 +62,26 @@ function ExpandedHtmlRender(
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
-    setPage({ src: previewSrc(assetUrl.url, true), reconnects });
+    setPage({
+      src: retryUrl(previewSrc(pageUrl(environmentId, assetUrl.url), true), reconnects),
+      reconnects,
+    });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
   );
+}
+
+/** Mounted only for a page that is unfinished: a thread can show many that need not follow the connection. */
+function NewSessionListener(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSession: () => void;
+}) {
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(props.environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  useAtomMount(sessionGeneration);
+  useAtomSubscribe(sessionGeneration, props.onSession);
+  return null;
 }
 
 export function HtmlRenderFrame(props: {
@@ -85,13 +114,16 @@ export function HtmlRenderFrame(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
   };
-  // The frame keeps the first URL it loads, so later mints do not reload the page.
+  // The frame keeps the first URL it loads, so later mints do not reload the page. One that is
+  // unfinished when the environment has connected again takes the URL from then.
   const [loaded, setLoaded] = useState<{ src: string; expiresAt: number } | null>(null);
   const assetUrl = useLongLivedAssetUrl(loaded === null ? props.environmentId : null, resource);
   if (loaded === null && assetUrl._tag === "Success") {
-    setLoaded({ src: assetUrl.url, expiresAt: assetUrl.expiresAt });
+    setLoaded({ src: pageUrl(props.environmentId, assetUrl.url), expiresAt: assetUrl.expiresAt });
   }
-  const src = loaded?.src ?? null;
+  const [attempt, setAttempt] = useState(0);
+  const [isComplete, setIsComplete] = useState(false);
+  const src = loaded === null ? null : retryUrl(loaded.src, attempt);
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
@@ -110,7 +142,17 @@ export function HtmlRenderFrame(props: {
     <div ref={observeBox} className="group/html-render relative" style={{ height }}>
       {src !== null ? (
         <>
+          {isComplete || !reportsHtmlDocumentEnd(src) ? null : (
+            <NewSessionListener
+              environmentId={props.environmentId}
+              onSession={() => {
+                setLoaded(null);
+                setAttempt((value) => value + 1);
+              }}
+            />
+          )}
           <HtmlRenderDocument
+            key={src}
             src={previewSrc(src, false)}
             title={title}
             threadRef={props.threadRef}
@@ -119,6 +161,7 @@ export function HtmlRenderFrame(props: {
             className="block size-full"
             containScroll
             awaitingHeight={knownHeight === undefined}
+            onComplete={() => setIsComplete(true)}
             onContentHeight={(displayHeight, measured) => {
               // A held page asks for more than it gets, so its height would reopen it taller.
               const held = displayHeight < clampHtmlRenderFitHeight(measured.height);
@@ -142,7 +185,10 @@ export function HtmlRenderFrame(props: {
                     const url =
                       loaded !== null && loaded.expiresAt - Date.now() > MIN_URL_LIFE_MS
                         ? src
-                        : await refresh().catch(() => null);
+                        : await refresh().then(
+                            (next) => next && pageUrl(props.environmentId, next),
+                            () => null,
+                          );
                     if (url !== null) {
                       setExpandedSrc(previewSrc(url, true));
                     } else
@@ -164,18 +210,6 @@ export function HtmlRenderFrame(props: {
               <Maximize2Icon className="size-3.5" />
             </SharedTooltipTrigger>
           </div>
-          {expandedSrc !== null ? (
-            <ExpandedHtmlRender
-              environmentId={props.environmentId}
-              resource={resource}
-              src={expandedSrc}
-              htmlRender={props.htmlRender}
-              threadRef={props.threadRef}
-              onAskInSideChat={props.onAskInSideChat}
-              onCite={props.onCite}
-              onClose={() => setExpandedSrc(null)}
-            />
-          ) : null}
         </>
       ) : failed ? (
         <p className="flex size-full items-center justify-center text-muted-foreground text-xs">
@@ -183,6 +217,18 @@ export function HtmlRenderFrame(props: {
             Unable to load <Var>{title}</Var>
           </T>
         </p>
+      ) : null}
+      {expandedSrc !== null ? (
+        <ExpandedHtmlRender
+          environmentId={props.environmentId}
+          resource={resource}
+          src={expandedSrc}
+          htmlRender={props.htmlRender}
+          threadRef={props.threadRef}
+          onAskInSideChat={props.onAskInSideChat}
+          onCite={props.onCite}
+          onClose={() => setExpandedSrc(null)}
+        />
       ) : null}
     </div>
   );

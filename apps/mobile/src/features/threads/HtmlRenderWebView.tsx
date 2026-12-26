@@ -5,8 +5,11 @@ import {
 } from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_LOADED_MESSAGE,
+  HTML_RENDER_NATIVE_LOADED_SCRIPT,
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
@@ -200,6 +203,7 @@ export function HtmlRenderWebView(props: {
         }}
         onLoadStart={cutLoad.handleLoadStart}
         onLoadProgress={cutLoad.handleLoadProgress}
+        // A page behind another screen posts nothing on Android until it shows again.
         onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
         onLoadEnd={() => {
           cutLoad.handleLoadEnd();
@@ -212,11 +216,16 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
+          HTML_RENDER_NATIVE_LOADED_SCRIPT +
           (props.nested ? OVERFLOW_SCRIPT : "") +
           HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
           HTML_RENDER_NATIVE_SELECTION_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
+          if (event.nativeEvent.data === HTML_RENDER_NATIVE_LOADED_MESSAGE) {
+            props.onLoad?.();
+            return;
+          }
           const message = parseMessage(event.nativeEvent.data);
           const image = imagePreviewSource(message);
           if (image !== null) {
@@ -274,7 +283,10 @@ export function HtmlRenderWebView(props: {
   );
 }
 
-/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+/**
+ * Mounted only for a page that is unfinished: a thread can show many that need not follow the
+ * connection. Android sets no time limit, so a load over a connection that went silent never fails.
+ */
 function NewSessionListener(props: {
   readonly environmentId: EnvironmentId;
   readonly onSession: () => void;
@@ -310,6 +322,7 @@ export function ThreadHtmlRender(props: {
   const [uri, setUri] = useState<string | null>(null);
   if (uri === null && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
   const handleLoadError = () => {
@@ -319,6 +332,7 @@ export function ThreadHtmlRender(props: {
     }
     retried.current = true;
     void refresh().then((next) => {
+      setLoaded(false);
       setFailed(next === null);
       if (next === null) return;
       if (next !== uri) setUri(next);
@@ -363,37 +377,36 @@ export function ThreadHtmlRender(props: {
         ) : null}
       </View>
       <View style={{ height }}>
+        {uri !== null && (failed || !loaded) ? (
+          <NewSessionListener
+            environmentId={props.environmentId}
+            onSession={() => {
+              retried.current = false;
+              handleLoadError();
+            }}
+          />
+        ) : null}
         {uri !== null && !failed ? (
           <HtmlRenderWebView
             key={`${uri}:${attempt}`}
-            uri={uri}
+            uri={pageAttemptUrl(uri, attempt)}
             title={title}
             onCite={props.onCite}
             nested
+            onLoad={() => setLoaded(true)}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
-          <>
-            {failed ? (
-              <NewSessionListener
-                environmentId={props.environmentId}
-                onSession={() => {
-                  retried.current = false;
-                  handleLoadError();
-                }}
-              />
-            ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Reload ${{ title }}`}
-              className="flex-1 items-center justify-center"
-              onPress={reload}
-            >
-              <Text className="text-sm text-foreground-muted">
-                <T>Page unavailable</T>
-              </Text>
-            </Pressable>
-          </>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Reload ${{ title }}`}
+            className="flex-1 items-center justify-center"
+            onPress={reload}
+          >
+            <Text className="text-sm text-foreground-muted">
+              <T>Page unavailable</T>
+            </Text>
+          </Pressable>
         ) : (
           <View className="flex-1 items-center justify-center">
             <AppActivityIndicator />

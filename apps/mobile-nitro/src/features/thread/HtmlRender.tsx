@@ -3,11 +3,14 @@ import {
   htmlRenderCitation,
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
+  HTML_RENDER_NATIVE_LOADED_MESSAGE,
+  HTML_RENDER_NATIVE_LOADED_SCRIPT,
   HTML_RENDER_NATIVE_SELECTION_SCRIPT,
   readHtmlRenderSelection,
   htmlRenderFileName,
@@ -143,7 +146,11 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        injectedScript={(props.nested ? OVERFLOW_SCRIPT : "") + HTML_RENDER_NATIVE_SELECTION_SCRIPT}
+        injectedScript={
+          HTML_RENDER_NATIVE_LOADED_SCRIPT +
+          (props.nested ? OVERFLOW_SCRIPT : "") +
+          HTML_RENDER_NATIVE_SELECTION_SCRIPT
+        }
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -152,13 +159,13 @@ function HtmlRenderFrame(props: {
         }}
         onLoadEnd={() => {
           setLoaded(true);
-          props.onLoad();
           shownTheme.current = theme;
           if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
         }}
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
+          if (data === HTML_RENDER_NATIVE_LOADED_MESSAGE) return props.onLoad();
           const message = parseMessage(data);
           const selection = readHtmlRenderSelection(message);
           if (selection !== undefined) setSelected(selection?.text ?? "");
@@ -234,7 +241,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
-  const loaded = useRef(false);
+  const [loaded, setLoaded] = useState(false);
   const handleLoadError = () => {
     if (retried.current) {
       setFailed(true);
@@ -242,7 +249,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     }
     retried.current = true;
     void refreshAssetUrl(environmentId, resource).then((next) => {
-      loaded.current = false;
+      setLoaded(false);
       setFailed(next === null);
       if (next === null) return;
       if (next !== uri) setUri(next);
@@ -257,16 +264,14 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     }
   };
   return {
-    uri: failed ? null : uri,
+    uri: failed || uri === null ? null : pageAttemptUrl(uri, attempt),
     key: `${uri}:${attempt}`,
     failed: failed || (uri === null && asset._tag === "Failure"),
-    handleLoad: () => {
-      loaded.current = true;
-    },
+    /** Whether a new session should load the page again. */
+    isUnfinished: uri !== null && (failed || !loaded),
+    handleLoad: () => setLoaded(true),
     handleLoadError,
-    /** Loads a page again that failed or has not finished. */
     handleNewSession: () => {
-      if (uri === null || (loaded.current && !failed)) return;
       retried.current = false;
       handleLoadError();
     },
@@ -274,7 +279,10 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
   };
 }
 
-/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+/**
+ * Mounted only for a page that is unfinished: a thread can show many that need not follow the
+ * connection. Android sets no time limit, so a load over a connection that went silent never fails.
+ */
 function NewSessionListener(props: {
   readonly environmentId: EnvironmentId;
   readonly onSession: () => void;
@@ -354,6 +362,12 @@ export function TimelineHtmlRender(props: {
         ) : null}
       </View>
       <View layout={{ height }}>
+        {page.isUnfinished ? (
+          <NewSessionListener
+            environmentId={props.environmentId}
+            onSession={page.handleNewSession}
+          />
+        ) : null}
         {page.uri !== null ? (
           <HtmlRenderFrame
             key={page.key}
@@ -372,13 +386,7 @@ export function TimelineHtmlRender(props: {
             onLoadError={page.handleLoadError}
           />
         ) : page.failed ? (
-          <>
-            <NewSessionListener
-              environmentId={props.environmentId}
-              onSession={page.handleNewSession}
-            />
-            <PageUnavailable onReload={page.reload} />
-          </>
+          <PageUnavailable onReload={page.reload} />
         ) : (
           <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
             <ActivityIndicator />
@@ -397,10 +405,14 @@ export function HtmlRenderScreen() {
   const locked = useComposerQuoteLocked(params);
   const resource = htmlRenderResource(params.attachmentId, params.title);
   const page = useHtmlRenderPage(params.environmentId, resource);
-  // Android sets no time limit, so a load over a connection that went silent never fails.
-  useNewSession(params.environmentId, page.handleNewSession);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      {page.isUnfinished ? (
+        <NewSessionListener
+          environmentId={params.environmentId}
+          onSession={page.handleNewSession}
+        />
+      ) : null}
       {page.uri !== null ? (
         <HtmlRenderFrame
           key={page.key}

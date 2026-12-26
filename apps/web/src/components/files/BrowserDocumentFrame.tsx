@@ -18,6 +18,8 @@ import {
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
+  isHtmlDocumentEnd,
+  reportsHtmlDocumentEnd,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
@@ -189,7 +191,7 @@ export function BrowserDocumentFrame(props: {
   readonly documentId?: string | undefined;
   /** Raised when the connection came back: a PDF that had not loaded by then loads from `src`. */
   readonly reconnects?: number;
-  /** An `htmlRender` page has loaded in full; other frames cannot tell. */
+  /** An HTML page has arrived in full. Other than an `htmlRender`, only an `htmlDocumentEndUrl` tells. */
   readonly onComplete?: () => void;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
@@ -221,6 +223,7 @@ export function BrowserDocumentFrame(props: {
       documentKey={key}
       src={props.src}
       title={props.title}
+      onComplete={props.onComplete}
     />
   );
 }
@@ -278,6 +281,7 @@ function FileDocument(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
+  readonly onComplete: (() => void) | undefined;
 }) {
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
     shown: { key: props.documentKey, src: props.src },
@@ -306,6 +310,11 @@ function FileDocument(props: {
       view.requestAnimationFrame(() => setFrames(showRevision(revision))),
     );
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
+    if (isHtmlDocumentEnd(event.data)) {
+      const latest = next === null ? shownFrame : nextFrame;
+      if (event.source === latest.current?.contentWindow) props.onComplete?.();
+      return;
+    }
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) {
@@ -321,8 +330,9 @@ function FileDocument(props: {
       reveal(next);
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll reports
-  useEffect(() => {
+  // Attach at commit because a fast page may have arrived before passive effects run.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the frames' scroll and arrival reports
+  useLayoutEffect(() => {
     const onMessage = (event: MessageEvent) => onFrameMessage(event);
     view.addEventListener("message", onMessage);
     return () => view.removeEventListener("message", onMessage);
@@ -383,7 +393,7 @@ export function HtmlRenderDocument(props: {
   ) => void;
   /** The frame still has an estimated height, so the page stays hidden until it reports its own. */
   readonly awaitingHeight?: boolean;
-  /** The page has reported in and finished loading, so it is not an error or cut page. */
+  /** The whole page has arrived. Without an `htmlDocumentEndUrl` that is when it has also loaded. */
   readonly onComplete?: () => void;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
@@ -417,7 +427,7 @@ export function HtmlRenderDocument(props: {
   const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || loaded);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
   const report = (step: "hasHeight" | "hasLoaded") => {
-    if (progress.current[step]) return;
+    if (progress.current[step] || reportsHtmlDocumentEnd(src)) return;
     progress.current[step] = true;
     if (progress.current.hasHeight && progress.current.hasLoaded) props.onComplete?.();
   };
@@ -519,6 +529,10 @@ export function HtmlRenderDocument(props: {
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
+    if (isHtmlDocumentEnd(event.data)) {
+      props.onComplete?.();
+      return;
+    }
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");

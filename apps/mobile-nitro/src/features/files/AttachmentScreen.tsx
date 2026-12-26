@@ -276,7 +276,7 @@ function AttachmentContent(props: {
           ) : viewer === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
           ) : viewer === "html" ? (
-            <HtmlFilePreview url={url} />
+            <HtmlFilePreview environmentId={props.environmentId} url={url} />
           ) : (
             <SystemFilePreview url={url} name={attachment.name} />
           )}

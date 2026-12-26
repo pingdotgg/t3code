@@ -167,6 +167,14 @@ export function retainLoadedAssetUrl(open: OpenAssetUrl, latest: string | null):
     : { url: latest, isLoaded: false };
 }
 
+/**
+ * The URL for a page's nth try at the same signed URL. Browsers and Android's web views share one
+ * download per URL, so a new try would otherwise wait for one that is stuck. The server ignores
+ * the query.
+ */
+export const pageAttemptUrl = (url: string, attempt: number) =>
+  attempt === 0 ? url : `${url}${url.includes("?") ? "&" : "?"}attempt=${attempt}`;
+
 type AssetUrlTarget = {
   readonly environmentId: EnvironmentId;
   readonly input: { readonly resource: AssetResource };

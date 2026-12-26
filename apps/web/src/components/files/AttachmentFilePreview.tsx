@@ -1,3 +1,6 @@
+import { htmlDocumentEndUrl } from "@t3tools/shared/htmlRender";
+import { readEnvironmentReportsHtmlDocumentEnd } from "~/state/entities";
+import { pageAttemptUrl } from "@t3tools/client-runtime/state/assets";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -127,6 +130,16 @@ function cancelDetachedVideo(video: HTMLVideoElement | null) {
     });
 }
 
+interface RemoteFile {
+  readonly url: string | null;
+  /** Reconnects that gave the same URL again, as an HTML attachment's can. */
+  readonly repeats: number;
+  /** The server can tell when an HTML page has arrived in full. */
+  readonly reportsEnd: boolean;
+}
+
+const NO_REMOTE_FILE: RemoteFile = { url: null, repeats: 0, reportsEnd: false };
+
 export function AttachmentFilePreview(props: {
   name: string;
   mimeType: string;
@@ -230,7 +243,7 @@ export function AttachmentFilePreview(props: {
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
-  const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
+  const [remote, setRemote] = useState<RemoteFile>(NO_REMOTE_FILE);
   const [reconnects, setReconnects] = useState(0);
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
@@ -240,13 +253,19 @@ export function AttachmentFilePreview(props: {
   const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
-  /** The request that `remoteUrl` answers. */
+  /** The request that `remote` answers. */
   const openRequest = useRef<string | null>(null);
   /** The URL whose bytes a viewer that downloads for itself has read. */
   const loadedViewerUrl = useRef<string | null>(null);
   /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
   const retriedDownload = useRef(false);
   const reauthorize = useEffectEvent(() => refresh());
+  const reportsDocumentEnd = useEffectEvent(
+    () =>
+      resource?._tag === "attachment" &&
+      props.asset !== undefined &&
+      readEnvironmentReportsHtmlDocumentEnd(props.asset.environmentId),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
@@ -272,7 +291,7 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
   }, [props.file, props.name, revision]);
-  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
+  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remote.url;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -295,7 +314,7 @@ export function AttachmentFilePreview(props: {
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
         authorizedAt.current = Date.now();
         if (target !== url) {
-          setRemoteUrl(target);
+          setRemote({ ...NO_REMOTE_FILE, url: target });
           return;
         }
       }
@@ -342,14 +361,14 @@ export function AttachmentFilePreview(props: {
   useEffect(() => {
     if (props.file) return;
     // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
-    // reconnecting loads again only what has not finished. That includes every HTML file, as only
-    // an HTML render tells when it is complete.
+    // reconnecting loads again only what has not finished. An HTML file whose server cannot tell
+    // loads again only from a new URL.
     const isOpen = openRequest.current === request;
     if (isOpen && isLoaded()) return;
     let cancelled = false;
     if (!isOpen) {
       openRequest.current = null;
-      setRemoteUrl(null);
+      setRemote(NO_REMOTE_FILE);
       setError(null);
     }
     void refresh()
@@ -362,7 +381,12 @@ export function AttachmentFilePreview(props: {
         authorizedAt.current = Date.now();
         openRequest.current = request;
         setError(null);
-        setRemoteUrl(next);
+        const reportsEnd = reportsDocumentEnd();
+        setRemote((current) => ({
+          url: next,
+          repeats: current.url === next ? current.repeats + 1 : 0,
+          reportsEnd,
+        }));
         if (isOpen) setReconnects((value) => value + 1);
       })
       .catch((cause: unknown) => {
@@ -518,7 +542,11 @@ export function AttachmentFilePreview(props: {
     </Suspense>
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
-      src={url}
+      src={
+        kind === "html" && remote.reportsEnd && !props.file
+          ? pageAttemptUrl(htmlDocumentEndUrl(url), remote.repeats)
+          : url
+      }
       title={props.name}
       pdf={kind === "pdf"}
       isLocalFile={isLocalFile}
