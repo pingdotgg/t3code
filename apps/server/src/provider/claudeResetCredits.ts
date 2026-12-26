@@ -28,8 +28,10 @@ const Config = Schema.Struct({
     Schema.Struct({
       organizationUuid: Schema.optional(Schema.String),
       accountUuid: Schema.optional(Schema.Unknown),
+      emailAddress: Schema.optional(Schema.Unknown),
     }),
   ),
+  cachedUsageUtilization: Schema.optional(Schema.Unknown),
 });
 const Grant = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(GRANT_ID)),
@@ -231,16 +233,11 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
   Effect.orElseSucceed(() => undefined),
 );
 
-export const readClaudeOauthAccount = (accountConfigPath: string) =>
-  readJson(Config, accountConfigPath).pipe(
-    Effect.map((config) => config.oauthAccount),
-    Effect.orElseSucceed(() => undefined),
-  );
+export const readClaudeAccountConfig = (accountConfigPath: string) =>
+  readJson(Config, accountConfigPath).pipe(Effect.orElseSucceed(() => undefined));
 
-export const readClaudeOrganizationId = (accountConfigPath: string) =>
-  readClaudeOauthAccount(accountConfigPath).pipe(
-    Effect.map((account) => account?.organizationUuid?.trim() || undefined),
-  );
+export const readClaudeOauthAccount = (accountConfigPath: string) =>
+  readClaudeAccountConfig(accountConfigPath).pipe(Effect.map((config) => config?.oauthAccount));
 
 export const claudeAccountConfigPath = Effect.fn("claudeAccountConfigPath")(function* (
   configDir: string | undefined,

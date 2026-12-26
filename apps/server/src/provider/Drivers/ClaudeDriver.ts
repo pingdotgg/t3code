@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
@@ -9,6 +10,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -79,6 +81,41 @@ const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CAPABILITIES_PROBE_TTL = Duration.minutes(5);
+
+const decodeCachedUsage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    accountUuid: Schema.NonEmptyString,
+    fetchedAtMs: Schema.Int.check(Schema.isGreaterThan(0)),
+    utilization: Schema.Record(Schema.String, Schema.Unknown),
+  }),
+);
+
+const CACHED_USAGE_ANSWER_MAX_AGE_MS = 90_000;
+
+type UsageAnswer = { readonly limits?: unknown; readonly model_scoped?: unknown };
+
+type UsageReading = {
+  readonly email: string;
+  readonly limits: object;
+  readonly checkedAt: string;
+};
+
+const isEmptyArray = (value: unknown) => Array.isArray(value) && value.length === 0;
+
+function repeatsUsage(earlier: UsageAnswer, reported: UsageAnswer, earlierAgeMs: number) {
+  const { limits, model_scoped: scopes, ...windows } = reported;
+  const { limits: earlierLimits, model_scoped: earlierScopes, ...earlierWindows } = earlier;
+  // A fallback read drops limits and never has an empty model_scoped. Any other answer is a saved
+  // one for about a minute only; after that, unchanged numbers are a new reading.
+  const answered = limits !== undefined || isEmptyArray(scopes);
+  if (answered && earlierAgeMs > CACHED_USAGE_ANSWER_MAX_AGE_MS) return false;
+  return (
+    NodeUtil.isDeepStrictEqual(windows, earlierWindows) &&
+    (limits === undefined || NodeUtil.isDeepStrictEqual(limits, earlierLimits)) &&
+    // Claude Code derives model_scoped from limits, so the saved copy or a fallback can lack it.
+    (scopes == null || earlierScopes == null || NodeUtil.isDeepStrictEqual(scopes, earlierScopes))
+  );
+}
 
 const withoutUsage = (capabilities: ClaudeCapabilitiesProbe): ClaudeCapabilitiesProbe => {
   const result = { ...capabilities };
@@ -235,12 +272,69 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
-    // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
-    const readOrganizationId = usageAccess.pipe(
+    // Only read Claude's sign-in file with usage access.
+    const readAccount = usageAccess.pipe(
       Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
+        allowed ? ClaudeResetCredits.readClaudeAccountConfig(accountConfigPath) : Effect.undefined,
       ),
+      Effect.map((config) => ({
+        workspaceId: config?.oauthAccount?.organizationUuid?.trim() || undefined,
+        account: config?.oauthAccount,
+        cachedUsage: config?.cachedUsageUtilization,
+      })),
     );
+    const usesSavedOAuth = (probe: ClaudeCapabilitiesProbe) =>
+      Boolean(probe.subscriptionType) &&
+      !probe.apiKeySource &&
+      !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+    const lastUsage = yield* Ref.make<UsageReading | undefined>(undefined);
+    const withAccount = (probe: ClaudeCapabilitiesProbe) =>
+      readAccount.pipe(
+        Effect.flatMap(({ workspaceId, account, cachedUsage }) =>
+          Ref.modify(
+            lastUsage,
+            (last): readonly [ClaudeCapabilitiesProbe, UsageReading | undefined] => {
+              const result = workspaceId ? { ...probe, workspaceId } : probe;
+              const { email, usageCheckedAt } = probe;
+              const limits = probe.usage?.rate_limits;
+              if (
+                !usesSavedOAuth(probe) ||
+                !email ||
+                !usageCheckedAt ||
+                !probe.usage?.rate_limits_available ||
+                !limits
+              ) {
+                return [result, last];
+              }
+
+              // get_usage can succeed with a saved reading. Giving it the probe time would
+              // let it replace newer streamed windows.
+              const checkedAtMs = Date.parse(usageCheckedAt);
+              if (!account?.emailAddress) {
+                return last?.email === email &&
+                  repeatsUsage(last.limits, limits, checkedAtMs - Date.parse(last.checkedAt))
+                  ? [{ ...result, usageCheckedAt: last.checkedAt }, last]
+                  : [result, { email, limits, checkedAt: usageCheckedAt }];
+              }
+              const saved = Option.getOrUndefined(decodeCachedUsage(cachedUsage));
+              const savedAgeMs = saved ? checkedAtMs - saved.fetchedAtMs : 0;
+              const checkedAt =
+                saved &&
+                account.emailAddress === email &&
+                saved.accountUuid === account.accountUuid &&
+                savedAgeMs > 0 &&
+                repeatsUsage(saved.utilization, limits, savedAgeMs)
+                  ? DateTime.formatIso(DateTime.makeUnsafe(saved.fetchedAtMs))
+                  : usageCheckedAt;
+              return [
+                { ...result, usageCheckedAt: checkedAt },
+                { email, limits, checkedAt },
+              ];
+            },
+          ),
+        ),
+      );
+
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -248,11 +342,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
-          Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
-            _tag: "fresh" as const,
-            capabilities:
-              workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-          })),
+          Effect.flatMap(withAccount),
+          Effect.map((capabilities) => ({ _tag: "fresh" as const, capabilities })),
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
               Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
@@ -264,8 +355,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               Effect.flatMap((capabilities) =>
                 capabilities === undefined
                   ? Effect.fail(error)
-                  : readOrganizationId.pipe(
-                      Effect.flatMap((workspaceId) =>
+                  : readAccount.pipe(
+                      Effect.flatMap(({ workspaceId }) =>
                         workspaceId === capabilities.workspaceId
                           ? Effect.succeed({
                               _tag: "fallback" as const,
@@ -359,12 +450,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       if (probed._tag === "Failure") {
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
       }
-      const capabilities = probed.success;
-      const usesSavedOAuth =
-        Boolean(capabilities.subscriptionType) &&
-        !capabilities.apiKeySource &&
-        !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-      const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+      const savedOAuth = usesSavedOAuth(probed.success);
+      const capabilities: ClaudeCapabilitiesProbe = savedOAuth
+        ? yield* withAccount(probed.success)
+        : probed.success;
+      const workspaceId = capabilities.workspaceId;
       const auth =
         capabilities.email || workspaceId
           ? {
@@ -395,7 +485,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       });
       // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
+        savedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
           ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
           : undefined;
       return {

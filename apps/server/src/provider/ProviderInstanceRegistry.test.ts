@@ -586,9 +586,35 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const probeStatePath = path.join(fixtures.claudeHomePath, "probe-state.json");
       const probeLogPath = path.join(fixtures.claudeHomePath, "probes.log");
       const fakeClaudePath = path.join(fixtures.claudeHomePath, "claude-probe-recovery.mjs");
+      const scopedLimits = [
+        {
+          kind: "weekly_scoped",
+          percent: 41,
+          resets_at: "2026-07-20T14:39:00Z",
+          scope: { model: { display_name: "Fable" } },
+        },
+      ];
+      const modelScoped = [
+        { display_name: "Fable", utilization: 41, resets_at: "2026-07-20T14:39:00Z" },
+      ];
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-a" } }),
+        JSON.stringify({
+          oauthAccount: {
+            organizationUuid: "org-a",
+            accountUuid: "a",
+            emailAddress: "account-a@example.com",
+          },
+          cachedUsageUtilization: {
+            accountUuid: "a",
+            fetchedAtMs: 1000,
+            utilization: {
+              five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" },
+              seven_day: null,
+              limits: scopedLimits,
+            },
+          },
+        }),
       );
       yield* fs.writeFileString(
         fakeClaudePath,
@@ -615,7 +641,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           "    return;",
           "  }",
           '  if (subtype === "get_usage") {',
-          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" } } } } }) + "\\n");',
+          '    const { usageExtras } = JSON.parse(fs.readFileSync(statePath, "utf8"));',
+          '    const usage = { five_hour: { utilization: 12, resets_at: "2026-07-18T14:39:00Z" }, seven_day: null, ...usageExtras };',
+          '    process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { session: {}, subscription_type: "pro", rate_limits_available: true, rate_limits: usage } } }) + "\\n");',
           "    return;",
           "  }",
           '  if (subtype === "get_settings") {',
@@ -629,6 +657,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       );
       yield* fs.chmod(fakeClaudePath, 0o755);
       const setProbeState = (state: {
+        readonly usageExtras?: object;
         readonly fail: boolean;
         readonly command: string;
         readonly email: string;
@@ -637,29 +666,35 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         Effect.map((content) => content.trim().split("\n").filter(Boolean).length),
         Effect.orElseSucceed(() => 0),
       );
-      yield* setProbeState({
+      // Claude Code fills model_scoped from its saved limits, also on a fallback that drops limits.
+      const accountA = {
         fail: false,
         command: "last-good",
         email: "account-a@example.com",
-      });
+        usageExtras: { model_scoped: modelScoped },
+      };
+      const recentUsage = { limits: scopedLimits, model_scoped: modelScoped };
+      yield* setProbeState({ ...accountA, usageExtras: recentUsage });
+      yield* TestClock.adjust("2 seconds");
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
-      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
-        drivers: [ClaudeDriver],
-        configMap: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            usageAccess: "allowed",
-            config: makeClaudeConfig({
+      const makeClaude = (access: Pick<ProviderInstanceConfig, "usageAccess">) =>
+        makeProviderInstanceRegistry<ClaudeDriverEnv>({
+          drivers: [ClaudeDriver],
+          configMap: {
+            [claudeId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
               enabled: true,
-              binaryPath: fakeClaudePath,
-              homePath: fixtures.claudeHomePath,
-            }),
+              ...access,
+              config: makeClaudeConfig({
+                enabled: true,
+                binaryPath: fakeClaudePath,
+                homePath: fixtures.claudeHomePath,
+              }),
+            },
           },
-        },
-      });
-      const claude = yield* registry.getInstance(claudeId);
+        }).pipe(Effect.flatMap(({ registry }) => registry.getInstance(claudeId)));
+      const claude = yield* makeClaude({ usageAccess: "allowed" });
       expect(claude).toBeDefined();
 
       const first = yield* claude!.snapshot.refresh;
@@ -670,6 +705,53 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       });
       expect(first.usageLimits?.unavailable).toBeUndefined();
       expect(yield* readProbeCount).toBe(1);
+      expect(first.usageLimits?.checkedAt).toBe("1970-01-01T00:00:01.000Z");
+      yield* claude!.snapshot.applyUsageLimits({
+        checkedAt: first.checkedAt,
+        windows: [{ ...first.usageLimits!.windows[0]!, usedPercent: 99 }],
+      });
+      yield* TestClock.adjust("1 second");
+      yield* setProbeState(accountA);
+      yield* claude!.snapshot.refreshUsage!();
+      expect((yield* claude!.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(99);
+
+      // Past the saved copy's reuse window, only an answer without limits keeps the saved time.
+      yield* TestClock.adjust("2 minutes");
+      const agedProbeCount = yield* readProbeCount;
+      yield* claude!.snapshot.refreshUsage!();
+      expect(yield* readProbeCount).toBeGreaterThan(agedProbeCount);
+      expect((yield* claude!.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent).toBe(99);
+      yield* setProbeState({ ...accountA, usageExtras: recentUsage });
+      yield* claude!.snapshot.refreshUsage!();
+      const unchanged = (yield* claude!.snapshot.getSnapshot).usageLimits;
+      expect(unchanged?.checkedAt).toBe("1970-01-01T00:02:03.000Z");
+      expect(unchanged?.windows[0]?.usedPercent).toBe(12);
+
+      // Without usage access the saved copy stays unread, so a repeated answer keeps its first time.
+      yield* setProbeState({ ...accountA, usageExtras: {} });
+      const noAccessClaude = yield* makeClaude({});
+      const noAccess = noAccessClaude!.snapshot;
+      const usedPercent = noAccess.getSnapshot.pipe(
+        Effect.map((snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent),
+      );
+      const initial = yield* noAccess.refresh;
+      expect(initial.auth.workspaceId).toBeUndefined();
+      expect(initial.usageLimits?.checkedAt).toBe("1970-01-01T00:02:03.000Z");
+      yield* TestClock.adjust("1 second");
+      yield* noAccess.applyUsageLimits({
+        checkedAt: "1970-01-01T00:02:04.000Z",
+        windows: [{ ...initial.usageLimits!.windows[0]!, usedPercent: 99 }],
+      });
+      yield* TestClock.adjust("2 minutes");
+      yield* noAccess.refreshUsage!();
+      expect(yield* usedPercent).toBe(99);
+      yield* noAccessClaude!.invalidateCaches ?? Effect.void;
+      yield* noAccess.refresh;
+      expect(yield* usedPercent).toBe(99);
+      // An empty model_scoped means the endpoint itself answered, even without limits.
+      yield* setProbeState({ ...accountA, usageExtras: { model_scoped: [] } });
+      yield* noAccess.refreshUsage!();
+      expect(yield* usedPercent).toBe(12);
 
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(
