@@ -1,8 +1,9 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 
+import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 
-const BinaryViewer = lazy(() => import("./BinaryViewer"));
+const BinaryViewer = lazyPanel(() => import("./BinaryViewer"), <FileSurfaceLoading />);
 
 export function BinaryFilePreview(props: {
   readonly src: string;
@@ -15,13 +16,11 @@ export function BinaryFilePreview(props: {
   const [loadAnyway, setLoadAnyway] = useState(false);
   const allowLargeFile = props.isLocalFile === true || loadAnyway;
   return (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <BinaryViewer
-        key={JSON.stringify([props.src, allowLargeFile])}
-        {...props}
-        allowLargeFile={allowLargeFile}
-        onLoadAnyway={() => setLoadAnyway(true)}
-      />
-    </Suspense>
+    <BinaryViewer
+      key={JSON.stringify([props.src, allowLargeFile])}
+      {...props}
+      allowLargeFile={allowLargeFile}
+      onLoadAnyway={() => setLoadAnyway(true)}
+    />
   );
 }
