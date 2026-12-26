@@ -598,8 +598,13 @@ const formAnswer = (form: NativeForm, answers: Readonly<Record<string, unknown>>
   const answer: Record<string, string | ReadonlyArray<string>> = {};
   for (const field of form.fields) {
     const raw = answers[field.key];
+    const options =
+      field.type === "string" || field.type === "multiselect" ? (field.options ?? []) : [];
+    // A blank string is a skipped field unless the form offers it as an option.
     const values = (Array.isArray(raw) ? raw : [raw]).filter(
-      (value): value is string => typeof value === "string" && value.trim().length > 0,
+      (value): value is string =>
+        typeof value === "string" &&
+        (value.trim().length > 0 || options.some((option) => option.value === value)),
     );
     // An explicit empty list answers an optional multiselect with "none".
     if (field.type === "multiselect" && (Array.isArray(raw) || values.length > 0)) {
@@ -1468,10 +1473,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
       if (entry.text.length === 0) return;
-      if (completed && kind === "text") {
-        turn.answer = entry.text;
-        turn.closingText = entry;
-      }
+      // Reports match the verbatim answer, even whitespace. Replaying earlier text as final must preserve it.
+      if (completed && kind === "text" && phase === undefined) turn.answer = entry.text;
+      // Some models send a "\n\n" text block before tool calls; publishing it leaves an empty message.
+      if (kind === "text" && !turn.ordinals.has(nativeId) && entry.text.trim().length === 0) return;
+      if (completed && kind === "text") turn.closingText = entry;
       const status = completed ? "completed" : "running";
       const completedAt = completed ? updatedAt : null;
       if (!nodeUnchanged) {
@@ -2921,7 +2927,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       }
-      const promptDropped = terminal.status === "interrupted" && turn.unsent;
+      const promptDropped = terminal.status !== "completed" && turn.unsent;
       // Background subagents have their own sessions, so only losing OpenCode's session ends them.
       const endsBackground = terminal.status === "failed" && threadDisposition === "broken";
       // A bare /goal adds nothing to OpenCode's history unless an execution joined its turn.
@@ -6534,7 +6540,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 }
               }
               const promptId = turnPromptId(sessionId, turnInput.attemptId, yield* DateTime.now);
-              const begin = beginTurn(state, turnInput, promptId, afterUnsettled);
+              const begin = beginTurn(state, turnInput, promptId, afterUnsettled).pipe(
+                Effect.tap((turn) =>
+                  Effect.sync(() => {
+                    turn.unsent = true;
+                  }),
+                ),
+              );
               if (stillStopping) {
                 yield* begin;
                 return yield* finishTurn(state, {
@@ -6597,7 +6609,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (stagedReverts.has(sessionId)) yield* clearRevert(sessionId);
               yield* prepareTurn(sessionId, state, turnInput, model.variant);
               const turn = yield* begin;
-              turn.unsent = true;
               yield* lock.withPermit(takeRunningWake(state, turn));
               return { state, sessionId, turn, promptId };
             }),
