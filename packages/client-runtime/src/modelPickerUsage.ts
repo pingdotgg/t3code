@@ -1,5 +1,6 @@
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
+  antigravityUsagePool,
   paceRemainingPercent,
   planUsageWindows,
   remainingPercent,
@@ -25,6 +26,7 @@ export function modelPickerUsage(
       !window.modelIds?.length &&
       !window.providerIds?.length &&
       windowLimitsModel(window, null) &&
+      (provider.driver !== "antigravity" || !antigravityUsagePool(window.id)) &&
       (!window.resetsAt || Date.parse(window.resetsAt) > now),
   );
   const readings = [];
