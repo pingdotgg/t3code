@@ -264,7 +264,7 @@ export function normalizeGitRemoteUrl(value: string): string {
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
   return stripGitSuffix(
     lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`),
-  );
+  ).replace(/\/+$/, "");
 }
 
 function* gitConfigLines(configText: string) {
