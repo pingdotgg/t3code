@@ -48,7 +48,7 @@ import {
   Spinner,
   VirtualList as VirtualListUi,
 } from "../../ui/index.ts";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { LiveClientHostEnvironment } from "./remoteOpen.ts";
 import { I18n } from "../../i18n/I18n.ts";
@@ -162,9 +162,9 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   ToggledAllFolders: {},
   UpdatedSearch: { value: Schema.String },
   PressedEscapeInSearch: { repeat: Schema.Boolean },
-  FailedDownload: { message: Schema.String },
+  FailedDownload: { message: Schema.String, failed: Schema.Array(Schema.String) },
   SucceededDownload: {},
-  ElapsedDownloadWait: {},
+  ElapsedDownloadWait: { count: Schema.Number },
   PressedFindShortcut: {},
   OpenedRowMenu: {
     path: Schema.String,
@@ -205,16 +205,38 @@ export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
 const DOWNLOAD_TOAST = "file-tree-download";
 
-const downloadToast = (locale: string) =>
-  Toast.add({
+const downloadToast = (locale: string, count: number) => {
+  const m = messagesFor(locale);
+  return Toast.add({
     id: DOWNLOAD_TOAST,
     variant: "loading",
-    title: messagesFor(locale)(msg("Downloading file…")),
+    title:
+      count > 1
+        ? m(
+            msg`${plural({ count }, { one: part`Downloading ${{ count }} file…`, other: part`Downloading ${{ count }} files…` })}`,
+          )
+        : m(msg("Downloading file…")),
   });
+};
+
+/** apps/web: a selected file's menu downloads every selected file, another only itself. */
+const downloadPaths = (
+  path: string,
+  selection: ReadonlyArray<string>,
+  rows: ReadonlyArray<Row>,
+) => {
+  const files = selection.filter((selected) =>
+    rows.some(({ entry }) => entry.path === selected && entry.kind === "file"),
+  );
+  return files.includes(path) ? files : [path];
+};
 
 // apps/web: a quick local download finishes without flashing the progress toast.
-const WaitBeforeDownloadToast = Command.make("t3/files/WaitBeforeDownloadToast", {}, () =>
-  Effect.sleep("300 millis").pipe(Effect.as(FileBrowserMessage.ElapsedDownloadWait())),
+const WaitBeforeDownloadToast = Command.make(
+  "t3/files/WaitBeforeDownloadToast",
+  { args: { count: Schema.Number } },
+  ({ count }) =>
+    Effect.sleep("300 millis").pipe(Effect.as(FileBrowserMessage.ElapsedDownloadWait({ count }))),
 );
 
 const SearchInput = Html.ref("FileBrowserSearch", "input");
@@ -323,6 +345,7 @@ const rowMenuItems = (
   target: { readonly path: string; readonly kind: "file" | "directory" },
   canOpenPreview: boolean,
   canCopyFiles: boolean,
+  downloadCount: number,
   m: M,
 ) => {
   const revealLabel =
@@ -345,7 +368,17 @@ const rowMenuItems = (
       ? [{ value: "open-with", label: m(msg("Open with")) }]
       : []),
     ...(isFile
-      ? [{ value: "download", label: m(msg({ context: "verb, saves a file" })`Download`) }]
+      ? [
+          {
+            value: "download",
+            label:
+              downloadCount > 1
+                ? m(
+                    msg`${plural({ count: downloadCount }, { one: part`Download ${{ count: downloadCount }} file`, other: part`Download ${{ count: downloadCount }} files` })}`,
+                  )
+                : m(msg({ context: "verb, saves a file" })`Download`),
+          },
+        ]
       : []),
     ...(isFile && canCopyFiles ? [{ value: "copy-file", label: m(msg("Copy file")) }] : []),
     { value: "copy-path", label: m(msg("Copy path")) },
@@ -788,22 +821,26 @@ export const FileBrowserNoDeps = Html.component({
       $.model.search.length > 0 || repeat
         ? $.evolve({ search: "" })
         : $.run(HtmlCommand.Blur.make({ ref: SearchInput }).pipe(Command.asNoop)),
-    ElapsedDownloadWait: ($) =>
-      $.model.downloads === 0 ? $ : $.send(Toast.Owner, downloadToast($.reads.i18n.locale)),
+    ElapsedDownloadWait: ($, { count }) =>
+      $.model.downloads === 0 ? $ : $.send(Toast.Owner, downloadToast($.reads.i18n.locale, count)),
     SucceededDownload: ($) =>
       $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
         Toast.Owner,
         Toast.close(DOWNLOAD_TOAST),
       ),
     // Same id as the pending toast: the error takes its place, or shows again if it was dismissed.
-    FailedDownload: ($, { message }) => {
+    FailedDownload: ($, { message, failed }) => {
       const m = messagesFor($.reads.i18n.locale);
+      const names = failed.slice(0, 3).join(", ") + (failed.length > 3 ? "…" : "");
       return $.evolve({ downloads: (downloads) => Math.max(0, downloads - 1) }).send(
         Toast.Owner,
         Toast.add({
           id: DOWNLOAD_TOAST,
           variant: "error",
-          title: m(msg("Could not download file")),
+          title:
+            failed.length > 0
+              ? m(msg`Could not download ${{ name: names }}`)
+              : m(msg("Could not download file")),
           description: message.length > 0 ? message : m(msg("Please try again.")),
         }),
       );
@@ -819,6 +856,8 @@ export const FileBrowserNoDeps = Html.component({
               menu,
               $.props.canOpenPreview === true,
               $.reads.canCopyFiles,
+              downloadPaths(menu.path, $.model.selection, visibleRows($.model, treeData($.queries)))
+                .length,
               messagesFor($.reads.i18n.locale),
             ),
             $.model.editors,
@@ -878,21 +917,29 @@ export const FileBrowserNoDeps = Html.component({
         // this computer is usually done before a toast could be read, so only it waits; one from
         // another machine shows the toast as soon as it is clicked.
         const local = AsyncResult.isSuccess($.queries.clientHost) && $.queries.clientHost.value;
+        const paths = downloadPaths(
+          menu.path,
+          $.model.selection,
+          visibleRows($.model, treeData($.queries)),
+        );
         const counted = step.evolve({ downloads: (downloads) => downloads + 1 });
         return (
           local
-            ? counted.run(WaitBeforeDownloadToast.make({}))
-            : counted.send(Toast.Owner, downloadToast($.reads.i18n.locale))
+            ? counted.run(WaitBeforeDownloadToast.make({ count: paths.length }))
+            : counted.send(Toast.Owner, downloadToast($.reads.i18n.locale, paths.length))
         ).run(
           DownloadWorkspaceFile.make({
             cwd: $.props.cwd,
-            relativePath: projectPanelPath(menu.path),
+            relativePaths: paths.map(projectPanelPath),
           }).pipe(
-            Command.match({
-              onSuccess: () => FileBrowserMessage.SucceededDownload(),
-              onFailure: (error) =>
-                FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
-            }),
+            Command.map(({ failed, message }) =>
+              failed.length === 0
+                ? FileBrowserMessage.SucceededDownload()
+                : FileBrowserMessage.FailedDownload({
+                    message,
+                    failed: paths.length > 1 ? failed : [],
+                  }),
+            ),
           ),
         );
       }
@@ -1159,7 +1206,15 @@ export const FileBrowserNoDeps = Html.component({
     const menuItems =
       menu === null
         ? []
-        : rowMenuItems(model, menu, props.canOpenPreview === true, h.reads.canCopyFiles, m);
+        : rowMenuItems(
+            model,
+            menu,
+            props.canOpenPreview === true,
+            h.reads.canCopyFiles,
+            downloadPaths(menu.path, model.selection, visibleRows(model, treeData(h.queries)))
+              .length,
+            m,
+          );
     const menuIcon = (value: string) =>
       value === "open"
         ? LucideIcon(h, Pencil, { size: 16 }).attr("class", "pointer-events-none size-4 opacity-80")

@@ -224,6 +224,50 @@ it.effect(
     ),
 );
 
+it.effect("Download in a selected file's menu downloads every selected file (#65583)", () =>
+  Effect.gen(function* () {
+    const play = yield* openPanel;
+    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
+    for (const name of ["math.ts", "README.md"]) {
+      yield* play.fire(HtmlLocator.role("treeitem", { name }), "click", {
+        ...pointer,
+        button: 0,
+        ...mod(),
+      });
+    }
+    yield* play.fire(HtmlLocator.role("treeitem", { name: "README.md" }), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Download 2 files" }));
+    // Browsers drop downloads that start back to back, so the second waits a moment.
+    yield* TestClock.adjust("100 millis");
+    yield* play.expect(Locator.text("Downloading", { exact: false })).toBeAbsent();
+    assert.deepStrictEqual((yield* TestFiles.downloads).map((file) => file.name).toSorted(), [
+      "README.md",
+      "math.ts",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          primary: {
+            origin: "http://127.0.0.1:3773",
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            workspace: { files: FILES },
+            attachments: {
+              held: { "src/math.ts": FILES["src/math.ts"], "README.md": FILES["README.md"] },
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+        TestFiles.layer,
+      ),
+    ),
+  ),
+);
+
 const copied: Array<DesktopCopyFileInput> = [];
 
 it.effect(

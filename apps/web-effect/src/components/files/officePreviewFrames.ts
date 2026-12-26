@@ -55,6 +55,7 @@ const DOCUMENT_TAGS = [
 export const DOCUMENT_ATTRIBUTES = [
   "src",
   "alt",
+  "style",
   "colspan",
   "rowspan",
   "start",
@@ -75,7 +76,7 @@ export const DOCUMENT_ATTRIBUTES = [
 export const DOCUMENT_IMAGE_SOURCE =
   /^data:image\/(png|jpe?g|gif|webp);base64,[a-z\d+/\t\n\f\r ]*(?:=[\t\n\f\r ]*){0,2}$/i;
 
-function sanitizeDocumentHtml(source: string): string {
+export function sanitizeDocumentHtml(source: string): string {
   const fragment = DOMPurify.sanitize(source, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: DOCUMENT_TAGS,
@@ -84,6 +85,11 @@ function sanitizeDocumentHtml(source: string): string {
   });
   for (const image of fragment.querySelectorAll("img")) {
     if (!DOCUMENT_IMAGE_SOURCE.test(image.getAttribute("src") ?? "")) image.remove();
+  }
+  // Authored styles are dropped, but what they hide stays hidden, such as xarray's styled view.
+  for (const element of fragment.querySelectorAll<HTMLElement>("[style]")) {
+    if (element.style.display === "none") element.hidden = true;
+    element.removeAttribute("style");
   }
   const container = document.createElement("div");
   container.append(fragment);

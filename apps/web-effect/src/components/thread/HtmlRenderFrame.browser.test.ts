@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import {
+  HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_SELECTION_PARAM,
   HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
@@ -89,6 +90,27 @@ it.live(
       // Its page has not reported yet, and never will.
       const height = yield* mountRender("<p>Report</p>");
       expect(height()).toBe(640);
+    }),
+);
+
+it.live(
+  "a page that outgrows the cap reopens at its estimate, not the cap, as apps/web (#62650)",
+  () =>
+    Effect.gen(function* () {
+      const tallPage = measuredPage.replace(
+        "height: 640",
+        `height: ${HTML_RENDER_MAX_FIT_HEIGHT * 2}`,
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const height = yield* mountRender(tallPage, "render-tall");
+          yield* Effect.promise(() =>
+            expectElement.poll(height, { timeout: 10_000 }).toBe(HTML_RENDER_MAX_FIT_HEIGHT),
+          );
+        }),
+      );
+      const height = yield* mountRender("<p>Report</p>", "render-tall");
+      expect(height()).toBe(120);
     }),
 );
 

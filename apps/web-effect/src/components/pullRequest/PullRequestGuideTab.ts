@@ -62,6 +62,7 @@ import {
   ReadGuideProgress,
   SaveGuideProgress,
 } from "./guideTour.ts";
+import { interleave, part as slot } from "../workflows/workflowUi.ts";
 import { DiffStat, MUTED } from "./presentation.ts";
 import { toReviewComment } from "./PullRequestCodeTab.ts";
 import { findReviewPosition } from "./pullRequestRef.ts";
@@ -291,10 +292,6 @@ const ATTENTION_LABEL = {
   risk: msg("A risk to judge"),
   accessibility: msg("An accessibility call"),
 } as const;
-
-const FAILURE_HINT = msg(
-  "Check the review guide model in Settings → Source control, then try again.",
-);
 
 type Model = PullRequestGuideTabModel;
 
@@ -1097,6 +1094,15 @@ export const PullRequestGuideTab = Html.component({
           running ? Spinner(h, { size: 14, resolve: m }) : LucideIcon(h, ScrollText, { size: 14 }),
           running ? m(msg("Reading the change...")) : label,
         );
+      // apps/web: a failure names the setting, and opens it on this PR's machine.
+      const guideSettings = () =>
+        h.a
+          .attr(
+            "href",
+            `/settings/source-control?machine=${encodeURIComponent(h.props.reference.environmentId)}#review-guides`,
+          )
+          .class("underline underline-offset-2 hover:text-foreground")
+          .children(m(msg("Settings → Source control & issues")));
       const failureDetails = (detail: string) =>
         h.details
           .class("w-full max-w-md text-left text-xs")
@@ -1137,7 +1143,10 @@ export const PullRequestGuideTab = Html.component({
                           "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.",
                         ),
                       ))
-                    : m(FAILURE_HINT),
+                    : interleave(
+                        m(msg`Check the review guide model in ${{ link: slot("link") }}.`),
+                        { link: guideSettings() },
+                      ),
               ),
             writeButton(failure === null ? m(msg("Write guide")) : m(msg("Try again")), "sm"),
             failure === null || running ? null : failureDetails(failure),
@@ -1165,9 +1174,12 @@ export const PullRequestGuideTab = Html.component({
                         : failure === null
                           ? m(msg("Written before the latest push."))
                           : [
-                              m(
-                                msg(
-                                  "Could not rewrite this guide. Check the review guide model in Settings → Source control.",
+                              h.p.children(
+                                interleave(
+                                  m(
+                                    msg`Could not rewrite this guide. Check the review guide model in ${{ link: slot("link") }}.`,
+                                  ),
+                                  { link: guideSettings() },
                                 ),
                               ),
                               failureDetails(failure),

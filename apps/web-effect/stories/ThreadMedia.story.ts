@@ -24,10 +24,12 @@ const appWith = (
   message: typeof Turns.attachmentMessage,
   held: Readonly<Record<string, Uint8Array<ArrayBuffer>>> = {},
   answers: NonNullable<PlayAppOptions["primary"]>["answers"] = {},
+  storage?: PlayAppOptions["storage"],
 ) => {
   const { thread: _thread, ...projection } = message;
   return threadApp({
     url: `/local/${THREAD}`,
+    ...(storage === undefined ? {} : { storage }),
     primary: {
       shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
       threads: { timelines: { [THREAD]: { projection } } },
@@ -105,4 +107,32 @@ it.effect("files sent with words sit above the bubble as cards, folded past four
     yield* play.expect(button("Preview e.pdf")).toExist();
     yield* play.expect(button("Show less")).toExist();
   }).pipe(Effect.provide(appWith(Turns.filesWithWordsMessage))),
+);
+
+it.effect(
+  "a message's only video fits its own shape, kept from an earlier visit, not a 4:3 frame [#62205]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const clip = Locator.and(Locator.tag("video"), Locator.attr("aria-label", "clip.mp4"));
+      yield* play.expect(clip).toExist();
+      // A 1920x200 strip scales to 320 wide; a 4:3 frame would show it as a sliver.
+      yield* play.expect(clip).toHaveAttribute("style", /width:\s*320px/);
+      yield* play.expect(clip).toHaveAttribute("style", /aspect-ratio:\s*320 \/ 33\.3/);
+    }).pipe(
+      Effect.provide(
+        appWith(
+          Turns.loneVideoMessage,
+          { clip: new Uint8Array(8) },
+          {},
+          {
+            local: {
+              "t3code.messageVideoSizes": JSON.stringify([
+                { id: "clip", width: 1920, height: 200 },
+              ]),
+            },
+          },
+        ),
+      ),
+    ),
 );

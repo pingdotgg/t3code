@@ -1379,6 +1379,8 @@ function renderUserMessage(
   const mediaAboveText = ownShape && !mediaOnly && mediaCount > 0;
   const standalone = mediaOnly || mediaAboveText;
   const loneImage = standalone && videos.length === 0 && images.length === 1;
+  // A lone image or video keeps its own shape; a 4:3 frame letterboxes or crops wide clips.
+  const loneVideo = standalone && images.length === 0 && videos.length === 1;
   // apps/web keeps captures out of a collage: each shows at its own shape with its details.
   const collage =
     standalone &&
@@ -1407,22 +1409,24 @@ function renderUserMessage(
     mediaCount > 0 &&
     h.div
       .class(
-        "grid",
+        loneVideo ? "" : "grid",
         !standalone
           ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
           : loneImage
             ? "max-w-full"
-            : collage
-              ? `${MEDIA_EDGE} w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12 ${
-                  images.length === 2
-                    ? "auto-rows-[12rem] grid-cols-2"
-                    : images.length === 3
-                      ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
-                      : "auto-rows-[6rem] grid-cols-2"
-                }`
-              : mediaCount === 1
-                ? "w-80 max-w-full"
-                : "w-80 max-w-full grid-cols-2 gap-2",
+            : loneVideo
+              ? "min-w-0 max-w-full"
+              : collage
+                ? `${MEDIA_EDGE} w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12 ${
+                    images.length === 2
+                      ? "auto-rows-[12rem] grid-cols-2"
+                      : images.length === 3
+                        ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
+                        : "auto-rows-[6rem] grid-cols-2"
+                  }`
+                : mediaCount === 1
+                  ? "w-80 max-w-full"
+                  : "w-80 max-w-full grid-cols-2 gap-2",
       )
       .children(
         images.map((image, index) =>
@@ -1477,6 +1481,7 @@ function renderUserMessage(
             .class(
               "overflow-hidden",
               standalone ? `${MEDIA_EDGE} rounded-2xl` : "rounded-lg border border-border/80",
+              loneVideo && "w-fit max-w-full",
             )
             .children(
               AttachmentImage(h, {
@@ -1485,7 +1490,7 @@ function renderUserMessage(
                   ...file,
                   guestShareId: props.guestShareId,
                   media: "video",
-                  fit: "cover",
+                  fit: loneVideo ? "lone" : "cover",
                   ...attachToOf(props),
                 },
               }),

@@ -1,4 +1,5 @@
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import * as Router from "effect/ui/Router";
@@ -17,7 +18,12 @@ import { AppRoute } from "../src/routes.ts";
 import { CLEAN_MAIN_CHECKOUT, project, pullRequest, thread } from "../testkit/FakeServer.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { actor, initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
-import { makePlayApp, type PlayHost, PlayServers } from "../testkit/PlayApp.ts";
+import {
+  makePlayApp,
+  type PlayHost,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+} from "../testkit/PlayApp.ts";
 
 /** The draft's checks as a run reports them: one failed, one waiting on a maintainer, one running. */
 const draftChecks: PullRequestDetail["checks"] = [
@@ -37,13 +43,19 @@ const hosted = () =>
   );
 
 /** The pull requests page, over a host holding a two-layer stack: the bottom open, the top a draft. */
-const pullRequestsApp = (
-  options: { readonly approvalAdvisory?: boolean; readonly holdActivity?: boolean } = {},
-) =>
+const pullRequestsApp = ({
+  answers,
+  ...options
+}: {
+  readonly approvalAdvisory?: boolean;
+  readonly holdActivity?: boolean;
+  readonly answers?: NonNullable<PlayHost["answers"]>;
+} = {}) =>
   Layer.mergeAll(
     makePlayApp({
       url: "/pull-requests",
       primary: {
+        ...(answers === undefined ? {} : { answers }),
         shell: {
           threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
         },
@@ -739,4 +751,38 @@ it.effect("the comment order is remembered across pull requests, in apps/web's k
       .expect(HtmlLocator.role("button", { name: "Show newest comments first" }))
       .toExist();
   }).pipe(Effect.provide(pullRequestsApp())),
+);
+
+it.effect(
+  "a guide that could not be written links to its model's setting on the PR's machine (#63777)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(row(142));
+      yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
+      yield* play
+        .expect(HtmlLocator.role("link", { name: "Settings → Source control & issues" }))
+        .toHaveAttribute(
+          "href",
+          `/settings/source-control?machine=${encodeURIComponent(PRIMARY_ENVIRONMENT_ID)}#review-guides`,
+        );
+    }).pipe(
+      Effect.provide(
+        pullRequestsApp({
+          answers: {
+            [WS_METHODS.pullRequestsReviewGuide]: () =>
+              Effect.succeed({
+                guide: null,
+                run: {
+                  _tag: "Failed" as const,
+                  headSha: "deadbeef142",
+                  failedAt: "2026-01-01T00:00:00.000Z",
+                  detail: "The model is unavailable.",
+                },
+                currentHeadSha: "deadbeef142",
+              }),
+          },
+        }),
+      ),
+    ),
 );

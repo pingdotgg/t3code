@@ -49,6 +49,8 @@ interface Session {
   confirmed: number;
   lastChangeAt: number;
   saving: boolean;
+  /** The text the running write sends. */
+  sent: string;
   /** A flush runs every queued write back to back instead of waiting out the debounce. */
   flushing: boolean;
   /** Set when a flush lands during a write, so a failed write of the newest draft is retried once. */
@@ -61,6 +63,22 @@ interface Session {
   replaces: Array<string> | null;
   changedOnDisk: boolean;
 }
+
+/**
+ * apps/web's beforeunload check: typed text not on disk by the finished writes, or a running write
+ * of text the person has changed since. An edit taken back leaves the text the file holds.
+ */
+const leavesUnsaved = (session: Session) => {
+  if (session.revision === session.confirmed) return false;
+  if (session.saving && session.latest !== session.sent) return true;
+  const revision = fileContentRevision(session.latest);
+  const isFileText =
+    !session.changedOnDisk &&
+    session.replaces !== null &&
+    session.replaces.length > 0 &&
+    session.replaces.every((replaced) => replaced === revision);
+  return !isFileText;
+};
 
 const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
 const isChangedOnDisk = (error: FilesApi.FilesRequestError) =>
@@ -151,6 +169,7 @@ export class FileSaves extends Context.Service<
           }
           session.saving = true;
           const contents = session.latest;
+          session.sent = contents;
           const revision = session.revision;
           const replaces = session.replaces;
           const { cwd, relativePath } = session.target;
@@ -227,22 +246,21 @@ export class FileSaves extends Context.Service<
         ),
       );
 
-      // A reload drops edits that wait for the person's choice. Not on desktop, where a prevented
-      // unload keeps the window open without a word.
-      if (!isElectron) {
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const ask = (event: BeforeUnloadEvent) => {
-              if ([...sessions.values()].some((session) => session.changedOnDisk)) {
-                event.preventDefault();
-              }
-            };
-            globalThis.addEventListener?.("beforeunload", ask);
-            return ask;
-          }),
-          (ask) => Effect.sync(() => globalThis.removeEventListener?.("beforeunload", ask)),
-        );
-      }
+      // A reload drops every draft, so save now and ask while one is not saved. No question on
+      // desktop, where a prevented unload keeps the window open without a word.
+      const runWrite = yield* FiberSet.runtime(writes)();
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const ask = (event: BeforeUnloadEvent) => {
+            for (const key of sessions.keys()) runWrite(flushKey(key));
+            if (isElectron) return;
+            if ([...sessions.values()].some(leavesUnsaved)) event.preventDefault();
+          };
+          globalThis.addEventListener?.("beforeunload", ask);
+          return ask;
+        }),
+        (ask) => Effect.sync(() => globalThis.removeEventListener?.("beforeunload", ask)),
+      );
 
       return FileSaves.of({
         change: Effect.fn("FileSaves.change")(function* (target, contents, shown) {
@@ -255,6 +273,7 @@ export class FileSaves extends Context.Service<
             confirmed: 0,
             lastChangeAt: now,
             saving: false,
+            sent: contents,
             flushing: false,
             retryFailedWrite: false,
             error: null,

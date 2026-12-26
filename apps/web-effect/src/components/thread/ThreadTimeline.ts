@@ -12,7 +12,7 @@ import * as Subscription from "effect/ui/Subscription";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -173,9 +173,10 @@ const FOLLOW_THRESHOLD_PX = 80;
 type ThreadTimelineMessage = typeof ThreadTimelineMessage.Type;
 type H = Html.H<ThreadTimelineMessage>;
 
-/** As apps/web MessagesTimeline.logic turn folds. */
+/** As apps/web MessagesTimeline.logic turn folds; whole seconds, as the working timer showed. */
 function foldLabel(header: TurnFoldRow, m: M) {
-  const duration = header.durationMs === null ? null : formatDuration(header.durationMs, m);
+  const duration =
+    header.durationMs === null ? null : formatWholeSecondsDuration(header.durationMs, m);
   switch (header.variant) {
     case "stopped":
       return duration

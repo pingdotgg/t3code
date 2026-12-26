@@ -1949,6 +1949,13 @@ code {
       --chat-lane-pad: 3rem;
     }
   }
+  /* apps/web: stop inheritance at the timeline's rows, or every resize step restyles each message.
+     Nothing inside the timeline reads these; its padding is the scroller's own. */
+  [data-thread-timeline] > * {
+    --chat-lane-inset-start: initial;
+    --chat-lane-inset-end: initial;
+    --chat-timeline-gutter: initial;
+  }
   [data-chat-canvas][data-details-open][data-canvas-fits] {
     --chat-lane-edge: calc(var(--chat-canvas) - var(--thread-details-panel-width) - 12px - 32px);
   }

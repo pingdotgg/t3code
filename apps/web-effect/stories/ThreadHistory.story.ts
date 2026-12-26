@@ -6,6 +6,7 @@ import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -231,6 +232,136 @@ it.effect("find loads the rows a long turn skipped, then jumps straight to an ol
               activeIndex: 1,
               match: { entryId: "msg-ancient", runId: RunId.make("run-0"), occurrence: 0 },
             }),
+          },
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "a finished run the loaded history starts inside counts its time from when it began [#64903]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Ship it", { exact: false })).toExist();
+      // Run-1 began at 0s; only its last rows, from 40s on, are loaded.
+      yield* play.expect(HtmlLocator.role("button", { name: /^Worked for 45s/ })).toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...clampTurn,
+                    runs: [
+                      Turns.run("run-1", 1, "completed", "msg-user", {
+                        completedAt: Turns.at(45),
+                      }),
+                      Turns.run("run-2", 2, "completed", "msg-ship", {
+                        startedAt: Turns.at(50),
+                        completedAt: Turns.at(52),
+                      }),
+                    ],
+                    visibleTurnItems: [
+                      command(40, "cmd-late", "npm test"),
+                      Turns.item(45, {
+                        id: "answer-1",
+                        type: "assistant_message",
+                        messageId: "msg-answer",
+                        text: "Added clamp to src/math.ts.",
+                        streaming: false,
+                      }),
+                      Turns.item(50, {
+                        id: "user-ship",
+                        type: "user_message",
+                        messageId: "msg-ship",
+                        inputIntent: "turn_start",
+                        text: "Ship it",
+                        attachments: [],
+                        createdBy: "user",
+                        creationSource: "web",
+                        runId: "run-2",
+                      }),
+                      Turns.item(51, {
+                        id: "answer-2",
+                        type: "assistant_message",
+                        messageId: "msg-shipped",
+                        text: "Shipped.",
+                        streaming: false,
+                        runId: "run-2",
+                      }),
+                    ],
+                  },
+                  earlier: [{ items: [userPrompt(0, "user-1", "Add a clamp helper")] }],
+                },
+              },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a listed thread the server cannot read says why instead of loading forever (#65749)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      // The sync line is held back a moment, so a quick load never flashes it.
+      yield* TestClock.adjust("2 seconds");
+      yield* play.expect(Locator.text("Could not load conversation", { exact: false })).toExist();
+      yield* play
+        .expect(Locator.text(`Failed to read thread ${THREAD}`, { exact: false }))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { unreadable: [THREAD] },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect("a finished turn keeps the whole-second time its timer showed (#65142)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Worked for 3s/ })).toExist();
+  }).pipe(
+    Effect.provide(
+      threadApp({
+        url: `/local/${THREAD}`,
+        primary: {
+          shell: {
+            threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+          },
+          threads: {
+            timelines: {
+              [THREAD]: {
+                projection: {
+                  ...clampTurn,
+                  runs: [
+                    Turns.run("run-1", 1, "completed", "msg-user", {
+                      // The timer read 3s when the turn finished, 3.7s in.
+                      completedAt: DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, 3, 700)),
+                    }),
+                  ],
+                },
+              },
+            },
           },
         },
       }),

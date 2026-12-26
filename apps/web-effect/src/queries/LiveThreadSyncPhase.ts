@@ -9,7 +9,12 @@ import { Environments } from "../services/Environments.ts";
 import { ThreadApi } from "../services/ThreadApi.ts";
 import { environmentRouter } from "./environment.ts";
 
-const ThreadSyncPhase = Schema.NullOr(Schema.Literals(["loading", "syncing", "failed"]));
+const ThreadSyncStatus = Schema.NullOr(
+  Schema.Struct({
+    phase: Schema.Literals(["loading", "syncing", "failed"]),
+    loadError: Schema.NullOr(Schema.String),
+  }),
+);
 
 /**
  * The sync line apps/web draws at the end of a thread's timeline: held back a moment so a quick
@@ -19,7 +24,7 @@ export class LiveThreadSyncPhase extends Query.StreamService<LiveThreadSyncPhase
   "thread/LiveThreadSyncPhase",
   {
     args: { environmentId: EnvironmentId, threadId: ThreadId },
-    success: ThreadSyncPhase,
+    success: ThreadSyncStatus,
   },
 ) {
   static readonly layer = this.toLayer(

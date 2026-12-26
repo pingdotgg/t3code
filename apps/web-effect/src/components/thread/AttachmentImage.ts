@@ -9,17 +9,20 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
+import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import { storedJson } from "../../lib/storage.ts";
 import { Skeleton } from "../../ui/index.ts";
 import { ImageRef } from "../../domain/thread/timeline.ts";
 import { attachmentUrl, ExpandImages, guestAttachmentUrl } from "./attachmentCommands.ts";
 import { SnapShotDetails } from "./SnapShotDetails.ts";
 import { DecodeImageFallback, decodableImageKind } from "../files/imageDecode.ts";
 import { VoiceNote } from "../media/VoiceNote.ts";
+import { CancelDetachedMedia } from "../../lib/cancelDetachedMedia.ts";
 
 const NaturalSize = Schema.Struct({ width: Schema.Number, height: Schema.Number });
 
@@ -37,7 +40,35 @@ export function loneImageFrameSize(natural: typeof NaturalSize.Type) {
   return { width, height };
 }
 
-/** Reports the image's natural size once it loads; `load` does not bubble, so this captures it. */
+/** apps/web's lone video frame; the minimum matches the 32px play button. */
+const LONE_VIDEO_LIMITS = { maxWidth: 320, maxHeight: 240, minSide: 32 };
+const MAX_STORED_VIDEO_SIZES = 200;
+const VideoSide = Schema.Finite.check(Schema.isGreaterThan(0));
+// apps/web's key and format: attachments carry no dimensions, so a size measured earlier keeps the
+// row from jumping when it loads again.
+const StoredVideoSizes = storedJson(
+  "t3code.messageVideoSizes",
+  Schema.Array(Schema.Struct({ id: Schema.String, width: VideoSide, height: VideoSide })),
+);
+
+const storedVideoSize = (id: string) =>
+  StoredVideoSizes.readOr([]).find((entry) => entry.id === id);
+
+const saveVideoSize = (id: string, size: typeof NaturalSize.Type) => {
+  const stored = StoredVideoSizes.readOr([]);
+  const known = stored.find((entry) => entry.id === id);
+  return StoredVideoSizes.save(
+    [{ id, ...size }, ...stored.filter((entry) => entry !== known)].slice(
+      0,
+      MAX_STORED_VIDEO_SIZES,
+    ),
+  );
+};
+
+/**
+ * Reports the image's or video's natural size once it loads; `load` and `loadedmetadata` do not
+ * bubble, so this captures them.
+ */
 const MeasureNaturalSize = Mount.makeStream(
   "MeasureAttachmentNaturalSize",
   { args: {} },
@@ -45,17 +76,28 @@ const MeasureNaturalSize = Mount.makeStream(
     Stream.callback<typeof NaturalSize.Type>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          const measure = (image: Element | null) => {
-            if (!(image instanceof HTMLImageElement) || !image.complete) return;
-            if (image.naturalWidth <= 0 || image.naturalHeight <= 0) return;
-            Queue.offerUnsafe(queue, { width: image.naturalWidth, height: image.naturalHeight });
+          const measure = (media: Element | null) => {
+            if (media instanceof HTMLVideoElement) {
+              if (media.videoWidth > 0 && media.videoHeight > 0) {
+                Queue.offerUnsafe(queue, { width: media.videoWidth, height: media.videoHeight });
+              }
+              return;
+            }
+            if (!(media instanceof HTMLImageElement) || !media.complete) return;
+            if (media.naturalWidth <= 0 || media.naturalHeight <= 0) return;
+            Queue.offerUnsafe(queue, { width: media.naturalWidth, height: media.naturalHeight });
           };
           const loaded = (event: Event) => measure(event.target as Element | null);
           node.addEventListener("load", loaded, true);
-          measure(node.querySelector("img"));
+          node.addEventListener("loadedmetadata", loaded, true);
+          measure(node instanceof HTMLVideoElement ? node : node.querySelector("img"));
           return loaded;
         }),
-        (loaded) => Effect.sync(() => node.removeEventListener("load", loaded, true)),
+        (loaded) =>
+          Effect.sync(() => {
+            node.removeEventListener("load", loaded, true);
+            node.removeEventListener("loadedmetadata", loaded, true);
+          }),
       ),
     ),
 );
@@ -105,8 +147,8 @@ export const AttachmentImage = Html.component({
     guestShareId: Schema.NullOr(GuestShareId),
     media: Schema.optional(Schema.Literals(["image", "video", "audio"])),
     /**
-     * `contain` keeps an image's own shape in a 12rem tall frame; `lone` is a message's only image,
-     * whose frame takes the image's shape once it loads; `cover` fills a tile; `snap-shot` is a
+     * `contain` keeps an image's own shape in a 12rem tall frame; `lone` is a message's only image
+     * or video, whose frame takes its shape once it loads; `cover` fills a tile; `snap-shot` is a
      * standalone capture at its own shape, at most 12rem tall. Unset is a thumbnail.
      */
     fit: Schema.optional(Schema.Literals(["contain", "lone", "cover", "snap-shot"])),
@@ -128,7 +170,7 @@ export const AttachmentImage = Html.component({
   model: Schema.Struct({
     url: Schema.NullOr(Schema.String),
     failed: Schema.Boolean,
-    /** A `lone` image's natural size, once it loaded. */
+    /** A `lone` image's or video's natural size, once it loaded. */
     natural: Schema.optional(NaturalSize),
   }),
   message: AttachmentImageMessage,
@@ -136,19 +178,34 @@ export const AttachmentImage = Html.component({
   reads: { i18n: I18n },
 })
   .make({
-    init: ($) =>
-      $.props.guestShareId !== null
+    init: ($) => {
+      const natural =
+        $.props.media === "video" && $.props.fit === "lone"
+          ? storedVideoSize($.props.attachmentId)
+          : undefined;
+      const seed =
+        natural === undefined ? {} : { natural: { width: natural.width, height: natural.height } };
+      return $.props.guestShareId !== null
         ? $.set({
             url: guestAttachmentUrl($.props.guestShareId, $.props.attachmentId),
             failed: false,
+            ...seed,
           })
-        : $.set({ url: null, failed: false }).run(
+        : $.set({ url: null, failed: false, ...seed }).run(
             ResolveImage.make({ attachmentId: $.props.attachmentId, name: $.props.name }),
-          ),
+          );
+    },
     update: {
       SucceededResolveImage: ($, { url }) => $.evolve({ url }),
-      MeasuredImage: ($, { size }) =>
-        $.model.natural === undefined ? $.evolve({ natural: size }) : $.model,
+      MeasuredImage: ($, { size }) => {
+        if ($.props.media !== "video") {
+          return $.model.natural === undefined ? $.evolve({ natural: size }) : $.model;
+        }
+        const known = $.model.natural;
+        return known?.width === size.width && known.height === size.height
+          ? $.model
+          : $.evolve({ natural: size }).run(saveVideoSize($.props.attachmentId, size));
+      },
       FailedResolveImage: ($) => $.evolve({ url: null, failed: true }),
       RequestedVoiceOpen: ($) => $.emit(AttachmentImageEvents.RequestedOpen()),
       RequestedVoiceRemove: ($) => $.emit(AttachmentImageEvents.RequestedRemove()),
@@ -207,12 +264,39 @@ export const AttachmentImage = Html.component({
             );
       }
       if (media === "video") {
+        const frame =
+          fit === "lone" && model.natural !== undefined
+            ? loneVideoFrame(model.natural, LONE_VIDEO_LIMITS)
+            : null;
         return h.video
           .attr("src", model.url)
           .attr("controls", "")
           .attr("preload", "metadata")
           .attr("aria-label", name)
-          .class("block aspect-[4/3] w-full bg-black");
+          .class(
+            frame === null
+              ? `block aspect-[4/3] bg-black ${fit === "lone" ? "w-80 max-w-full" : "w-full"}`
+              : "block max-w-full bg-transparent object-scale-down",
+          )
+          .style(
+            frame === null
+              ? {}
+              : {
+                  width: `${frame.width}px`,
+                  aspectRatio: `${frame.width} / ${frame.height}`,
+                  minWidth: `${LONE_VIDEO_LIMITS.minSide}px`,
+                  minHeight: `${LONE_VIDEO_LIMITS.minSide}px`,
+                },
+          )
+          .pipe((video) =>
+            fit === "lone"
+              ? video.onMount(
+                  MeasureNaturalSize({}).pipe(
+                    Mount.map((size) => AttachmentImageMessage.MeasuredImage({ size })),
+                  ),
+                )
+              : video,
+          );
       }
       if (media === "audio") {
         return h.div
@@ -220,6 +304,7 @@ export const AttachmentImage = Html.component({
           .children(
             h.span.class("truncate text-xs text-muted-foreground").children(name),
             h.audio
+              .onMount(CancelDetachedMedia({}))
               .attr("src", model.url)
               .attr("controls", "")
               .attr("preload", "metadata")

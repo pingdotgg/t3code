@@ -1,4 +1,5 @@
 import * as Command from "effect/ui/Command";
+import { textDirection } from "@t3tools/shared/textDirection";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -256,6 +257,8 @@ function answered<M>(
   statusLabel: string,
   icon: LucideIconNode = Check,
   wrap = false,
+  /** An agent's own words, which read in their own direction (apps/web's bdi). */
+  ownWords = false,
 ) {
   return h.div
     .attr("data-timeline-row", "request")
@@ -270,7 +273,16 @@ function answered<M>(
           h.div
             // A wrapped label with no spaces still has to break, or the lane clips it unmarked.
             .class("min-w-0 flex-1 text-secondary-label", wrap ? "wrap-anywhere" : "truncate")
-            .children(statusLabel ? `${title} · ${m(statusLabel)}` : title),
+            .children(
+              ownWords
+                ? [
+                    h.bdi.attr("dir", textDirection(title)).children(title),
+                    statusLabel ? ` · ${m(statusLabel)}` : "",
+                  ]
+                : statusLabel
+                  ? `${title} · ${m(statusLabel)}`
+                  : title,
+            ),
         ),
     );
 }
@@ -573,10 +585,12 @@ export const SecretRequestCard = Html.component({
           row.statusLabel || msg("Answered"),
           row.outcome === "elsewhere" ? Lock : row.outcome === "saved" ? Check : Minus,
           true,
+          true,
         );
       }
       const busy = h.isRunning(AnswerSecret);
       const multiple = row.inputs.length > 1;
+      const labelDirection = textDirection(row.label);
       const inputId = (index: number) => `secret-request-${row.id}-${index}`;
       const privacyId = `secret-request-${row.id}-privacy`;
       const errorId = `secret-request-${row.id}-error`;
@@ -672,6 +686,7 @@ export const SecretRequestCard = Html.component({
               .children(
                 h.label
                   .attr("for", inputId(index))
+                  .attr("dir", input.labelDirection)
                   .class("px-1 text-xs font-medium wrap-anywhere text-muted-foreground")
                   .children(input.label),
                 control,
@@ -704,10 +719,10 @@ export const SecretRequestCard = Html.component({
               .attr("aria-hidden", "true")
               .attr("class", "size-4 shrink-0 text-warning"),
             multiple
-              ? h.p.attr("dir", "auto").class(titleClass).children(row.label)
+              ? h.p.attr("dir", labelDirection).class(titleClass).children(row.label)
               : h.label
                   .attr("for", inputId(0))
-                  .attr("dir", "auto")
+                  .attr("dir", labelDirection)
                   .class(titleClass)
                   .children(row.label),
             h.span.attr("id", privacyId).class("sr-only").children(m(row.privacyNote)),
@@ -741,7 +756,10 @@ export const SecretRequestCard = Html.component({
                     popupClass: "w-64 max-w-[calc(100vw-2rem)]",
                     popupAttributes: { "aria-label": row.label },
                     children: [
-                      h.p.class("text-sm font-medium wrap-anywhere").children(row.label),
+                      h.p
+                        .attr("dir", labelDirection)
+                        .class("text-sm font-medium wrap-anywhere")
+                        .children(row.label),
                       h.p.class("text-xs text-muted-foreground").children(m(row.privacyNote)),
                     ],
                   }),
@@ -755,6 +773,7 @@ export const SecretRequestCard = Html.component({
             .children(
               (row.reasonBefore !== "" || row.link !== null) &&
                 h.p
+                  .attr("dir", textDirection(`${row.reasonBefore}${row.reasonAfter}`))
                   .class(
                     "min-w-0 px-1 text-sm wrap-anywhere whitespace-pre-line text-muted-foreground",
                   )
@@ -1052,7 +1071,11 @@ export const LinkRequestCard = Html.component({
               h.span.class("text-muted-foreground").children(ThreadIcons.externalLink(h, 13)),
               h.span.children(m(msg`Link ${{ targetName }}`)),
             ),
-          row.reason.length > 0 && h.p.class("text-muted-foreground").children(row.reason),
+          row.reason.length > 0 &&
+            h.p
+              .attr("dir", textDirection(row.reason))
+              .class("text-muted-foreground")
+              .children(row.reason),
           h.div.class("grid gap-2 sm:grid-cols-2").children(
             Input(h, {
               value: model.address ?? row.url,

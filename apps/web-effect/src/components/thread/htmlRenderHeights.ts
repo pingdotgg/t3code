@@ -1,4 +1,4 @@
-import { clampHtmlRenderFitHeight } from "@t3tools/shared/htmlRender";
+import { clampHtmlRenderFitHeight, HTML_RENDER_MAX_FIT_HEIGHT } from "@t3tools/shared/htmlRender";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -15,6 +15,13 @@ const stored = storedJson(
 const pending = new Map<string, number>();
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** A page at the cap may be growing without end, so its height is not worth reopening at. */
+function mergeMeasurements(saved: ReadonlyArray<readonly [string, number]>) {
+  return [...saved.filter(([key]) => !pending.has(key)), ...pending]
+    .filter(([, height]) => height < HTML_RENDER_MAX_FIT_HEIGHT)
+    .slice(-MAX_MEASUREMENTS);
+}
+
 function flush() {
   clearTimeout(saveTimer);
   saveTimer = undefined;
@@ -22,8 +29,7 @@ function flush() {
   const saved = stored.read();
   // A value this build can't read is left as it is, as apps/web's keepRejected.
   if (Option.isNone(saved) && readStoredText(stored.key) !== null) return pending.clear();
-  const kept = Option.getOrElse(saved, () => []).filter(([key]) => !pending.has(key));
-  stored.write([...kept, ...pending].slice(-MAX_MEASUREMENTS));
+  stored.write(mergeMeasurements(Option.getOrElse(saved, () => [])));
   pending.clear();
 }
 
@@ -44,8 +50,5 @@ export function rememberRenderHeight(key: string, height: number) {
 }
 
 export function rememberedRenderHeight(key: string): number | undefined {
-  return (
-    pending.get(key) ??
-    new Map(Option.getOrElse(stored.read(), () => []).slice(-MAX_MEASUREMENTS)).get(key)
-  );
+  return new Map(mergeMeasurements(Option.getOrElse(stored.read(), () => []))).get(key);
 }

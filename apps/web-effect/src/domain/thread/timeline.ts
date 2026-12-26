@@ -28,6 +28,7 @@ import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/t
 import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
+  cutOffRun,
   historyGapSeamsByRow,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/thread-history-merge";
@@ -752,6 +753,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
       Schema.Struct({
         key: Schema.String,
         label: Schema.String,
+        /** Read from the agent's own words: "(optional)" would count towards the interface language. */
+        labelDirection: Schema.optional(Schema.Literals(["ltr", "rtl"])),
         placeholder: Schema.String,
         secret: Schema.Boolean,
       }),
@@ -2948,6 +2951,11 @@ export function projectThreadSnapshot(
     ]),
   );
   const runById = new Map(projection.runs.map((run) => [run.id as string, run]));
+  // The finished run the loaded history starts inside: its loaded rows cannot tell when it began.
+  const cutOff = cutOffRun(
+    history.hasEarlier ? projection.visibleTurnItems[0]?.item : undefined,
+    projection.runs,
+  );
   const rewind = rewindTargets(projection);
   // apps/web hasThreadStartCheckpoint: this thread's fork marker separates the paged parent
   // prefix from every local run; without it, older local runs may be paged out.
@@ -3749,7 +3757,12 @@ export function projectThreadSnapshot(
         !(at > terminal && isSubagentCard(entry)),
     );
     const lastEnd = latestIso(turnEntries.map((entry) => entry.end));
-    const boundary = segment[start - 1]?.at ?? turnEntries[0]?.at ?? null;
+    // A steer above the loaded work is a boundary too, so the cut off start goes first.
+    const boundary =
+      (cutOff?.id === runId && cutOff.startedAt ? DateTime.formatIso(cutOff.startedAt) : null) ??
+      segment[start - 1]?.at ??
+      turnEntries[0]?.at ??
+      null;
     const latest = latestRun?.runId === runId ? latestRun : null;
     // Wake runs folded into this turn count their own time, not the wait before them.
     const spans: Array<{ runId: RunId; at: number; start: string | null }> = [

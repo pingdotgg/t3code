@@ -8,6 +8,7 @@ import { joinPath } from "@t3tools/shared/fileLinks";
 import { isWindowsAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as FilesApi from "../../services/FilesApi.ts";
@@ -60,16 +61,16 @@ export const workspaceHostPath = (cwd: string, relativePath: string) =>
 export class DownloadWorkspaceFile extends Command.Service<DownloadWorkspaceFile>()(
   "t3/files/DownloadWorkspaceFile",
   {
-    args: { cwd: Schema.String, relativePath: Schema.String },
-    success: Schema.Void,
-    error: FilesApi.FilesRequestError,
+    args: { cwd: Schema.String, relativePaths: Schema.Array(Schema.String) },
+    /** The names that did not download, and why the first of them failed. */
+    success: Schema.Struct({ failed: Schema.Array(Schema.String), message: Schema.String }),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const files = yield* FilesApi.FilesApi;
       const http = yield* HttpClient.HttpClient;
-      return ({ cwd, relativePath }) =>
+      const downloadOne = (cwd: string, relativePath: string) =>
         files.createFileUrl({ threadId: null, cwd, relativePath, download: true }).pipe(
           Effect.flatMap((url) =>
             http.get(url).pipe(
@@ -89,6 +90,21 @@ export class DownloadWorkspaceFile extends Command.Service<DownloadWorkspaceFile
             HtmlFiles.download(new File([bytes], fileBaseName(relativePath))),
           ),
         );
+      // apps/web: every selected file downloads, and the failures are told together.
+      return Effect.fn("DownloadWorkspaceFile")(function* ({ cwd, relativePaths }) {
+        const failed: Array<string> = [];
+        let message = "";
+        for (const [index, relativePath] of relativePaths.entries()) {
+          // Browsers drop downloads that start back to back.
+          if (index > 0) yield* Effect.sleep("100 millis");
+          const error = yield* downloadOne(cwd, relativePath).pipe(Effect.flip, Effect.option);
+          if (Option.isSome(error)) {
+            if (failed.length === 0) message = FilesApi.filesErrorText(error.value);
+            failed.push(fileBaseName(relativePath));
+          }
+        }
+        return { failed, message };
+      });
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer));
 }
