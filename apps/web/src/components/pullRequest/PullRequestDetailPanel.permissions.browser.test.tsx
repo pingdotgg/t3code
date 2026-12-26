@@ -221,11 +221,12 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
 );
 
 it.each([
-  { shownPush: false, targetPush: true },
-  { shownPush: true, targetPush: false },
+  { shownPush: false, targetPush: true, conflictsAfterPick: false },
+  { shownPush: true, targetPush: false, conflictsAfterPick: false },
+  { shownPush: true, targetPush: false, conflictsAfterPick: true },
 ])(
-  "offers conflict resolution by the checkout environment's push access: $targetPush",
-  async ({ shownPush, targetPush }) => {
+  "offers conflict resolution by the checkout environment's push access: $targetPush, conflicts after the pick: $conflictsAfterPick",
+  async ({ shownPush, targetPush, conflictsAfterPick }) => {
     setup();
     const target = {
       environmentId: EnvironmentId.make("target"),
@@ -237,7 +238,10 @@ it.each([
       ...detail,
       viewerPermissions: { ...detail.viewerPermissions, pushHead },
     });
-    shown.detail = withPush(shownPush);
+    shown.detail = {
+      ...withPush(shownPush),
+      mergeability: conflictsAfterPick ? "mergeable" : "conflicting",
+    };
     shown.environments = [
       { environmentId, projectId: detail.projectId, workspaceRoot: "/workspace", label: "Shown" },
       target,
@@ -252,10 +256,16 @@ it.each([
     await using screen = await render(panel());
     const resolve = screen.getByRole("button", { name: "Resolve conflicts" });
     const conflict = screen.getByRole("img", { name: "Conflicts with main" });
-    await expect.poll(() => resolve.elements().length).toBe(shownPush ? 1 : 0);
+    await expect
+      .poll(() => resolve.elements().length)
+      .toBe(shownPush && !conflictsAfterPick ? 1 : 0);
     expect(conflict.elements().length).toBe(shownPush ? 0 : 1);
     await screen.getByRole("button", { name: "Check out" }).click();
     await page.getByRole("menuitemradio", { name: "Target" }).click();
+    if (conflictsAfterPick) {
+      shown.detail = withPush(shownPush);
+      await screen.rerender(panel());
+    }
     await expect.poll(() => resolve.elements().length).toBe(targetPush ? 1 : 0);
     expect(conflict.elements().length).toBe(targetPush ? 0 : 1);
   },
