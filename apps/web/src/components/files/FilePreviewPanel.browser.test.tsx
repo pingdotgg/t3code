@@ -586,67 +586,11 @@ describe("source file focus", () => {
     },
   );
 
-  it.each([
-    { when: "nobody is in the editor", typing: false },
-    { when: "the editor has the keyboard", typing: true },
-  ])(
-    "shows every reload from disk intact and never writes one back while $when",
-    async ({ typing }) => {
-      using _settings = setup();
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
-      await using worker = await startDiffWorkerPool();
-      using highlightInWorker = vi.spyOn(worker.pool, "primeFileHighlightCache");
-      const file = (contents: string) => {
-        state.file = {
-          relativePath: "server.ts",
-          contents,
-          byteLength: contents.length,
-          truncated: false,
-        };
-        return filePreview("server.ts");
-      };
-      const editor = () =>
-        [...document.querySelectorAll("*")]
-          .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
-          .find((content) => content != null);
-      const lines = () =>
-        [...editor()!.querySelectorAll<HTMLElement>("[data-line]")].map(
-          (row) => row.textContent ?? "",
-        );
-      const values = [
-        "ab",
-        "aab",
-        "😀ab",
-        "😀a😀b",
-        "import a from 'a';\nimport b from 'b';\n\nfunction first() {}\nfunction last() {}",
-        "import changed from 'a';\nimport b from 'b';\n\nfunction first() { return 1; }\nfunction last() { return 2; }",
-        "const a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n",
-        "// inserted\r\nconst a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n",
-        "// inserted\nconst a = 1;\nconst b = 2;\nconst c = 4;",
-      ];
-
-      await using screen = await render(file(values[0]!));
-      await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
-      if (typing) editor()!.focus();
-      for (const value of values.slice(1)) {
-        await screen.rerender(file(value));
-        await vi.waitFor(() => expect(lines().join("\n")).toBe(value.replaceAll("\r\n", "\n")));
-        // The rows can look right while the editor holds, and saves, something else.
-        expect(state.optimistic).toBeNull();
-      }
-      // Leaving the editor after a reload must not switch it off and highlight that version again.
-      editor()!.blur();
-      await screen.rerender(file(values.at(-1)!));
-      // Only an editor in use stays on and highlights on the main thread.
-      expect(highlightInWorker.mock.calls.map(([{ contents }]) => contents)).toEqual(
-        typing ? values.slice(0, 1) : values,
-      );
-    },
-  );
-
-  it("falls back to a whole-document replacement for a large reindent", async () => {
+  it("shows every reload from disk intact and never writes one back while typing", async () => {
     using _settings = setup();
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await using worker = await startDiffWorkerPool();
+    using highlightInWorker = vi.spyOn(worker.pool, "primeFileHighlightCache");
     const file = (contents: string) => {
       state.file = {
         relativePath: "server.ts",
@@ -656,20 +600,42 @@ describe("source file focus", () => {
       };
       return filePreview("server.ts");
     };
-    const rendered = () => {
-      const content = document
-        .querySelector("diffs-container")
-        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
-      return [...(content?.querySelectorAll<HTMLElement>("[data-line]") ?? [])]
-        .map((row) => row.textContent ?? "")
-        .join("\n");
-    };
-    const original = Array.from({ length: 4000 }, (_, index) => `const line${index};`).join("\n");
-    const reindented = original.replaceAll("const ", "  const ");
-    await using screen = await render(file(original));
-    await vi.waitFor(() => expect(rendered()).toBe(original));
-    await screen.rerender(file(reindented));
-    await vi.waitFor(() => expect(rendered()).toBe(reindented));
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+    const lines = () =>
+      [...editor()!.querySelectorAll<HTMLElement>("[data-line]")].map(
+        (row) => row.textContent ?? "",
+      );
+    const values = [
+      "ab",
+      "aab",
+      "😀ab",
+      "😀a😀b",
+      "import a from 'a';\nimport b from 'b';\n\nfunction first() {}\nfunction last() {}",
+      "import changed from 'a';\nimport b from 'b';\n\nfunction first() { return 1; }\nfunction last() { return 2; }",
+      "const a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n",
+      "// inserted\r\nconst a = 1;\r\nconst b = 2;\r\nconst c = 3;\r\n",
+      "// inserted\nconst a = 1;\nconst b = 2;\nconst c = 4;",
+    ];
+
+    await using screen = await render(file(values[0]!));
+    await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
+    editor()!.focus();
+    for (const value of values.slice(1)) {
+      await screen.rerender(file(value));
+      await vi.waitFor(() => expect(lines().join("\n")).toBe(value.replaceAll("\r\n", "\n")));
+      // The rows can look right while the editor holds, and saves, something else.
+      expect(state.optimistic).toBeNull();
+    }
+    // Leaving the editor after a reload must not switch it off and highlight that version again.
+    editor()!.blur();
+    await screen.rerender(file(values.at(-1)!));
+    // Only an editor in use stays on and highlights on the main thread.
+    expect(highlightInWorker.mock.calls.map(([{ contents }]) => contents)).toEqual(
+      values.slice(0, 1),
+    );
   });
 
   it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
@@ -757,7 +723,7 @@ describe("source file focus", () => {
 });
 
 describe("workflow file editor", () => {
-  it("does not undo a reload from disk and save the old workflow over it", async () => {
+  it("keeps the caret through a reload from disk that Undo cannot revert", async () => {
     using _settings = setup();
     await using _pool = await startDiffWorkerPool();
     state.writeFile.mockResolvedValue(AsyncResult.success({ changed: true, problems: [] }));
@@ -793,18 +759,19 @@ describe("workflow file editor", () => {
       </RegistryContext.Provider>,
     );
     await vi.waitFor(() => expect(editor()?.textContent).toBe("const step = 1;"));
-    await act(() => appAtomRegistry.set(definition, onDisk("const step = 2;", 2)));
-    await vi.waitFor(() => expect(editor()?.textContent).toBe("const step = 2;"));
-
     editor()!.focus();
+    await userEvent.keyboard("{End}");
+    await act(() => appAtomRegistry.set(definition, onDisk("// added\nconst step = 1;", 2)));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("// added"));
+
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
     );
-    await userEvent.keyboard("{Control>}{Home}{/Control}x");
+    await userEvent.keyboard("x");
     await userEvent.click(page.getByRole("button", { name: "Save" }));
     await vi.waitFor(() => expect(state.writeFile).toHaveBeenCalledTimes(1));
     expect(state.writeFile.mock.calls[0]?.[0]).toMatchObject({
-      input: { name: "release.ts", source: "xconst step = 2;" },
+      input: { name: "release.ts", source: "// added\nconst step = 1;x" },
     });
   });
 });

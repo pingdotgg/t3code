@@ -160,6 +160,7 @@ function Surface({
     };
   }, []);
   const [seenRevision, setSeenRevision] = useState(revision);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<DefinitionEditor | null>(null);
   // The editor can emit uniform line endings when Undo restores text from a mixed-ending file.
   const normalizedBaseline = normalizeLineBreaks(baseline);
@@ -187,7 +188,10 @@ function Surface({
     setSeenRevision(revision);
     if (written && onDisk.length === 0) setProblems([]);
   }
-  const { ready: editable, onPostRender } = useEditableAfterHighlight(shown);
+  const { ready: editable, onPostRender } = useEditableAfterHighlight(shown, {
+    rootRef,
+    editorRef,
+  });
 
   const saveNow = async () => {
     if (!dirty || saving || deleting || offline || !canSave || edited === null) return;
@@ -263,7 +267,7 @@ function Surface({
           : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
+    <div ref={rootRef} className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
       {actions === null
         ? null
         : createPortal(

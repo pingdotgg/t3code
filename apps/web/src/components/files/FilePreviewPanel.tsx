@@ -66,7 +66,6 @@ import {
   useEffectEvent,
   useRef,
   useState,
-  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
   type RefObject,
@@ -139,11 +138,7 @@ import {
   promptFileCommentEntries,
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
-import {
-  clearFileEditorNativeSelection,
-  installFileEditorDismissal,
-  isFileEditorFocused,
-} from "./fileEditorDismissal";
+import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
   FILE_LINK_REVEAL_ATTRIBUTE,
   FILE_LINK_REVEAL_UNSAFE_CSS,
@@ -1021,8 +1016,6 @@ function useFileLineReveal(
 
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 
-const NO_SUBSCRIPTION = () => () => {};
-
 const createFileEditor: EditorFactory<FileCommentAnnotationGroup, undefined> = (
   editorType,
   options,
@@ -1155,16 +1148,11 @@ function EditableFileSurface({
       );
     }
   }
-  // Switching the editor off loses the caret, so it stays on while the user is in it.
-  const editorHasKeyboard = useSyncExternalStore(
-    NO_SUBSCRIPTION,
-    () => scrollContainer !== null && isFileEditorFocused(scrollContainer),
-  );
+  const editorRef = useRef<FileEditor | null>(null);
   const { ready: editable, onPostRender: onEditablePostRender } = useEditableAfterHighlight(
     externalFile,
-    { keepOn: editorHasKeyboard },
+    { rootRef: surfaceRef, editorRef },
   );
-  const editorRef = useRef<FileEditor | null>(null);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     onAttach: (editor) => {
       editorRef.current = editor;
@@ -1175,11 +1163,6 @@ function EditableFileSurface({
       onEditorChange(null);
     },
   };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor owns its history and reports no change when only line endings differ, so Redo could bring back text from before the reload
-  useEffect(() => {
-    if (externalRevision > 0) editorRef.current?.getEditState()?.document?.clearHistory();
-  }, [externalRevision]);
 
   const editorBaseline = uniformLineEndings(externalFile.contents);
   const handleEditChange = ({

@@ -177,7 +177,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
 -		};
 -		if (textDocument.applyResolvedEdits([replacement], true, selections, void 0, true) == null) return;
 +		const previousText = textDocument.getTextSlice(0, end);
-+		const parts = diffLines(previousText, text, { newlineIsToken: true, maxEditLength: 1000 });
++		const parts = selections?.length ? diffLines(previousText, text, { newlineIsToken: true, maxEditLength: 1000 }) : void 0;
 +		const edits = parts === void 0 ? [{ start: 0, end, text }] : [];
 +		let oldOffset = 0;
 +		let pending;
