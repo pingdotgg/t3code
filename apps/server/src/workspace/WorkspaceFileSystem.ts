@@ -773,9 +773,8 @@ export const make = Effect.gen(function* () {
       ).pipe(Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(null) }));
       if (
         compared === null ||
-        compared.exists === false ||
         compared.truncated ||
-        !accepted.includes(fileContentRevision(compared.contents))
+        !accepted.includes(fileContentRevision(compared.contents, compared.exists))
       ) {
         return yield* new WorkspaceFileChangedError({
           workspaceRoot: input.cwd,

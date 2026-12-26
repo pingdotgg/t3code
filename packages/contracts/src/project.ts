@@ -576,8 +576,8 @@ export const ProjectWriteFileInput = Schema.Struct({
   contents: Schema.String,
   // The contents are exact bytes, as a read with this encoding returns them.
   encoding: Schema.optional(Schema.Literal("base64")),
-  // `fileContentRevision` of each text this write may replace. A file with any other text than these
-  // and `contents`, or a deleted one, stays as it is and the write fails with `changed_on_disk`.
+  // Revisions this write may replace, including "missing" only for a first save.
+  // Other contents fail with changed_on_disk unless the file already matches the write.
   // Omitted, it replaces what is there.
   ifRevisions: Schema.optional(Schema.Array(Schema.String)),
 });

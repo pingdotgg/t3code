@@ -546,6 +546,35 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("concurrent Studio instructions saves accept only one draft per revision", () =>
+      Effect.gen(function* () {
+        const workspace = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const file = { cwd, relativePath: "INSTRUCTIONS.md" };
+        for (const phase of ["create", "edit"]) {
+          const before = yield* workspace.readFile({ ...file, allowMissing: true });
+          const saves = yield* Effect.forEach(
+            [`${phase} one`, `${phase} two`],
+            (contents) =>
+              workspace
+                .writeFile({
+                  ...file,
+                  contents,
+                  ifRevisions: [fileContentRevision(before.contents, before.exists)],
+                })
+                .pipe(
+                  Effect.as(contents),
+                  Effect.catchTags({ WorkspaceFileChangedError: () => Effect.succeed(null) }),
+                ),
+            { concurrency: "unbounded" },
+          );
+          const winners = saves.filter((text) => text !== null);
+          expect(winners).toHaveLength(1);
+          expect((yield* workspace.readFile(file)).contents).toBe(winners[0]);
+        }
+      }),
+    );
+
     it.effect("replaces only the text that a save was made from", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

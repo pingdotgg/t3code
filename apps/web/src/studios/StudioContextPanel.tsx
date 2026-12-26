@@ -10,8 +10,9 @@ import {
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isStudioProject } from "@t3tools/contracts/orchestrationProject";
-import type { ProjectIconOverride } from "@t3tools/contracts/project";
+import type { ProjectIconOverride, ProjectReadFileResult } from "@t3tools/contracts/project";
 import type { ScheduledTask, ScheduledTaskUpsertSchedule } from "@t3tools/contracts/scheduledTask";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { useRouter } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT } from "gt-react";
@@ -128,7 +129,7 @@ export function StudioContextPanel({
 
   const instructionsAtom = projectEnvironment.readFile({
     environmentId,
-    input: { cwd: workspaceRoot, relativePath: STUDIO_INSTRUCTIONS_PATH },
+    input: { cwd: workspaceRoot, relativePath: STUDIO_INSTRUCTIONS_PATH, allowMissing: true },
   });
   const instructionsResult = useAtomValue(instructionsAtom);
 
@@ -165,14 +166,13 @@ export function StudioContextPanel({
     reportFailure: false,
   });
 
-  const loadedInstructions = AsyncResult.match(instructionsResult, {
-    onInitial: () => "",
-    onFailure: () => "",
-    onSuccess: ({ value }) =>
-      value.exists && typeof value.contents === "string" ? value.contents : "",
-  });
-
-  const [draftInstructions, setDraftInstructions] = useState<string | null>(null);
+  const loadedInstructions = AsyncResult.isSuccess(instructionsResult)
+    ? instructionsResult.value
+    : null;
+  const [draftInstructions, setDraftInstructions] = useState<{
+    text: string;
+    base: ProjectReadFileResult;
+  } | null>(null);
   const [savingInstructions, setSavingInstructions] = useState(false);
 
   const [editingTitle, setEditingTitle] = useState(false);
@@ -203,9 +203,8 @@ export function StudioContextPanel({
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [runningScheduleId, setRunningScheduleId] = useState<string | null>(null);
 
-  const instructionsValue = draftInstructions ?? loadedInstructions;
-  const instructionsDirty =
-    draftInstructions !== null && draftInstructions.trim() !== loadedInstructions.trim();
+  const instructionsValue = draftInstructions?.text ?? loadedInstructions?.contents ?? "";
+  const instructionsDirty = draftInstructions !== null;
 
   const refreshStudioFiles = () => {
     appAtomRegistry.refresh(filesDirAtom);
@@ -214,13 +213,15 @@ export function StudioContextPanel({
   };
 
   const saveInstructions = async () => {
-    if (!studio || savingInstructions) return;
+    if (!studio || savingInstructions || !draftInstructions) return;
+    const { base } = draftInstructions;
     setSavingInstructions(true);
     const result = await writeFile({
       environmentId,
       input: {
         cwd: studio.workspaceRoot,
         relativePath: STUDIO_INSTRUCTIONS_PATH,
+        ifRevisions: [fileContentRevision(base.contents, base.exists)],
         contents:
           instructionsValue.endsWith("\n") || instructionsValue.length === 0
             ? instructionsValue
@@ -228,6 +229,7 @@ export function StudioContextPanel({
       },
     });
     setSavingInstructions(false);
+    appAtomRegistry.refresh(instructionsAtom);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         toastManager.add(
@@ -241,7 +243,6 @@ export function StudioContextPanel({
       return;
     }
     setDraftInstructions(null);
-    appAtomRegistry.refresh(instructionsAtom);
     toastManager.add(
       stackedThreadToast({
         type: "success",
@@ -1078,6 +1079,7 @@ export function StudioContextPanel({
                     type="button"
                     size="xs"
                     variant="ghost"
+                    disabled={savingInstructions}
                     onClick={() => setDraftInstructions(null)}
                   >
                     <T>Discard</T>
@@ -1098,7 +1100,18 @@ export function StudioContextPanel({
               rows={5}
               placeholder={gt`Add rules, preferences, or goals shared across every thread in this Studio…`}
               value={instructionsValue}
-              onChange={(event) => setDraftInstructions(event.target.value)}
+              readOnly={
+                savingInstructions ||
+                !loadedInstructions ||
+                loadedInstructions.truncated ||
+                loadedInstructions.readOnly
+              }
+              onChange={(event) => {
+                if (!loadedInstructions) return;
+                const text = event.target.value;
+                const base = draftInstructions?.base ?? loadedInstructions;
+                setDraftInstructions(text === loadedInstructions.contents ? null : { text, base });
+              }}
               onKeyDown={(event) => {
                 if (
                   (event.metaKey || event.ctrlKey) &&
