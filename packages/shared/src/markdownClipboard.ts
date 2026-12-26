@@ -1289,21 +1289,22 @@ function htmlCellContent(cell: Element): string {
   let pendingBlockEdge = false;
   for (const token of tokens) {
     if (token === CELL_LINE_BREAK) {
-      html = `${html.replace(/ +$/, "")}<br>`;
+      html += "<br>";
       atLineStart = true;
       pendingBlockEdge = false;
     } else if (token === CELL_BLOCK_EDGE) {
       pendingBlockEdge = true;
     } else {
-      const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
+      // A break, a block edge or the cell's end is on each side of a text token.
+      const text = token.replace(/^ +| +$/g, "");
       if (!text) continue;
-      if (pendingBlockEdge && !atLineStart) html = `${html.replace(/ +$/, "")}<br>`;
+      if (pendingBlockEdge && !atLineStart) html += "<br>";
       html += escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }
   }
-  return html.replace(/ +$/, "");
+  return html;
 }
 
 /** Physical alignment for a paste target; logical values follow the table direction. */
