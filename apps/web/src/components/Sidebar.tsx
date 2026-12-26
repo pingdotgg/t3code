@@ -3056,7 +3056,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const settlingThreads = selectedThreads.filter(
         (thread) => thread.settledOverride !== "settled",
       );
-      const canSnoozeSelection = selectedThreads.every(
+      const snoozableThreads = selectedThreads.filter(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
           canSnooze(thread, { now: selectionNow.toISOString() }),
@@ -3089,12 +3089,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           canMarkLatestRunUnread(thread.latestRun, thread.source) &&
           threadRuntimeCanArchive(thread.runtime),
       );
-      // Presets sync across environments, so the first selected thread's stand for all.
+      // Presets sync across environments, so the first thread to snooze stands for all.
+      const presetThread = snoozableThreads[0] ?? selectedThreads[0]!;
       const menuOpenedAt = new Date();
       const snoozePresets = resolveSnoozePresets(
         menuOpenedAt,
         timestampFormat,
-        selectedThreads[0]!.environmentId,
+        presetThread.environmentId,
         messages,
       );
       const groups = joinableGroups(selectedThreads);
@@ -3106,24 +3107,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ...(unpinMenuItem
                 ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
                 : []),
-              ...(canSnoozeSelection
+              ...(snoozableThreads.length > 0
                 ? [
                     {
                       id: "snooze",
-                      label: gt`Snooze (${{ count }})`,
-                      disabled: !canOperateThreads(selectedThreads, true),
+                      label: gt`Snooze (${{ count: snoozableThreads.length }})`,
+                      disabled: !canOperateThreads(snoozableThreads, true),
                       children: [
                         ...snoozePresets.map((preset) => ({
                           id: `snooze:${preset.id}`,
                           label: preset.label,
                           detail: preset.whenLabel,
-                          disabled: !canOperateThreads(selectedThreads, true),
+                          disabled: !canOperateThreads(snoozableThreads, true),
                         })),
                         {
                           id: "snooze:custom",
                           label: gt`Custom…`,
                           separatorBefore: snoozePresets.length > 0,
-                          disabled: !canOperateThreads(selectedThreads, true),
+                          disabled: !canOperateThreads(snoozableThreads, true),
                         },
                       ],
                     },
@@ -3191,7 +3192,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   );
                   return current && current.settledOverride !== "settled" ? [current] : [];
                 })
-              : selectedThreads;
+              : clicked.value.startsWith("snooze:")
+                ? snoozableThreads
+                : selectedThreads;
       if (clicked.value === "settle" && actionTargets.length === 0) return;
       if (
         clicked.value !== "mark-unread" &&
@@ -3219,11 +3222,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 snoozePresets,
                 clicked.value.slice("snooze:".length),
                 timestampFormat,
-                selectedThreads[0]!.environmentId,
+                presetThread.environmentId,
                 messages,
               );
         if (preset) {
-          await snoozeThreads(selectedThreads, preset);
+          await snoozeThreads(snoozableThreads, preset);
         }
         return;
       }
