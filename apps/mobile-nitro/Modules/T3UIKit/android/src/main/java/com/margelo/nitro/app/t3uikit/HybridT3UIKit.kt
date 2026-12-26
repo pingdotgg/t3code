@@ -136,6 +136,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     onSearchTextChanged: Callback<(text: String) -> Unit>,
     onDismiss: Callback<() -> Unit>,
     onConfirm: Callback<() -> Unit>?,
+    preferredHeight: Double?,
   ) {
     val controller = content as? HybridViewController ?: return
     mainHandler.post {
@@ -286,10 +287,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       dialog.setOnShowListener {
         val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
         if (sheet != null) {
-          val maxHeight = (activity.window.decorView.height * 0.85).toInt()
-          sheet.layoutParams.height = maxHeight
+          val decor = activity.window.decorView
+          val maxHeight = (decor.height * 0.85).toInt()
+          val height = preferredHeight?.let {
+            val bottomInset = ViewCompat.getRootWindowInsets(decor)
+              ?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
+            ((it * density).toInt() + bottomInset).coerceAtMost(maxHeight)
+          } ?: maxHeight
+          sheet.layoutParams.height = height
           sheet.requestLayout()
-          dialog.behavior.peekHeight = maxHeight
+          dialog.behavior.peekHeight = height
           dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
           dialog.behavior.skipCollapsed = true
           AndroidNavigationChrome.styleSheetSurface(sheet)

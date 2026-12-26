@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg } from "gt-i18n";
+import { useLayoutEffect, useRef } from "react";
 import { Image, ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
@@ -16,10 +17,10 @@ import {
 } from "../../state/composerAttachments.ts";
 import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { formatVoiceElapsed } from "../voice/voiceInputPresentation.ts";
+import { openAttachmentSheet } from "./ComposerAttachmentSheet.tsx";
 
 // apps/mobile's ComposerAttachmentStrip: 72 pt tiles, 16 pt corners, a 22 pt remove button.
 const TILE = 72;
@@ -29,26 +30,6 @@ const OVERLAY = "rgba(0, 0, 0, 0.55)";
 const BADGE = "rgba(0, 0, 0, 0.7)";
 const ON_OVERLAY = "#ffffff";
 
-const MEDIA_MENU = [
-  { id: "camera", title: msg("Take Photo"), group: "", on: false, systemImage: "camera" },
-  { id: "media", title: msg("Photo Library"), group: "", on: false, systemImage: "photo" },
-] as const;
-const FILES_MENU_ITEM = {
-  id: "files",
-  title: msg("Choose Files"),
-  group: "",
-  on: false,
-  systemImage: "folder",
-} as const;
-const SECRET_MENU_ITEM = {
-  id: "secret",
-  title: msg("Add Secret"),
-  group: "",
-  on: false,
-  systemImage: "lock",
-} as const;
-
-/** apps/mobile's ComposerAttachmentButton: Camera / Photo Library / Choose Files / Add Secret. */
 export function AttachButton(props: {
   readonly size: number;
   readonly enabled: boolean;
@@ -60,38 +41,40 @@ export function AttachButton(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const items = [
-    ...MEDIA_MENU,
-    ...(props.supportsFiles ? [FILES_MENU_ITEM] : []),
-    ...(props.onAddSecret ? [SECRET_MENU_ITEM] : []),
-  ];
+  const cancel = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!props.enabled) return;
+    return () => {
+      cancel.current?.();
+      cancel.current = undefined;
+    };
+  }, [props.enabled]);
   return (
-    <View
+    <Pressable
+      disabled={!props.enabled}
+      accessibilityTitle={m(msg("Add attachment"))}
+      onPress={() => {
+        if (cancel.current) return;
+        cancel.current = openAttachmentSheet({
+          supportsFiles: props.supportsFiles,
+          canAddSecret: props.onAddSecret !== undefined,
+          onClose: (action) => {
+            cancel.current = undefined;
+            if (action === "secret") props.onAddSecret?.();
+            else if (action !== null) props.onPick(action);
+          },
+        });
+      }}
       layout={{
         width: props.size,
         height: props.size,
         justifyContent: "center",
         alignItems: "center",
       }}
+      style={{ cornerRadius: props.size / 2 }}
     >
       <Icon name="plus" size={20} color={props.enabled ? theme.foreground : theme.tertiary} />
-      {props.enabled ? (
-        <MenuOverlay
-          accessibilityTitle={m(msg("Add attachment"))}
-          items={items.map((item) => ({
-            ...item,
-            title: m(
-              item.id === "camera" && props.supportsFiles ? msg("Take Photo or Video") : item.title,
-            ),
-          }))}
-          onSelect={(id) => {
-            const item = items.find((candidate) => candidate.id === id);
-            if (item?.id === "secret") props.onAddSecret?.();
-            else if (item !== undefined) props.onPick(item.id);
-          }}
-        />
-      ) : null}
-    </View>
+    </Pressable>
   );
 }
 

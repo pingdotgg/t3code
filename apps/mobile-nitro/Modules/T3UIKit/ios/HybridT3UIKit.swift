@@ -21,7 +21,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
   func presentSheet(
     content: any HybridViewControllerSpec, title: String, searchPlaceholder: String,
     onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
-    onConfirm: (any Callback<(), Void>)?
+    onConfirm: (any Callback<(), Void>)?, preferredHeight: Double?
   ) throws {
     guard let hybrid = content as? HybridViewController else {
       throw RuntimeError("presentSheet needs a nitro-ui-renderer ViewController")
@@ -29,7 +29,8 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     DispatchQueue.main.async { MainActor.assumeIsolated {
       let sheet = SheetController(
         root: hybrid.viewController, title: title, searchPlaceholder: searchPlaceholder,
-        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss, onConfirm: onConfirm
+        onSearchTextChanged: onSearchTextChanged, onDismiss: onDismiss, onConfirm: onConfirm,
+        preferredHeight: preferredHeight
       ) { closed in
         // Closing a sheet takes the ones above it along, and UIKit reports only the one asked.
         guard let index = Self.sheets.firstIndex(where: { $0 === closed }) else { return }
@@ -715,7 +716,8 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
   init(
     root: UIViewController, title: String, searchPlaceholder: String,
     onSearchTextChanged: any Callback<(String), Void>, onDismiss: any Callback<(), Void>,
-    onConfirm: (any Callback<(), Void>)?, onClosed: @escaping (SheetController) -> Void
+    onConfirm: (any Callback<(), Void>)?, preferredHeight: Double?,
+    onClosed: @escaping (SheetController) -> Void
   ) {
     self.root = root
     // A controller can sit in one navigation stack at a time; reopening reuses the content.
@@ -778,14 +780,22 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
-      let initialDetent: UISheetPresentationController.Detent =
-        hasIndependentLists
+      if let preferredHeight {
+        sheet.detents = [.custom(identifier: .init("compact")) { context in
+          min(CGFloat(preferredHeight), context.maximumDetentValue)
+        }]
+        sheet.preferredCornerRadius = 28
+      } else if hasIndependentLists {
         // Tall enough for several models above the pinned options.
-        ? .custom(identifier: .init("pickerMedium")) { context in
+        let initialDetent = UISheetPresentationController.Detent.custom(
+          identifier: .init("pickerMedium")
+        ) { context in
           min(max(context.maximumDetentValue * 0.8, 620), context.maximumDetentValue)
         }
-        : .medium()
-      sheet.detents = [initialDetent, .large()]
+        sheet.detents = [initialDetent, .large()]
+      } else {
+        sheet.detents = [.medium(), .large()]
+      }
       sheet.prefersGrabberVisible = true
       // A drag in either picker list scrolls it at once; only the grabber and the bar resize.
       sheet.prefersScrollingExpandsWhenScrolledToEdge = !hasIndependentLists

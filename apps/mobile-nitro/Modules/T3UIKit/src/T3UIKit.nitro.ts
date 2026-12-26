@@ -108,6 +108,7 @@ export declare class T3UIKit extends HybridObject {
    * close button. iOS can still use the bar for search. An empty placeholder hides search.
    * With a title, `onConfirm` adds a checkmark that calls it and closes the sheet. Close
    * then cancels. A sheet over another stacks on iOS and replaces it on Android.
+   * For short action lists, `preferredHeight` includes the grabber but excludes the bottom inset.
    */
   presentSheet(
     content: ViewController,
@@ -116,6 +117,7 @@ export declare class T3UIKit extends HybridObject {
     onSearchTextChanged: (text: string) => void,
     onDismiss: () => void,
     onConfirm?: () => void,
+    preferredHeight?: number,
   ): void;
 
   /** Dismisses the topmost sheet. */
