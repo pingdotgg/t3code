@@ -23,6 +23,18 @@ const readDefaultModel = (client: OpenCodeClient, directory: string | undefined)
     Effect.orElseSucceed(() => undefined),
   );
 
+/**
+ * Until its plugins activate, a location serves a startup catalog that ignores its config, and
+ * lists no plugins. An activated one always lists some, even with every plugin disabled.
+ */
+const readActivated = (client: OpenCodeClient, directory: string | undefined) =>
+  client.plugin.list(locationOf(directory)).pipe(
+    Effect.map((list) => list.data.length > 0),
+    // A server without this route cannot say, so its models count as before.
+    Effect.orElseSucceed(() => true),
+  );
+
+/** Empty while the location is still activating, which callers already treat as not yet listed. */
 const readCatalog = <E>(
   client: OpenCodeClient,
   directory: string | undefined,
@@ -34,10 +46,12 @@ const readCatalog = <E>(
       models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
       providers,
       defaultModel: readDefaultModel(client, directory),
+      activated: readActivated(client, directory),
     },
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.map(({ models, providers, defaultModel }) => {
+    Effect.map(({ models, providers, defaultModel, activated }) => {
+      if (!activated) return [];
       const providerNames = new Map(providers.map((provider) => [provider.id, provider.name]));
       return models.map((model) => {
         const providerName = providerNames.get(model.providerID);

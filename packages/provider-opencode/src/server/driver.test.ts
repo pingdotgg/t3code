@@ -312,6 +312,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
             );
           case "/api/debug/location":
             return json('[{"directory":"/work"}]');
+          case "/api/plugin":
           case "/api/provider":
           case "/api/model":
             return afterScan('{"location":{"directory":"/work"},"data":[]}');
