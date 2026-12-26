@@ -248,7 +248,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         style={{ flexShrink: 1 }}
       >
         {!canRespond ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          <Text className="font-sans text-sm text-foreground-muted">
             <T>
               The provider process for this request is no longer available. Interrupt or restart the
               run to continue.

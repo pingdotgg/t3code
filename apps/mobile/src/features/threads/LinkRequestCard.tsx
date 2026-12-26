@@ -151,7 +151,7 @@ function PendingLinkRequest(props: {
         </Text>
         {item.reason.trim() ? (
           <Text
-            className="font-sans text-sm leading-5 text-foreground-muted"
+            className="font-sans text-sm text-foreground-muted"
             style={{ writingDirection: textDirection(item.reason) }}
           >
             {withTextDirectionMark(item.reason)}
@@ -341,7 +341,7 @@ function LinkRequestSheet(props: {
         keyboardShouldPersistTaps="handled"
       >
         <View className="gap-1">
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          <Text className="font-sans text-sm text-foreground-muted">
             <T>
               Agents here can then launch, message and wait on threads there. It appears under
               Clients in that machine's Sharing & access, where it can be revoked.
@@ -424,7 +424,7 @@ function LinkRequestSheet(props: {
           </View>
         ) : null}
         {useExisting ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          <Text className="font-sans text-sm text-foreground-muted">
             <T>
               This environment is already linked to <Var>{targetName}</Var>. The agent can use that
               link as it is; change its access in Settings → Environments.

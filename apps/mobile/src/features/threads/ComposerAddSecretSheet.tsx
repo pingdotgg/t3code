@@ -129,7 +129,7 @@ export function ComposerAddSecretSheet(props: {
         keyboardShouldPersistTaps="always"
         contentContainerClassName="gap-4 px-5 pt-2 pb-8"
       >
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
+        <Text className="font-sans text-sm text-foreground-muted">
           {secretRequestPrivacyNote({ delivery: "file" }, m)}
         </Text>
         <View className="gap-1.5">
