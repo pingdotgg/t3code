@@ -30,6 +30,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -2222,9 +2223,21 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "wal-frame-budget-" });
       const dbPath = path.join(dir, "statev2.sqlite");
       const walPath = `${dbPath}-wal`;
+      const directSqliteClientLayer = Layer.succeed(
+        SqlitePersistence.SqliteClientLayer,
+        (options) =>
+          NodeSqliteClient.layer({
+            ...options,
+            // Keep the background checkpoint worker out of the deterministic WAL frame measurement.
+            readerWorker: false,
+            writerWorker: false,
+          }),
+      );
       const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
         Layer.provide(NodeCrypto.layerDigest),
-        Layer.provideMerge(SqlitePersistence.layerFromPath(dbPath)),
+        Layer.provideMerge(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(directSqliteClientLayer)),
+        ),
       );
 
       const countWalFrames = (bytes: Uint8Array) => {
