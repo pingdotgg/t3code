@@ -65,6 +65,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly version?: string | null;
   readonly signedIn?: boolean;
   readonly unified?: boolean;
+  readonly hasCustomBinaryPath?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -89,6 +90,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     profileDirectory,
     authMethod: "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+    hasCustomBinaryPath: input.hasCustomBinaryPath ?? false,
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -187,6 +189,29 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("probes a custom binaryPath even when no host profile token file exists", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const usage = yield* probeWith({
+          signedIn: false,
+          hasCustomBinaryPath: true,
+          script: [
+            `[ "$1 $3 $4" = "--log-file usage --json" ] || exit 9`,
+            `[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 7`,
+            `[ ! -e "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || exit 8`,
+            writeLoginLog,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        const limits = yield* usage.probe;
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+        // The key must be present: it is what clears the address of an earlier sign-in.
+        expect("cliEmail" in limits && limits.cliEmail === undefined).toBe(true);
+        expect(yield* usage.accountEmail).toBeUndefined();
+      }).pipe(Effect.scoped),
+    );
+
     // mise 2026.12 resolves a shim's tool from its data dir under $HOME and exits 1 when it is missing.
     it.effect("reads usage when agy is a mise shim that needs the user's home", () =>
       Effect.gen(function* () {
@@ -234,6 +259,7 @@ describe("Antigravity usage limits", () => {
         const usage = yield* makeAntigravityUsageProbe({
           profileDirectory,
           authMethod: "oauth-personal",
+          hasCustomBinaryPath: false,
           environment: {
             PATH: `${path.dirname(shim)}:${path.dirname(mise)}:/usr/bin:/bin`,
             HOME: userHome,
@@ -416,6 +442,7 @@ describe("Antigravity usage limits", () => {
           profileDirectory,
           authMethod: authMethod ?? "oauth-personal",
           environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
+          hasCustomBinaryPath: false,
           executable: Effect.die("not spawned"),
         });
         expect(yield* usage.accountEmail).toBe(expected);
