@@ -44,11 +44,11 @@ await server.connect(new StdioServerTransport());
     await service.stop();
     NodeFS.rmSync(directory, { recursive: true, force: true });
   });
-  return service;
+  return { service, file: computerUseSettingsPath(settingsPath) };
 }
 
 test("a tool call that starts the backend records its tools for the snapshot", async () => {
-  const service = makeService(ALL_BACKEND_TOOLS);
+  const { service } = makeService(ALL_BACKEND_TOOLS);
 
   const result = await service.callTool({ toolName: "computer_list_apps", args: {} });
   const snapshot = await service.snapshot();
@@ -59,7 +59,7 @@ test("a tool call that starts the backend records its tools for the snapshot", a
 });
 
 test("a backend started by a tool call that lacks required tools still reports them", async () => {
-  const service = makeService(["list_apps", "get_app_state"]);
+  const { service } = makeService(["list_apps", "get_app_state"]);
 
   const result = await service.callTool({ toolName: "computer_list_apps", args: {} });
   const snapshot = await service.snapshot();
@@ -69,4 +69,21 @@ test("a backend started by a tool call that lacks required tools still reports t
   NodeAssert.ok(snapshot.missingRequiredTools.includes("click"));
   NodeAssert.ok(!snapshot.missingRequiredTools.includes("list_apps"));
   NodeAssert.ok(!snapshot.missingRequiredTools.includes("get_app_state"));
+});
+
+test("damaged settings never grant computer control", async () => {
+  const { service, file } = makeService([]);
+  for (const raw of [
+    '{"computerUse":',
+    '{"computerUse":{"enabled":false,"mode":"invalid"}}',
+    '{"computerUse":null}',
+    '{"computerUse":{"allowedApp":["Notes"]}}',
+    "{}",
+  ]) {
+    NodeFS.writeFileSync(file, raw);
+    const snapshot = await service.snapshot();
+    NodeAssert.equal(snapshot.status, "disabled", raw);
+    NodeAssert.equal(snapshot.settings.mode, "observe");
+    NodeAssert.equal(snapshot.settings.requireActionApproval, true);
+  }
 });

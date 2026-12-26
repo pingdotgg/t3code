@@ -10,6 +10,12 @@ export interface SettingsSections {
   readonly computerUse?: unknown;
 }
 
+export const disabledComputerUse = {
+  enabled: false,
+  mode: "observe",
+  requireActionApproval: true,
+} as const;
+
 const writeQueues = new Map<string, Promise<void>>();
 
 /**
@@ -36,17 +42,26 @@ function sectionsOf(raw: string): SettingsSections | undefined {
   }
 }
 
+async function readSectionsFile(filePath: string): Promise<SettingsSections | undefined> {
+  try {
+    const raw = await NodeFSP.readFile(filePath, "utf8");
+    return sectionsOf(raw) ?? { computerUse: disabledComputerUse };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    return { computerUse: disabledComputerUse };
+  }
+}
+
 /**
  * Reads both sections. Until the own file exists, V1's sections in
  * `settings.json` are used, so an upgraded install keeps its settings.
  */
 export async function readSettingsSections(settingsPath: string): Promise<SettingsSections> {
-  const own = await NodeFSP.readFile(computerUseSettingsPath(settingsPath), "utf8").catch(
-    () => undefined,
-  );
-  if (own !== undefined) return sectionsOf(own) ?? {};
-  const legacy = await NodeFSP.readFile(settingsPath, "utf8").catch(() => "");
-  return sectionsOf(legacy) ?? {};
+  const own = await readSectionsFile(computerUseSettingsPath(settingsPath));
+  if (own === undefined) return (await readSectionsFile(settingsPath)) ?? {};
+  return own.browser === undefined && own.computerUse === undefined
+    ? { computerUse: disabledComputerUse }
+    : own;
 }
 
 const SECTIONS = ["browser", "computerUse"] as const satisfies ReadonlyArray<SettingsSection>;
@@ -73,7 +88,7 @@ export function moveLegacySettingsSections(
   } catch {
     return [];
   }
-  const sections = sectionsOf(legacy) ?? {};
+  const sections = sectionsOf(legacy) ?? { computerUse: disabledComputerUse };
   const moved = SECTIONS.filter((section) => sections[section] !== undefined);
   if (moved.length === 0) return [];
   const temporaryPath = `${filePath}.move-${process.pid}`;
