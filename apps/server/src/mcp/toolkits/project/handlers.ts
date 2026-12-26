@@ -869,7 +869,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const requested = input.modelSelection.instanceId;
         const accountInstance = (known: typeof providers) =>
           Option.isNone(settings)
-            ? requested
+            ? { instanceId: requested }
             : handoffProviderInstance({
                 handoffId: input.source.handoffId,
                 requested,
@@ -879,25 +879,23 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 projectId,
               });
         // Instance ids are local to a server, so the thread's account may have another one here.
-        const matched = accountInstance(providers);
-        const modelSelection = { ...input.modelSelection, instanceId: matched ?? requested };
-        // The snapshot can predate a sign-in, so only a fresh one refuses the move.
-        const beforeCreate =
-          matched !== null
+        let matched = accountInstance(providers);
+        // The snapshot can predate a sign-in, so only a fresh one counts against the instance.
+        if (matched.refusal === "otherAccount") {
+          providers = yield* registry.refreshInstance(requested);
+          matched = accountInstance(providers);
+        }
+        const modelSelection = { ...input.modelSelection, instanceId: matched.instanceId };
+        const refusal =
+          matched.refusal === undefined
             ? undefined
-            : registry.refreshInstance(requested).pipe(
-                Effect.flatMap((fresh) =>
-                  accountInstance(fresh) === null
-                    ? Effect.fail(
-                        new OrchestratorMcpFailure({
-                          code: "thread_not_found",
-                          message:
-                            "This thread's provider is signed in to a different account on the other machine. Sign in to the same account there, or switch this thread's provider before moving.",
-                        }),
-                      )
-                    : Effect.void,
-                ),
-              );
+            : new OrchestratorMcpFailure({
+                code: "thread_not_found",
+                message:
+                  matched.refusal === "otherAccount"
+                    ? "This thread's provider is signed in to a different account on the other machine. Sign in to the same account there, or switch this thread's provider before moving."
+                    : "This thread's provider is not set up or is turned off for the project on the other machine. Enable it there, or switch this thread's provider before moving.",
+              });
         const { instanceId, options } = modelSelection;
         const workspaceSnapshot = providers
           .find((candidate) => candidate.instanceId === instanceId)
@@ -947,14 +945,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,
-            ...(beforeCreate === undefined ? {} : { beforeCreate }),
+            ...(refusal === undefined ? {} : { refusal }),
             ...(workspace === undefined ? {} : { workspace }),
           })
           .pipe(
             Effect.mapError(
               (error) =>
                 new OrchestratorMcpFailure({
-                  // The account check and workspace preparation run only after the locked lookup
+                  // A refused provider and workspace preparation fail only after the locked lookup
                   // found no imported thread.
                   code:
                     error._tag === "OrchestratorMcpFailure"

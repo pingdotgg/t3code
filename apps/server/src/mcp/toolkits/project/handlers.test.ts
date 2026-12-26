@@ -1182,6 +1182,7 @@ it.effect("a move is refused when its provider is signed in to another account h
   Effect.gen(function* () {
     const there = ProviderRegistryMock.codexLogin;
     const other = { ...there, auth: { ...there.auth, workspaceId: "personal" } };
+    const work = { ...there, instanceId: ProviderInstanceId.make("codex_work") };
     const move = {
       title: "Move",
       messages: [],
@@ -1189,6 +1190,7 @@ it.effect("a move is refused when its provider is signed in to another account h
       source: { environmentId, threadId: ThreadId.make("remote"), handoffId: "move" },
       providerAccount: handoffAccount("move", there)!,
     };
+    const landed: ProviderInstanceId[] = [];
     const importing = (refreshedProviders: readonly ServerProvider[]) =>
       clientLaunchHarness({
         linked: true,
@@ -1196,15 +1198,19 @@ it.effect("a move is refused when its provider is signed in to another account h
         launched: [],
         providers: [other],
         refreshedProviders,
+        providerInstances: { [work.instanceId]: { driver: work.driver, enabled: true } },
         importThread: (input) =>
-          (input.beforeCreate ?? Effect.void).pipe(
-            Effect.as({
-              threadId: ThreadId.make("thread:import:test"),
-              projectId: input.projectId,
-              created: true,
-              runId: null,
-            }),
-          ),
+          input.refusal === undefined
+            ? Effect.sync(() => {
+                landed.push(input.modelSelection.instanceId);
+                return {
+                  threadId: ThreadId.make("thread:import:test"),
+                  projectId: input.projectId,
+                  created: true,
+                  runId: null,
+                };
+              })
+            : Effect.fail(input.refusal),
       });
     const refused = yield* importing([other]);
     const failure = yield* refused.call("t3_thread_import", {
@@ -1217,12 +1223,24 @@ it.effect("a move is refused when its provider is signed in to another account h
       message: expect.stringContaining("signed in to a different account"),
     });
 
-    // The account was switched since the last check: a fresh one lets the move through.
-    const switched = yield* importing([there]);
-    const imported = yield* switched.call("t3_thread_import", {
+    // The last check predates a sign-in: the fresh one finds the account on another instance.
+    const found = yield* importing([other, work]);
+    yield* found.call("t3_thread_import", { ...move, projectId: found.projectId });
+    expect(landed).toEqual([work.instanceId]);
+
+    // An instance this machine does not have cannot run the thread.
+    const missing = yield* found.call("t3_thread_import", {
       ...move,
-      projectId: switched.projectId,
+      projectId: found.projectId,
+      modelSelection: { ...move.modelSelection, instanceId: "codex_gone" },
+      providerAccount: handoffAccount("move", {
+        ...there,
+        auth: { status: "authenticated", email: "third@example.com" },
+      })!,
     });
-    expect(imported.at(-1)?.result).toMatchObject({ created: true });
+    expect(missing.at(-1)?.result).toMatchObject({
+      code: "thread_not_found",
+      message: expect.stringContaining("not set up or is turned off"),
+    });
   }).pipe(Effect.scoped),
 );

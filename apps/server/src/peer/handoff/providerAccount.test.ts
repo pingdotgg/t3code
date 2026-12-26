@@ -25,8 +25,8 @@ const landsOn = (
   from: ServerProvider,
   providers: ReadonlyArray<ServerProvider>,
   projectSettingsOverrides: ServerSettings["projectSettingsOverrides"] = {},
-) =>
-  handoffProviderInstance({
+) => {
+  const { instanceId, refusal } = handoffProviderInstance({
     handoffId: "move",
     requested: from.instanceId,
     account: handoffAccount("move", from),
@@ -39,6 +39,8 @@ const landsOn = (
     },
     projectId,
   });
+  return refusal ?? instanceId;
+};
 
 it("a move lands on the instance signed in to the thread's account", () => {
   const work = instance("codex_work");
@@ -60,14 +62,23 @@ it("a move lands on the instance signed in to the thread's account", () => {
 it("a move is not continued on the thread's instance signed in to another account", () => {
   const otherWorkspace = instance("codex", { workspaceId: "personal" });
   const otherLogin = instance("codex", { email: "other@example.com" });
-  expect(landsOn(login, [otherWorkspace])).toBeNull();
-  expect(landsOn(login, [otherLogin])).toBeNull();
+  expect(landsOn(login, [otherWorkspace])).toBe("otherAccount");
+  expect(landsOn(login, [otherLogin])).toBe("otherAccount");
   expect(landsOn(login, [otherLogin, instance("codex_work")])).toBe("codex_work");
   // Signed out or turned off, it shows no account in use: the move goes on as before.
   expect(landsOn(login, [{ ...otherLogin, enabled: false }])).toBe("codex");
   expect(
     landsOn(login, [instance("codex", { email: "other@example.com", status: "unauthenticated" })]),
   ).toBe("codex");
+
+  // An instance this machine does not have, or has turned off, cannot run the thread at all.
+  const personal = instance("codex_personal", { email: "other@example.com" });
+  expect(landsOn(instance("codex_work"), [personal])).toBe("notEnabled");
+  expect(
+    landsOn(login, [login], {
+      [projectId]: { providerInstances: { [login.instanceId]: { enabled: false } } },
+    }),
+  ).toBe("notEnabled");
 });
 
 it("a move keeps the thread's instance unless another one is known to be its account", () => {

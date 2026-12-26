@@ -90,8 +90,11 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
-        /** Runs only when this import creates the thread; a failure means nothing was imported. */
-        readonly beforeCreate?: Effect.Effect<void, E>;
+        /**
+         * Why no run may start on the selection. A new import fails with it and writes nothing;
+         * a thread that already landed is confirmed without starting its continuation.
+         */
+        readonly refusal?: E;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
       },
@@ -137,7 +140,7 @@ const make = Effect.gen(function* () {
     "ThreadImportService.importThread",
   )(function* (input) {
     const threadId = yield* importedThreadId(crypto, input.source);
-    const { created, instanceId } = yield* imports.withLock(
+    const created = yield* imports.withLock(
       threadId,
       Effect.gen(function* () {
         const existing = yield* threads
@@ -146,7 +149,7 @@ const make = Effect.gen(function* () {
         let landed = existing;
         let workspace: ImportedWorkspace | undefined;
         if (existing === null) {
-          if (input.beforeCreate !== undefined) yield* input.beforeCreate;
+          if (input.refusal !== undefined) return yield* Effect.fail(input.refusal);
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
@@ -245,21 +248,10 @@ const make = Effect.gen(function* () {
         if (workspace?.commit !== undefined) {
           yield* workspace.commit;
         }
-        return {
-          created: landed === null,
-          // Sign-ins here may have changed since the import picked its instance, so a retry
-          // keeps it. A thread the user has since moved to another model is left to the request.
-          instanceId:
-            landed?.modelSelection.model === input.modelSelection.model
-              ? landed.modelSelection.instanceId
-              : input.modelSelection.instanceId,
-        };
+        return landed === null;
       }),
     );
-    const runId = yield* startContinuation(threadId, {
-      ...input,
-      modelSelection: { ...input.modelSelection, instanceId },
-    });
+    const runId = input.refusal === undefined ? yield* startContinuation(threadId, input) : null;
     return { threadId, projectId: input.projectId, created, runId };
   });
 

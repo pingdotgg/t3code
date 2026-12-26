@@ -26,8 +26,9 @@ export function handoffAccount(handoffId: string, { driver, auth }: ServerProvid
 
 /**
  * The instance here that continues a moved thread: one known to be signed in to the thread's
- * account, else the requested id. Null when the requested id is known to be signed in to
- * another account. Stale or pending snapshots are no evidence either way.
+ * account, else the requested id. `refusal` says why no run can start on it: the requested id
+ * is known to be signed in to another account, or the instance is not enabled for the project.
+ * Stale or pending snapshots are no evidence either way.
  */
 export function handoffProviderInstance(input: {
   readonly handoffId: string;
@@ -36,24 +37,28 @@ export function handoffProviderInstance(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
   readonly projectId: ProjectId;
-}): ServerProvider["instanceId"] | null {
+}): {
+  readonly instanceId: ServerProvider["instanceId"];
+  readonly refusal?: "otherAccount" | "notEnabled";
+} {
   const { account, requested } = input;
-  if (account === undefined) return requested;
+  const enabled = (instanceId: ServerProvider["instanceId"]) =>
+    resolveProjectProviderInstanceEnabled(input.settings, input.projectId, instanceId);
   const exact: ServerProvider[] = [];
   const partial: ServerProvider[] = [];
   let otherAccount = false;
-  for (const provider of input.providers) {
+  for (const provider of account === undefined ? [] : input.providers) {
     const local = handoffAccount(input.handoffId, provider);
     if (
       local === undefined ||
       !provider.enabled ||
       !isProviderAvailable(provider) ||
       provider.auth.status === "unauthenticated" ||
-      !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, provider.instanceId)
+      !enabled(provider.instanceId)
     )
       continue;
-    const workspaces = account.workspace !== undefined && local.workspace !== undefined;
-    if (local.login !== account.login || (workspaces && local.workspace !== account.workspace)) {
+    const workspaces = account?.workspace !== undefined && local.workspace !== undefined;
+    if (local.login !== account?.login || (workspaces && local.workspace !== account.workspace)) {
       otherAccount ||= provider.instanceId === requested;
       continue;
     }
@@ -66,6 +71,10 @@ export function handoffProviderInstance(input: {
     exact[0] ??
     // Instances that agree only on the login may be different workspaces of it.
     (partial.length === 1 ? partial[0] : withRequestedId(partial));
-  if (match !== undefined) return match.instanceId;
-  return otherAccount ? null : requested;
+  if (match !== undefined) return { instanceId: match.instanceId };
+  if (otherAccount) return { instanceId: requested, refusal: "otherAccount" };
+  // Read from settings, not a status check: a run on this instance is rejected.
+  return enabled(requested)
+    ? { instanceId: requested }
+    : { instanceId: requested, refusal: "notEnabled" };
 }

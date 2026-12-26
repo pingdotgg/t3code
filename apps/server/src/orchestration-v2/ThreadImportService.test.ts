@@ -164,27 +164,26 @@ it.effect("an import writes the conversation as imported history, once", () =>
       assert.isNull(again.runId);
       assert.equal((yield* Ref.get(dispatched)).length, 2);
 
-      // Sign-ins changed before the retry that starts the run: it stays on the instance it landed
-      // on, and what could refuse a new import no longer applies.
-      const resumed = yield* imports.importThread({
+      // The provider can no longer run the thread: the retry confirms the import and starts nothing.
+      const confirmed = yield* imports.importThread({
         ...request,
-        beforeCreate: Effect.fail("refused" as const),
         source: { ...source, handoffId: "handoff-2" },
-        modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make("codex_other") },
+        refusal: "refused" as const,
       });
-      assert.isNotNull(resumed.runId);
-      const resumedThread = yield* projections.getThreadProjection(again.threadId);
-      assert.equal(resumedThread.thread.providerInstanceId, modelSelection.instanceId);
+      assert.deepEqual(confirmed, { ...again, created: false });
+      assert.equal((yield* Ref.get(dispatched)).length, 2);
 
+      // A new import with the same refusal writes nothing.
       const refused = yield* imports
         .importThread({
           ...request,
           source: { ...source, handoffId: "handoff-3" },
-          beforeCreate: Effect.fail("refused" as const),
+          refusal: "refused" as const,
         })
         .pipe(Effect.flip);
       assert.equal(refused, "refused");
-      assert.equal((yield* Ref.get(dispatched)).length, 3);
+      const shells = yield* projections.getShellSnapshot();
+      assert.equal(shells.threads.length, 2);
     }).pipe(Effect.provide(layerFor(dispatched)));
   }),
 );
