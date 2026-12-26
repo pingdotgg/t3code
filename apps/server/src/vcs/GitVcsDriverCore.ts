@@ -6962,6 +6962,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     if (destination?.publishes) {
       const { remoteName, branchName: publishBranch, upstream } = destination;
+      const remoteNames = yield* listRemoteNames(cwd);
+      // With `upstream` and `fork` but no `origin`, the first remote is a guess that can publish the
+      // branch to the wrong place. Refuse only here, where something would really be pushed.
+      if (
+        remoteNames.length > 1 &&
+        !remoteNames.includes("origin") &&
+        !(yield* resolveConfiguredPushRemoteName(cwd, branch)) &&
+        (upstream || (yield* readConfigValue(cwd, `branch.${branch}.remote`)) !== remoteName)
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.pushCurrentBranch",
+            cwd,
+            args: ["push"],
+          }),
+          detail: `This repository has several remotes and none is named origin, so T3 Code won't guess where to push ${branch}. Run git push -u <remote> ${branch}, or set remote.pushDefault in Git config. Nothing was pushed.`,
+        });
+      }
       // Publishing retargets the upstream, so preserve its comparison base first.
       if (upstream && (yield* readBranchBase(cwd, branch)) === null) {
         yield* writeConfigValue({
