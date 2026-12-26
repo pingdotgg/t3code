@@ -19,6 +19,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
@@ -1567,17 +1568,52 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => true),
     );
 
+  /**
+   * A cached identity can predate the settings or login that place its remote, so its forge or
+   * web host may be missing. The forge's own refinement also knows the scheme and mount path.
+   */
+  const identityOnWebHost = Effect.fn("PullRequestService.identityOnWebHost")(function* (
+    { kind, host, repository }: SupportedProject,
+    identity: RepositoryIdentity,
+  ) {
+    const isPlaced = (candidate: RepositoryIdentity) =>
+      candidate.provider === kind &&
+      sourceControlDefinitions.changeRequestHost(candidate, kind) === host;
+    if (isPlaced(identity)) return identity;
+    const refined = yield* sourceControlProviders.get(kind).pipe(
+      Effect.flatMap(
+        (provider) =>
+          provider.refineRepositoryIdentity?.({
+            identity,
+            resolveContext: (input) =>
+              sourceControlProviders
+                .resolveHandle(input)
+                .pipe(Effect.map((handle) => handle.context)),
+          }) ?? Effect.succeed(identity),
+      ),
+      Effect.orElseSucceed(() => identity),
+    );
+    const placed = { ...refined, provider: kind };
+    if (isPlaced(placed)) return placed;
+    const definition = sourceControlDefinitions.get(kind);
+    const url = URL.parse(definition?.changeRequestUrl({ host, repository, number: 1 }) ?? "");
+    const webUrl = url === null ? undefined : definition?.parseChangeRequestUrl(url)?.repositoryUrl;
+    return webUrl === undefined ? placed : { ...placed, webUrl };
+  });
+
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
-      Effect.map(({ projects, supported }) => {
+      Effect.flatMap(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
         // One of several tracked repositories is no default for a pull request named by number.
         const own = supported.find((candidate) => candidate.project === root);
-        if (own === undefined) return root;
+        if (own === undefined) return Effect.succeed(root);
         const identity = own.project.repositoryIdentity;
-        return identity == null || identity.provider === own.kind
-          ? own.project
-          : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
+        return identity == null
+          ? Effect.succeed(own.project)
+          : identityOnWebHost(own, identity).pipe(
+              Effect.map((repositoryIdentity) => ({ ...own.project, repositoryIdentity })),
+            );
       }),
     );
 

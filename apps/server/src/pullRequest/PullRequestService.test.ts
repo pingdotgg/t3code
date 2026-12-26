@@ -453,6 +453,51 @@ it.effect(
     }),
 );
 
+it.effect("addresses a recognized SSH repository at the web URL its forge now resolves", () =>
+  Effect.gen(function* () {
+    const kind = SourceControlProviderKind.make("bitbucket-data-center");
+    const webHost = "bitbucket.acme.test:7990";
+    const webUrl = `http://${webHost}/git/projects/WEB/repos/shop`;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "shop",
+          workspaceRoot: "/repo",
+          repository: "web/shop",
+          provider: kind,
+          host: "bitbucket.acme.test",
+          remoteUrl: "ssh://git@bitbucket.acme.test:7999/web/shop.git",
+        }),
+      ],
+      providers: [fakePullRequestProvider(kind)],
+      sourceControlRegistrations: [
+        {
+          kind,
+          provider: fakeSourceControlProvider(kind, {
+            resolveRemoteWebHost: () => Effect.succeed(webHost),
+            refineRepositoryIdentity: ({ identity }) => Effect.succeed({ ...identity, webUrl }),
+          }),
+          discovery: {
+            type: "managed-cli",
+            kind,
+            label: "Bitbucket Data Center",
+            installHint: "Save the server.",
+            probe: () => Effect.die("unused"),
+            refineUnknownRemote: () => Effect.die("unused"),
+          },
+        },
+      ],
+    });
+    const target = yield* resolveTarget(
+      { number: 12 },
+      yield* service.addressedProject("p1" as ProjectId),
+    );
+    assert.strictEqual(target.host, webHost);
+    assert.strictEqual(target.url, `${webUrl}/pull-requests/12`);
+  }),
+);
+
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
