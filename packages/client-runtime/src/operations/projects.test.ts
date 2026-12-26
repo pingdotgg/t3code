@@ -118,11 +118,13 @@ describe("add project shared logic", () => {
       ["https://codeberg.org/owner/wiki/issues/3", "https://codeberg.org/owner/wiki"],
       ["https://codeberg.org/owner/releases", "https://codeberg.org/owner/releases"],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
+      ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
       // Below a mount path this is a repository named `wiki`.
       [
         "https://forgejo.example.test/git/owner/wiki",
         "https://forgejo.example.test/git/owner/wiki",
       ],
+      ["https://gitea.example.test/git/owner/wiki", "https://gitea.example.test/git/owner/wiki"],
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
     }

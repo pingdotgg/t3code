@@ -28,8 +28,9 @@ const COMMIT_PATH =
   /^\/([^/]+(?:\/[^/]+)*\/(?!-\/)[^/]+)\/(?:commit|pulls\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+(?:\/[^/]+)+)\/issues\/(\d+)(?:\/|$)/u;
 const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit)\/[^/]/u;
-// Codeberg has no mount path, so a repository is exactly two segments here.
-const CODEBERG_PAGE_PATH =
+// These public servers have no mount path, so a repository is exactly two segments here.
+const ROOT_MOUNTED_HOSTS = new Set(["codeberg.org", "gitea.com"]);
+const ROOT_MOUNTED_PAGE_PATH =
   /^\/(?!(?:org|user|-)\/)([^/]+\/[^/]+)\/(?:src|raw|blame|commits?|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|wiki)(?:\/|$)/u;
 
 const KIND = SourceControlProviderKind.make("forgejo");
@@ -114,7 +115,9 @@ export const definition = defineSourceControl({
   repositoryUrlFromPage: (url, known) => {
     // A mount path may itself contain `src/branch/`, so a `.git` path is always the clone URL.
     if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
-    const route = url.hostname === "codeberg.org" ? CODEBERG_PAGE_PATH : REPOSITORY_PAGE_PATH;
+    const route = ROOT_MOUNTED_HOSTS.has(url.hostname)
+      ? ROOT_MOUNTED_PAGE_PATH
+      : REPOSITORY_PAGE_PATH;
     const repositoryUrl = repositoryUrlFromPagePath(url, route);
     // Elsewhere the same path is a GitLab project nested under groups named `src` and `branch`.
     return repositoryUrl === null || known ? repositoryUrl : url.href;
