@@ -110,6 +110,23 @@ describe("decodePullRequestJson", () => {
       expect(withApiUrl(url)).toEqual({ project: "platform", repository: "web" });
     }
   });
+
+  // An open pull request's `updatedAt` is its creation date, so a REST spelling that sorts after
+  // az's would keep the older reading and hide a later draft or ready change.
+  it("gives one moment the same text whether REST or az reported it", () => {
+    const datesOf = (date: string) => {
+      const detail = expectSuccess(
+        decodePullRequestJson(
+          asJson(pullRequest({ status: "completed", creationDate: date, closedDate: date })),
+        ),
+      );
+      return [detail?.createdAt, detail?.updatedAt, detail?.closedAt];
+    };
+
+    const viaRest = datesOf("2026-11-12T00:38:36.1332071Z");
+    expect(datesOf("2026-11-12T00:38:36.133207+00:00")).toEqual(viaRest);
+    expect(viaRest).toEqual(Array(3).fill("2026-11-12T00:38:36.133Z"));
+  });
 });
 
 describe("decodeThreadsJson", () => {
