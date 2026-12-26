@@ -10,6 +10,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 
 import { createMuseSdkHost, makeMuseEnvironment } from "./sdk.ts";
 import { parseMuseVersion } from "./maintenance.ts";
+import { parseMuseUsageCommand } from "./usageLimits.ts";
 import {
   discoverMuseModels,
   museModelCapabilities,
@@ -37,6 +38,8 @@ const MUSE_PRESENTATION = {
 } as const;
 
 const FALLBACK_CAPABILITIES = museModelCapabilities();
+// The command asks Meta for the allowance, so it gets longer than a local version check.
+const USAGE_TIMEOUT_MS = 10_000;
 
 export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(function* (
   settings: MuseSettings,
@@ -59,6 +62,40 @@ export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(func
   });
 });
 
+const runMuseCommand = Effect.fn("runMuseCommand")(function* (
+  binaryPath: string,
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv,
+  cwd?: string,
+) {
+  const spawnCommand = yield* resolveSpawnCommand(binaryPath, args, { env });
+  return yield* spawnAndCollect(
+    binaryPath,
+    ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+      env,
+      shell: spawnCommand.shell,
+      ...(cwd ? { cwd } : {}),
+    }),
+  );
+});
+
+/** Reads the subscription allowance without a model turn; any failure reads as no report. */
+export const readMuseUsage = Effect.fn("readMuseUsage")(function* (
+  settings: MuseSettings,
+  environment: NodeJS.ProcessEnv,
+  cwd?: string,
+) {
+  const platform = yield* HostProcess.Platform;
+  const env = providerProbeEnvironment(environment);
+  const result = yield* runMuseCommand(settings.binaryPath, ["usage", "--json"], env, cwd).pipe(
+    Effect.timeoutOption(resolveMuseProbeTimeoutMs(USAGE_TIMEOUT_MS, platform, env)),
+    Effect.orElseSucceed(() => Option.none()),
+  );
+  return Option.isSome(result) && result.value.code === 0
+    ? parseMuseUsageCommand(result.value.stdout)
+    : undefined;
+});
+
 export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(function* (
   settings: MuseSettings,
   environment?: NodeJS.ProcessEnv,
@@ -78,19 +115,12 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
       slashCommands: [COMPACT_SLASH_COMMAND],
       probe,
     });
-  const versionResult = yield* Effect.gen(function* () {
-    const spawnCommand = yield* resolveSpawnCommand(settings.binaryPath, ["--version"], {
-      env: museEnvironment,
-    });
-    return yield* spawnAndCollect(
-      settings.binaryPath,
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: museEnvironment,
-        shell: spawnCommand.shell,
-        ...(cwd ? { cwd } : {}),
-      }),
-    );
-  }).pipe(
+  const versionResult = yield* runMuseCommand(
+    settings.binaryPath,
+    ["--version"],
+    museEnvironment,
+    cwd,
+  ).pipe(
     Effect.timeoutOption(resolveMuseProbeTimeoutMs(DEFAULT_TIMEOUT_MS, platform, museEnvironment)),
     Effect.result,
   );

@@ -2,12 +2,14 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -24,7 +26,7 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeMuseEnvironment, MuseProviderCapabilities } from "./capabilities.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
+import { checkMuseProviderStatus, makePendingMuseProvider, readMuseUsage } from "./status.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
@@ -51,6 +53,7 @@ import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIden
 
 const DRIVER_KIND = ProviderDriverKind.make("muse");
 const decodeMuseSettings = Schema.decodeSync(MuseSettings);
+const USAGE_RETRY_MS = 5 * 60_000;
 
 export type MuseDriverEnv =
   | IdAllocator.IdAllocatorV2
@@ -112,7 +115,7 @@ export const MuseDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
-    // Only a running CLI reports usage; status probes cannot fetch it.
+    // Turns and `muse usage` both report the account allowance; the newest report wins.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
     const withLatestUsage = (provider: ServerProvider) =>
@@ -132,6 +135,20 @@ export const MuseDriver: ProviderDriver<
             : provider,
         ),
       );
+    const storeUsage = (report: ProviderUsageLimitsReport) =>
+      Ref.modify(latestUsage, (previous) =>
+        previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)
+          ? [false, previous]
+          : [true, report],
+      );
+    const checkUsageLimits = Effect.gen(function* () {
+      // An API key is billed per token and has no subscription windows.
+      if (processEnvironment.META_API_KEY) return undefined;
+      const report = yield* readMuseUsage(effectiveConfig, processEnvironment, cwd);
+      return report && (yield* storeUsage(report))
+        ? makeUsageLimits({ checkedAt: report.checkedAt, windows: report.windows })
+        : undefined;
+    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(museMaintenance, {
@@ -182,6 +199,7 @@ export const MuseDriver: ProviderDriver<
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       ),
+      checkUsageLimits,
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
@@ -208,6 +226,30 @@ export const MuseDriver: ProviderDriver<
           }),
       ),
     );
+    // Restarts lose the last report. Read it beside the status check, so a slow CLI cannot delay
+    // readiness, and space retries: the CLI has no allowance until a session window is first used.
+    // Retries wait until a client needs provider status; a refused one keeps its turn.
+    const nextUsageReadAt = yield* Ref.make(0);
+    const mayRetryUsageRead = Effect.map(
+      Effect.all([
+        host.shouldRunBackgroundWork({ type: "provider-status" }),
+        host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
+      ]),
+      ([genericDemand, instanceDemand]) => genericDemand || instanceDemand,
+    );
+    yield* snapshot.streamChanges.pipe(
+      Stream.runForEach(
+        Effect.fnUntraced(function* (provider) {
+          if (provider.status !== "ready" || (yield* Ref.get(latestUsage))) return;
+          const now = yield* Clock.currentTimeMillis;
+          const readAt = yield* Ref.get(nextUsageReadAt);
+          if (now < readAt || (readAt > 0 && !(yield* mayRetryUsageRead))) return;
+          yield* Ref.set(nextUsageReadAt, now + USAGE_RETRY_MS);
+          yield* (snapshot.refreshUsage?.() ?? Effect.void).pipe(Effect.ignoreCause({ log: true }));
+        }),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
     const modelCatalog = snapshot.getSnapshot.pipe(Effect.map((current) => current.models));
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -226,11 +268,15 @@ export const MuseDriver: ProviderDriver<
           onUsageLimits: (report) =>
             usagePermit.withPermits(1)(
               Effect.gen(function* () {
-                const previous = yield* Ref.get(latestUsage);
-                if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt))
-                  return;
-                yield* Ref.set(latestUsage, report);
-                yield* snapshot.applyUsageLimits({ ...report, complete: true });
+                if (!(yield* storeUsage(report))) return;
+                // A CLI read can store a newer report before this one is applied; end on the newest.
+                let applied: ProviderUsageLimitsReport | undefined;
+                let latest: ProviderUsageLimitsReport | undefined = report;
+                while (latest && latest !== applied) {
+                  yield* snapshot.applyUsageLimits({ ...latest, complete: true });
+                  applied = latest;
+                  latest = yield* Ref.get(latestUsage);
+                }
               }),
             ),
         }),
@@ -253,7 +299,7 @@ export const MuseDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
-      snapshot: { ...snapshot, resolveMaintenance, refreshUsage: () => Effect.void },
+      snapshot: { ...snapshot, resolveMaintenance },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;
