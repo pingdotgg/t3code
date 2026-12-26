@@ -1171,6 +1171,7 @@ it.each([
   ["* a\n* [x] b", "- a\n* [x] b", ""],
   ["* [x] b\n* c", "* [x] b\n- c", ""],
   ["* a\n* [x", "- a\n* [x] b", "] b"],
+  ["* a\n  - [x", "- a\n  * [x] b", "] b"],
   ["* a\n* - ", "- a\n* - -", "-"],
 ])(
   "keeps pasted marker when normalizing %j would change item type",

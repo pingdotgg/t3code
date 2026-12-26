@@ -1722,6 +1722,8 @@ function ComposerPromptEditorTiptapInner(
               if (pastedList) {
                 // Open edges join the first item to the caret's item and the last to the rest of it.
                 const $at = tr.selection.$from;
+                const hasSuffix =
+                  tr.selection.$to.parentOffset < tr.selection.$to.parent.content.size;
                 const listPos = $at.before(-2);
                 const itemIndex = $at.index(-2);
                 const list = tr.doc.type.schema.nodeFromJSON(pastedList);
@@ -1734,6 +1736,7 @@ function ComposerPromptEditorTiptapInner(
                   const marker = String($at.node(-1).attrs.marker ?? "-");
                   normalizePastedBulletList(tr, listPos, itemIndex, marker, list);
                 }
+                if (hasSuffix) ensureSafeJoinedBulletTail(tr);
                 return true;
               }
               const nodes = Array.isArray(content)
@@ -2935,12 +2938,65 @@ function indentListItems(node: JSONContent, indent: string, baseIndent?: string)
 function keepsBulletItemType(child: ProseMirrorNode, marker: string): boolean {
   const paragraph = child.firstChild;
   if (child.type.name !== "listItem" || paragraph?.type.name !== "paragraph") return true;
+  if (marker === "+") return true;
+  const text = paragraph.textContent;
+  const indent = typeof child.attrs.indent === "string" ? child.attrs.indent : "";
+  const maybeTask = marker === "-" && text.startsWith("[");
+  const maybeRule = !indent && (marker === "-" || marker === "*") && text.includes(marker);
+  if (!maybeTask && !maybeRule) return true;
   const { schema } = child.type;
   const probe = schema.nodes.doc!.create(
     null,
     schema.nodes.bulletList!.create(null, child.type.create({ ...child.attrs, marker }, paragraph)),
   );
   return buildTiptapContent(serializeEditorDoc(probe).value, () => null)[0]?.type === "bulletList";
+}
+
+function joinMatchingBulletLists(tr: Transaction, pos: number): void {
+  const $pos = tr.doc.resolve(pos);
+  const before = $pos.nodeBefore;
+  const after = $pos.nodeAfter;
+  if (
+    before?.type.name === "bulletList" &&
+    after?.type.name === "bulletList" &&
+    before.firstChild?.attrs.marker === after.firstChild?.attrs.marker
+  ) {
+    tr.join(pos);
+  }
+}
+
+function splitBulletListByMarker(tr: Transaction, listPos: number): void {
+  const listNode = tr.doc.nodeAt(listPos);
+  if (listNode?.type.name !== "bulletList") return;
+  const runs: ProseMirrorNode[][] = [];
+  listNode.forEach((child) => {
+    const last = runs.at(-1);
+    if (last && last[0]!.attrs.marker === child.attrs.marker) last.push(child);
+    else runs.push([child]);
+  });
+  let listEnd = listPos + listNode.nodeSize;
+  if (runs.length > 1) {
+    const targetOffset = tr.selection.from - listPos;
+    let origOffset = 1;
+    let newOffset = 1;
+    let mappedFrom = tr.selection.from;
+    for (const [runIndex, run] of runs.entries()) {
+      if (runIndex > 0) newOffset += 2;
+      for (const child of run) {
+        if (targetOffset >= origOffset && targetOffset <= origOffset + child.nodeSize) {
+          mappedFrom = listPos + newOffset + (targetOffset - origOffset);
+        }
+        origOffset += child.nodeSize;
+        newOffset += child.nodeSize;
+      }
+    }
+    const split = runs.map((items) => listNode.copy(Fragment.from(items)));
+    tr.replaceWith(listPos, listEnd, split);
+    tr.setSelection(TextSelection.create(tr.doc, mappedFrom));
+    listEnd = listPos + split.reduce((sum, node) => sum + node.nodeSize, 0);
+  }
+  joinMatchingBulletLists(tr, listEnd);
+  joinMatchingBulletLists(tr, listPos);
 }
 
 /**
@@ -2954,7 +3010,7 @@ function normalizePastedBulletList(
   targetMarker: string,
   pasted: ProseMirrorNode,
 ): void {
-  let listNode = tr.doc.nodeAt(listPos);
+  const listNode = tr.doc.nodeAt(listPos);
   if (listNode?.type.name !== "bulletList") return;
   let childPos = listPos + 1;
   const endIndex = Math.min(headIndex + pasted.childCount, listNode.childCount);
@@ -2971,35 +3027,26 @@ function normalizePastedBulletList(
     }
     childPos += child.nodeSize;
   }
-  listNode = tr.doc.nodeAt(listPos);
-  if (!listNode) return;
-  const runs: ProseMirrorNode[][] = [];
-  listNode.forEach((child) => {
-    const last = runs.at(-1);
-    if (last && last[0]!.attrs.marker === child.attrs.marker) last.push(child);
-    else runs.push([child]);
-  });
-  if (runs.length <= 1) return;
-  const targetOffset = tr.selection.from - listPos;
-  let origOffset = 1;
-  let newOffset = 1;
-  let mappedFrom = tr.selection.from;
-  for (const [runIndex, run] of runs.entries()) {
-    if (runIndex > 0) newOffset += 2;
-    for (const child of run) {
-      if (targetOffset >= origOffset && targetOffset <= origOffset + child.nodeSize) {
-        mappedFrom = listPos + newOffset + (targetOffset - origOffset);
-      }
-      origOffset += child.nodeSize;
-      newOffset += child.nodeSize;
-    }
+  splitBulletListByMarker(tr, listPos);
+}
+
+/** Keep a joined tail bullet item literal if appending destination text forms a task or rule. */
+function ensureSafeJoinedBulletTail(tr: Transaction): void {
+  const $tail = tr.selection.$from;
+  if (
+    $tail.depth < 3 ||
+    $tail.node(-2).type.name !== "bulletList" ||
+    $tail.node(-1).type.name !== "listItem"
+  ) {
+    return;
   }
-  tr.replaceWith(
-    listPos,
-    listPos + listNode.nodeSize,
-    runs.map((items) => listNode.copy(Fragment.from(items))),
-  );
-  tr.setSelection(TextSelection.create(tr.doc, mappedFrom));
+  const item = $tail.node(-1);
+  const current = String(item.attrs.marker ?? "-");
+  if (keepsBulletItemType(item, current)) return;
+  const safe = (["*", "+", "-"] as const).find((candidate) => keepsBulletItemType(item, candidate));
+  if (!safe || safe === current) return;
+  tr.setNodeMarkup($tail.before(-1), undefined, { ...item.attrs, marker: safe });
+  splitBulletListByMarker(tr, $tail.before(-2));
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
