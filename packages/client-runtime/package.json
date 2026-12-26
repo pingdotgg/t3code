@@ -133,6 +133,7 @@
     "./providerUpdateRequiredModels": "./src/providerUpdateRequiredModels.ts",
     "./providerSubProviders": "./src/providerSubProviders.ts",
     "./voice-input": "./src/voice-input/index.ts",
+    "./voice-mode": "./src/voice-mode/index.ts",
     "./t3ToolSummary": "./src/t3ToolSummary.ts",
     "./relay": "./src/relay/index.ts",
     "./state/revisionedQuery": "./src/state/revisionedQuery.ts",

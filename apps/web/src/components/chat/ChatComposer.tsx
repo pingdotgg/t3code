@@ -208,6 +208,13 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import {
+  ComposerVoiceModeButton,
+  ComposerVoiceModeStatus,
+  useComposerVoiceMode,
+  useVoiceModeHost,
+} from "../../voice-mode/ComposerVoiceMode";
+import { voiceModeSendsTyped, voiceModeTakesEscape } from "../../voice-mode/voiceModeStore";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -1468,15 +1475,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [composerMenuAnchor, setComposerMenuAnchor] = useState<HTMLDivElement | null>(null);
   const [hasWrappedPrompt, observeWrappedPrompt] = useComposerMultilinePrompt();
   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
+  const hiddenThread = use(HiddenThreadContext);
+  // Voice mode belongs to a thread, so a draft or a queued-message edit does not offer it.
+  const voiceModeThreadRef =
+    routeKind === "server" && typeof composerDraftTarget !== "string" && !hiddenThread
+      ? routeThreadRef
+      : null;
+  const voiceMode = useComposerVoiceMode(voiceModeThreadRef);
   // A pending question stays expanded: its card moves into the banner dock,
   // so collapsing would leave the surface empty and squashed beneath it.
+  // Voice mode stays expanded too: its button sits in the controls row.
   const isComposerCollapsedMobile =
     isMobileViewport &&
     keys.length === 0 &&
     !forceExpandedOnMobile &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
-    pendingUserInputs.length === 0;
+    pendingUserInputs.length === 0 &&
+    voiceMode === null;
 
   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
   const footerStopRef = useRef<ComposerStopHandle>(null);
@@ -1501,7 +1517,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const backgroundThread = use(BackgroundThreadContext);
-  const hiddenThread = use(HiddenThreadContext);
   // The window that shows this composer: a thread pop-out's keys and focus are its own.
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
@@ -2549,6 +2564,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
+    escape: () => voiceModeThreadRef !== null && voiceModeTakesEscape(voiceModeThreadRef),
     menuOpen: composerSuggestionsVisible,
     disabled: dictationDisabled,
     terminalOpen,
@@ -2557,30 +2573,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const dictationLevelFloats =
     speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
-  // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
+  const pillFloats = dictationLevelFloats || voiceMode !== null;
+  // The stack holds this form and the cards a parent renders above it, so the pill clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
   useLayoutEffect(() => {
     setDictationPillHost(
-      dictationLevelFloats
+      pillFloats
         ? (composerFormRef.current?.closest<HTMLElement>('[data-chat-composer-stack="true"]') ??
             null)
         : null,
     );
-  }, [dictationLevelFloats]);
-  const dictationPill = dictationLevelFloats ? (
+  }, [pillFloats]);
+  const dictationPill = pillFloats ? (
     <div
       data-chat-composer-dictation-pill="true"
       className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex justify-center",
+        "pointer-events-none absolute inset-x-0 bottom-full z-20 flex flex-wrap items-center justify-center gap-2",
         // Both sit centered above the composer, so the pill moves above the button.
         props.scrollToEndShown && !composerSuggestionsVisible ? "mb-12" : "mb-2",
       )}
     >
-      <ComposerDictationLevelPill
-        ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
-        live={speechInput.state.phase === "recording"}
-      />
+      {dictationLevelFloats ? (
+        <ComposerDictationLevelPill
+          ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+          live={speechInput.state.phase === "recording"}
+        />
+      ) : null}
+      {voiceMode ? (
+        <ComposerVoiceModeStatus threadRef={voiceMode.threadRef} voiceMode={voiceMode.view} />
+      ) : null}
     </div>
   ) : null;
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
@@ -2592,7 +2614,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // Another draft's recording dims this mic in place, so the footer keeps its width.
   const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
   const speechControls =
-    showMic || speechInput.state.phase === "error" ? (
+    showMic || speechInput.state.phase === "error" || voiceModeThreadRef !== null ? (
       <>
         <ComposerSpeechNotice
           state={speechInput.state}
@@ -2619,6 +2641,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onStop={() => void speechInput.stop()}
             onCancel={() => speechInput.cancel()}
             onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          />
+        ) : null}
+        {voiceModeThreadRef ? (
+          <ComposerVoiceModeButton
+            threadRef={voiceModeThreadRef}
+            voiceMode={voiceMode?.view ?? null}
+            micShown={Boolean(showMic)}
+            disabled={
+              !canOperateThread ||
+              environmentUnavailable !== null ||
+              projectSelectionRequired ||
+              speechInput.busyElsewhere
+            }
+            shortcutLabel={shortcutLabelForCommand(keybindings, "composer.voiceMode", {
+              context: { terminalFocus: false, terminalOpen },
+            })}
           />
         ) : null}
       </>
@@ -2991,8 +3029,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
       options?: { readonly afterDictation?: boolean },
-    ) => void
-  >(() => {});
+    ) => boolean
+  >(() => false);
   const turnActive = phase === "running" || phase === "connecting";
   const draftHasContent = composerDraftHasUserContent(composerDraft);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server ends the turn, so the draft written during it is marked while both are there
@@ -3032,6 +3070,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const sendIntent = options?.staysInThread ? "foreground" : submissionIntent;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
+      if (
+        hasMessageToSend &&
+        voiceModeThreadRef !== null &&
+        voiceModeSendsTyped(voiceModeThreadRef, () =>
+          submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true }),
+        )
+      )
+        return false;
       const queuedOwnerKey = attachmentTargetKey;
       const cancelGeneration = composerAttachmentCancelGeneration(queuedOwnerKey);
       const capturedDraftTarget = composerDraftTarget;
@@ -3199,6 +3245,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  useVoiceModeHost({
+    threadRef: voiceModeThreadRef,
+    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    speech: speechInput,
+    submit: () => submitComposerRef.current(),
+    embedded: backgroundThread,
+    terminalOpen,
+  });
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
