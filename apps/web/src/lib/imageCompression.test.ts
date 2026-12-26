@@ -404,6 +404,30 @@ describe("attachment max edge", () => {
         : { ok: false, reason: "unreadable" },
     );
   });
+
+  it("re-encodes a truncated JPEG even when the browser decodes it", async () => {
+    const { decode } = stubDecoder({ width: 800, height: 600 });
+    const bytes = [...jpegHeader(800, 600), ...new Uint8Array(5000).fill(7)];
+    const jpeg = (content: number[]) =>
+      new File([new Uint8Array(content)], "photo.jpg", { type: "image/jpeg" });
+    const whole = jpeg([...bytes, 0xff, 0xd9]);
+    const truncated = jpeg(bytes);
+
+    const kept = await prepareImageForAttachment(whole, 10 * 1024 * 1024);
+    const repaired = await prepareImageForAttachment(truncated, 10 * 1024 * 1024);
+
+    expect(kept.ok && kept.file).toBe(whole);
+    expect(repaired).toMatchObject({
+      ok: true,
+      recompressed: true,
+      imageSize: { width: 800, height: 600 },
+    });
+    expect(repaired.ok && repaired.file).not.toBe(truncated);
+    // WebKit draws a blank image unless the marker is back before the decode it draws from.
+    const [drawn] = decode.mock.lastCall as unknown as [Blob];
+    expect([...new Uint8Array(await drawn.slice(-2).arrayBuffer())]).toEqual([0xff, 0xd9]);
+    expect(repaired.ok && repaired.file.type).toBe("image/jpeg");
+  });
 });
 
 describe("snapshot coordinates after compression", () => {

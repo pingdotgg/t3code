@@ -3,6 +3,8 @@ import {
   downscalableImageMimeType,
   fitImageAttachmentSize,
   IMAGE_ATTACHMENT_MAX_EDGE,
+  isJpegTailTruncated,
+  JPEG_TAIL_BYTES,
 } from "@t3tools/client-runtime/image-attachment-size";
 import {
   IMAGE_DIMENSIONS_HEADER_BYTES,
@@ -19,14 +21,24 @@ const MAX_BYTE_LIMIT_SHRINKS = 3;
 // Round up to a multiple of three so binary prefix reads match the previous base64 header boundary.
 const IMAGE_DIMENSIONS_HEADER_READ_BYTES = Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 3;
 
-function decodeBase64HeaderBytes(base64: string): Uint8Array {
-  const header = atob(base64.slice(0, Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4));
-  const bytes = new Uint8Array(header.length);
-  for (let index = 0; index < header.length; index += 1) bytes[index] = header.charCodeAt(index);
+function decodeBase64Bytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes;
 }
 
-async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null> {
+function decodeBase64HeaderBytes(base64: string): Uint8Array {
+  return decodeBase64Bytes(base64.slice(0, Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3) * 4));
+}
+
+function isTruncatedJpegBase64(base64: string): boolean {
+  // "/9j/" is the base64 of the JPEG signature.
+  if (!base64.startsWith("/9j/")) return false;
+  return isJpegTailTruncated(decodeBase64Bytes(base64.slice(-Math.ceil(JPEG_TAIL_BYTES / 3) * 4)));
+}
+
+async function readLocalImageHeader(uri: string) {
   if (!uri.startsWith("file:")) return null;
   try {
     const { File, FileMode } = await import("expo-file-system");
@@ -40,7 +52,17 @@ async function readLocalImageHeaderBytes(uri: string): Promise<Uint8Array | null
         bytes.set(chunk, total);
         total += chunk.byteLength;
       }
-      return bytes.subarray(0, total);
+      const header = bytes.subarray(0, total);
+      const size = reader.size;
+      if (header[0] !== 0xff || header[1] !== 0xd8 || size == null) {
+        return { header, truncated: false };
+      }
+      if (size <= total) {
+        return { header, truncated: isJpegTailTruncated(header.subarray(-JPEG_TAIL_BYTES)) };
+      }
+      reader.offset = size - JPEG_TAIL_BYTES;
+      const tail = await reader.readBytes(JPEG_TAIL_BYTES);
+      return { header, truncated: tail.length === JPEG_TAIL_BYTES && isJpegTailTruncated(tail) };
     } finally {
       reader.close();
     }
@@ -139,17 +161,23 @@ export async function renderPhotoFile(
   return { sizeBytes: rendered.sizeBytes, uri: rendered.uri };
 }
 
-/** Returns null to keep original bytes if they fit, use another format, or native rendering fails. */
+/**
+ * Returns null to keep original bytes if they fit, use another format, or fail to scale.
+ * Throws when a truncated JPEG does not decode, so the damaged original is never uploaded.
+ */
 export async function fitComposerImage(image: {
   readonly uri: string;
   readonly mimeType: string;
   readonly base64: string;
   readonly resize?: boolean;
 }): Promise<{ base64: string; uri: string } | null> {
+  const mimeType = downscalableImageMimeType(image.mimeType);
+  if (mimeType === "image/jpeg" && isTruncatedJpegBase64(image.base64)) {
+    return renderPhoto(image.uri, "jpeg", { resize: image.resize });
+  }
   const exceedsByteLimit =
     estimateBase64ByteSize(image.base64) > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
   if (image.resize === false && !exceedsByteLimit) return null;
-  const mimeType = downscalableImageMimeType(image.mimeType);
   if (mimeType === null) return null;
   try {
     if (image.resize !== false && !exceedsByteLimit) {
@@ -165,12 +193,12 @@ export async function fitComposerImage(image: {
   }
 }
 
-async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null> {
+async function readImageFileHeader(uri: string) {
   try {
-    const bytes = await readLocalImageHeaderBytes(uri);
+    const bytes = await readLocalImageHeader(uri);
     if (bytes !== null) return bytes;
     const { File } = await import("expo-file-system");
-    return decodeBase64HeaderBytes(await new File(uri).base64());
+    return { header: decodeBase64HeaderBytes(await new File(uri).base64()), truncated: false };
   } catch {
     return null;
   }
@@ -178,16 +206,19 @@ async function readImageFileHeaderBytes(uri: string): Promise<Uint8Array | null>
 
 /**
  * Checks dimensions from a bounded file header and renders without base64 when resizing is needed.
- * Throws when the header is unrecognized and the file does not decode as an image.
+ * Throws when a truncated JPEG, or a file with an unrecognized header, does not decode.
  */
 export async function fitComposerImageFile(image: {
   readonly uri: string;
   readonly mimeType: string;
   readonly resize?: boolean;
 }): Promise<{ sizeBytes: number; uri: string } | null> {
-  const bytes = await readImageFileHeaderBytes(image.uri);
-  if (bytes === null) return null;
-  const dimensions = readImageDimensions(bytes);
+  const file = await readImageFileHeader(image.uri);
+  if (file === null) return null;
+  if (file.truncated && downscalableImageMimeType(image.mimeType) === "image/jpeg") {
+    return renderPhotoFile(image.uri, "jpeg", { resize: image.resize });
+  }
+  const dimensions = readImageDimensions(file.header);
   if (dimensions === null) {
     // Metadata can push a valid JPEG's dimensions past the header window, so decode before rejecting.
     const { ImageManipulator } = await import("expo-image-manipulator");

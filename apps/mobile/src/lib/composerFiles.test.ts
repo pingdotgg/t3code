@@ -138,6 +138,10 @@ describe("composer file attachments", () => {
       const bytes = Uint8Array.from(Buffer.from(encoded, "base64"));
       let offset = 0;
       return {
+        size: bytes.length,
+        set offset(value: number) {
+          offset = value;
+        },
         readBytes: async (length: number) => {
           const slice = bytes.subarray(offset, offset + length);
           offset += slice.byteLength;
@@ -233,8 +237,31 @@ describe("composer file attachments", () => {
       },
     );
 
-    it.each([{ extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG }])(
-      "keeps original $extension bytes from the picker file",
+    it.each([1024, 300_000])("repairs a truncated %i-byte picker JPEG", async (size) => {
+      const uri = "file:///picker/photo.jpg";
+      // The APP1 thumbnail ends, but the main 1x1 frame is truncated.
+      const bytes = Buffer.alloc(size);
+      bytes.set([0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9]);
+      bytes.set([0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0], 10);
+      imageFiles.set(uri, bytes.toString("base64"));
+      mocks.pickMedia.mockResolvedValue({
+        canceled: false,
+        assets: [{ ...photo, uri, fileName: "photo.jpg", mimeType: "image/jpeg" }],
+      });
+
+      const result = await pickComposerImages({ existingCount: 0 });
+
+      expect(result.error).toBeNull();
+      expect(imageFiles.get(`${STORED}-photo.jpg`)).toBe(rendered.base64);
+      expect(mocks.readBase64).not.toHaveBeenCalled();
+    });
+
+    const originals = [
+      { extension: "png", mimeType: "image/png", base64: ONE_PIXEL_PNG },
+      { extension: "jpg", mimeType: "image/jpeg", base64: "/9j/wAALCAABAAEBAREA/9k=" },
+    ];
+    it.each(originals)(
+      "keeps original $extension bytes from the picker file without a native render",
       async (original) => {
         const name = `photo.${original.extension}`;
         mocks.pickMedia.mockResolvedValue({

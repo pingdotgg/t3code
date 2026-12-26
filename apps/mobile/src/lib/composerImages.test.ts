@@ -226,6 +226,23 @@ describe("native pasted image cleanup", () => {
     expect(manipulator.manipulate).not.toHaveBeenCalled();
   });
 
+  it("repairs a truncated JPEG even when resizeImages is false", async () => {
+    const uri = "content://media/external/images/media/46";
+    // The embedded thumbnail has an end marker, but the main image does not.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 6, 0xff, 0xd8, 0xff, 0xd9, 0xff, 0xda, 1]);
+    files.set(uri, { base64: jpeg.toString("base64"), deleted: false, mimeType: "image/jpeg" });
+
+    const { attachments, error } = await convertPastedImagesToAttachments({
+      uris: [uri],
+      existingCount: 0,
+      resizeImages: false,
+    });
+
+    expect(error).toBeNull();
+    expect(attachments).toHaveLength(1);
+    expect(files.get(`${STORED}-pasted-image.jpeg`)?.base64).toBe(manipulator.state.renderedBase64);
+  });
+
   it("converts HEIC without forcing a 2000px resize when resizeImages is false", async () => {
     const uri = "content://media/external/images/media/45";
     files.set(uri, { base64: "b3JpZ2luYWw=", deleted: false, mimeType: "image/heic" });

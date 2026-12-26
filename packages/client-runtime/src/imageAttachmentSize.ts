@@ -14,6 +14,18 @@ export function downscalableImageMimeType(mimeType: string): DownscalableImageMi
   return null;
 }
 
+export const JPEG_TAIL_BYTES = 4096;
+
+/**
+ * Android's media provider can drop the end of a JPEG whose header still reads. Only padding may
+ * follow the end marker: an embedded thumbnail's marker must not stand in for the main image's.
+ */
+export function isJpegTailTruncated(tail: Uint8Array): boolean {
+  let end = tail.length - 1;
+  while (end > 0 && (tail[end] === 0 || tail[end] === 0xff)) end -= 1;
+  return end < 1 || tail[end - 1] !== 0xff || tail[end] !== 0xd9;
+}
+
 export function fitImageAttachmentSize(size: {
   readonly width: number;
   readonly height: number;
