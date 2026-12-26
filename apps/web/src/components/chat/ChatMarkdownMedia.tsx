@@ -150,7 +150,20 @@ const CHAT_MARKDOWN_WORKSPACE_IMAGE_CLASS_NAME = cn(
 );
 export const MarkdownLinkContext = createContext(false);
 /** The thread's workspace mutation id, so a host image the agent rewrites gets a fresh URL. */
-export const WorkspaceMutationIdContext = createContext<string | null | undefined>(undefined);
+export const WorkspaceMutationIdContext = createContext<
+  { readonly threadId: string | null; readonly mutationId: string | null } | undefined
+>(undefined);
+
+/**
+ * The timeline keeps the previous thread's rows for a render after a thread switch. Another
+ * thread's mutation id says nothing about their files, so they read none.
+ */
+export function useThreadWorkspaceMutationId(resource: AssetResource | null | undefined) {
+  const workspace = use(WorkspaceMutationIdContext);
+  return resource && "threadId" in resource && resource.threadId !== workspace?.threadId
+    ? undefined
+    : workspace?.mutationId;
+}
 
 function expandableMarkdownImageProps(
   onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined,
@@ -515,7 +528,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
 }) {
   const gt = useGT();
   const resource = props.resource;
-  const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
+  const threadWorkspaceMutationId = useThreadWorkspaceMutationId(resource);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const liveAssetUrl = useAssetUrlState(
     props.environmentId,

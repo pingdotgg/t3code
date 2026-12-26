@@ -1,10 +1,10 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { use, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 
-import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
+import { useThreadWorkspaceMutationId } from "../chat/ChatMarkdownMedia";
 
 import { AudioPreview } from "./AudioPreview";
 import { useVoiceSource } from "./voiceWaveform";
@@ -25,7 +25,7 @@ export function InlineAudioPreview(props: {
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const threadWorkspaceMutationId = use(WorkspaceMutationIdContext);
+  const threadWorkspaceMutationId = useThreadWorkspaceMutationId(props.resource);
   const workspaceMutationId = props.workspaceMutationId ?? threadWorkspaceMutationId;
   const resource = props.resource;
   const asset = useAssetUrlState(
