@@ -42,7 +42,7 @@ describe("absolute paths in prose", () => {
     const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
       markdownWithInlineFileLinks(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths));
     expect(rewriteFor(undefined)).toBe(
-      String.raw`See [C:\\me\\.t3\\a.png](<C:\\me\\.t3\\a.png>) and [/home/a/b.ts](</home/a/b.ts>).`,
+      String.raw`See [C:&#92;me&#92;.t3&#92;a.png](<C:\\me\\.t3\\a.png>) and [/home/a/b.ts](</home/a/b.ts>).`,
     );
     expect(rewriteFor(false)).toBe(
       String.raw`See C:\me\.t3\a.png and [/home/a/b.ts](</home/a/b.ts>).`,
@@ -143,6 +143,9 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
       const escaped = node.value.replace(/[\\[\]&|]/g, "\\$&");
+      const label = /^[A-Za-z]:[\\/]/.test(node.value)
+        ? node.value.replace(/[\\[\]&|]/g, (char) => `&#${char.charCodeAt(0)};`)
+        : escaped;
       if (
         start !== undefined &&
         end !== undefined &&
@@ -152,7 +155,7 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
         edits.push({
           start,
           end,
-          content: `[${escaped}](<${escaped}>)`,
+          content: `[${label}](<${escaped}>)`,
         });
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node)
       node.children.forEach(visit);
