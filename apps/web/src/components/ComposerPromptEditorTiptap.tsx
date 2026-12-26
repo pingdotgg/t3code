@@ -1722,14 +1722,21 @@ function ComposerPromptEditorTiptapInner(
               if (pastedList) {
                 // Open edges join the first item to the caret's item and the last to the rest of it.
                 const $at = tr.selection.$from;
+                const hasSuffix =
+                  tr.selection.$to.parentOffset < tr.selection.$to.parent.content.size;
                 const listPos = $at.before(-2);
+                const itemIndex = $at.index(-2);
                 const list = tr.doc.type.schema.nodeFromJSON(pastedList);
                 tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
                 if (list.type.name === "orderedList") {
                   // Number pasted items too: a wider marker (`10.`) moves their nested items.
                   const marker = String($at.node(-1).attrs.marker);
-                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
+                  renumberFollowingItems(tr, listPos, itemIndex, marker);
+                } else if (list.type.name === "bulletList") {
+                  const marker = String($at.node(-1).attrs.marker ?? "-");
+                  normalizePastedBulletList(tr, listPos, itemIndex, marker, list);
                 }
+                if (hasSuffix) ensureSafeJoinedBulletTail(tr);
                 return true;
               }
               const nodes = Array.isArray(content)
@@ -2851,39 +2858,195 @@ function listToPaste(
       index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
     content: [paragraph],
   });
-  const [first, ...lines] = blocks;
+  const trailingIndex = blocks.findIndex((block) => block.type !== list.type.name);
+  const listBlocks = trailingIndex === -1 ? blocks : blocks.slice(0, trailingIndex);
+  const lines = trailingIndex === -1 ? [] : blocks.slice(trailingIndex);
   let pasted: JSONContent | undefined;
   // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
   if (
-    first?.type === list.type.name &&
+    listBlocks.length > 0 &&
     lines.every((line) => line.type === "paragraph" && !line.content?.length)
   ) {
-    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
-    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
+    const indent = String(item.attrs.indent ?? "");
+    const items = listBlocks.flatMap((block) => indentListItems(block, indent).content ?? []);
+    pasted = {
+      ...listBlocks[0]!,
+      content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))],
+    };
   } else if (blocks.every((block) => block.type === "paragraph")) {
     pasted = { type: list.type.name, content: blocks.map(lineItem) };
   }
-  if (!pasted?.content || pasted.content.length < 2) return undefined;
+  if (
+    !pasted?.content?.length ||
+    (pasted.content.length < 2 && (pasted.content[0]?.content?.length ?? 0) < 2)
+  ) {
+    return undefined;
+  }
   if (list.type.name !== "orderedList") return pasted;
   // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
   const [head, ...rest] = pasted.content;
+  const shift = String(item.attrs.marker ?? "").length - String(head?.attrs?.marker ?? "").length;
+  const indent = String(item.attrs.indent ?? "");
+  const shiftedHead =
+    head && shift > 0 && head.content && head.content.length > 1
+      ? {
+          ...head,
+          content: head.content.map((child) =>
+            indentListItems(child, `${indent}${" ".repeat(shift)}`, indent),
+          ),
+        }
+      : head;
   return {
     ...pasted,
-    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
+    content: [
+      { ...shiftedHead, attrs: { ...shiftedHead?.attrs, marker: item.attrs.marker } },
+      ...rest,
+    ],
   };
 }
 
-/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
-function indentListItems(node: JSONContent, indent: string): JSONContent {
-  if (!indent) return node;
+/** Item indents are absolute source whitespace, so pasted list items rebase onto the target indent. */
+function indentListItems(node: JSONContent, indent: string, baseIndent?: string): JSONContent {
   const isItem = node.type === "listItem" || node.type === "taskItem";
+  if (
+    !isItem &&
+    node.type !== "bulletList" &&
+    node.type !== "orderedList" &&
+    node.type !== "taskList"
+  ) {
+    return node;
+  }
+  const currentIndent = isItem && typeof node.attrs?.indent === "string" ? node.attrs.indent : "";
+  const base = isItem && baseIndent === undefined ? currentIndent : (baseIndent ?? "");
+  if (isItem && base === indent) return node;
+  const relativeIndent = currentIndent.startsWith(base)
+    ? currentIndent.slice(base.length)
+    : currentIndent;
   return {
     ...node,
-    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
+    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${relativeIndent}` } } : {}),
     ...(node.content
-      ? { content: node.content.map((child) => indentListItems(child, indent)) }
+      ? {
+          content: node.content.map((child) =>
+            indentListItems(child, indent, isItem ? base : baseIndent),
+          ),
+        }
       : {}),
   };
+}
+
+function keepsBulletItemType(child: ProseMirrorNode, marker: string): boolean {
+  const paragraph = child.firstChild;
+  if (child.type.name !== "listItem" || paragraph?.type.name !== "paragraph") return true;
+  if (marker === "+") return true;
+  const text = paragraph.textContent;
+  const indent = typeof child.attrs.indent === "string" ? child.attrs.indent : "";
+  const maybeTask = marker === "-" && /^[ \t]*\[/.test(text);
+  const maybeRule = !indent && (marker === "-" || marker === "*") && text.includes(marker);
+  if (!maybeTask && !maybeRule) return true;
+  const { schema } = child.type;
+  const probe = schema.nodes.doc!.create(
+    null,
+    schema.nodes.bulletList!.create(null, child.type.create({ ...child.attrs, marker }, paragraph)),
+  );
+  return buildTiptapContent(serializeEditorDoc(probe).value, () => null)[0]?.type === "bulletList";
+}
+
+function joinMatchingBulletLists(tr: Transaction, pos: number): void {
+  const $pos = tr.doc.resolve(pos);
+  const before = $pos.nodeBefore;
+  const after = $pos.nodeAfter;
+  if (
+    before?.type.name === "bulletList" &&
+    after?.type.name === "bulletList" &&
+    before.firstChild?.attrs.marker === after.firstChild?.attrs.marker
+  ) {
+    tr.join(pos);
+  }
+}
+
+function splitBulletListByMarker(tr: Transaction, listPos: number): void {
+  const listNode = tr.doc.nodeAt(listPos);
+  if (listNode?.type.name !== "bulletList") return;
+  const runs: ProseMirrorNode[][] = [];
+  listNode.forEach((child) => {
+    const last = runs.at(-1);
+    if (last && last[0]!.attrs.marker === child.attrs.marker) last.push(child);
+    else runs.push([child]);
+  });
+  let listEnd = listPos + listNode.nodeSize;
+  if (runs.length > 1) {
+    const targetOffset = tr.selection.from - listPos;
+    let origOffset = 1;
+    let newOffset = 1;
+    let mappedFrom = tr.selection.from;
+    for (const [runIndex, run] of runs.entries()) {
+      if (runIndex > 0) newOffset += 2;
+      for (const child of run) {
+        if (targetOffset >= origOffset && targetOffset <= origOffset + child.nodeSize) {
+          mappedFrom = listPos + newOffset + (targetOffset - origOffset);
+        }
+        origOffset += child.nodeSize;
+        newOffset += child.nodeSize;
+      }
+    }
+    const split = runs.map((items) => listNode.copy(Fragment.from(items)));
+    tr.replaceWith(listPos, listEnd, split);
+    tr.setSelection(TextSelection.create(tr.doc, mappedFrom));
+    listEnd = listPos + split.reduce((sum, node) => sum + node.nodeSize, 0);
+  }
+  joinMatchingBulletLists(tr, listEnd);
+  joinMatchingBulletLists(tr, listPos);
+}
+
+/**
+ * Normalize pasted bulletList items onto the target marker unless rewriting an item's joined
+ * paragraph would re-parse as a task item or rule, splitting the list if any source marker stays.
+ */
+function normalizePastedBulletList(
+  tr: Transaction,
+  listPos: number,
+  headIndex: number,
+  targetMarker: string,
+  pasted: ProseMirrorNode,
+): void {
+  const listNode = tr.doc.nodeAt(listPos);
+  if (listNode?.type.name !== "bulletList") return;
+  let childPos = listPos + 1;
+  const endIndex = Math.min(headIndex + pasted.childCount, listNode.childCount);
+  for (let i = 0; i < endIndex; i += 1) {
+    const child = listNode.child(i);
+    if (i >= headIndex) {
+      const sourceMarker = String(pasted.child(i - headIndex).attrs.marker ?? targetMarker);
+      if (sourceMarker !== targetMarker) {
+        const nextMarker = keepsBulletItemType(child, targetMarker) ? targetMarker : sourceMarker;
+        if (child.attrs.marker !== nextMarker) {
+          tr.setNodeMarkup(childPos, undefined, { ...child.attrs, marker: nextMarker });
+        }
+      }
+    }
+    childPos += child.nodeSize;
+  }
+  splitBulletListByMarker(tr, listPos);
+}
+
+/** Keep a joined tail bullet item literal if appending destination text forms a task or rule. */
+function ensureSafeJoinedBulletTail(tr: Transaction): void {
+  const $tail = tr.selection.$from;
+  if (
+    $tail.depth < 3 ||
+    $tail.node(-2).type.name !== "bulletList" ||
+    $tail.node(-1).type.name !== "listItem"
+  ) {
+    return;
+  }
+  const item = $tail.node(-1);
+  const current = String(item.attrs.marker ?? "-");
+  if (keepsBulletItemType(item, current)) return;
+  const safe = (["*", "+", "-"] as const).find((candidate) => keepsBulletItemType(item, candidate));
+  if (!safe || safe === current) return;
+  tr.setNodeMarkup($tail.before(-1), undefined, { ...item.attrs, marker: safe });
+  splitBulletListByMarker(tr, $tail.before(-2));
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
