@@ -2763,7 +2763,7 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
 );
 
 it.effect(
-  "assigns a stable dialogId across reconnects for a pending JS prompt and a new dialogId for the next prompt",
+  "keeps a pending JS prompt's dialogId across reconnects, and an answer naming it never reaches the next prompt",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2799,11 +2799,19 @@ it.effect(
         expect(reconnectedId).toBe(firstId);
 
         yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: false } });
-        page.emit("dialog", openPrompt());
+        const secondDialog = openPrompt();
+        page.emit("dialog", secondDialog);
 
         const secondId = yield* readControlDialogId();
         expect(secondId).toBeTypeOf("string");
         expect(secondId).not.toBe(firstId);
+
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "dialog", accept: true, dialogId: firstId });
+        expect(secondDialog.accept).not.toHaveBeenCalled();
+        yield* viewer.input({ type: "dialog", accept: true, dialogId: secondId });
+        expect(secondDialog.accept).toHaveBeenCalledTimes(1);
       }),
     ).pipe(Effect.provide(layer)),
 );
