@@ -105,7 +105,7 @@ private func isLoopbackName(_ name: String) -> Bool {
 }
 
 private enum SocksRequest {
-  case connect(port: UInt16, consumed: Int)
+  case connect(name: String, port: UInt16, consumed: Int)
   case refuse(UInt8)
 }
 
@@ -123,15 +123,16 @@ private func parseConnect(_ data: [UInt8]) -> SocksRequest? {
   guard data.count >= end else { return nil }
   guard data[0] == 5, data[1] == 1 else { return .refuse(replyCommandNotSupported) }
   let host = Array(data[4..<(4 + hostLength)])
+  let name = data[3] == 3 ? String(decoding: host.dropFirst(), as: UTF8.self).lowercased() : ""
   let loopback: Bool
   switch data[3] {
   case 1: loopback = host[0] == 127
   case 4: loopback = IPv6Address(Data(host))?.isLoopback ?? false
-  default: loopback = isLoopbackName(String(decoding: host.dropFirst(), as: UTF8.self))
+  default: loopback = isLoopbackName(name)
   }
   guard loopback else { return .refuse(replyNotAllowed) }
   let port = UInt16(data[end - 2]) << 8 | UInt16(data[end - 1])
-  return .connect(port: port, consumed: end)
+  return .connect(name: name, port: port, consumed: end)
 }
 
 private final class T3SocksConnection {
@@ -147,7 +148,7 @@ private final class T3SocksConnection {
   // Plain HTTP only: the page names the stand-in hosts, the environment's servers the real ones.
   // Both swap on every connection, since a page under one name can load from the other.
   private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
-  private var toPage = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.value, to: $0.key) })
+  private var toPage = T3HostSwap([])
   private var replyStart: [UInt8] = []
 
   init(
@@ -212,7 +213,13 @@ private final class T3SocksConnection {
       case .refuse(let code):
         T3TunnelDiagnostics.shared.note { $0.refused = "\(code)" }
         finish(socksReply(code))
-      case .connect(let port, let consumed):
+      case .connect(let name, let port, let consumed):
+        // Pages often print `127.0.0.1`, so outside its own replies only URLs swap it.
+        toPage = T3HostSwap(
+          T3Loopback.hostsByStandIn.map { standIn, host in
+            let prefix = host == "127.0.0.1" && name != standIn ? "//" : ""
+            return (from: prefix + host, to: prefix + standIn)
+          })
         received.removeFirst(consumed)
         T3TunnelDiagnostics.shared.note { $0.asked += 1 }
         requestAccess { [weak self] url in
