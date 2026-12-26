@@ -109,6 +109,8 @@ export class PeerLinks extends Context.Service<
   {
     /** Why links are off here, when a managed policy switches them off; links stay unlinkable. */
     readonly disabled?: string | undefined;
+    /** For every request to a peer: a probe that answers proves only this client's lookups work. */
+    readonly httpClient: HttpClient.HttpClient;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
      * Links like `link`, except that a machine whose link has not expired is
@@ -293,9 +295,7 @@ const make = Effect.gen(function* () {
     Effect.orDie,
   );
 
-  // Only the origin `peerOrigin` checked may receive a pairing code or token:
-  // a redirect could forward them anywhere, including plain http.
-  // Their connections look names up through the peer gate, so names the resolver does not
+  // Connections to peers look names up through the peer gate, so names the resolver does not
   // answer cannot hold up other outbound requests.
   const clock = yield* Clock.clockWith(Effect.succeed);
   const peerNameResolver =
@@ -315,15 +315,17 @@ const make = Effect.gen(function* () {
     (made) => Effect.promise(() => made.close()),
   );
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
-    response.pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-      Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
-    ),
+    response.pipe(Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch)),
+  );
+  // Only the origin `peerOrigin` checked may receive a pairing code or token:
+  // a redirect could forward them anywhere, including plain http.
+  const peerApiHttpClient = HttpClient.transform(peerHttpClient, (response) =>
+    response.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" })),
   );
 
   const clientFor = (origin: string) =>
     HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
-      Effect.provideService(HttpClient.HttpClient, peerHttpClient),
+      Effect.provideService(HttpClient.HttpClient, peerApiHttpClient),
     );
 
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
@@ -903,6 +905,7 @@ const make = Effect.gen(function* () {
 
   return PeerLinks.of({
     disabled,
+    httpClient: peerHttpClient,
     link,
     linkUnlessLinked,
     list,

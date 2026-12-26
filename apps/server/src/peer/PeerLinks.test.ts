@@ -357,7 +357,7 @@ it.effect("reaches a peer saved under a host name while other peers' names do no
       const pairing = yield* b.auth.issuePairingCredential();
       yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
       yield* a.sql`
-        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([byHostName(b)])}
+        UPDATE peer_environment_links SET urls_json = ${JSON.stringify([underName(b, "box.invalid")])}
       `;
       // Eight more links, listed before Box, whose names the resolver does not answer.
       for (const [index, host] of slow.entries()) {

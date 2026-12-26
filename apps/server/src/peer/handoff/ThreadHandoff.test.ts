@@ -447,8 +447,6 @@ const makeLaptop = (
       Layer.provide(Layer.succeedContext(core)),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
-      // Uploads go to the box's own address, not the test server's.
-      Layer.provide(FetchHttpClient.layer),
       Layer.provideMerge(NodeServices.layer),
       Layer.fresh,
     );
