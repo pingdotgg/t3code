@@ -136,7 +136,14 @@ export function shouldRecedeThreadListRow(input: {
   ) {
     return false;
   }
-  if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
+  if (
+    input.status === "preparing" ||
+    input.status === "working" ||
+    input.status === "waiting" ||
+    input.status === "connecting" ||
+    input.status === "reconnecting" ||
+    input.status === "offline"
+  ) {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {

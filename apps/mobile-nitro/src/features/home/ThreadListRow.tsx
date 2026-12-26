@@ -580,6 +580,7 @@ function threadCardStatus(
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
+  const reconnecting = status === "connecting" || status === "reconnecting" || status === "offline";
   const recede = shouldRecedeThreadListRow({
     status,
     isUnread,
@@ -609,8 +610,8 @@ function threadCardStatus(
       !multiSelected &&
       !syncing &&
       thread.titleRegeneration == null,
-    // The card dims while its thread is busy.
-    fade: busy && !selected,
+    // The card dims while its thread is busy, including while its host reconnects.
+    fade: (busy || reconnecting) && !selected,
     // Busy rows already fade, and rows that ask for something stay clear.
     syncDimmed: syncing && status === "ready",
   };

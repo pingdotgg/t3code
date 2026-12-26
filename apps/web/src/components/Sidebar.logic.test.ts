@@ -144,6 +144,15 @@ describe("resolveThreadStatusPill", () => {
     (connectionPhase, status, label) => {
       const thread = { ...baseThread, connectionPhase };
       expect(resolveThreadListStatus(thread)).toBe(status);
+      expect(
+        shouldRecedeThreadListRow({
+          status,
+          isUnread: false,
+          isWoke: false,
+          isActive: false,
+          isSelected: false,
+        }),
+      ).toBe(true);
       expect(resolveThreadStatusPill({ thread })).toMatchObject({
         label,
         pulse: status === "working",
