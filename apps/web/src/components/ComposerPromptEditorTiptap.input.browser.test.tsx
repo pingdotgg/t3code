@@ -1110,6 +1110,25 @@ it.each([true])(
   },
 );
 
+it("closes a code block as its closing fence is typed, without sending on the next Enter", async () => {
+  const onCommandKeyDown = vi.fn((key: string, event: KeyboardEvent) => {
+    return key === "Enter" && !event.shiftKey;
+  });
+  await using screen = await mountEditor("", true, [], undefined, onCommandKeyDown);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.view.dom));
+  await userEvent.keyboard("```{Shift>}{Enter}{/Shift}one{Shift>}{Enter}{/Shift}```");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("```\none\n```\n");
+  onCommandKeyDown.mockClear();
+  await userEvent.keyboard("{Enter}");
+  expect(onCommandKeyDown).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  expect(onCommandKeyDown).toHaveBeenCalledOnce();
+});
+
 it("syncs the code block language picker with the composer editable state", async () => {
   const ui = (disabled: boolean) => (
     <Composer value={"```ts\nconst x = 1\n```"} richTextEnabled skills={[]} disabled={disabled} />

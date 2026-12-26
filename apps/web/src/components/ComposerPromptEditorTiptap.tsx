@@ -126,7 +126,6 @@ import {
   type SkillMeta,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
-  autoIndentTracking,
   convertCodeFenceOnEnter,
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
@@ -1279,11 +1278,6 @@ const ComposerUndoGroupingExtension = Extension.create<
   },
 });
 
-const ComposerAutoIndentExtension = Extension.create({
-  name: "composer-auto-indent",
-  addProseMirrorPlugins: () => [autoIndentTracking()],
-});
-
 // Module scope keeps extension identity stable; Tiptap hooks read config through this.
 function createComposerExtensions(richText: boolean) {
   return [
@@ -1311,7 +1305,6 @@ function createComposerExtensions(richText: boolean) {
     // Ctrl/Cmd+click would node-select and outline the whole line (Wispr Flow holds Ctrl to dictate).
     Paragraph.extend({ selectable: false }),
     ComposerUndoGroupingExtension,
-    ComposerAutoIndentExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
     ComposerSecretExtension,
@@ -1779,7 +1772,7 @@ function ComposerPromptEditorTiptapInner(
       );
       const paired =
         richText &&
-        !literalText &&
+        /`{3}|~{3}/.test(text) &&
         pairCodeFencesBetween(view.state, firstPasted, view.state.selection.$from.index(0));
       if (paired) view.dispatch(paired);
       scrollTiptapCaretIntoView(editorInstance);
@@ -1808,8 +1801,6 @@ function ComposerPromptEditorTiptapInner(
             }
             return false;
           },
-          // Composer commands keep precedence; otherwise true skips the editor's keymaps without
-          // preventDefault, so a bound app command still runs.
           // Leaving, clicking or pressing another key ends the pause on the Enter after a fence.
           blur: () => {
             typedFence.current = null;
@@ -1819,6 +1810,8 @@ function ComposerPromptEditorTiptapInner(
             typedFence.current = null;
             return false;
           },
+          // Composer commands keep precedence; otherwise true skips the editor's keymaps without
+          // preventDefault, so a bound app command still runs.
           keydown: (view, event) => {
             if (!["Enter", "Shift", "Control", "Alt", "AltGraph", "Meta"].includes(event.key)) {
               typedFence.current = null;
@@ -2072,7 +2065,7 @@ function ComposerPromptEditorTiptapInner(
                 newlineInCode(view.state, dispatch)
               );
             }
-            if (!literalText && convertCodeFenceOnEnter(view.state, (tr) => view.dispatch(tr))) {
+            if (convertCodeFenceOnEnter(view.state, (tr) => view.dispatch(tr))) {
               event.preventDefault();
               event.stopPropagation();
               return true;
@@ -2137,12 +2130,16 @@ function ComposerPromptEditorTiptapInner(
         },
         handleTextInput: (view, inputFrom, inputTo, text) => {
           if (!richText || view.composing || text.length !== 1) return false;
-          if (!literalText && (text === "`" || text === "~")) {
-            const typed = () => view.state.tr.insertText(text, inputFrom, inputTo);
-            if (pairTypedCodeFence(view.state.apply(typed()))) {
-              view.dispatch(typed());
+          if (
+            (text === "`" || text === "~") &&
+            view.state.doc.textBetween(Math.max(0, inputFrom - 2), inputFrom) === text + text
+          ) {
+            const typed = view.state.tr.insertText(text, inputFrom, inputTo);
+            if (pairTypedCodeFence(view.state.apply(typed))) {
+              view.dispatch(typed);
               // Its own undo step, so undo gives the typed fence back.
-              view.dispatch(closeHistory(pairTypedCodeFence(view.state)!));
+              const pairing = pairTypedCodeFence(view.state);
+              if (pairing) view.dispatch(closeHistory(pairing));
               typedFence.current = view.state;
               return true;
             }

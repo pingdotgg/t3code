@@ -1,44 +1,12 @@
 import type { ContentMatch, NodeType } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
-import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
+import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { isClosingFence, parseOpeningFence } from "./codeFence.ts";
 import { serializeSelection } from "./richTextDoc.ts";
 
 const CODE_BLOCK_INDENT = "  ";
-
-interface Range {
-  readonly from: number;
-  readonly to: number;
-}
-
-const autoIndentKey = new PluginKey<readonly Range[]>("composerAutoIndent");
-
-/**
- * Remembers the indentation auto-indent inserted, so a closing fence drops that and keeps what was
- * typed. A range is forgotten once an edit changes it.
- */
-export function autoIndentTracking(): Plugin<readonly Range[]> {
-  return new Plugin({
-    key: autoIndentKey,
-    state: {
-      init: (): readonly Range[] => [],
-      apply(transaction, ranges) {
-        const inserted: Range | undefined = transaction.getMeta(autoIndentKey);
-        // Text typed at either end falls outside the range.
-        const kept = ranges.flatMap(({ from, to }) => {
-          const next = {
-            from: transaction.mapping.map(from, 1),
-            to: transaction.mapping.map(to, -1),
-          };
-          return next.to - next.from === to - from ? [next] : [];
-        });
-        return inserted ? [...kept, inserted] : kept;
-      },
-    },
-  });
-}
 
 function leadingWhitespace(line: string): string {
   return /^[ \t]*/.exec(line)?.[0] ?? "";
@@ -93,7 +61,6 @@ export function indentedNewlineInCodeBlock(
     const inserted = `\n${indent}`;
     const transaction = state.tr.insertText(inserted, from, to);
     const caret = from + inserted.length;
-    transaction.setMeta(autoIndentKey, { from: from + 1, to: caret } satisfies Range);
     transaction.setSelection(TextSelection.create(transaction.doc, caret));
     dispatch(transaction.scrollIntoView());
   }
@@ -148,13 +115,14 @@ export function exitCodeBlockOnClosingFence(
   const node = state.selection.$from.parent;
   const closer = line.trimStart();
   if (caret !== lineEnd || !isClosingFence(closer, String(node.attrs.fence))) return false;
-  // Past three spaces a fence line is code, unless auto-indent put them there.
+  // Past three spaces a fence line is code, unless it only carries the indentation of the line above.
   const indent = leadingWhitespace(line);
-  const indentFrom = block.from + lineStart;
-  const carried = autoIndentKey
-    .getState(state)
-    ?.some(({ from, to }) => from === indentFrom && to - from === indent.length);
-  if (!carried && !/^ {0,3}$/.test(indent)) return false;
+  const written = /^ {0,3}$/.test(indent);
+  const lineAbove = block.text
+    .slice(0, Math.max(0, lineStart - 1))
+    .split("\n")
+    .at(-1)!;
+  if (!written && indent !== leadingWhitespace(lineAbove)) return false;
 
   if (dispatch) {
     const { schema } = state;
@@ -162,8 +130,7 @@ export function exitCodeBlockOnClosingFence(
       schema.nodes.paragraph!.create(null, text ? schema.text(text) : null);
     const code = block.text.slice(0, Math.max(0, lineStart - 1));
     const rest = newlineAfter === -1 ? [] : block.text.slice(newlineAfter + 1).split("\n");
-    // Indentation auto-indent inserted was not typed; any other is kept as written.
-    const stored = carried ? closer : line;
+    const stored = written ? line : closer;
     const closed = node.type.create(
       // `code` is also empty when its one line is, which the closer has to keep.
       { ...node.attrs, close: !code && lineStart > 0 ? `\n\n${stored}` : `\n${stored}` },
@@ -366,6 +333,7 @@ export function pairTypedCodeFence(
     return exit;
   }
   if ($from.parent.type.name !== "paragraph") return null;
+  if (!parseOpeningFence($from.parent.textContent)) return null;
   const caret = $from.index(0);
   const pair = findFencePair(state, (_, closer) => closer === caret);
   return pair && completes(pair.closeLine, pair.fence)
@@ -382,15 +350,16 @@ export function convertCodeFenceOnEnter(
   // List and quote serializers cannot write fences, so allow only top-level paragraphs.
   if (!empty || $from.parent.type.name !== "paragraph" || $from.depth !== 1) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
+  // A closing fence line parses as an opening one too, so any other line stops here.
+  const opening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
+  const codeBlock = state.schema.nodes.codeBlock;
+  if (!opening || !codeBlock) return false;
   const caret = $from.index(0);
   const pair = findFencePair(state, (opener, closer) => opener === caret || closer === caret);
   if (pair) {
     dispatch?.(pairingTransaction(state, pair, pair.closer === caret ? "after" : "inside"));
     return true;
   }
-  const opening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
-  const codeBlock = state.schema.nodes.codeBlock;
-  if (!opening || !codeBlock) return false;
 
   if (dispatch) {
     const blockStart = $from.before();

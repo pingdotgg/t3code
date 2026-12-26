@@ -9,6 +9,7 @@ import {
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
   indentedNewlineInCodeBlock,
+  pairCodeFencesBetween,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import StarterKit from "@tiptap/starter-kit";
 
@@ -169,5 +170,47 @@ describe("convertCodeFenceOnEnter", () => {
     expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
+  });
+
+  function literalEditor(lines: ReadonlyArray<string>, caretLine: number) {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: lines.map((text) => ({
+          type: "paragraph",
+          content: text ? [{ type: "text", text }] : [],
+        })),
+      },
+    });
+    const caret = lines.slice(0, caretLine + 1).reduce((at, line) => at + line.length + 2, -1);
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, caret)),
+    );
+    return editor;
+  }
+
+  it.each([
+    ["the opening fence", 1],
+    ["the closing fence", 4],
+  ])("joins the text between two fences when Enter completes %s", (_, caretLine) => {
+    const editor = literalEditor(["before", "```ts", "one", "", "```", "after"], caretLine);
+    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(true);
+    const block = editor.state.doc.child(1);
+    expect(block.type.name).toBe("codeBlock");
+    expect(block.textContent).toBe("one\n");
+    expect(serializeEditorDoc(editor.state.doc).value).toContain("before\n```ts\none\n\n```\n");
+    expect(editor.state.doc.lastChild!.textContent).toBe("after");
+  });
+
+  it("keeps the prose pasted below a closing fence", () => {
+    // The paste parser reads the pasted closer as an opening fence that holds the prose.
+    const editor = literalEditor(["```", "code"], 1);
+    const pasted = buildTiptapContent("```\nprose\nmore", () => null, { blocks: true });
+    editor.commands.insertContentAt(editor.state.doc.content.size, pasted);
+    const pairing = pairCodeFencesBetween(editor.state, 2, 2);
+    editor.view.dispatch(pairing!);
+    expect(editor.state.doc.childCount).toBe(3);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```\ncode\n```\nprose\nmore");
   });
 });

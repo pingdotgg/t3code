@@ -463,6 +463,8 @@ describe("composer rich text document model", () => {
     "```ts\n  indented\n    deeper\n```",
     "~~~py\ncode\n~~~",
     "````\n```\n````",
+    "- item\n  ```ts\n  code\n  ```\n- next",
+    "```\n\n```",
     "```ts\ncode without a closing fence",
     "```ts\n**not bold** and @README.md stay literal\n```",
   ])("round-trips the fenced block %s", (value) => {
