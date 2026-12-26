@@ -10976,7 +10976,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? updateSubmodules(uncheckedPaths, repositoryPath)
             : Effect.void,
         );
-        if (repositoryPath === worktreePath) yield* finishReference;
+        if (repositoryPath === worktreePath) {
+          const copied = yield* Effect.result(finishReference);
+          if (Result.isFailure(copied)) {
+            if (Result.isSuccess(checkout)) return yield* copied.failure;
+            // Keep the checkout error in the progress report when both operations fail.
+            yield* Effect.logWarning("could not copy the submodule's borrowed objects", {
+              worktreePath,
+              cause: copied.failure,
+            });
+          }
+        }
         if (Result.isFailure(checkout)) return yield* checkout.failure;
         // Reference just this top-level clone. The normal update below handles
         // nested modules and any paths for which a local copy is unavailable.
