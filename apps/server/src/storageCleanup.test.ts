@@ -1239,6 +1239,7 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       const web = yield* trackedRepository("web");
       const context = yield* Layer.build(
         layerTaskFoldersWithGit({
+          refreshIndexBeforeReturning: true,
           workspaceRoot: repo,
           trackedFolders: [api, web],
           thread: null,
@@ -1403,6 +1404,7 @@ it.live.each([
       yield* command(folder, ["commit", "-m", "initial"]);
       const context = yield* Layer.build(
         layerTaskFoldersWithGit({
+          refreshIndexBeforeReturning: true,
           workspaceRoot: repo,
           trackedFolders: [{ name: "api", path: folder }],
           thread: null,
@@ -1529,6 +1531,7 @@ it.live.each([
       yield* command(folder, ["push", "origin", "main"]);
       const context = yield* Layer.build(
         layerTaskFoldersWithGit({
+          refreshIndexBeforeReturning: true,
           workspaceRoot: repo,
           trackedFolders: [{ name: "api", path: folder }],
           thread: null,
@@ -1692,6 +1695,7 @@ if (operation === "create") {
       yield* command(repo, ["push", "origin", "main"]);
       const context = yield* Layer.build(
         layerTaskFoldersWithGit({
+          refreshIndexBeforeReturning: true,
           workspaceRoot: repo,
           trackedFolders: [{ name: "nested", path: folder }],
           thread: null,
@@ -3564,6 +3568,29 @@ describe("storage cleanup reports and local file policies", () => {
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
       }),
     ),
+  );
+  it.live.each([["with its Git link broken"], ["with its Git link repaired"]] as const)(
+    "keeps a worktree %s when its project folder was moved",
+    ([state]) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, fs, repo, worktree, command } = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeOnMerge: true,
+            worktreeAfterDays: null,
+          });
+          const moved = `${yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-moved-" })}/repo`;
+          yield* fs.rename(repo, moved);
+          if (state === "with its Git link repaired")
+            yield* command(moved, ["worktree", "repair", worktree]);
+          expect((yield* service.runNow).entries[0]).toMatchObject({
+            kind: "worktree",
+            outcome: "kept",
+            reason: "Project folder is missing",
+          });
+          expect(yield* fs.exists(worktree)).toBe(true);
+        }),
+      ),
   );
   it.live("keeps a worktree whose branch ref was deleted instead of failing", () =>
     runCleanupTest(

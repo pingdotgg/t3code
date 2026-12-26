@@ -94,6 +94,7 @@ import {
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
+import { MessageAudio } from "./MessageAudio.tsx";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
@@ -1070,9 +1071,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [navigation, onLinkPress, videoLinks],
   );
 
-  // Inline code spans that name files are links too.
+  // Inline code spans and bare paths that name files are links too.
   const hasLinkMenus =
-    !props.streaming && (text.includes("](") || text.includes("://") || text.includes("`"));
+    !props.streaming &&
+    (text.includes("](") || text.includes("/") || text.includes("`") || text.includes(":\\"));
   // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
   const checkpoints = useOptionalAtomValue(
     hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,
@@ -1282,6 +1284,17 @@ function MessageImage(props: {
   );
 
   if (resolved.kind === "file-link") {
+    if (resolved.audio) {
+      return (
+        <MessageAudio
+          key={resolved.href}
+          environmentId={threadRef.environmentId}
+          source={resolved.audio.source}
+          name={resolved.audio.name}
+          onOpen={() => onLinkPress(resolved.href)}
+        />
+      );
+    }
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
         <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>
