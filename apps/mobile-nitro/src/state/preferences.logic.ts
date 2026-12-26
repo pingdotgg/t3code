@@ -99,6 +99,11 @@ export function resolveAppearance(preferences: {
   };
 }
 
+export function bodyLineHeight(baseFontSize: number): number {
+  const scale = baseFontSize / DEFAULT_BASE_FONT_SIZE;
+  return Math.max(18, Math.round(DEFAULT_BODY_LINE_HEIGHT * scale));
+}
+
 export interface ResolvedMarkdownFontSizes {
   readonly body: number;
   readonly bodyLineHeight: number;
@@ -120,7 +125,7 @@ export function resolveMarkdownFontSizes(
       : Math.max(10, Math.round(13 * scale));
   return {
     body,
-    bodyLineHeight: Math.max(18, Math.round(DEFAULT_BODY_LINE_HEIGHT * scale)),
+    bodyLineHeight: bodyLineHeight(body),
     headingSizes: [
       Math.max(16, Math.round(21 * scale)),
       Math.max(14, Math.round(19 * scale)),

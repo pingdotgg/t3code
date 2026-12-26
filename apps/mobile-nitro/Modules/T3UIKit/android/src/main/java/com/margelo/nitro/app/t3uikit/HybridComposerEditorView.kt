@@ -114,7 +114,7 @@ private constructor(
 
   override var fontSize: Double = 17.0
     set(value) {
-      if (field == value) return
+      // The first value can match this field while EditText still uses the theme's size.
       field = value
       editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, value.toFloat())
       editor.reapplyCurrentChips()

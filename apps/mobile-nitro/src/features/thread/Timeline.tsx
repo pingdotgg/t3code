@@ -90,6 +90,7 @@ import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
+import { useTextRoles } from "../../ui/typography.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
@@ -2294,6 +2295,7 @@ export function LoadEarlier(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const size = useTextRoles();
   const { loadEarlier } = useActions();
   return (
     <View layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 12 }}>
@@ -2304,6 +2306,7 @@ export function LoadEarlier(props: {
               props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
             }
             icon="chevron.up"
+            labelSize={size("body")}
             disabled={props.loading}
             onPress={loadEarlier}
           />
