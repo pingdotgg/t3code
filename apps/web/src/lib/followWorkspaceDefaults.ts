@@ -32,14 +32,14 @@ export function startFollowingWorkspaceDefaults(): () => void {
     // The atom `retargetDraftWorkspace` reads: a sibling can publish while that one is still stale.
     environmentPresentations.presentationsAtom,
     (presentations) => {
-      const drafts = Object.entries(useComposerDraftStore.getState().draftThreadsByThreadKey);
       for (const [environmentId, { serverConfig }] of presentations) {
         const settings = serverConfig?.settings;
         if (settings === undefined) continue;
         const before = lastSettings.get(environmentId);
         lastSettings.set(environmentId, settings);
         if (before === undefined || before === settings) continue;
-        for (const [key, draft] of drafts) {
+        const drafts = useComposerDraftStore.getState().draftThreadsByThreadKey;
+        for (const [key, draft] of Object.entries(drafts)) {
           if (
             draft.environmentId !== environmentId ||
             // A pull request's checkout is where its draft belongs.

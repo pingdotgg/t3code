@@ -176,9 +176,10 @@ describe("moveDraftToProject", () => {
 
 it("moves only drafts without their own workspace onto a changed default", async () => {
   const subscribe = vi.spyOn(appAtomRegistry, "subscribe");
-  startFollowingWorkspaceDefaults();
+  const stopFollowing = startFollowingWorkspaceDefaults();
   const publish = subscribe.mock.lastCall![1] as (environments: unknown) => void;
   subscribe.mockRestore();
+  stopFollowing();
   const store = useComposerDraftStore.getState();
   const open = (
     name: string,
