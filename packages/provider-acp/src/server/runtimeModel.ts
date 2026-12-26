@@ -932,7 +932,10 @@ export interface AcpMcpToolCallIdentity {
   readonly input?: Record<string, unknown>;
 }
 
-const ACP_MCP_FALLBACK_CALL = /(?:^|[\s"'=])acp-mcp-call[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
+// Windows agents run the generated acp-mcp-call.cmd by path or through T3_ACP_MCP_CALL
+// (`& $env:T3_ACP_MCP_CALL`, `"%T3_ACP_MCP_CALL%"`, `"$T3_ACP_MCP_CALL"`); PowerShell also writes `$Env:`.
+const ACP_MCP_FALLBACK_CALL =
+  /(?:(?:^|[\s"'=])acp-mcp-call|(?:^|[\s"'=/\\])acp-mcp-call\.cmd|\$(?:[Ee][Nn][Vv]:)?T3_ACP_MCP_CALL|\$\{(?:[Ee][Nn][Vv]:)?T3_ACP_MCP_CALL\}|%T3_ACP_MCP_CALL%)[\s"']+([A-Za-z0-9_.-]+)(?!\S)/gu;
 const SHELL_HEREDOC_START = /(?<![<'"])<<-?\s*['"\\]?([^\s'"\\<>;&|()]+)/u;
 
 function acpMcpFallbackInput(value: string | undefined): Record<string, unknown> | undefined {
