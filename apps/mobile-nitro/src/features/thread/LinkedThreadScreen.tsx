@@ -10,7 +10,7 @@ import {
   createThreadFeedCache,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";

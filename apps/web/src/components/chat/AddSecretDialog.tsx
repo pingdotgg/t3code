@@ -8,12 +8,10 @@ import {
   type SecretRequestSource,
 } from "@t3tools/client-runtime/secret-request";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type SecretProviderId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";

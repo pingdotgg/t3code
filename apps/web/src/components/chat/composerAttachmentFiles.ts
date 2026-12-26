@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  type ServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   indirectUploadRoute,
   type IndirectUploadRoute,

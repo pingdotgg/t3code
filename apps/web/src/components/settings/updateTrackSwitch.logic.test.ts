@@ -1,4 +1,4 @@
-import type { DesktopUpdateChannel, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateChannel, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import { prepareLocalTrackSwitch } from "./updateTrackSwitch.logic";

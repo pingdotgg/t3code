@@ -10,17 +10,18 @@ import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { type AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 import { resolveShortcutCommand } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
+import { readPagePanelRef } from "../../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerCommands } from "../../shortcuts/dispatcher";
@@ -110,6 +111,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const routeThreadRef = () => resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+  const readShortcutContext = () =>
+    threadShortcutContext(routeThreadRef() ?? readPagePanelRef(router.state.location.pathname));
 
   const navigateTo = (key: string) => {
     const ref = parseScopedThreadKey(key);
@@ -158,7 +161,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       matchCommand: (candidate) =>
         candidate === "thread.recent.next" || candidate === "thread.recent.previous",
       readContext: () => ({
-        ...threadShortcutContext(routeThreadRef()),
+        ...readShortcutContext(),
         editableFocus: isEditableFocused(event.target),
       }),
     });
@@ -211,7 +214,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
         },
         {
           capture: true,
-          context: () => threadShortcutContext(routeThreadRef()),
+          context: readShortcutContext,
           keybindings: () => registry.get(primaryServerKeybindingsAtom),
         },
       ),

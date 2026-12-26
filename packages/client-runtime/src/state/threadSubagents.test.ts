@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {

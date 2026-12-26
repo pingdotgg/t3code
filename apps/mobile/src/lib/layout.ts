@@ -34,6 +34,17 @@ export function deriveThreadArrangementSizing(input: {
   };
 }
 
+/** The height of a list row with a line under its title. */
+export function deriveTwoLineRowHeight(input: {
+  readonly baseFontSize: number;
+  readonly fontScale: number;
+}): number {
+  const lines =
+    scaledTypographyLineHeight(MOBILE_TYPOGRAPHY.body, input.baseFontSize) +
+    scaledTypographyLineHeight(MOBILE_TYPOGRAPHY.footnote, input.baseFontSize);
+  return Math.max(60, Math.ceil(lines * input.fontScale) + 20);
+}
+
 export function deriveThreadWorkLogSizing(input: {
   readonly baseFontSize: number;
   readonly fontScale: number;

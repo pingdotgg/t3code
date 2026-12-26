@@ -1,10 +1,10 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { VcsStatusResult } from "@t3tools/contracts/git";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import type {
-  PullRequestSummary,
   ThreadPullRequestKey,
   ThreadPullRequestLink,
-  VcsStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import {
   sourceControlClients,
   type ChangeRequestTerminology,

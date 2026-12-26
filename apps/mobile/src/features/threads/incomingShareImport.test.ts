@@ -1,7 +1,8 @@
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { DraftComposerAttachment } from "../../lib/composerImages";
+import { IncomingShareInbox } from "../sharing/incoming-share-inbox";
 import type { IncomingShareDraft } from "../sharing/incoming-share-model";
 import { undoComposerDraftMergeState, type ComposerDraft } from "../../state/use-composer-drafts";
 import {
@@ -186,6 +187,41 @@ describe("incoming share imports", () => {
     // Unconsumed: the inbox still owns the files.
     expect(deps.releaseUnusedAttachments).not.toHaveBeenCalled();
     expect(deps.leave).toHaveBeenCalledWith(target);
+  });
+
+  it("cancel frees a share that an interrupted import reserved for another project", async () => {
+    let stored: ReadonlyArray<IncomingShareDraft> = [
+      { ...share(), destination: { environmentId: "env-1", projectId: "project-2" } },
+    ];
+    const inbox = new IncomingShareInbox({
+      loadDrafts: async () => stored,
+      writeDraft: async (draft) => {
+        stored = [draft];
+      },
+      removeDraft: async () => {
+        stored = [];
+      },
+      getPayloads: () => [],
+      clearPayloads: () => undefined,
+      buildDraft: () => Promise.reject(new Error("no native payloads")),
+      idForPayloads: async () => "unused",
+      now: () => "2026-01-01T00:00:00.000Z",
+    });
+    const { imports, watch } = setup({
+      getShare: () => stored[0] ?? null,
+      reserve: async (shareId, target) => void (await inbox.reserve(shareId, target)),
+      release: async (shareId, target) => void (await inbox.releaseReservation(shareId, target)),
+      consume: async (shareId) => void (await inbox.consume(shareId)),
+    });
+    const target = importTarget();
+    const watched = watch(target);
+    await imports.settled(target);
+    expect(watched.phase()).toBe("failed");
+
+    await imports.cancel(target);
+
+    expect(watched.phase()).toBe("cancelled");
+    expect(stored).toEqual([share()]);
   });
 
   it("stops before consuming once its route leaves the stack", async () => {

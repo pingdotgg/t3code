@@ -1,4 +1,5 @@
-import type { Atom, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 export async function waitForAtomValue<A>(input: {
   readonly registry: AtomRegistry.AtomRegistry;

@@ -16,13 +16,10 @@ import {
   type ThreadRepositorySection,
   type ThreadRepositorySections,
 } from "@t3tools/client-runtime/state/thread-repositories";
-import {
-  AuthFilesystemReadScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-  type TaskFolder,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import { memo, useState } from "react";
 

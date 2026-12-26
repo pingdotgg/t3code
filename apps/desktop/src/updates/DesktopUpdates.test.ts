@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
+import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -982,6 +983,37 @@ describe("DesktopUpdates", () => {
         harness.emit("update-available", { version: "1.2.3" });
         yield* flushCallbacks;
         assert.equal((yield* updates.getState).availableVersion, "1.2.3");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("keeps a track switch's older release offered through later polls", () => {
+    const harness = makeHarness({
+      appVersion: "1.2.4-nightly.20261027.1",
+      alwaysOn: false,
+      beforeSetUpdateChannel: Effect.void,
+      // The updater offers an older release only while downgrades are allowed.
+      checkForUpdates: Effect.sync(() => {
+        if (harness.allowDowngrade()) harness.emit("update-available", { version: "1.2.3" });
+        else harness.emit("update-not-available");
+      }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("15 seconds");
+        yield* updates.setChannel("latest", { minimumVersion: "1.2.3" });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).availableVersion, "1.2.3");
+
+        const checks = harness.checkCount();
+        yield* TestClock.adjust("1 hour");
+        assert.equal(harness.checkCount(), checks + 1);
+        const state = yield* updates.getState;
+        assert.equal(state.status, "available");
+        assert.equal(state.availableVersion, "1.2.3");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   T3_PROJECT_FILE_NAME,
-  type EnvironmentId,
   type T3ProjectFile,
   type T3ProjectFileScript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";

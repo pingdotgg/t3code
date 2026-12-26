@@ -29,6 +29,7 @@ const FILE_LINK_ACCENT = "#0096af";
 const LINK_ICON_KINDS = new Set([
   "azure-devops",
   "bitbucket",
+  "bitbucket-data-center",
   "cursor-origin",
   "forgejo",
   "gitcafe",

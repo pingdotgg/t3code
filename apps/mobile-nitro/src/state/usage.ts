@@ -4,24 +4,35 @@ import {
   usageSummaryInput,
   withoutUsageProviders,
 } from "@t3tools/client-runtime/state/usage";
-import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
 import {
-  AuthDiagnosticsReadScope,
+  mayAskForUsageAccess,
+  resolveUsageAccess,
+  unansweredUsageAccessRequests,
+} from "@t3tools/client-runtime/state/usage-access";
+import { AuthDiagnosticsReadScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
   USAGE_CONTRACT_VERSION,
-  type EnvironmentId,
+  type UsageAccessRequest,
   type UsageProviderKind,
   type UsageSummary,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { mSource, msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
 import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentSession, readEnvironmentScope, serverEnvironment } from "./server.ts";
+import {
+  environmentSession,
+  readEnvironmentScope,
+  serverEnvironment,
+  sessionHasScope,
+} from "./server.ts";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -29,6 +40,8 @@ export interface EnvironmentUsageStatus {
   readonly isPending: boolean;
   readonly isConnected: boolean;
   readonly canReadDiagnostics: boolean;
+  /** Agents still waiting for a usage access answer that this session may save. */
+  readonly accessRequests: readonly UsageAccessRequest[];
   readonly error: string | null;
   readonly summary: UsageSummary | null;
 }
@@ -51,7 +64,14 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         mSource,
       );
       if (!access.canReadDiagnostics) {
-        statuses.push({ environmentId, label, isConnected, ...access, summary: null });
+        statuses.push({
+          environmentId,
+          label,
+          isConnected,
+          ...access,
+          accessRequests: [],
+          summary: null,
+        });
         continue;
       }
       const result = get(
@@ -63,14 +83,23 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           ),
         }),
       );
+      const summary = AsyncResult.getOrElse(result, () => null);
       statuses.push({
         environmentId,
         label,
         isPending: result.waiting,
         isConnected,
         canReadDiagnostics: true,
+        accessRequests:
+          (summary?.accessRequests?.length ?? 0) === 0
+            ? []
+            : unansweredUsageAccessRequests({
+                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                summary,
+                config: get(serverEnvironment.configValueAtom(environmentId)),
+              }),
         error: result._tag === "Failure" ? msg("This environment could not report usage.") : null,
-        summary: AsyncResult.getOrElse(result, () => null),
+        summary,
       });
     }
     return statuses;
@@ -94,12 +123,29 @@ const usageEnvironmentsOnlyAtom = Atom.make((get): readonly EnvironmentUsageStat
       isPending: false,
       isConnected: presentation.connection.phase === "connected",
       canReadDiagnostics: false,
+      accessRequests: [],
       error: null,
       summary: null,
     });
   }
   return statuses;
 }).pipe(Atom.withLabel("nitro:usage:environments-only"));
+
+/**
+ * Whether a connected environment may still have agents to ask about. Limits doesn't load usage, so
+ * it does only then, to ask first.
+ */
+export const usageAccessPendingAtom = Atom.make((get): boolean =>
+  [...get(environmentPresentations.presentationsAtom)].some(([environmentId, { connection }]) => {
+    if (connection.phase !== "connected") return false;
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    return (
+      sessionHasScope(session, AuthDiagnosticsReadScope) &&
+      sessionHasScope(session, AuthProvidersManageScope) &&
+      mayAskForUsageAccess(get(serverEnvironment.configValueAtom(environmentId)))
+    );
+  }),
+).pipe(Atom.withLabel("nitro:usage:access-pending"));
 
 const EMPTY_MERGED_USAGE = mergeUsage([], USAGE_CONTRACT_VERSION);
 

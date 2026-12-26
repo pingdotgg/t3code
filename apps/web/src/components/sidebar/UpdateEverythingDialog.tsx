@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type ReactNode, type RefObject, useRef } from "react";
@@ -15,6 +15,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
+import { ServerUpdateErrorText } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -274,7 +275,9 @@ function UpdateEverythingDialogContent({
                         <span className="max-w-32 min-w-0">
                           <MiddleTruncate value={row.label} />
                         </span>
-                        <span className="wrap-anywhere">{row.skipped}</span>
+                        <span className="wrap-anywhere">
+                          <ServerUpdateErrorText message={row.skipped ?? ""} />
+                        </span>
                       </Fragment>
                     ))}
                   </div>

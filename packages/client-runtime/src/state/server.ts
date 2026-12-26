@@ -6,27 +6,34 @@ import {
   thrownErrorMessage,
   withI18nMessage,
 } from "../errors/translatable.ts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  type DesktopUpdateChannel,
-  type EnvironmentId,
-  type ProjectId,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerFeatureFlags,
   type ServerLifecycleStreamReadyEvent,
-  ServerSelfUpdateError,
-  applyWorkflowRunsUpdate,
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
+  ServerSelfUpdateError,
+} from "@t3tools/contracts/server";
+import {
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   resolveProviderInstanceEnabled,
+  canReclaimDatabase,
   shouldRecommendDatabaseCompaction,
+} from "@t3tools/contracts/settings";
+import {
   USAGE_CONTRACT_VERSION,
   UsageSummary,
   type UsageSummaryInput,
+} from "@t3tools/contracts/usage";
+import {
+  applyWorkflowRunsUpdate,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
+import { WrappedHistory, WrappedReadError } from "@t3tools/contracts/wrapped";
 import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
@@ -43,7 +50,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   createAtomCommandScheduler,
@@ -53,6 +62,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  isEnvironmentRpcUnavailable,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -60,6 +70,7 @@ import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
+import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -245,6 +256,19 @@ export function mergeIncrementalDiagnosticsBuckets<
     }
   }
   return merged;
+}
+
+/** A server older than Wrapped rejects the method with this defect (effect RpcServer). */
+export function isUnknownRequestTag(cause: Cause.Cause<unknown>): boolean {
+  return cause.reasons.some((reason) => {
+    if (!Cause.isDieReason(reason)) return false;
+    const defect = reason.defect;
+    const message =
+      typeof defect === "object" && defect !== null && "message" in defect
+        ? defect.message
+        : defect;
+    return typeof message === "string" && message.startsWith("Unknown request tag");
+  });
 }
 
 export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
@@ -610,6 +634,50 @@ export function serverUpdateFailureText(
   return state.i18nMessage === undefined
     ? state.message
     : resolveMarkedText(state.i18nMessage, resolve);
+}
+
+const MORE_INFO_TRAILER_RE = /\s+More info:\s+(https:\/\/\S+)\s*$/;
+const T3_DOCS_ORIGIN = "https://github.com";
+const T3_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";
+
+export interface MoreInfoLinkParts {
+  readonly text: string;
+  readonly moreInfoUrl: string | null;
+}
+
+/** Splits a trailing `More info: https://...` T3 docs link from a server error string. */
+export function splitMoreInfoLink(message: string): MoreInfoLinkParts {
+  const match = MORE_INFO_TRAILER_RE.exec(message);
+  if (match === null) return { text: message, moreInfoUrl: null };
+  const candidate = match[1]!.replace(/[.),;:!?]+$/, "");
+  try {
+    const parsed = new URL(candidate);
+    if (
+      parsed.origin !== T3_DOCS_ORIGIN ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      !parsed.pathname.startsWith(T3_DOCS_PATH_PREFIX)
+    ) {
+      return { text: message, moreInfoUrl: null };
+    }
+    return {
+      text: message.slice(0, match.index),
+      moreInfoUrl: parsed.href,
+    };
+  } catch {
+    return { text: message, moreInfoUrl: null };
+  }
+}
+
+/** Why the server refuses to install `targetVersion` until it restarts; null when it may install. */
+export function refusedUpdateReason(
+  config: Pick<ServerConfig, "refusedUpdates"> | null | undefined,
+  targetVersion: string,
+): string | null {
+  return (
+    config?.refusedUpdates?.find((refusal) => refusal.targetVersion === targetVersion)?.reason ??
+    null
+  );
 }
 
 function isRpcSocketError(error: unknown): boolean {
@@ -1285,7 +1353,6 @@ export function createServerEnvironmentAtoms<R, E>(
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
       return {
-        enabled: settings?.mcpGatewayEnabled ?? false,
         mcpServers: settings?.mcpServers ?? null,
         secretProviders: settings?.secretProviders ?? null,
         revision: get(mcpGatewayRevision(environmentId)),
@@ -1362,6 +1429,11 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverGetDatabaseStorage,
     idleTtlMs: 0,
   });
+  const reclaimDatabaseSpace = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:reclaim-database-space",
+    tag: WS_METHODS.serverReclaimDatabaseSpace,
+    concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+  });
   // Keyed by a JSON array of environment ids so one notice can list every machine.
   const databaseCompactionRecommendations = Atom.family((environmentIdsKey: string) => {
     const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) => ({
@@ -1375,7 +1447,16 @@ export function createServerEnvironmentAtoms<R, E>(
           return result._tag === "Success" &&
             result.value !== null &&
             shouldRecommendDatabaseCompaction(result.value)
-            ? [{ environmentId, status: result.value }]
+            ? [
+                {
+                  environmentId,
+                  status: result.value,
+                  /** This client can start the repair. Otherwise the user runs the command. */
+                  reclaimable:
+                    canReclaimDatabase(result.value) &&
+                    get(reclaimDatabaseSpace.permissionAtom(environmentId)),
+                },
+              ]
             : [];
         })
         .sort((left, right) => right.status.reclaimableBytes - left.status.reclaimableBytes),
@@ -1502,11 +1583,7 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     databaseStorage,
     databaseCompactionRecommendations,
-    reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:reclaim-database-space",
-      tag: WS_METHODS.serverReclaimDatabaseSpace,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
-    }),
+    reclaimDatabaseSpace,
     storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:storage-cleanup-report",
       tag: WS_METHODS.serverGetStorageCleanupReport,
@@ -1524,7 +1601,7 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
-    /** The environment's MCP servers, or a project's own, as the Labs gateway sees them. */
+    /** The environment's MCP servers, or a project's own, as the gateway sees them. */
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,
@@ -1798,6 +1875,41 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         );
       }),
+    }),
+    /** A finished year, so a saved answer is never read again. */
+    wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:wrapped-history",
+      tag: WS_METHODS.serverGetWrappedHistory,
+      persistence: persistQuery(WrappedHistory),
+      execute: (input, _emit, saved) =>
+        Option.isSome(saved) &&
+        saved.value.fromThreads !== 1 &&
+        saved.value.spend?.byDay !== undefined &&
+        saved.value.spend.items.every(({ d }) => d !== undefined)
+          ? Effect.succeed(saved.value)
+          : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
+              Effect.catchCauseIf(
+                (cause) => isUnknownRequestTag(cause),
+                (cause) =>
+                  Option.isSome(saved)
+                    ? Effect.succeed(saved.value)
+                    : readWrappedThreadHistory().pipe(
+                        Effect.mapError((error) =>
+                          isEnvironmentRpcUnavailable(error)
+                            ? error
+                            : new WrappedReadError({ cause: error }),
+                        ),
+                        Effect.filterOrElse(
+                          (history) => history !== null,
+                          () => Effect.failCause(cause),
+                        ),
+                      ),
+              ),
+              Effect.timeoutOrElse({
+                duration: "2 minutes",
+                orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
+              }),
+            ),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",

@@ -5,7 +5,8 @@ import * as NodeCrypto from "node:crypto";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -112,11 +113,13 @@ await Effect.runPromise(
         });
         return { generated, linkedContextDigest };
       }).pipe(Effect.timed);
+      // A declined regeneration leaves the thread's title as it was.
+      const title = generated.declined ? fixture.previousTitle : generated.title;
       const oldTitle = previous?.title ?? fixture.previousTitle;
       const newFirst = NodeCrypto.randomInt(2) === 0;
       results.push({
         id: fixture.id,
-        title: generated.title,
+        title,
         latencyMs: Duration.toMillis(elapsed),
         needsRefinement: generated.needsRefinement ?? false,
         linkedContextDigest,
@@ -126,8 +129,8 @@ await Effect.runPromise(
         source: fixture.source,
         request: fixture.request,
         rubric: fixture.rubric,
-        A: newFirst ? generated.title : oldTitle,
-        B: newFirst ? oldTitle : generated.title,
+        A: newFirst ? title : oldTitle,
+        B: newFirst ? oldTitle : title,
         preferred: "",
         subjectAccuracy: "",
         recognitionAmongNearbyThreads: "",

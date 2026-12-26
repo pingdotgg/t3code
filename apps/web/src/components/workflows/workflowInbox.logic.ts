@@ -13,7 +13,8 @@ import {
   type WorkflowRun,
   type WorkflowRunSubject,
   type WorkflowRunsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workflow";
+import { foldSearchText } from "@t3tools/shared/path";
 import { parseUrl } from "@t3tools/shared/url";
 
 /** A question open on a run: what a row is decided by. */
@@ -102,16 +103,16 @@ export function workflowInboxRunRows(
 }
 
 const matchesText = (row: WorkflowInboxRow, text: string) => {
-  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldSearchText(text.trim()).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const haystack = [
-    row.ask?.view.title ?? "",
-    row.run?.title ?? "",
-    row.run?.workflow ?? "",
-    ...(row.run?.tags ?? []),
-  ]
-    .join(" ")
-    .toLowerCase();
+  const haystack = foldSearchText(
+    [
+      row.ask?.view.title ?? "",
+      row.run?.title ?? "",
+      row.run?.workflow ?? "",
+      ...(row.run?.tags ?? []),
+    ].join(" "),
+  );
   return words.every((word) => haystack.includes(word));
 };
 

@@ -1,4 +1,4 @@
-import { VcsProcessExitError } from "@t3tools/contracts";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -617,7 +617,11 @@ describe("merge request reads", () => {
 
       expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
         _tag: "Failure",
-        failure: { operation: "getChangeRequest", reason: "not-found" },
+        failure: {
+          operation: "getChangeRequest",
+          reason: "not-found",
+          detail: "GitLab project or resource not found.",
+        },
       });
     }),
   );

@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
+import { antigravityPlannerStepReply } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 // CORTEX_STEP_TYPE_USER_INPUT in the native trajectory.
@@ -123,6 +123,7 @@ interface LastStep {
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
   readonly plannerFinal: boolean;
+  readonly blankReply: boolean;
 }
 
 class AntigravitySessionLogError extends Schema.TaggedError<AntigravitySessionLogError>()(
@@ -191,6 +192,7 @@ const lastStepAfter =
           .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
           .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
     }
+    let blankReply = false;
     if (plannerFinal && hasFormat) {
       if (row.format !== 0 || typeof row.idx !== "number") {
         plannerFinal = false;
@@ -200,9 +202,12 @@ const lastStepAfter =
             "SELECT step_payload AS payload FROM steps WHERE idx = ? AND length(step_payload) <= ?",
           )
           .get(row.idx, MAX_PLANNER_PAYLOAD_BYTES);
-        plannerFinal =
-          full?.payload instanceof Uint8Array &&
-          antigravityPlannerStepHasToolCalls(full.payload) === false;
+        const reply =
+          full?.payload instanceof Uint8Array
+            ? antigravityPlannerStepReply(full.payload)
+            : undefined;
+        plannerFinal = reply?.hasToolCalls === false;
+        blankReply = plannerFinal && reply?.blank === true;
       }
     }
     const reachedModel =
@@ -215,6 +220,7 @@ const lastStepAfter =
       payload: row.payload instanceof Uint8Array ? row.payload : null,
       reachedModel,
       plannerFinal,
+      blankReply,
     };
   };
 
@@ -414,12 +420,27 @@ function turnFailure(
     : reusable(failure);
 }
 
+// agy retries an empty answer itself, but takes one of only whitespace as final.
+const BLANK_REPLY = {
+  failure: makeProviderFailure({
+    class: "provider_error",
+    message: "Antigravity ended this turn without an answer. Retry this turn.",
+    code: "EMPTY_RESPONSE",
+    retryable: true,
+  }),
+  threadDisposition: "reusable",
+  blankReply: true,
+  // A bare "continue" can start new work instead of giving the missing answer.
+  resumeWith:
+    "Your last reply was blank. Reply with your answer now, or carry on if the work is not finished.",
+} as const;
+
 const conversationSegments = ["antigravity-acp", "conversations"];
 
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | "completed">;
+) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
 
 interface PromptBaseline {
   readonly root: string;
@@ -521,9 +542,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
+    if (failure !== undefined) return failure;
     // The reply finished but session/prompt never answered.
-    const finished = retired && failure === undefined && step?.plannerFinal === true;
-    return finished ? ("completed" as const) : failure;
+    if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;
+    return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
   });
   promptBaselines.set(check, {
     root: before.root,

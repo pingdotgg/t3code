@@ -20,7 +20,7 @@ import {
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerCredential,

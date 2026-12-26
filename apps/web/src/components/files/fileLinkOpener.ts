@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createContext } from "react";
 
 import { useRightPanelStore } from "../../rightPanelStore";

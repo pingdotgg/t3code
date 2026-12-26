@@ -2,12 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
-  type ScheduledTaskId,
-  type ScopedThreadRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+  type ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
 import { Platform } from "nitro-ui-core";

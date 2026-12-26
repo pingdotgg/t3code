@@ -5,7 +5,7 @@ import {
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   SpeechSynthesisError,
   type SpeechSynthesisRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -368,11 +368,14 @@ it.effect("fails readers when synthesis breaks off after the first audio", () =>
       const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
       yield* Queue.offer(source, Uint8Array.of(1));
       const token = yield* streams.start("xai", request);
+      const reader = yield* streams.read(token);
+      expect(reader).toBeDefined();
       yield* Queue.fail(
         source,
         new SpeechSynthesisError({ provider: "xai", reason: "unavailable" }),
       );
-      expect(Exit.isFailure(yield* Effect.exit(audio(yield* streams.read(token))))).toBe(true);
+      expect(Exit.isFailure(yield* Effect.exit(audio(reader)))).toBe(true);
+      expect(yield* streams.read(token)).toBeUndefined();
     }).pipe(Effect.provide(withSource(Stream.fromQueue(source))));
   }),
 );

@@ -2,7 +2,7 @@
 // oxlint-disable effecttsgo/node-builtin-import
 import type * as NodeHttp from "node:http";
 import type * as NodeStream from "node:stream";
-import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts";
+import type { DatabaseMigrationProgress, ServerStartupStatus } from "@t3tools/contracts/server";
 import { rawAsset } from "./rawAsset.ts";
 
 export function guardHttpResponseWriteErrors<T extends NodeHttp.Server>(

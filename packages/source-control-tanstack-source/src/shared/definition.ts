@@ -1,4 +1,5 @@
-import { makeProviderSettingsSchema, SourceControlProviderKind } from "@t3tools/contracts";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import {
   buildCommitUrl,
@@ -22,7 +23,10 @@ export const TANSTACK_SOURCE_HOST = "source.tanstack.com";
 const CHANGE_REQUEST_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const ISSUE_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
-const REPOSITORY_PAGE_PATH = /^\/(@?[^/@%]+\/[^/]+)\/(?:tree|blob|pull|issues|commit)\/[^/]/u;
+const RESERVED_TOP_LEVEL_PATH =
+  /^\/(?:settings|api|docs|pricing|explore|login|signup|admin|new|notifications|marketplace|skills|orgs|users|auth)\//iu;
+const REPOSITORY_PAGE_PATH =
+  /^\/(@?[^/@%]+\/[^/]+)\/(?:(?:blob|commit|raw|blame)\/[^/]|(?:tree|pulls?|issues|commits|releases|branches|tags|ci|actions|compare)(?:\/|$))/u;
 /** `https://<host>/<owner>/<repo>/assets/<path>`; the web also spells the owner `@owner`. */
 const ASSET_PATH = /^\/(?:@|%40)?([\w.-]+)\/([\w.-]+)\/assets\/([^?#]*[^/])$/u;
 const PINNED_VERSION = /^\d+$/u;
@@ -166,6 +170,7 @@ export const definition = defineSourceControl({
     if (!isTanStackSourceHost(url.hostname)) return null;
     const page = new URL(url);
     page.pathname = page.pathname.replace(/^\/%40/iu, "/@");
+    if (RESERVED_TOP_LEVEL_PATH.test(page.pathname)) return null;
     return repositoryUrlFromPagePath(page, REPOSITORY_PAGE_PATH);
   },
   changeRequestUrlFromReferenceAutolink: () => null,

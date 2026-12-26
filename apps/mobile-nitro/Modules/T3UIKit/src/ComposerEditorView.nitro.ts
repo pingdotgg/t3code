@@ -39,7 +39,7 @@ export interface ComposerEditorState {
 
 /**
  * apps/mobile's T3ComposerEditor: owns its text and draws `ComposerChip`s as atomic attachments.
- * Pasted images go to `onPasteImages`; text of `textPasteThresholdBytes` or more (or past
+ * Pasted images and files go to `onPasteImages`; text of `textPasteThresholdBytes` or more (or past
  * `maxInputChars` with the draft) goes to `onPasteText`, unless pasted with Cmd-Shift-V.
  */
 @iOS({ language: "swift", implementation: { className: "HybridComposerEditorView" } })
@@ -90,7 +90,10 @@ export declare class ComposerEditorView extends View {
   setOnFocusChange(listener: ((focused: boolean) => void) | undefined): void;
   /** Hardware keyboard submit; `alternate` for the other follow-up mode's shortcut. */
   setOnSubmit(listener: ((alternate: boolean) => void) | undefined): void;
-  /** Temporary image URLs, whether more are loading and whether this batch lost any images. */
+  /**
+   * Temporary image URLs, whether more are loading and whether this batch lost any images. On iOS
+   * a document copied in another app arrives here too, staged as `<uuid>-<name>`.
+   */
   setOnPasteImages(
     listener: ((urls: string[], loading: boolean, providerFailed: boolean) => void) | undefined,
   ): void;
