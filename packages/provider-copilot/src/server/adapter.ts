@@ -267,6 +267,8 @@ interface ThreadState {
   appThreadId: ThreadId;
   /** False until Copilot has the session, which it gets with the first turn. */
   created: boolean;
+  /** Copilot discards an unnamed session until its first prompt or explicit save. */
+  needsSave: boolean;
   session: CopilotSessionHandle | null;
   sessionKey: symbol;
   configKey: string;
@@ -1716,6 +1718,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         }
         const message = event.type === "user.message" ? event.data : undefined;
         const clientTurnId = message?.clientTurnId;
+        // A hook can refuse a sent prompt before Copilot records it.
+        if (clientTurnId !== undefined) state.needsSave = false;
         if (clientTurnId !== undefined && state.droppedSteers.delete(clientTurnId)) {
           const { session, turn } = state;
           if (turn?.prompted && !turn.compacting) {
@@ -2302,8 +2306,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           ? []
           : yield* copilotCall("agents.discover", () => client.projectAgentServers(config.cwd));
         const models = yield* readModels;
+        // A replacement session can still be empty after an earlier run in the app thread.
         const neverRan =
-          state.providerThread.firstRunOrdinal === null && state.providerThread.forkedFrom === null;
+          state.needsSave ||
+          (state.providerThread.firstRunOrdinal === null &&
+            state.providerThread.forkedFrom === null);
         // Events can arrive before the call that opens the session returns.
         state.sessionKey = sessionKey;
         state.companyRules = Deferred.makeUnsafe();
@@ -2329,7 +2336,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               ).pipe(
                 Effect.catchIf(
                   (error) => error.reason === "session_missing" && neverRan,
-                  () => create,
+                  () => {
+                    state.needsSave = true;
+                    return create;
+                  },
                 ),
               )
             : create;
@@ -2477,6 +2487,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             providerThread,
             appThreadId,
             created,
+            needsSave: !created,
             session: null,
             sessionKey: Symbol(nativeId),
             configKey: "",
@@ -2660,27 +2671,24 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           preserveBackgroundAgents: false,
         };
         if (turnInput.onPromptOffer !== undefined) yield* turnInput.onPromptOffer;
+        // Save first so an interrupted save leaves the preference untouched.
+        if (suppressInit && state.needsSave) {
+          yield* copilotCall("sessions.save", () => client.saveSession(state.nativeId)).pipe(
+            Effect.timeout(OPEN_TIMEOUT),
+            Effect.mapError(
+              (cause) =>
+                new CopilotSdkError({
+                  operation: "sessions.save",
+                  reason: "init_suppress_save",
+                  cause,
+                }),
+            ),
+          );
+          state.needsSave = false;
+        }
         const reply = suppressInit
           ? yield* copilotCall("commands.invoke", () => session.suppressInitSuggestion())
           : undefined;
-        // Copilot discards unnamed sessions that have never received a prompt.
-        if (reply !== undefined) {
-          turn.failure = yield* copilotCall("sessions.save", () =>
-            client.saveSession(state.nativeId),
-          ).pipe(
-            Effect.tapError(() => reportIfLost),
-            Effect.match({
-              onFailure: (cause) =>
-                makeProviderFailure({
-                  cause,
-                  class: "provider_error",
-                  message:
-                    "GitHub Copilot could not save this session. Send /init suppress again to retry.",
-                }),
-              onSuccess: () => undefined,
-            }),
-          );
-        }
         state.turn = turn;
         if (prompt !== undefined) {
           yield* copilotCall("session.send", () =>

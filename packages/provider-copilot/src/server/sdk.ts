@@ -335,6 +335,7 @@ export class CopilotSdkError extends Schema.TaggedError<CopilotSdkError>()("Copi
     "not_signed_in",
     "session_missing",
     "init_suppress_attachments",
+    "init_suppress_save",
     "request_failed",
   ]),
   /** The version that ran, when `unsupported_version` could still read it. */
@@ -363,6 +364,8 @@ export function copilotFailureMessage({ reason, operation, version }: CopilotSdk
       return "GitHub Copilot is not signed in. Sign in from Settings > Providers, then try again.";
     case "session_missing":
       return "GitHub Copilot no longer has this conversation.";
+    case "init_suppress_save":
+      return "GitHub Copilot could not save this session. The preference is unchanged. Send /init suppress again to retry.";
     case "init_suppress_attachments":
       return "Send /init suppress without attachments.";
     case "request_failed":
