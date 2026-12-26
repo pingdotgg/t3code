@@ -226,6 +226,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
+  it.effect("renews a session on a full disk only until its existing deadline", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      const renewable = { ttl: Duration.hours(1), renewalWindow: Duration.hours(2) };
+      const client = yield* sessions.issue({ ...relaySessionInput, ...renewable });
+      const deadline = (yield* DateTime.now).epochMilliseconds + Duration.toMillis("2 hours");
+      const renew = sessions.renew(client.token, {
+        proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
+        consumeProof: Effect.void,
+        ...renewable,
+      });
+      // Extending now needs pages the database may not add, so SQLite itself reports SQLITE_FULL.
+      yield* sql`CREATE TABLE filler (data BLOB)`;
+      yield* sql`
+        CREATE TRIGGER extend_needs_space BEFORE UPDATE OF expires_at ON auth_sessions
+        BEGIN INSERT INTO filler VALUES (zeroblob(1000000)); END
+      `;
+      yield* sql`PRAGMA max_page_count = 1`;
+
+      yield* TestClock.adjust(Duration.minutes(90));
+      const renewed = yield* renew;
+      expect(renewed.expiresAt.epochMilliseconds).toBe(deadline);
+      expect((yield* sessions.verify(renewed.token)).sessionId).toBe(client.sessionId);
+
+      yield* sessions.revoke(client.sessionId);
+      expect((yield* Effect.flip(renew))._tag).toBe("SessionTokenRevokedError");
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          SessionStore.layer.pipe(
+            Layer.provideMerge(SqlitePersistence.layerMemory),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+            Layer.provide(layerServerConfig()),
+          ),
+          TestClock.layer(),
+        ),
+      ),
+    ),
+  );
+
   it.effect("closes a DPoP socket when an earlier renewal in its chain is revoked", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
