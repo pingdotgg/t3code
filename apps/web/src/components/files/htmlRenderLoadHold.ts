@@ -1,6 +1,9 @@
+import { clampHtmlRenderFitHeight } from "@t3tools/shared/htmlRender";
+
 /**
  * A page whose images still arrive is shorter than it will be, so its frame only grows until it has
  * loaded. An outside image can keep the load event away for good, so the wait ends after 30 s.
+ * It comes before the height follower, which may pause: a height from before the pause is too small.
  * `show` runs once the frame has the page's height, or while a slow page is still loading.
  */
 export function htmlRenderLoadHold(show: () => void) {
@@ -23,7 +26,7 @@ export function htmlRenderLoadHold(show: () => void) {
   return {
     /** Applies a reported height now, or later when it would shrink the frame of a loading page. */
     report(frame: HTMLIFrameElement, height: number, apply: () => void) {
-      if (settled || height >= frame.clientHeight) {
+      if (settled || clampHtmlRenderFitHeight(height) >= frame.clientHeight) {
         held = undefined;
         apply();
         show();

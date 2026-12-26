@@ -55,6 +55,9 @@
     ["port"],
     "). Si une app T3 Code sur une autre machine l’a démarré via SSH, cette app le redémarre : supprimez ou déconnectez-y cet environnement SSH, ou quittez cette app. Arrêtez ensuite le serveur et rouvrez T3 Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
   ],
+  "98f22d2462790e6b": "Désactiver l’environnement local ?",
+  "d477df43f982cd14": "Le service en arrière-plan fonctionne déjà, donc T3 Code ne peut pas démarrer son propre serveur. Le service continue de fonctionner et vous pouvez vous y connecter dans Paramètres → Environnements.",
+  "ef38662af2745542": "Désactiver et ouvrir",
   "8d0e24a49eef1cd1": "Vérifiez le serveur de développement et réessayez.",
   "84da4a267b180590": "Compilez l’application web dans ce dossier. La fenêtre se recharge dès que index.html apparaît.",
   "248cca9d2ff58753": "Frontend personnalisé indisponible",
@@ -134,6 +137,7 @@
   "ed6261c81e85b1be": "Masquer les autres",
   "683ee862a8f20cb3": "Tout afficher",
   "3b81d07d6c446645": ["Quitter ", ["appName"]],
+  "e7526290d42a763c": ["Ouvrir ", ["appName"]],
   "0d91c5bf1f88e860": "Fichier",
   "3d4f5cfdfbc1ee83": "Fermer les outils de développement",
   "2fc9e196cf9b50a6": "Fermer la fenêtre",

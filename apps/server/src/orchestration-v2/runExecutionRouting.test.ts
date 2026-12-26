@@ -120,6 +120,16 @@ it("checkpoints only counters of an unviewed running turn and flushes the latest
   assert.isFalse(usage.offer(update(4), deadline + 1, true).hold);
   assert.isFalse(usage.offer(update(5, "changed"), deadline + 2, false).hold);
   assert.isTrue(usage.offer(update(6, "changed"), deadline + 3, false).hold);
+  // Claude's weak ref follows each reply; writing every move would undo the hold.
+  const claude = makeTurnUsageCheckpoints();
+  const replied = (usedTokens: number, nativeId: string) => {
+    const event = update(usedTokens);
+    const nativeTurnRef = { driver, nativeId, strength: "weak" as const };
+    return { ...event, providerTurn: { ...event.providerTurn, nativeTurnRef } };
+  };
+  assert.isFalse(claude.offer(replied(1, "reply-1"), 0, false).hold);
+  assert.isTrue(claude.offer(replied(2, "reply-2"), 1, false).hold);
+  assert.deepEqual(claude.finish(), replied(2, "reply-2"));
   assert.deepEqual(
     usage.offer(
       { ...first, providerTurn: { ...first.providerTurn, status: "interrupted" } },
@@ -345,6 +355,16 @@ describe("RunExecutionService provider event routing", () => {
     const [lateAccepted, afterLate] = route(childCreated(late, root, root), identity, ended);
     assert.isFalse(lateAccepted);
     assert.isFalse(afterLate.ownedThreadIds.has(late));
+    // Unless it names this run as the one that shows it.
+    const lateFor = (runId: RunId): Event => {
+      const created = childCreated(late, root, root);
+      assert(created.type === "app_thread.created");
+      return { ...created, runId };
+    };
+    assert.isFalse(accepts(lateFor(RunId.make("run:late-child:other")), identity, ended));
+    const [ownAccepted, afterOwn] = route(lateFor(identity.runId), identity, ended);
+    assert.isTrue(ownAccepted);
+    assert.isTrue(accepts(assistantMessage(late, null), identity, afterOwn));
     // Nor is a member nobody enrolled.
     assert.isFalse(accepts(childCreated(member, early, root), identity, ended));
 
