@@ -57,7 +57,7 @@ function scheduledTaskLookupLayer(tasks: ReadonlyMap<ScheduledTaskId, ScheduledT
   return Layer.succeed(
     ScheduledTaskService.ScheduledTaskService,
     ScheduledTaskService.ScheduledTaskService.of({
-      list: unsupported,
+      list: () => Effect.succeed({ tasks: [...tasks.values()] }),
       find: (id) => Effect.succeed(tasks.get(id) ?? null),
       findSettled: (id) => Effect.succeed(tasks.get(id) ?? null),
       subscribeList: () => Stream.empty,
@@ -651,6 +651,39 @@ describe("IdleCompactionService", () => {
     { label: "after the cache expires", nextRunInMs: 2 * 60 * MINUTE_MS, dispatches: 1 },
     { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
     {
+      label: "after expiry, but another task continues the thread while the cache is warm",
+      nextRunInMs: 6 * 60 * MINUTE_MS,
+      otherTaskNextRunInMs: 30 * MINUTE_MS,
+      dispatches: 0,
+    },
+    {
+      label: "after expiry and the completed one-time task has no next run",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "retained",
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 1,
+    },
+    {
+      label: "after expiry and the completed one-time task was removed",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "removed",
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 1,
+    },
+    {
+      label: "unknown because a webhook starts it, though another task runs after expiry",
+      nextRunInMs: 60 * MINUTE_MS,
+      webhook: true,
+      otherTaskNextRunInMs: 6 * 60 * MINUTE_MS,
+      dispatches: 0,
+    },
+    {
+      label: "absent after the only one-time task finishes",
+      nextRunInMs: 60 * MINUTE_MS,
+      once: "removed",
+      dispatches: 0,
+    },
+    {
       label: "after expiry, but its checkpoint is still capturing",
       nextRunInMs: 2 * 60 * MINUTE_MS,
       capturing: true,
@@ -720,9 +753,34 @@ describe("IdleCompactionService", () => {
         lastRunError: null,
         runCount: 1,
       };
+      const tasks = new Map([[taskId, task]]);
+      if ("otherTaskNextRunInMs" in test) {
+        const otherTaskId = ScheduledTaskId.make("task-2");
+        tasks.set(otherTaskId, {
+          ...task,
+          id: otherTaskId,
+          schedule: { type: "interval", everyMs: test.otherTaskNextRunInMs },
+          nextRunAt: DateTime.formatIso(at(test.otherTaskNextRunInMs)),
+        });
+      }
+      if ("once" in test) {
+        tasks.set(taskId, {
+          ...task,
+          schedule: { type: "once", runAt: DateTime.formatIso(at(-MINUTE_MS)) },
+          nextRunAt: null,
+        });
+        if (test.once === "removed") tasks.delete(taskId);
+      }
+      if ("webhook" in test) {
+        tasks.set(taskId, {
+          ...task,
+          schedule: { type: "webhook", signature: null },
+          nextRunAt: null,
+        });
+      }
       const runtimeLayer = makeIdleCompactionRuntime({
         settings: { idleCompaction: "onReturn" },
-        tasks: new Map([[taskId, task]]),
+        tasks,
         onDispatch: () => {
           dispatches++;
         },

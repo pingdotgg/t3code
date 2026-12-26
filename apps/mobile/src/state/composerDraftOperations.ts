@@ -1,3 +1,9 @@
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
+
 interface ComposerDraftOperation {
   readonly controller: AbortController;
   draftKey: string;
@@ -36,7 +42,10 @@ export function startComposerDraftOperation(draftKey: string): {
   readonly draftKey: () => string;
   /** The user chose files: from here on they follow the draft's content. */
   readonly startAttachmentImport: () => void;
+  /** Keeps what this work attaches ahead of anything that joins a draft while it runs. */
+  readonly addition: AttachmentAddition;
 } {
+  const addition = beginAttachmentAddition();
   const operation: ComposerDraftOperation = {
     controller: new AbortController(),
     draftKey,
@@ -45,7 +54,11 @@ export function startComposerDraftOperation(draftKey: string): {
   addOperation(operation);
   return {
     signal: operation.controller.signal,
-    finish: () => removeOperation(operation),
+    finish: () => {
+      endAttachmentAddition(addition);
+      removeOperation(operation);
+    },
+    addition,
     draftKey: () => operation.draftKey,
     startAttachmentImport: () => {
       operation.importsAttachments = true;

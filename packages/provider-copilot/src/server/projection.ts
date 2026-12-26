@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 
 import { COPILOT_PROVIDER, type CopilotEventOf } from "./sdk.ts";
 import {
+  copilotBackgroundShell,
   copilotSavedImages,
   copilotToolFailed,
   copilotToolItem,
@@ -47,6 +48,7 @@ interface ActiveTool {
   readonly ordinal: number;
   readonly startedAt: DateTime.Utc;
   readonly start: CopilotToolCall["start"];
+  proposedDiff?: string;
   streamedOutput: string;
 }
 
@@ -152,6 +154,12 @@ export function makeCopilotProjection(options: {
     completedAt: input.status === "running" ? null : input.now,
     updatedAt: input.now,
   });
+
+  /** Commands still running after their tool call returned, by shell. They can outlive the turn. */
+  const backgroundCommands = new Map<
+    string,
+    { readonly lane: CopilotLane; readonly tool: ActiveTool }
+  >();
 
   const emitNode = (
     lane: CopilotLane,
@@ -330,6 +338,7 @@ export function makeCopilotProjection(options: {
       copilotToolItem(itemBase({ ...tool, lane, nodeId, status, now }), {
         start: tool.start,
         complete,
+        proposedDiff: tool.proposedDiff,
         streamedOutput: tool.streamedOutput,
       }),
     );
@@ -353,6 +362,18 @@ export function makeCopilotProjection(options: {
     yield* writeTool(lane, tool, "running");
   });
 
+  /** Shows an edit while the user decides whether to allow it. */
+  const proposeEdit = Effect.fnUntraced(function* (
+    lane: CopilotLane,
+    toolCallId: string,
+    diff: string,
+  ) {
+    const tool = lane.tools.get(toolCallId);
+    if (tool === undefined) return;
+    tool.proposedDiff = diff;
+    yield* writeTool(lane, tool, "running");
+  });
+
   const completeTool = Effect.fnUntraced(function* (
     lane: CopilotLane,
     complete: CopilotEventOf<"tool.execution_complete">["data"],
@@ -361,18 +382,63 @@ export function makeCopilotProjection(options: {
     if (tool === undefined) return;
     lane.tools.delete(complete.toolCallId);
     lane.finishedTools.add(complete.toolCallId);
+    const shell = copilotBackgroundShell(complete);
+    if (shell !== undefined) {
+      backgroundCommands.set(shell, { lane, tool });
+      return;
+    }
     for (const path of copilotSavedImages(complete)) lane.images.add(path);
     const failed = copilotToolFailed({ start: tool.start, complete, streamedOutput: "" });
     yield* writeTool(lane, tool, failed ? "failed" : "completed", complete);
   });
 
-  const appendToolOutput = Effect.fnUntraced(function* (
+  /** The item of the call that started a shell, while its command is still running. */
+  const backgroundCommandItem = (shell: string) => backgroundCommands.get(shell)?.tool.nativeItemId;
+
+  const appendBackgroundOutput = Effect.fnUntraced(function* (toolCallId: string, chunk: string) {
+    for (const { lane, tool } of backgroundCommands.values()) {
+      if (tool.start.toolCallId !== toolCallId) continue;
+      return yield* appendOutput(lane, tool, chunk);
+    }
+  });
+
+  const settleBackgroundCommand = Effect.fnUntraced(function* (
+    shell: string,
+    end: { readonly exitCode?: number | undefined; readonly interrupted?: boolean },
+  ) {
+    const command = backgroundCommands.get(shell);
+    if (command === undefined) return;
+    backgroundCommands.delete(shell);
+    const { lane, tool } = command;
+    const complete = {
+      toolCallId: tool.start.toolCallId,
+      success: true,
+      ...(end.exitCode === undefined ? {} : { shellExecution: { exitCode: end.exitCode } }),
+    };
+    yield* writeTool(
+      lane,
+      tool,
+      end.interrupted === true
+        ? "interrupted"
+        : copilotToolFailed({ start: tool.start, complete, streamedOutput: "" })
+          ? "failed"
+          : "completed",
+      complete,
+    );
+  });
+
+  const appendToolOutput = (lane: CopilotLane, toolCallId: string, chunk: string) => {
+    const tool = lane.tools.get(toolCallId);
+    return tool === undefined
+      ? appendBackgroundOutput(toolCallId, chunk)
+      : appendOutput(lane, tool, chunk);
+  };
+
+  const appendOutput = Effect.fnUntraced(function* (
     lane: CopilotLane,
-    toolCallId: string,
+    tool: ActiveTool,
     chunk: string,
   ) {
-    const tool = lane.tools.get(toolCallId);
-    if (tool === undefined) return;
     tool.streamedOutput = (tool.streamedOutput + chunk).slice(-MAX_STREAMED_OUTPUT_CHARS);
     yield* emit({
       type: "command_output.delta",
@@ -443,6 +509,7 @@ export function makeCopilotProjection(options: {
   ) {
     const now = yield* DateTime.now;
     const nativeItemId = `${lane.key}:compaction:${id}`;
+    const summary = status === "failed" ? result?.error : result?.summaryContent;
     yield* emitItem({
       ...itemBase({
         lane,
@@ -455,7 +522,7 @@ export function makeCopilotProjection(options: {
       }),
       type: "compaction",
       driver: COPILOT_PROVIDER,
-      ...(result?.summaryContent === undefined ? {} : { summary: result.summaryContent }),
+      ...(summary === undefined ? {} : { summary }),
       ...(result?.preCompactionTokens === undefined
         ? {}
         : { beforeTokenCount: result.preCompactionTokens }),
@@ -692,6 +759,11 @@ export function makeCopilotProjection(options: {
     return subagent;
   });
 
+  const setSubagentModel = (subagent: CopilotSubagent, model: string) => {
+    subagent.task = { ...subagent.task, model };
+    return writeSubagent(subagent);
+  };
+
   /** Continues a finished agent in its own thread, for the work `prompt` gives it. */
   const reopenSubagent = Effect.fnUntraced(function* (
     finished: CopilotSubagent,
@@ -736,7 +808,8 @@ export function makeCopilotProjection(options: {
     subagent.task = {
       ...subagent.task,
       status,
-      result: subagent.lane.lastMessage ?? failure ?? null,
+      result:
+        (status === "failed" ? failure : undefined) ?? subagent.lane.lastMessage ?? failure ?? null,
       completedAt: now,
       updatedAt: now,
     };
@@ -747,8 +820,12 @@ export function makeCopilotProjection(options: {
     appendText,
     completeText,
     startTool,
+    proposeEdit,
     completeTool,
     appendToolOutput,
+    appendBackgroundOutput,
+    backgroundCommandItem,
+    settleBackgroundCommand,
     settleLane,
     emitNode,
     emitItem,
@@ -757,6 +834,7 @@ export function makeCopilotProjection(options: {
     emitPlan,
     startSubagent,
     reopenSubagent,
+    setSubagentModel,
     settleSubagent,
   };
 }

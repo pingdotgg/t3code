@@ -2,12 +2,12 @@ import {
   appleSystemSpeechRate,
   createEnvironmentReadAloud,
   createReadAloudController,
+  createSystemSpeech,
   type SpeechPlayback,
-  type SpokenWord,
 } from "@t3tools/client-runtime/read-aloud";
 import { speakSpeechMath } from "@t3tools/client-runtime/voice-input";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { spokenWordAt, type SpeakMath } from "@t3tools/shared/read-aloud";
+import type { SpeakMath } from "@t3tools/shared/read-aloud";
 import { getLocale, getMessages } from "gt-react-native";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { createAudioPlayer } from "expo-audio";
@@ -38,50 +38,36 @@ function watchForeground(settings: ReadAloudSettings) {
 }
 
 function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayback {
-  let done: () => void = () => {};
-  let fail: (error: Error) => void = () => {};
-  const finished = new Promise<void>((resolve, reject) => {
-    done = resolve;
-    fail = reject;
-  });
-  let started = false;
-  let offset = 0;
-  let generation = 0;
-  const listeners = new Set<(word: SpokenWord | null) => void>();
-  const player = {
-    play() {
-      if (pauseInBackground(settings)) return;
-      if (started && Platform.OS === "ios") {
-        void Speech.resume().catch(fail);
-        return;
-      }
-      started = true;
-      const current = ++generation;
-      const start = offset;
-      Speech.speak(text.slice(start), {
+  const speech = createSystemSpeech({
+    text,
+    voice: JSON.stringify([settings.voice, settings.language]),
+    speakPiece: (piece, { onWord, onDone, onError }) =>
+      Speech.speak(piece, {
         ...(settings.voice ? { voice: settings.voice } : {}),
         ...(settings.language !== "auto" ? { language: settings.language } : {}),
         rate: Platform.OS === "ios" ? appleSystemSpeechRate(settings.speed) : settings.speed,
         useApplicationAudioSession: true,
-        onBoundary: (event: { charIndex: number }) => {
-          if (current !== generation) return;
-          offset = start + event.charIndex;
-          const word = spokenWordAt(text, offset);
-          for (const listener of listeners) listener(word);
-        },
-        onDone: () => {
-          if (current === generation) done();
-        },
-        onError: (error) => {
-          if (current === generation) fail(error);
-        },
-      });
+        onBoundary: (event: { charIndex: number }) => onWord(event.charIndex),
+        onDone,
+        onError,
+      }),
+  });
+  let started = false;
+  const player = {
+    play() {
+      if (pauseInBackground(settings)) return;
+      if (started && Platform.OS === "ios") {
+        void Speech.resume().catch(speech.fail);
+        return;
+      }
+      started = true;
+      speech.speak();
     },
     pause() {
-      if (Platform.OS === "ios") void Speech.pause().catch(fail);
+      if (Platform.OS === "ios") void Speech.pause().catch(speech.fail);
       else {
-        generation++;
-        void Speech.stop().catch(fail);
+        speech.interrupt();
+        void Speech.stop().catch(speech.fail);
       }
     },
   };
@@ -103,17 +89,13 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
     stop: () => {
       stopWatching();
       session.pause();
-      generation++;
+      speech.interrupt();
       void Speech.stop().catch(() => {});
-      done();
+      speech.finish();
     },
-    finished,
-    words: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    finished: speech.finished,
+    position: speech.position,
+    words: speech.words,
   };
 }
 

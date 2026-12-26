@@ -7,16 +7,23 @@ import type { MessageResolver } from "./i18n/messages";
 
 const editorLabels = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
 
+// Desktop uses the contract label to find Cursor.app and the Windows install directory.
+export function editorDisplayName(editorId: EditorId, resolve: MessageResolver, shiftHeld = false) {
+  if (editorId === "cursor" && !shiftHeld) return "Grok Build";
+  return editorLabels.get(editorId) ?? resolve(msg({ context: "noun, a code editor app" })`Editor`);
+}
+
 export function editorLabelForPlatform(
   editorId: EditorId,
   platform: string,
   resolve: MessageResolver = mSource,
+  shiftHeld = false,
 ): string {
   if (editorId === "file-manager") {
     return getLocalFileManagerName(platform, resolve);
   }
 
-  return editorLabels.get(editorId) ?? resolve(msg({ context: "noun, a code editor app" })`Editor`);
+  return editorDisplayName(editorId, resolve, shiftHeld);
 }
 
 export function openInEditorMenuLabel(
@@ -25,11 +32,5 @@ export function openInEditorMenuLabel(
 ): string {
   return editorId === null || editorId === "file-manager"
     ? resolve(msg("Open in editor"))
-    : resolve(
-        msg`Open in ${{
-          editor:
-            editorLabels.get(editorId) ??
-            resolve(msg({ context: "noun, a code editor app" })`Editor`),
-        }}`,
-      );
+    : resolve(msg`Open in ${{ editor: editorDisplayName(editorId, resolve) }}`);
 }

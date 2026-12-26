@@ -580,7 +580,7 @@ const signWindowsExecutable = Effect.fn("signWindowsExecutable")(function* (
   }
   yield* stripStaleAuthenticodeEntry(executablePath);
   if ((yield* HostProcess.Platform) !== "win32") {
-    yield* signWithJsign(executablePath);
+    yield* signWithJsign([executablePath]);
     yield* Effect.log("[cli-archive] Signed t3.exe (Azure Trusted Signing via jsign).");
     return;
   }

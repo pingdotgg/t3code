@@ -296,6 +296,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* writeTextFile(cwd, "src/foo{bar}.ts");
         yield* writeTextFile(cwd, "src/main.ts");
         yield* writeTextFile(cwd, "src/notes.md");
+        // Windows does not allow "?" in a file name.
+        const platform = yield* HostProcess.Platform;
+        if (platform !== "win32") yield* writeTextFile(cwd, "docs/What is new?.md");
 
         const search = (query: string) =>
           searchWorkspaceEntries({ cwd, query, limit: 10 }).pipe(
@@ -306,6 +309,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           expect(yield* search(query)).toContain("src/app/game/[id]/index.tsx");
         }
         expect(yield* search("foo{bar}.ts")).toContain("src/foo{bar}.ts");
+        if (platform !== "win32") {
+          expect(yield* search("what is new?")).toEqual(["docs/What is new?.md"]);
+        }
+        expect(yield* search("src/ma?n.ts")).toEqual(["src/main.ts"]);
+        expect(yield* search("src/main.ts?")).toEqual([]);
         expect((yield* search("*.{ts,tsx}")).toSorted()).toEqual([
           "src/app/game/[id]/index.tsx",
           "src/foo{bar}.ts",
@@ -602,6 +610,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const longLink = `${"a".repeat(200)}.md`;
         yield* fileSystem.symlink("src/index.ts", path.join(cwd, longLink));
         yield* writeTextFile(cwd, "keep.txt", "");
+        yield* writeTextFile(cwd, "图.md", "");
+        yield* fileSystem.symlink("图.md", path.join(cwd, "表.md"));
         const search = (query: string) =>
           searchWorkspaceEntries({ cwd, query, limit: 100, kind: "file" }).pipe(
             Effect.map((result) => result.entries.map((entry) => entry.path).toSorted()),
@@ -623,8 +633,13 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           "src/index.ts",
           "src/nested-link.ts",
         ]);
-        expect(yield* search("!*.{ts}")).toEqual([longLink, "keep.txt"].toSorted());
+        expect(yield* search("!*.{ts}")).toEqual(
+          [longLink, "keep.txt", "图.md", "表.md"].toSorted(),
+        );
         expect(yield* search("!*.{ts,md}")).toEqual(["keep.txt"]);
+        // fff's `?` is one UTF-8 byte, so these three-byte names need three.
+        expect(yield* search("???.md")).toEqual(["图.md", "表.md"].toSorted());
+        expect(yield* search("?.md")).toEqual([]);
         expect(yield* search("link index")).toContain("index-link.ts");
         expect(yield* search("*.ts link nested")).toEqual(["src/nested-link.ts"]);
         // A backtracking regex would stall the server on this pattern against the long link.

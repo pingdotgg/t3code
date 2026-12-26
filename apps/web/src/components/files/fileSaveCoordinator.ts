@@ -20,6 +20,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private confirmedRevision = 0;
   private lastChangeAt = 0;
   private saving = false;
+  private sentContents = "";
   private disposed = false;
   private flushing = false;
   /** Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once. */
@@ -41,6 +42,12 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   /** The newest contents not yet written, which is the last write this coordinator will make. */
   get unconfirmedContents(): string | null {
     return this.latestRevision === this.confirmedRevision ? null : this.latestContents;
+  }
+
+  /** Whether the running write sends text that the newest draft has already replaced. */
+  get isWritingOlderDraft(): boolean {
+    const newest = this.unconfirmedContents;
+    return this.saving && newest !== null && newest !== this.sentContents;
   }
 
   /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */
@@ -88,6 +95,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
     this.saving = true;
     const contents = this.latestContents;
+    this.sentContents = contents;
     const sentRevision = this.latestRevision;
     const result = await this.options.persist(contents);
     const succeeded = result._tag === "Success";

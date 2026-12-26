@@ -1,4 +1,9 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
+import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import type {
+  PullRequestDiffResult,
+  PullRequestReviewThread,
+} from "@t3tools/contracts/pullRequest";
 import type {
   PullRequestReviewGuideExcerpt,
   PullRequestReviewGuideResult,
@@ -28,6 +33,14 @@ export type GuideDiffFocus = {
   readonly start: number;
   readonly end: number;
 };
+
+/** Where a review thread sits in the current diff. An outdated thread's line is from an older one. */
+export function reviewThreadDiffFocus(
+  thread: Pick<PullRequestReviewThread, "line" | "side" | "isOutdated">,
+): GuideDiffFocus | undefined {
+  if (!thread.line || thread.isOutdated) return undefined;
+  return { side: thread.side === "left" ? "old" : "new", start: thread.line, end: thread.line };
+}
 
 type FocusableDiffRow = {
   readonly kind: string;
@@ -74,6 +87,36 @@ export function guideFocusedRows<Row extends FocusableDiffRow>(
 
 export function stepTourPosition(current: number, delta: 1 | -1, stopCount: number): number {
   return Math.max(Math.min(current + delta, stopCount - 1), 0);
+}
+
+const diffPageFiles = new WeakMap<PullRequestDiffResult, ReadonlyArray<FileDiffMetadata>>();
+
+function parseDiffPage(result: PullRequestDiffResult): ReadonlyArray<FileDiffMetadata> {
+  let files = diffPageFiles.get(result);
+  if (files === undefined) {
+    try {
+      files = parsePatchFiles(result.patch).flatMap((patch) => patch.files);
+    } catch {
+      // A page that does not parse leaves its excerpts on the "not in the loaded diff" note.
+      files = [];
+    }
+    diffPageFiles.set(result, files);
+  }
+  return files;
+}
+
+/** The loaded files by path and former path. Each page is parsed once, however many follow it. */
+export function guideDiffFiles(
+  pages: ReadonlyArray<{ readonly result: PullRequestDiffResult }>,
+): ReadonlyMap<string, FileDiffMetadata> {
+  const files = new Map<string, FileDiffMetadata>();
+  for (const page of pages) {
+    for (const file of parseDiffPage(page.result)) {
+      files.set(file.name, file);
+      if (file.prevName) files.set(file.prevName, file);
+    }
+  }
+  return files;
 }
 
 export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<string> {
