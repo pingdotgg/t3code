@@ -924,6 +924,11 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /**
+   * Defers idle release only, within the idle-pin budget. For work the user cannot see or stop,
+   * so it must not block detach, provider switches or fresh sessions.
+   */
+  readonly keepsIdleSessionAlive?: Effect.Effect<boolean>;
+  /**
    * Whether the process holds hooks of a skill, which a resume does not restore. Only the idle
    * release waits for them: they are not work, so a thread can still settle or detach.
    */

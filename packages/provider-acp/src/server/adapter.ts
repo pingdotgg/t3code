@@ -3689,14 +3689,41 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const tool = context.tools.get(update.toolCallId);
           return tool !== undefined && isDetachableOpenPromptCommand(tool);
         };
+        // A command whose every linked terminal has exited is done, whatever its tool status says.
+        // A terminal-only command's synthetic tool tracks exactly its own terminal.
+        const commandTerminalsExited = (sessionId: string, toolCallId: string) => {
+          const terminalIds = toolCallId.startsWith("acp-agent-terminal:")
+            ? [toolCallId.slice("acp-agent-terminal:".length)]
+            : (embeddedTerminalsByToolCallId.get(sessionScopedId(sessionId, toolCallId))
+                ?.terminalIds ?? []);
+          return (
+            terminalIds.length > 0 &&
+            terminalIds.every(
+              (terminalId) =>
+                agentTerminalsById.get(sessionScopedId(sessionId, terminalId))?.exitStatus !==
+                undefined,
+            )
+          );
+        };
+
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
-          options?: { readonly excludeHoldExpired?: boolean; readonly commandsOnly?: boolean },
+          options?: { readonly holdExpired?: "only" | "exclude"; readonly commandsOnly?: boolean },
         ) {
           const detached = yield* Ref.get(detachedUnawaitedTools);
           for (const [toolCallId, owner] of detached) {
             if (sessionId !== null && owner.nativeThreadId !== sessionId) continue;
-            if (options?.excludeHoldExpired === true && holdExpiredCommandIds.has(toolCallId)) {
+            if (
+              options?.holdExpired !== undefined &&
+              holdExpiredCommandIds.has(toolCallId) !== (options.holdExpired === "only")
+            ) {
+              continue;
+            }
+            // A terminal exit may be the only completion signal for an idle pin.
+            if (
+              options?.holdExpired === "only" &&
+              commandTerminalsExited(owner.nativeThreadId, toolCallId)
+            ) {
               continue;
             }
             const tool = owner.tools.get(toolCallId);
@@ -13520,9 +13547,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return true;
           if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
           if (yield* Ref.get(continuationRequested)) return true;
-          if (
-            yield* hasRunningDetachedOutlivingCommands(rootSessionId, { excludeHoldExpired: true })
-          )
+          if (yield* hasRunningDetachedOutlivingCommands(rootSessionId, { holdExpired: "exclude" }))
             return true;
           // Any listed work counts, including a kind this client cannot show.
           if (rootSessionId !== null && liveAgentBackgroundWork(rootSessionId).length > 0)
@@ -13547,6 +13572,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(flavor.postSettleCommandHold === undefined
             ? {}
             : {
+                keepsIdleSessionAlive: hasRunningDetachedOutlivingCommands(null, {
+                  holdExpired: "only",
+                }),
                 hasRunningDetachedCommand: Effect.gen(function* () {
                   const sessionId = yield* Ref.get(activeSessionId);
                   if (sessionId === null) return false;

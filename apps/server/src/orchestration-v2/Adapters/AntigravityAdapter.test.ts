@@ -1922,9 +1922,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           .find((i) => i.nativeItemRef?.nativeId === agy.command.toolCallId)?.status;
       // The command still runs in agy; its own exit settles the row.
       assert.equal(commandStatus(), "running");
-      // Its exit may never be reported, so it must not pin the session or block worktree switches.
-      assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
-      assert.isTrue(yield* agy.harness.session.hasRunningDetachedCommand!);
+      const session = agy.harness.session;
+      assert.isTrue(yield* session.keepsIdleSessionAlive!, "idle release must keep agy alive");
+      assert.isTrue(yield* session.hasRunningDetachedCommand!);
+      assert.isFalse(yield* session.hasPendingBackgroundWork!, "switches must remain possible");
       yield* agy.send(u.cmdDone(agy.command));
       yield* agy.harness.awaitEventOf(
         "turn_item.updated",
@@ -1932,7 +1933,140 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
           e.turnItem.status === "completed",
       );
-      assert.isFalse(yield* agy.harness.session.hasRunningDetachedCommand!);
+      assert.isFalse(yield* session.hasRunningDetachedCommand!);
+      assert.isFalse(yield* session.keepsIdleSessionAlive!, "the command has exited");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("pins both silent commands and continues on their independent wakes", () =>
+    Effect.gen(function* () {
+      const commands = ["call_fetch", "call_tests"].map(
+        (toolCallId): EffectAcpSchema.SessionUpdate => ({
+          sessionUpdate: "tool_call",
+          toolCallId,
+          kind: "execute",
+          title: `node ${toolCallId}.mjs`,
+          rawInput: { CommandLine: `node ${toolCallId}.mjs`, WaitMsBeforeAsync: 10000 },
+          status: "in_progress",
+        }),
+      );
+      const agy = yield* openRunningCommand({}, { initialToolCalls: commands });
+      const session = agy.harness.session;
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("31 minutes");
+      yield* turn.awaitTerminal();
+      yield* TestClock.adjust("31 minutes");
+      assert.isTrue(yield* session.keepsIdleSessionAlive!, "both commands outlive the idle window");
+      assert.lengthOf(agy.offers, 0, "elapsed time alone cannot start a continuation");
+
+      // The first wake has no task id. It must run without dropping either command's pin.
+      yield* agy.send(u.msg("The fetch finished."));
+      assert.lengthOf(agy.offers, 1);
+      yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+      const first = yield* agy.thread.startTurn("chart", agy.continuation);
+      yield* agy.send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_fetch",
+        status: "completed",
+      });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("3 seconds");
+      yield* first.awaitTerminal();
+      assert.include(agy.harness.assistantText(first), "The fetch finished.");
+      assert.isTrue(yield* session.keepsIdleSessionAlive!, "the second command is still running");
+
+      yield* agy.send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_tests",
+        status: "failed",
+      });
+      assert.lengthOf(agy.offers, 2);
+      yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void);
+      const second = yield* agy.thread.startTurn("chart", agy.continuation);
+      yield* agy.send(u.msg("The tests failed."));
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("3 seconds");
+      yield* second.awaitTerminal();
+      assert.include(agy.harness.assistantText(second), "The tests failed.");
+      assert.isFalse(yield* session.keepsIdleSessionAlive!, "all command pins have cleared");
+      assert.lengthOf(agy.offers, 2);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    {
+      case: "a terminal-only command",
+      initialToolCalls: [
+        { sessionUpdate: "terminal_update", terminalId: "term_build", command: "make build" },
+      ],
+    },
+    {
+      case: "a linked command with no tool status",
+      initialToolCalls: [
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "call_build",
+          kind: "execute",
+          title: "make build",
+          rawInput: { CommandLine: "make build", WaitMsBeforeAsync: 10000 },
+          status: "in_progress",
+          content: [{ type: "terminal", terminalId: "term_build" }],
+        },
+        { sessionUpdate: "terminal_update", terminalId: "term_build", command: "make build" },
+      ],
+    },
+  ] satisfies ReadonlyArray<{
+    case: string;
+    initialToolCalls: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+  }>)("releases the pin of $case when its terminal exits", ({ initialToolCalls }) =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand({}, { initialToolCalls });
+      const session = agy.harness.session;
+      const turn = yield* agy.thread.startTurn("build");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("31 minutes");
+      yield* turn.awaitTerminal();
+      assert.isTrue(yield* session.keepsIdleSessionAlive!, "the running command is pinned");
+
+      yield* agy.send({
+        sessionUpdate: "terminal_update",
+        terminalId: "term_build",
+        exitStatus: { exitCode: 0 },
+      });
+      assert.isFalse(yield* session.keepsIdleSessionAlive!, "an exited terminal releases its pin");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps a command pinned across a short follow-up turn", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });
+      const session = agy.harness.session;
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("31 minutes");
+      yield* turn.awaitTerminal();
+      assert.isTrue(yield* session.keepsIdleSessionAlive!, "the running command is pinned");
+
+      // A user follow-up that starts no command of its own must not drop the earlier pin.
+      yield* TestClock.adjust("4 minutes");
+      const followUp = yield* agy.thread.startTurn("status?");
+      yield* agy.send(u.msg("Still running."));
+      yield* agy.releaseSteer;
+      yield* TestClock.adjust("27 seconds");
+      yield* followUp.awaitTerminal();
+      assert.include(agy.harness.assistantText(followUp), "Still running.");
+      assert.isTrue(
+        yield* session.keepsIdleSessionAlive!,
+        "the follow-up turn leaves the earlier command pinned",
+      );
+      yield* TestClock.adjust("31 minutes");
+      assert.isTrue(
+        yield* session.keepsIdleSessionAlive!,
+        "the command stays pinned past the follow-up turn's idle window",
+      );
+      yield* agy.controller().terminate(acpTransportError("agent exited"));
+      assert.isFalse(yield* session.keepsIdleSessionAlive!, "a dead runtime cannot wake");
     }).pipe(Effect.provide(layerSession)),
   );
 

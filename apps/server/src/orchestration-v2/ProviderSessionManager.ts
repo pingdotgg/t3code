@@ -2213,6 +2213,12 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
+          const keepsSessionAlive =
+            probedRuntime.keepsIdleSessionAlive === undefined
+              ? false
+              : yield* probedRuntime.keepsIdleSessionAlive.pipe(
+                  Effect.catchCause(() => Effect.succeed(false)),
+                );
           const runtimeProcessBound =
             hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
           // Closing a session stops its agent scope and descendant tracker, which would kill a
@@ -2224,6 +2230,7 @@ export const layerWithOptions = (
             probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =
             hasPendingRuntimeWork ||
+            keepsSessionAlive ||
             hasListeningAgentServer ||
             holdsSkillHooks ||
             // Releasing the session drops its background copies, while preparing and once ready.
