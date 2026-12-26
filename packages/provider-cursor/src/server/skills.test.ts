@@ -230,5 +230,6 @@ describe("Cursor skills", () => {
     const renamed = rewriteCursorSkillMentions("$révision, then $next.js-review.", names);
     expect(renamed).toBe("/révision, then /next.js-review.");
     expect(cursorSlashSkillNames(renamed)).toEqual(names);
+    expect(cursorSlashSkillNames("/123 go")).toEqual(new Set(["123"]));
   });
 });
