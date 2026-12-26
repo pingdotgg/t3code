@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as EffectAcpSchema from "effect-acp/compat";
 import {
   deriveToolActivityPresentation,
@@ -42,6 +43,27 @@ export interface AcpToolCallState {
   readonly changedPaths?: AcpChangedPaths;
   /** Full verbatim command kept in memory for ID-only approval cards while `data.rawInput` stays bounded. */
   readonly approvalCommand?: string;
+  /** Stripped summary kept in memory for ID-only approval cards independently of provider metadata. */
+  readonly approvalSummary?: string;
+}
+
+const PRESERVED_APPROVAL_SUMMARY_SYMBOL = Symbol("t3.acp.preservedApprovalSummary");
+
+export function withPreservedApprovalSummary<T extends object>(value: T, summary: string): T {
+  Object.defineProperty(value, PRESERVED_APPROVAL_SUMMARY_SYMBOL, {
+    value: summary,
+    enumerable: false,
+    configurable: true,
+  });
+  return value;
+}
+
+export function readPreservedApprovalSummary(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  const summary = (value as { readonly [PRESERVED_APPROVAL_SUMMARY_SYMBOL]?: unknown })[
+    PRESERVED_APPROVAL_SUMMARY_SYMBOL
+  ];
+  return typeof summary === "string" && summary.length > 0 ? summary : undefined;
 }
 
 export interface AcpAgentTerminalState {
@@ -231,6 +253,7 @@ export type AcpPlanUpdate =
 export interface AcpPermissionRequest {
   readonly kind: string | "unknown";
   readonly detail?: string;
+  readonly reason?: string;
   readonly toolCall?: AcpToolCallState;
 }
 
@@ -744,6 +767,7 @@ function makeToolCallState(
     readonly content?: ReadonlyArray<EffectAcpSchema.ToolCallContent> | null | undefined;
     readonly locations?: ReadonlyArray<EffectAcpSchema.ToolCallLocation> | null | undefined;
     readonly _meta?: unknown;
+    readonly approvalSummary?: string | undefined;
   },
   options?: {
     readonly fallbackStatus?: "pending" | "inProgress" | "completed" | "failed";
@@ -836,6 +860,7 @@ function makeToolCallState(
     ...(status ? { status } : {}),
     ...(command ? { command } : {}),
     ...(presentation?.detail ? { detail: presentation.detail } : {}),
+    ...(input.approvalSummary ? { approvalSummary: input.approvalSummary } : {}),
     data,
     ...changedPathsField(acpChangedPathsOfToolCall(input)),
   };
@@ -863,6 +888,7 @@ function parseTypedToolCallState(
       content: event.content,
       locations: event.locations,
       _meta: event._meta,
+      approvalSummary: readPreservedApprovalSummary(event),
     },
     options,
   );
@@ -878,11 +904,15 @@ export function mergeToolCallState(
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
-  const approvalCommand =
+  const replacesRawInput =
     next.data.rawInput === null ||
-    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput))
-      ? next.approvalCommand
-      : (next.approvalCommand ?? previous?.approvalCommand);
+    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput));
+  const approvalCommand = replacesRawInput
+    ? next.approvalCommand
+    : (next.approvalCommand ?? previous?.approvalCommand);
+  const approvalSummary = replacesRawInput
+    ? next.approvalSummary
+    : (next.approvalSummary ?? previous?.approvalSummary);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
   return {
     toolCallId: next.toolCallId,
@@ -892,6 +922,7 @@ export function mergeToolCallState(
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
     ...(approvalCommand ? { approvalCommand } : {}),
+    ...(approvalSummary ? { approvalSummary } : {}),
     data,
     ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
@@ -1224,11 +1255,14 @@ export function withTrackedPermissionToolCall(
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
   const { title, kind, rawInput, locations, content } = params.toolCall;
+  const compatibleTrackedKind =
+    params.subject?.type !== "command" || tracked.kind === undefined || tracked.kind === "execute";
   const missingRawInput =
-    rawInput === undefined ||
-    (isEmptyRecord(rawInput) &&
-      tracked.data.rawInput !== null &&
-      !isEmptyRecord(tracked.data.rawInput));
+    compatibleTrackedKind &&
+    (rawInput === undefined ||
+      (isEmptyRecord(rawInput) &&
+        tracked.data.rawInput !== null &&
+        !isEmptyRecord(tracked.data.rawInput)));
   const inheritKind =
     kind === undefined &&
     tracked.kind !== undefined &&
@@ -1374,13 +1408,55 @@ const PERMISSION_RAW_INPUT_PATH_KEYS = [
   "oldPath",
 ] as const;
 
+const PERMISSION_RAW_INPUT_REASON_KEYS = [
+  "toolSummary",
+  "description",
+  "summary",
+  "reason",
+] as const;
+
+const PERMISSION_REASON_LIMIT = 512;
+
 const GENERIC_TOOL_SUMMARIES = new Set([
+  "Run command",
+  "Running command",
   "Ran command",
   "Changed files",
   "Read file",
   "Searched files",
   TOOL_FALLBACK_SUMMARY,
 ]);
+
+function isGenericToolTitle(title: string): boolean {
+  const trimmed = title.trim();
+  if (trimmed.length === 0) return true;
+  if (GENERIC_TOOL_SUMMARIES.has(trimmed) || isGenericReadTitle(trimmed)) return true;
+  const normalized = trimmed.toLowerCase();
+  return (
+    normalized === "run command" ||
+    normalized === "running command" ||
+    normalized === "ran command" ||
+    normalized === "command"
+  );
+}
+
+function extractPermissionReason(rawInput: unknown): string | undefined {
+  if (!isRecord(rawInput)) return undefined;
+  for (const key of PERMISSION_RAW_INPUT_REASON_KEYS) {
+    const value = rawInput[key];
+    if (typeof value === "string") {
+      const trimmed = NodeUtil.stripVTControlCharacters(value).trim();
+      if (trimmed.length > 0) {
+        if (trimmed.length <= PERMISSION_REASON_LIMIT) return trimmed;
+        const prefix = trimmed
+          .slice(0, PERMISSION_REASON_LIMIT - 3)
+          .replace(/[\uD800-\uDBFF]$/u, "");
+        return `${prefix}...`;
+      }
+    }
+  }
+  return undefined;
+}
 
 function dedupPermissionPathKey(path: string): string {
   return path.startsWith("file://") ? path.slice("file://".length) : path;
@@ -1535,12 +1611,15 @@ export function parsePermissionRequest(
         ? readPaths.map((path) => `Read ${path}`).join("\n")
         : undefined;
   const specificPresentationTitle =
-    toolCall?.title !== undefined && !GENERIC_TOOL_SUMMARIES.has(toolCall.title)
+    toolCall?.title !== undefined && !isGenericToolTitle(toolCall.title)
       ? toolCall.title === sentTitle?.trim()
         ? sentTitle
         : toolCall.title
       : undefined;
-  const detail =
+  const specificSentTitle =
+    sentTitle !== undefined && !isGenericToolTitle(sentTitle) ? sentTitle : undefined;
+  const extractedReason = extractPermissionReason(params.toolCall.rawInput);
+  const concreteDetail =
     subjectCommand ??
     (toolCall?.command === undefined
       ? undefined
@@ -1549,13 +1628,24 @@ export function parsePermissionRequest(
     (fileChangePaths.length > 0 ? fileChangePaths.join("\n") : undefined) ??
     readDetail ??
     specificPresentationTitle ??
+    specificSentTitle;
+  const detail =
+    concreteDetail ??
+    extractedReason ??
     sentTitle ??
     toolCall?.detail ??
     toolCall?.title ??
     (typeof params.sessionId === "string" ? `Session ${params.sessionId}` : undefined);
+  const normalizedDetail =
+    detail === undefined ? undefined : NodeUtil.stripVTControlCharacters(detail).trim();
+  const reason =
+    extractedReason !== undefined && extractedReason !== normalizedDetail
+      ? extractedReason
+      : undefined;
   return {
     kind,
     ...(detail ? { detail } : {}),
+    ...(reason ? { reason } : {}),
     ...(toolCall ? { toolCall } : {}),
   };
 }

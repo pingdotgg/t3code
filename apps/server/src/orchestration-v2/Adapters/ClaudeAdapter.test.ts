@@ -1760,6 +1760,64 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
     });
   });
 
+  it("surfaces toolDescription as reason alongside decisionReason without duplicating prompt", () => {
+    assert.deepEqual(
+      ClaudeAdapter.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "pnpm test",
+        toolDescription: "Run project test suite",
+        callbackOptions: {},
+      }),
+      {
+        reason: "Run project test suite",
+      },
+    );
+
+    assert.deepEqual(
+      ClaudeAdapter.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "rm -rf dist",
+        toolDescription: "Clean build output",
+        callbackOptions: {
+          decisionReason: "Deletes files outside temp directory",
+        },
+      }),
+      {
+        reason: "Clean build output\nDeletes files outside temp directory",
+      },
+    );
+
+    assert.deepEqual(
+      ClaudeAdapter.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: "\u001b[32mpnpm test\u001b[39m",
+        toolDescription: "pnpm test",
+        callbackOptions: {},
+      }),
+      {},
+    );
+
+    const longDescription = "a".repeat(600);
+    const bounded = ClaudeAdapter.claudeApprovalPresentation({
+      permissionMode: "default",
+      prompt: "pnpm test",
+      toolDescription: longDescription,
+      callbackOptions: {},
+    });
+    assert.equal(bounded.reason?.length, 512);
+    assert.equal(bounded.reason?.endsWith("..."), true);
+
+    assert.deepEqual(
+      ClaudeAdapter.claudeApprovalPresentation({
+        permissionMode: "default",
+        prompt: longDescription,
+        toolDescription: longDescription,
+        callbackOptions: {},
+      }),
+      {},
+    );
+  });
+
   // regression: #15892 #27854 explicit refusals stay user_reject and preserve user feedback
   it("keeps explicit user refusals as user_reject and scopes session permission updates", () => {
     const plain = ClaudeAdapter.permissionResultFromDecision({
