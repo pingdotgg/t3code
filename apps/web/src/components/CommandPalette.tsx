@@ -133,7 +133,8 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -740,8 +741,8 @@ function OpenCommandPaletteDialog(props: {
     hasReadyProvider: ({ environmentId, id }) => {
       const providers = providersByEnvironment.get(environmentId);
       return projectHasReadyProvider(
-        connectedEnvironmentIds.has(environmentId) &&
-          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+        connectedEnvironmentIds.has(environmentId),
+        appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId)),
         providers && { ...serverConfigs.get(environmentId), providers },
         id,
       );

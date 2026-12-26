@@ -1,7 +1,9 @@
+import type { AuthEnvironmentScope, AuthSessionState } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource, type M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -284,7 +286,7 @@ describe("buildProjectGroups", () => {
     expect(resolveGroupDefaultProject(archivedTool, all, settings("separate")).id).toBe("old-tool");
   });
 
-  it("moves a new thread off a machine only once none of its providers can run it", () => {
+  it("moves a new thread off a machine only once it is known to be unable to run it", () => {
     const local = makeProject("local", "/work/demo", { repositoryIdentity });
     const remote = makeProject("remote", "/srv/demo", {
       environmentId: EnvironmentId.make("remote"),
@@ -303,21 +305,52 @@ describe("buildProjectGroups", () => {
       slashCommands: [],
       skills: [],
     };
-    const opensOn = (localProvider: ServerProvider, remoteConnected = true) =>
+    const answered = (...permissions: AuthEnvironmentScope[]) =>
+      AsyncResult.success<AuthSessionState>({
+        authenticated: true,
+        permissions,
+        auth: {
+          policy: "remote-reachable",
+          bootstrapMethods: [],
+          sessionMethods: [],
+          sessionCookieName: "t3_session",
+        },
+      });
+    const granted = answered("orchestration:read", "orchestration:operate");
+    const refused = answered("orchestration:read");
+    const opensOn = (
+      localProvider: ServerProvider,
+      remoteConnected = true,
+      localSession: AsyncResult.AsyncResult<AuthSessionState> = granted,
+      remoteSession = granted,
+    ) =>
       resolveNewThreadProject({
         project: local,
         projects: [local, remote],
         settings: settings("repository"),
         hasReadyProvider: (project) =>
           project === local
-            ? projectHasReadyProvider(true, { providers: [localProvider] }, project.id)
-            : projectHasReadyProvider(remoteConnected, { providers: [provider] }, project.id),
+            ? projectHasReadyProvider(
+                true,
+                localSession,
+                { providers: [localProvider] },
+                project.id,
+              )
+            : projectHasReadyProvider(
+                remoteConnected,
+                remoteSession,
+                { providers: [provider] },
+                project.id,
+              ),
       }).id;
 
     const disabled = { ...provider, enabled: false };
     expect(opensOn(provider)).toBe("local");
     expect(opensOn(disabled)).toBe("remote");
     expect(opensOn(disabled, false)).toBe("local");
+    expect(opensOn(provider, true, refused)).toBe("remote");
+    expect(opensOn(provider, true, refused, refused)).toBe("local");
+    expect(opensOn(provider, true, AsyncResult.initial())).toBe("local");
     // A restarted server reports this until its first check finishes.
     const unchecked = { installed: false, status: "warning", auth: { status: "unknown" } } as const;
     expect(opensOn({ ...provider, ...unchecked })).toBe("local");
