@@ -3520,6 +3520,64 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
+        // Checkout can read a turn's .gitattributes before clean removes it. Don't override
+        // ignored or parent rules the checkpoint may lack, including encodings and filters.
+        const list = ["ls-files", "--others", "--exclude-standard", "-z"];
+        const exclusions = excludedPathspecs(input.excludePaths);
+        const attributes = ["--", ":(top,glob)**/.gitattributes", ...exclusions];
+        const ignores = ":(top,glob)**/.gitignore";
+        const listed = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...list, "--cached", "-v", ...attributes, ignores],
+          outputMode: "truncate",
+        });
+        const entries = splitNullSeparatedGitStdoutPaths(listed);
+        const parents = entries.filter((line) => /^. (?:\.\.\/)+\.gitattributes$/.test(line));
+        const attributeSource: NodeJS.ProcessEnv = {};
+        if (
+          !listed.stdoutTruncated &&
+          entries.some(
+            (entry) => entry.endsWith(".gitattributes") && !entry.startsWith("../", 2),
+          ) &&
+          // diff can miss untracked, skip-worktree and assume-unchanged files.
+          parents.every((entry) => entry.startsWith("H ")) &&
+          !entries.some((entry) => entry.endsWith(".gitignore") && !entry.startsWith("H "))
+        ) {
+          // Include checkpoint paths so --directory cannot collapse an ignored folder
+          // whose last tracked file was staged for deletion.
+          const ignored = yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: [...list, "--ignored", "--directory", `--with-tree=${commitOid}`, ...attributes],
+            outputMode: "truncate",
+          });
+          if (
+            !ignored.stdoutTruncated &&
+            !splitNullSeparatedGitStdoutPaths(ignored).some((entry) => {
+              if (entry.endsWith("/")) return false;
+              const dir = entry.slice(0, -".gitattributes".length);
+              // An ignored rule only applies below its own directory.
+              return (
+                ignoreCase ||
+                /^(?:\.\.\/)+$/.test(dir) ||
+                tracked.stdout.startsWith(dir) ||
+                tracked.stdout.includes(`\0${dir}`)
+              );
+            })
+          ) {
+            // A turn can expose an ignored encoding rule. Trust the listings only if
+            // ignore files and parent attributes still match the checkpoint.
+            const rules = [ignores, ...parents.map((entry) => entry.slice(2)), ...exclusions];
+            const localRules = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["diff", "--quiet", "--no-ext-diff", commitOid, "--", ...rules],
+              allowNonZeroExit: true,
+            });
+            if (localRules.exitCode === 0) attributeSource.GIT_ATTR_SOURCE = commitOid;
+          }
+        }
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
         const restoreAll = execute({
@@ -3531,6 +3589,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "--",
             ...scope,
           ],
+          env: attributeSource,
           onSpawn,
         });
         yield* restoreAll;
@@ -3614,6 +3673,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "--pathspec-file-nul",
               ],
               stdin: manual.map((entry) => `:(top,literal)${entry}\0`).join(""),
+              env: attributeSource,
             });
           }
         }
