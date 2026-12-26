@@ -2945,7 +2945,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  const requireTab = async (request: PreviewAutomationRequest) => {
+  const requireTab = (request: PreviewAutomationRequest, tab: ServerTab | undefined | void) => {
     if (!request.agentSessionId)
       throw new BrowserControlInterrupted({
         message: "The agent session is missing. Reconnect the provider.",
@@ -2959,12 +2959,6 @@ const make = Effect.gen(function* () {
           "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
         reason: "tabRequired",
       });
-    const tab =
-      request.tabId === undefined
-        ? latestThreadTab(request.threadId, request.agentSessionId)
-        : await runPromise(
-            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
-          );
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationTabNotFoundError",
@@ -3187,7 +3181,16 @@ const make = Effect.gen(function* () {
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
-    const tab = await requireTab(request);
+    // Never yield for an open tab: requests must join its queue in the order they came, or a stop
+    // sent right after a recording start finds nothing to stop.
+    const found =
+      request.tabId === undefined
+        ? latestThreadTab(request.threadId, request.agentSessionId)
+        : (tabs.get(tabKey(request.threadId, request.tabId)) ??
+          (await runPromise(
+            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
+          )));
+    const tab = requireTab(request, found);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)

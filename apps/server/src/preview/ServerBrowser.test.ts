@@ -1059,9 +1059,8 @@ it.effect("a stop sent while the recording start is still queued stops that reco
       const evaluate = yield* invoke("evaluate", { expression: "busy()" });
       yield* Effect.promise(() => busy.promise);
       const start = yield* invoke("recordingStart");
-      // Status is answered outside the queue, after the request sent before it arrived.
-      yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
       const stop = yield* invoke("recordingStop");
+      // Status is answered outside the queue, once the requests sent before it have arrived.
       yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
       finish.resolve();
       yield* Fiber.join(evaluate);
