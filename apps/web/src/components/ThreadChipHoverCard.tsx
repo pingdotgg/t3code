@@ -2,12 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import * as Atom from "effect/reactivity/Atom";
-import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
+import { CheckCircle2Icon, CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
-import { useQuietThreadShell, type useProject } from "~/state/entities";
+import type { useProject } from "~/state/entities";
 import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom } from "~/state/server";
+import { environmentThreadShells } from "~/state/threads";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -30,7 +31,7 @@ export function ThreadChipHoverCard(props: {
   unreadable: boolean;
 }) {
   const gt = useGT();
-  const shell = useQuietThreadShell(props.threadRef);
+  const shell = useAtomValue(environmentThreadShells.linkedThreadShellAtom(props.threadRef));
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
   );
@@ -97,6 +98,12 @@ export function ThreadChipHoverCard(props: {
             iconClassName="size-3 shrink-0 opacity-60"
           />
           <div className="min-w-0 truncate text-foreground/75">{modelLabel}</div>
+        </div>
+      ) : null}
+      {shell?.settledOverride === "settled" ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <CheckCircle2Icon aria-hidden className="size-3 shrink-0 stroke-muted-foreground" />
+          {gt({ context: "thread status" })`Settled`}
         </div>
       ) : null}
       {props.unreadable ? (

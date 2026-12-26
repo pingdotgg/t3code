@@ -972,6 +972,27 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`));
   });
 
+  const removedThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.map(input.shellStateAtom(environmentId), (state) => state.removedAt),
+  );
+  const linkedThreadShellAtomFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const shell = get(quietThreadShellAtomFamily(key));
+      if (shell !== null) return shell;
+      if (get(environmentRemovedAtom(ref.environmentId))) return null;
+      const family = AsyncResult.getOrElse(
+        get(input.threadFamilyAtom(ref.environmentId, ref.threadId)),
+        () => null,
+      );
+      if (family === null) return null;
+      const removedAt = get(removedThreadsAtom(ref.environmentId)).get(ref.threadId);
+      if (removedAt !== undefined && removedAt > family.snapshotSequence) return null;
+      const thread = family.threads.find((row) => row.id === ref.threadId);
+      return thread ? presentThreadShell(ref.environmentId, thread) : null;
+    }).pipe(Atom.withLabel(`environment-linked-thread-shell:${key}`));
+  });
+
   // Workspace pickers read only where the thread's files live, so runs, visits and
   // status changes leave them alone.
   const threadWorkspaceAtomFamily = Atom.family((key: string) => {
@@ -1446,6 +1467,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
+    linkedThreadShellAtom: (ref: ScopedThreadRef) => linkedThreadShellAtomFamily(threadKey(ref)),
     threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
