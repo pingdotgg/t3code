@@ -106,6 +106,8 @@ import {
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import { CitedContextRecord, ThreadMention } from "../domain/composer/composerSchemas.ts";
+import { ResponseContextRecord } from "@t3tools/contracts/composerContext";
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import { messageContext } from "../services/ComposerApi.ts";
 
@@ -264,7 +266,10 @@ import {
   threadFindResults,
 } from "./thread/threadFind.ts";
 import { MinimapStripRef, minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
-import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import {
+  queuedRunEditBlockedReason,
+  withoutRemovedScreenshots,
+} from "@t3tools/client-runtime/queued-run-edit";
 import { modelMentionLabels, QueuedMessages } from "./thread/queuedMessages.ts";
 import { markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import { CodexFeedbackSubmissions, withFeedbackRows } from "./composer/codexFeedback.ts";
@@ -1290,6 +1295,7 @@ const restoreAttachment = Effect.fn("ThreadView.restoreAttachment")(function* (
 });
 
 const isCitedContextRecord = Schema.is(CitedContextRecord);
+const isResponseRecord = Schema.is(ResponseContextRecord);
 
 /**
  * apps/web's rewindToMessage: the message's attachments are read back first, so a failure leaves
@@ -1302,8 +1308,10 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
     scopeId: CheckpointScopeId,
     restoreFiles: Schema.Boolean,
     restoredText: Schema.String,
-    /** The message rewound to, when its attachments go back in the draft. */
-    messageId: Schema.optional(Schema.String),
+    /** The message rewound to, whose context goes back in the draft. */
+    messageId: Schema.String,
+    /** Whether its attachments go back too, once the draft has room for them. */
+    restoreAttachments: Schema.Boolean,
   },
   success: ThreadViewMessage,
 }) {
@@ -1312,15 +1320,13 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
       const api = yield* ThreadApi.ThreadApi;
       // The asset URL is the environment's, which is not this page's server for a remote one.
       const client = (yield* T3Rpc.T3Rpc).signedHttp;
-      return ({ restoredText, messageId, ...args }) =>
+      return ({ restoredText, messageId, restoreAttachments, ...args }) =>
         Effect.gen(function* () {
-          const source =
-            messageId === undefined
-              ? null
-              : yield* api
-                  .userMessage({ threadId: args.threadId, messageId })
-                  .pipe(Effect.orElseSucceed(() => null));
-          const restore = yield* Effect.forEach(source?.attachments ?? [], (attachment) =>
+          const source = yield* api
+            .userMessage({ threadId: args.threadId, messageId })
+            .pipe(Effect.orElseSucceed(() => null));
+          const attachments = restoreAttachments ? (source?.attachments ?? []) : [];
+          const restore = yield* Effect.forEach(attachments, (attachment) =>
             restoreAttachment(api, client, attachment, source?.context),
           );
           const context = (source?.context?.records ?? []).filter(
@@ -1328,10 +1334,21 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
               (record.kind === "terminal" || record.kind === "review-comment") &&
               isCitedContextRecord(record),
           );
+          // apps/web: the reply the text still points at shows above the composer, not as a chip.
+          const replyTo =
+            (source?.context?.records ?? []).find(
+              (record): record is ResponseContextRecord =>
+                isResponseRecord(record) &&
+                (source?.text ?? restoredText).includes(record.contextId),
+            ) ?? null;
+          const text =
+            replyTo === null
+              ? restoredText
+              : removeInlineContextReference(restoredText, replyTo.contextId).prompt.trimStart();
           return yield* api.rewind(args).pipe(
             Effect.match({
               onSuccess: () =>
-                ThreadViewMessage.SucceededRewind({ text: restoredText, restore, context }),
+                ThreadViewMessage.SucceededRewind({ text, restore, context, replyTo }),
               onFailure: (error) =>
                 ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
             }),
@@ -1538,11 +1555,11 @@ const saveQueuedEdit = Effect.fn("ThreadView.saveQueuedEdit")(function* (
       attachments,
       context: {
         version: 1,
-        records: [
+        records: withoutRemovedScreenshots([
           ...new Map(
             [...kept, ...added].map((record) => [record.contextId, record] as const),
           ).values(),
-        ],
+        ]),
       },
     },
   });
@@ -3284,8 +3301,8 @@ const ThreadViewBase = Html.component({
         ),
       SelectedMinimapTurn: ($, { rowId }) =>
         $.evolve({ scrollRequest: ({ nonce }) => ({ rowId, nonce: nonce + 1 }) }),
-      SucceededRewind: ($, { text, restore, context }) =>
-        text.length === 0 && restore.length === 0
+      SucceededRewind: ($, { text, restore, context, replyTo }) =>
+        text.length === 0 && restore.length === 0 && replyTo === null
           ? $
           : askComposer(
               $,
@@ -3293,6 +3310,7 @@ const ThreadViewBase = Html.component({
                 text,
                 ...(restore.length > 0 ? { restore } : {}),
                 ...(context.length > 0 ? { context } : {}),
+                ...(replyTo === null ? {} : { replyTo }),
               }),
             ),
       RequestedPreviewMedia: ($, { path, kind, lookup }) =>
@@ -4588,7 +4606,6 @@ const ThreadViewBase = Html.component({
       const root = h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").onMount(
         FocusOnEnter({
           onScreen: !hidden,
-          terminalOpen: h.props.terminalOpen,
           reentries: model.reentries,
         }),
       );
@@ -6609,7 +6626,8 @@ function rewindCommand(
     scopeId: rewind.scopeId,
     restoreFiles: rewind.restoreFiles,
     restoredText: rewind.text,
-    ...(withAttachments ? { messageId: rewind.messageId } : {}),
+    messageId: rewind.messageId,
+    restoreAttachments: withAttachments,
   });
 }
 

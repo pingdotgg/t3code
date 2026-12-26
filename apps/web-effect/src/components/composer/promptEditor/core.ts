@@ -11,7 +11,13 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
-import { Fragment, Slice, type Node as ProseMirrorNode, type NodeType } from "@tiptap/pm/model";
+import {
+  Fragment,
+  Mark,
+  Slice,
+  type Node as ProseMirrorNode,
+  type NodeType,
+} from "@tiptap/pm/model";
 import type { ResolvedPos } from "@tiptap/pm/model";
 import {
   AllSelection,
@@ -466,24 +472,60 @@ function isInCode(view: EditorView): boolean {
     schema,
   } = view.state;
   if (schema.marks.code?.isInSet($from.marks())) return true;
-  const sourceType = schema.marks[MARKDOWN_SOURCE_MARK];
-  if (!sourceType) return false;
+  const at = $from.parentOffset;
+  const units = shownCodeUnits($from.parent, at, at);
+  return Boolean(units[at - 1] || units[at]);
+}
+
+/**
+ * Like `isInCode`, but a selection counts only when all of it is text of one code span. Dragging
+ * with the mouse leaves the span styled; selecting with the keyboard shows its source.
+ */
+function isSelectionInInlineCode(view: EditorView): boolean {
+  const { empty, $from, $to } = view.state.selection;
+  if (empty) return isInCode(view);
+  if (!$from.sameParent($to)) return false;
+  const { parent, parentOffset: from } = $from;
+  const to = $to.parentOffset;
+  const marks = $from.nodeAfter?.marks ?? [];
+  if (marks.some((mark) => mark.type.name === "code")) {
+    // Touching spans that differ in styling are separate pieces of code.
+    let sameSpan = true;
+    parent.nodesBetween(from, to, (node) => {
+      sameSpan &&= Mark.sameSet(node.marks, marks);
+    });
+    return sameSpan;
+  }
+  const units = shownCodeUnits(parent, from, to);
+  for (let at = from; at < to; at += 1) if (!units[at]) return false;
+  return true;
+}
+
+/** `isInCode` reads only the start of a selection, which at a styled span's edge is outside it. */
+function pastesIntoCode(view: EditorView): boolean {
+  return isInCode(view) || isSelectionInInlineCode(view);
+}
+
+/**
+ * Which characters are code in the shown source that touches `start` to `end`. Shown source keeps
+ * its delimiters as text, so it has to be parsed.
+ */
+function shownCodeUnits(parent: ProseMirrorNode, start: number, end: number): boolean[] {
   const regions: { from: number; to: number }[] = [];
-  $from.parent.forEach((child, offset) => {
-    if (!sourceType.isInSet(child.marks)) return;
+  parent.forEach((child, offset) => {
+    if (!child.marks.some((mark) => mark.type.name === MARKDOWN_SOURCE_MARK)) return;
     const last = regions.at(-1);
     if (last?.to === offset) last.to += child.nodeSize;
     else regions.push({ from: offset, to: offset + child.nodeSize });
   });
-  const caret = $from.parentOffset;
-  const region = regions.find(({ from, to }) => from <= caret && caret <= to);
-  if (!region) return false;
-  // Shown source keeps its delimiters as text, so parse it to see whether the caret sits in a code span.
-  const units = inlineMarkdownUnitMarks(
-    $from.parent.textBetween(region.from, region.to, undefined, "￼"),
-  );
-  const at = caret - region.from;
-  return Boolean(units[at - 1]?.includes("code") || units[at]?.includes("code"));
+  const units: boolean[] = [];
+  for (const { from, to } of regions) {
+    if (to < start || from > end) continue;
+    inlineMarkdownUnitMarks(parent.textBetween(from, to, undefined, "\uFFFC")).forEach(
+      (marks, index) => (units[from + index] = marks?.includes("code") ?? false),
+    );
+  }
+  return units;
 }
 
 const ChipSelectionPluginKey = new PluginKey<DecorationSet>("composer-chip-range-selection");
@@ -976,6 +1018,29 @@ export function createPromptEditor(
   const richText = initial.richText;
   let pasteAsTextUntil = 0;
   let destroyed = false;
+  const compositionWaits = new Set<() => void>();
+  /**
+   * Runs `run` once an open composition ends, as inserting a chip into it duplicates its text.
+   * The limit is for Android, which can keep a word composing while idle. A switched draft or a
+   * closed editor ends the wait at once, so the files still reach the draft they were pasted in.
+   */
+  const afterComposition = (run: () => void) => {
+    if (!editor.view.composing) return run();
+    const { dom } = editor.view;
+    const finish = () => {
+      dom.removeEventListener("compositionend", ended);
+      clearTimeout(timer);
+      if (compositionWaits.delete(finish)) run();
+    };
+    // ProseMirror flushes the composed text in a microtask from its own compositionend listener.
+    const ended = () => queueMicrotask(finish);
+    const timer = setTimeout(finish, 10_000);
+    compositionWaits.add(finish);
+    dom.addEventListener("compositionend", ended);
+  };
+  const finishCompositionWaits = () => {
+    for (const finish of compositionWaits) finish();
+  };
 
   let lastReportedTransaction: Transaction | null = null;
 
@@ -1007,11 +1072,21 @@ export function createPromptEditor(
   const insertClipboardText = (view: EditorView, text: string, newLineAt?: number): boolean => {
     if (!text) return false;
     const onNewLine = newLineAt !== undefined;
-    // Paste verbatim inside fences; markdown parsing would split blocks and create unsupported chips.
+    // Paste verbatim inside code; markdown parsing would split code spans or blocks and create chips.
     if (!onNewLine && isInCodeBlock(view)) {
       const { from, to } = view.state.selection;
       view.dispatch(
         markAsClipboardEdit(view.state.tr.insertText(text, from, to), "paste").scrollIntoView(),
+      );
+      return true;
+    }
+    if (!onNewLine && !text.includes("`") && isSelectionInInlineCode(view)) {
+      const { from, to } = view.state.selection;
+      view.dispatch(
+        markAsClipboardEdit(
+          view.state.tr.insertText(text.replace(/\r\n?|\n/g, " "), from, to),
+          "paste",
+        ).scrollIntoView(),
       );
       return true;
     }
@@ -1236,19 +1311,26 @@ export function createPromptEditor(
         cut: (view, event) => copyOrCut(view, event, true),
       },
       handleKeyDown: (view, event) => handleKeyDown(view, event),
-      handleTextInput: (view, from, to, text) => {
+      handleTextInput: (view, inputFrom, inputTo, text) => {
         if (!richText || view.composing || text.length !== 1) return false;
         const closer = SURROUND_CLOSE[text];
         const { selection } = view.state;
+        const textSelection =
+          selection instanceof AllSelection
+            ? TextSelection.between(selection.$from, selection.$to)
+            : selection;
+        // After Select All, a key press reports the document's range and a DOM edit the text's.
         if (
           !closer ||
-          !(selection instanceof TextSelection) ||
-          selection.empty ||
-          selection.from !== from ||
-          selection.to !== to
+          !(textSelection instanceof TextSelection) ||
+          textSelection.empty ||
+          ![selection, textSelection].some(
+            (range) => range.from === inputFrom && range.to === inputTo,
+          )
         ) {
           return false;
         }
+        const { from, to } = textSelection;
         // Do not wrap chips, atoms, or styled text; shown Markdown source is plain text.
         let touchesSpecial = false;
         view.state.doc.nodesBetween(from, to, (node) => {
@@ -1262,7 +1344,7 @@ export function createPromptEditor(
           return true;
         });
         if (touchesSpecial) return false;
-        if (!selectionInOneCodeBlock(view.state)) {
+        if (!selectionInOneCodeBlock({ selection: textSelection })) {
           const map = serializeEditorDoc(view.state.doc);
           const startMd = flatToMarkdown(map, pmToFlat(map, from));
           const endMd = flatToMarkdown(map, pmToFlat(map, to));
@@ -1327,7 +1409,7 @@ export function createPromptEditor(
           data,
           files,
           asText,
-          plainTextOnly: asText || isInCode(view),
+          plainTextOnly: asText || pastesIntoCode(view),
         });
         const map = serializeEditorDoc(view.state.doc);
         const selection = {
@@ -1336,7 +1418,17 @@ export function createPromptEditor(
         };
         if (attachFiles) {
           event.preventDefault();
-          emit({ _tag: "PastedFiles", files, selection });
+          afterComposition(() => {
+            const now = serializeEditorDoc(view.state.doc);
+            emit({
+              _tag: "PastedFiles",
+              files,
+              selection: {
+                start: flatToMarkdown(now, pmToFlat(now, view.state.selection.from)),
+                end: flatToMarkdown(now, pmToFlat(now, view.state.selection.to)),
+              },
+            });
+          });
           return true;
         }
         if (!asText && takePastedSecrets(view, paste, pastedText(data, true), selection)) {
@@ -1743,6 +1835,7 @@ export function createPromptEditor(
     }
     const cursor = Math.max(0, Math.min(next.value.length, next.cursor ?? next.value.length));
     if (next.draftKey !== draftKey) {
+      finishCompositionWaits();
       // Each draft keeps its own undo, so it neither reaches into nor loses another's.
       saveHistory();
       draftKey = next.draftKey;
@@ -1793,6 +1886,7 @@ export function createPromptEditor(
       editor.view.dispatch(editor.state.tr.scrollIntoView());
     },
     destroy: () => {
+      finishCompositionWaits();
       destroyed = true;
       host.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
       saveHistory();

@@ -84,6 +84,8 @@ export const ComposerAsk = UiSchema.TaggedEnum({
     restore: Schema.optional(Schema.Array(RestoredFile)),
     /** A sent message's terminal excerpts and diff comments, back under the chips in `text`. */
     context: Schema.optional(Schema.Array(CitedContextRecord)),
+    /** The response a rewound message replied to; a reply the draft already has wins. */
+    replyTo: Schema.optional(ResponseContextRecord),
   },
   /**
    * Load `text` to replace something, such as a queued message; sending emits `SubmittedReplacement`.
@@ -938,6 +940,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
     restore: Schema.optional(Schema.Array(RestoredFile)),
     context: Schema.optional(Schema.Array(CitedContextRecord)),
+    replyTo: Schema.optional(ResponseContextRecord),
   },
   ReceivedRoomCheck: { seq: Schema.Number, count: Schema.Number },
   /** A drawing saved over the draft image `key` in the lightbox, as a new image file. */
@@ -1588,6 +1591,10 @@ export const ComposerEvents = UiSchema.TaggedEnum({
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
     /** Explicit provider options for the selected model, such as reasoning effort. */
     modelOptions: Schema.optional(Schema.Array(ModelOptionSelection)),
+    /** The other `selectedModels`' explicit options, by their key, as last picked for each. */
+    selectedModelOptions: Schema.optional(
+      Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
+    ),
     /** How a send while a turn runs is delivered: queued after it, or steering it. */
     dispatchMode: Schema.optional(DispatchModeValue),
     /** Start a new provider session without earlier context (armed with /clear). */

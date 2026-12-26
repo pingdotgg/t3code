@@ -2049,7 +2049,7 @@ export class DisconnectServer extends Command.Service<DisconnectServer>()(
 /** The message that acts on a parent's pending ask. */
 const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
   ComposerAsk.match(ask, {
-    Insert: ({ text, thread, attachments, restore, context }) =>
+    Insert: ({ text, thread, attachments, restore, context, replyTo }) =>
       ComposerMessage.ReceivedInsert({
         seq,
         text,
@@ -2057,6 +2057,7 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
         ...(attachments ? { attachments } : {}),
         ...(restore ? { restore: [...restore] } : {}),
         ...(context ? { context } : {}),
+        ...(replyTo ? { replyTo } : {}),
       }),
     Replace: ({ id, text, attachments, previews }) =>
       ComposerMessage.ReceivedReplaceRequest({
@@ -4191,9 +4192,11 @@ function AttachmentRow(
       .class(TILE_BUTTON)
       .on("click", message)
       .children(LucideIcon(h, X, { size: 12 }));
-  // apps/web's remove on an image tile: always shown, dark over the image.
+  // apps/web's remove on an image tile: always shown, dark over the image. Its touch target would
+  // cover a small tile, so a tap there opens the picture instead.
   const removeMedia = (label: string, message: ComposerMessage) =>
     Button(h, { variant: "media-close", size: "icon-xs", onPress: message })
+      .class("pointer-events-auto pointer-coarse:after:hidden")
       .attr("aria-label", label)
       .children(LucideIcon(h, X, { size: 14 }));
   const fileRow = (
@@ -4259,7 +4262,7 @@ function AttachmentRow(
                 .on("click", open)
                 .children(h.img.attr("src", src).attr("alt", name).class("size-full object-cover")),
         ...overlay,
-        h.span.class("absolute right-1 top-1 flex").children(removeButton),
+        h.span.class("pointer-events-none absolute right-1 top-1 flex").children(removeButton),
       );
   // apps/web's video tile: the first frame under a play button, which opens the player.
   const videoTile = (
@@ -4338,7 +4341,7 @@ function AttachmentRow(
         }),
         h.span
           .class(
-            "absolute right-1 top-1 flex rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
+            "pointer-events-none absolute right-1 top-1 flex rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
           )
           .children(removeButton),
       );
@@ -8485,6 +8488,22 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   }
   const catalogModel = findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model);
   const modelOptions = explicitSelections(catalogModel, optionsFor($.model, $.props));
+  // apps/web's rememberedModelOptions: each other model starts on the traits last picked for it.
+  const selectedModelOptions = Object.fromEntries(
+    ($.props.selectedModels ?? []).flatMap((key) => {
+      const split = key.indexOf("::");
+      if (split < 0 || key === modelKey($.props.provider, $.props.model)) return [];
+      const options = explicitSelections(
+        findCatalogModel(
+          viewOf($).catalog,
+          ProviderInstanceId.make(key.slice(0, split)),
+          key.slice(split + 2),
+        ),
+        $.model.optionsByModel[key] ?? $.model.stickyOptions[key] ?? [],
+      );
+      return options.length > 0 ? [[key, [...options]] as const] : [];
+    }),
+  );
   const dispatchMode = $.props.isRunning
     ? dispatchModeFor({
         running: true,
@@ -8624,6 +8643,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       text,
       ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
       ...(modelOptions.length > 0 ? { modelOptions: [...modelOptions] } : {}),
+      ...(Object.keys(selectedModelOptions).length > 0 ? { selectedModelOptions } : {}),
       ...($.props.isRunning ? { dispatchMode } : {}),
       ...($.model.freshSession ? { freshContext: true } : {}),
       ...(threadMentions.length > 0 ? { threadMentions } : {}),
@@ -9495,7 +9515,7 @@ export const ComposerNoDeps = ComposerDef.make({
     );
   },
   update: {
-    ReceivedInsert: ($, { seq, text, thread, attachments, restore, context }) => {
+    ReceivedInsert: ($, { seq, text, thread, attachments, restore, context, replyTo }) => {
       const inserted = thread === undefined ? text : threadReference($.props.environmentId, thread);
       const current = $.model.draft;
       const next =
@@ -9509,6 +9529,7 @@ export const ComposerNoDeps = ComposerDef.make({
       const step = writeDraft($, next, next.length)
         .evolve({
           panel: "none",
+          ...(replyTo === undefined || $.model.replyTo !== null ? {} : { replyTo }),
           ...(attachments === undefined
             ? {}
             : {
@@ -9856,10 +9877,12 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ElapsedOptionPause: ($, { requestId, questionId }) => {
       const question = openQuestion($.model, $.props);
+      // apps/web: an answer typed after the pick replaces the option, so the question stays.
       if (
         question === null ||
         question.pending.requestId !== requestId ||
-        question.question.id !== questionId
+        question.question.id !== questionId ||
+        question.customAnswer.length > 0
       ) {
         return $.model;
       }

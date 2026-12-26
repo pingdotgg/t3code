@@ -1,6 +1,16 @@
 import { AuthOrchestrationOperateScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
-import { CheckpointId, GuestMessageId, GuestShareId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, type ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import {
+  CheckpointId,
+  GuestMessageId,
+  GuestShareId,
+  MessageId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
@@ -20,7 +30,9 @@ import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { showWholeLists } from "../testkit/Viewport.ts";
-import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { editorValue } from "../testkit/ComposerHost.ts";
+import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { responseContextRecord } from "../src/domain/composer/composerLogic.ts";
 
 const THREAD = "thread-1";
 /** The PNG signature: enough for an image to read as one. */
@@ -148,6 +160,73 @@ it.effect(
         "cancelled",
       );
     }).pipe(Effect.provide(clampApp)),
+);
+
+const repliedTo = responseContextRecord({
+  citation: {
+    version: 1,
+    environmentId: PRIMARY_ENVIRONMENT_ID,
+    threadId: ThreadId.make(THREAD),
+    messageId: MessageId.make("msg-earlier"),
+    text: "Use a helper",
+    start: 0,
+    end: 12,
+    prefix: "",
+    suffix: "",
+  },
+  itemId: TurnItemId.make("item:earlier"),
+  subagents: [],
+});
+
+it.effect("Edit from here keeps the response the message replied to, as apps/web (#65054)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Revert files too" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Cancel reply" })).toExist();
+    // The reply shows above the composer, not as a chip in the text.
+    assert.strictEqual(yield* editorValue, "Add a clamp helper");
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            shell: {
+              threads: [
+                thread({
+                  id: THREAD,
+                  projectId: "proj-1",
+                  title: "Timeline thread",
+                  worktreePath: "/repo/.t3/worktrees/clamp",
+                }),
+              ],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...clampTurn,
+                    messages: clampTurn.messages.map((message) =>
+                      message.id === "msg-user"
+                        ? {
+                            ...message,
+                            text: `${formatComposerContextReference(repliedTo)} ${message.text}`,
+                            context: { version: 1 as const, records: [repliedTo] },
+                          }
+                        : message,
+                    ),
+                  },
+                },
+              },
+            },
+          },
+        }),
+        ImageLightbox.layer,
+      ),
+    ),
+  ),
 );
 
 const queuedShot = {
@@ -318,6 +397,99 @@ it.effect(
         .toExist();
       assert.deepStrictEqual(queuedRuns(), [["run-3", 2]]);
     }).pipe(Effect.provide(queueApp())),
+);
+
+/** The queued message also carries terminal output and a preview note on its picture. */
+const queuedContext: { readonly version: 1; readonly records: Array<ComposerContextRecord> } = {
+  version: 1,
+  records: [
+    {
+      version: 1,
+      contextId: ComposerContextId.make("image-shot"),
+      label: "shot.png",
+      kind: "image",
+      attachmentId: "queued-shot",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 2_048,
+    },
+    {
+      version: 1,
+      contextId: ComposerContextId.make("terminal-build"),
+      label: "Terminal 1 lines 1-2",
+      kind: "terminal",
+      terminalId: "term-1",
+      terminalLabel: "Terminal 1",
+      lineStart: 1,
+      lineEnd: 2,
+      text: "vp test\n1 failed",
+    },
+    {
+      version: 1,
+      contextId: ComposerContextId.make("preview-note"),
+      label: "Header",
+      kind: "preview-annotation",
+      annotationId: "note-1",
+      pageUrl: "http://localhost:3000/",
+      pageTitle: "Home",
+      comment: "Make it bigger",
+      targetSummary: "h1",
+      styleChanges: [],
+      screenshotContextId: ComposerContextId.make("image-shot"),
+    },
+  ],
+};
+
+it.effect(
+  "a queued edit keeps the message's terminal output and preview note, and forgets a removed screenshot, as apps/web (#65359)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(
+        Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Edit queued message" })),
+      );
+      yield* play.expect(HtmlLocator.label("Queued message attachments")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Remove shot.png" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Update queued message" }));
+      yield* play.expect(HtmlLocator.label("Queued message attachments")).toBeAbsent();
+      const records = server.threads
+        .projection(THREAD)
+        ?.messages.find((message) => message.id === "msg-queued")?.context?.records;
+      assert.deepStrictEqual(
+        records?.map((record) => [String(record.contextId), "screenshotContextId" in record]),
+        [
+          ["terminal-build", false],
+          ["preview-note", false],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          makePlayApp({
+            url: `/local/${THREAD}`,
+            primary: {
+              threads: {
+                timelines: {
+                  [THREAD]: {
+                    projection: {
+                      ...twoQueued,
+                      messages: twoQueued.messages.map((message) =>
+                        message.id === "msg-queued"
+                          ? { ...message, context: queuedContext }
+                          : message,
+                      ),
+                    },
+                  },
+                },
+              },
+              attachments: { held: { "queued-shot": PNG_BYTES, "queued-notes": "my notes" } },
+            },
+          }),
+          ImageLightbox.layer,
+        ),
+      ),
+    ),
 );
 
 it.effect("a viewer who can't operate the thread gets no queue moves [#50351]", () =>

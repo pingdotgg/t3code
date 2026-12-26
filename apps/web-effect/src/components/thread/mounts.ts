@@ -1058,7 +1058,7 @@ export const MarkLinesCutOff = Mount.make("MarkLinesCutOff", { args: {} }, (node
 
 /**
  * apps/web's focus on entering a thread: the composer (a shown side chat's too) or terminal last
- * focused in it, else the drawer's terminal, else the composer. A coarse pointer, a renamed row,
+ * focused in it, else the composer. A coarse pointer, a renamed row,
  * focus already inside, or a phone-width window (its resting composer hides the prompt) keep it.
  */
 export const FocusOnEnter = Mount.make(
@@ -1066,7 +1066,6 @@ export const FocusOnEnter = Mount.make(
   {
     args: {
       onScreen: Schema.Boolean,
-      terminalOpen: Schema.Boolean,
       /** A new count enters again: the route stayed, as on a click on the open thread's row. */
       reentries: Schema.Number,
     },
@@ -1105,10 +1104,7 @@ export const FocusOnEnter = Mount.make(
         if (last !== null && !(last instanceof HTMLElement)) {
           return (last.sideChat === null ? null : sideChatComposer(last.sideChat)) ?? composer();
         }
-        const terminal = args.terminalOpen
-          ? node.querySelector<HTMLElement>('[data-terminal-owner="drawer"] .t3-ghostty-input')
-          : null;
-        return terminal ?? composer();
+        return composer();
       };
       const enter = () => {
         cancelAnimationFrame(frame);
