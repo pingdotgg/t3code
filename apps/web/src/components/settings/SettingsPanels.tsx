@@ -553,6 +553,15 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
       ? [gt`Two-line folder rows`]
       : []),
+    ...(settings.sideDockEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockEnabled ||
+    settings.sideDockTikTokEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockTikTokEnabled ||
+    settings.sideDockInstagramEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockInstagramEnabled ||
+    settings.sideDockXEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockXEnabled ||
+    settings.sideDockYouTubeShortsEnabled !==
+      DEFAULT_UNIFIED_SETTINGS.sideDockYouTubeShortsEnabled ||
+    settings.sideDockFacebookEnabled !== DEFAULT_UNIFIED_SETTINGS.sideDockFacebookEnabled
+      ? [gt`Side Dock`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toastManager } from "~/components/ui/toast";
-import { useSettings } from "~/hooks/useSettings";
+import { useClientSettings } from "~/hooks/useSettings";
 import { runningThreadKeepAliveAtom } from "~/state/threads";
 import { playNotificationSound } from "~/threadNotifications";
 import { SOCIAL_DOCK_APPS, type SocialDockAppId } from "./socialDockApps";
@@ -16,7 +16,7 @@ function countRunningThreads(kept: ReadonlyMap<string, ReadonlySet<string>>): nu
 }
 
 export function SocialDockRoot() {
-  const { settings } = useSettings();
+  const settings = useClientSettings();
   const keptThreads = useAtomValue(runningThreadKeepAliveAtom);
   const runningCount = useMemo(() => countRunningThreads(keptThreads), [keptThreads]);
 
@@ -26,14 +26,12 @@ export function SocialDockRoot() {
 
   const prevRunningCountRef = useRef(runningCount);
 
-  const sideDockEnabled = Boolean(
-    (settings as unknown as Record<string, unknown>).sideDockEnabled,
-  );
+  const sideDockEnabled = settings.sideDockEnabled;
 
-  const enabledApps = useMemo(() => {
-    const record = settings as unknown as Record<string, unknown>;
-    return SOCIAL_DOCK_APPS.filter((app) => Boolean(record[app.settingKey]));
-  }, [settings]);
+  const enabledApps = useMemo(
+    () => SOCIAL_DOCK_APPS.filter((app) => settings[app.settingKey]),
+    [settings],
+  );
 
   const activeApp = useMemo(
     () => (activeAppId ? enabledApps.find((app) => app.id === activeAppId) ?? null : null),
