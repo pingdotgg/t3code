@@ -448,12 +448,17 @@ describe("ProjectSetupScriptRunner", () => {
       const invalid = 'node "${HOME:-.}/x.mjs" setup';
       const { writes, emitOutput, outputLines, completion } = yield* setup({
         shell: "/usr/bin/fish",
-        command: `echo 'setup'\n${invalid}`,
+        command: `echo 'setup'\n${invalid}\ntrue`,
       });
       yield* emitOutput("> \x1b[?2004h");
       const submitted = yield* Queue.take(writes);
-      expect(submitted).toContain(invalid);
-      expect(submitted).toMatch(/^[^\r\n\x1b]+\r$/);
+      // One line per script line: a joined one can pass the TTY limit while fish is starting.
+      expect(submitted.split("\r")).toEqual([
+        expect.stringContaining("eval 'echo '\\x27'setup'\\x27'"),
+        invalid,
+        expect.stringMatching(/^true'; end; printf /),
+        "",
+      ]);
       const marker = submitted.match(/__T3_SETUP_DONE___[a-f0-9]+:/)?.[0];
       assert.isDefined(marker);
       yield* emitOutput(`begin;\r\x1b[16Ceval \r\n${marker}\r\n`);

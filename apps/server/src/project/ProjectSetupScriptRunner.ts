@@ -264,16 +264,14 @@ function wrapCommandForCompletion(
       ].join("; ");
     }
     case "fish": {
-      // A parse error leaves the input in fish's line editor, trapping the marker and the next
-      // retry. Parse inside eval and keep the block so local exports end before the next prompt.
-      // Both command substitutions and fish's bracketed paste handler use fish_read_limit.
-      // Quote one argument directly, escaping control characters outside the quotes.
-      const script = command
-        .replace(/\r\n/g, "\n")
-        .replace(
-          /['\\\x00-\x1f\x7f]/g,
-          (char) => `'\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}'`,
-        );
+      // Parse inside eval: a parse error would leave the input and the marker in fish's line editor.
+      // The block ends local exports. Command substitution and bracketed paste are out: both drop
+      // scripts over fish_read_limit. Newlines are typed inside the open quote, because one joined
+      // line could pass the canonical TTY limit while fish is still starting.
+      const script = body.replace(
+        /['\\\x00-\x0c\x0e-\x1f\x7f]/g,
+        (char) => `'\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}'`,
+      );
       return `printf '\\n${sentinel}\\n'; begin; eval '${script}'; end; printf '\\n${sentinel}%s\\n' $status`;
     }
     case "nushell": {
@@ -327,6 +325,7 @@ export const make = Effect.gen(function* () {
       let settled = false;
       let lineEditor = false;
       let waitingForFishStart = false;
+      let scriptStarted = false;
       let reading = false;
       let carry = "";
 
@@ -356,17 +355,17 @@ export const make = Effect.gen(function* () {
           const cleaned = stripTerminalControl(rawLine).trimEnd();
           // Fish redraws typed input a word at a time. The marker without an exit code
           // separates those fragments from the script's actual output.
-          if (waitingForFishStart) {
-            if (cleaned === input.sentinel) waitingForFishStart = false;
-            return Effect.void;
-          }
+          if (cleaned === input.sentinel) scriptStarted = true;
+          if (waitingForFishStart && !scriptStarted) return Effect.void;
           if (
             cleaned.length === 0 ||
             cleaned.includes(input.sentinel) ||
-            input.echoedWrapperLines.some(
-              (echoed) =>
-                cleaned.endsWith(echoed) && /(?:^|\s)$/.test(cleaned.slice(0, -echoed.length)),
-            ) ||
+            // A fish error quotes the script line it rejects; after the marker that is not an echo.
+            (!scriptStarted &&
+              input.echoedWrapperLines.some(
+                (echoed) =>
+                  cleaned.endsWith(echoed) && /(?:^|\s)$/.test(cleaned.slice(0, -echoed.length)),
+              )) ||
             input.onOutputLine === undefined
           ) {
             return Effect.void;
