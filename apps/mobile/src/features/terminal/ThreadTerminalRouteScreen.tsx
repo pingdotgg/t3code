@@ -68,6 +68,7 @@ import {
   useAttachedTerminalSession,
   useKnownTerminalSessions,
 } from "../../state/use-terminal-session";
+import { useSelectedThreadWorkingDirectory } from "../../state/use-selected-thread-worktree";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadProjection } from "../../state/use-thread-detail";
 import { EnvironmentConnectionNotice } from "../connection/EnvironmentConnectionNotice";
@@ -438,6 +439,7 @@ function ThreadTerminal(props: {
   const selectedThreadDetail = useSelectedThreadProjection();
   const selectedThreadDetailWorktreePath =
     selectedThreadDetail?.projection.thread.worktreePath ?? null;
+  const selectedThreadWorkingDirectory = useSelectedThreadWorkingDirectory();
   const routeThreadIdRaw = firstRouteParam(params.threadId);
   const routeThreadId = routeThreadIdRaw ? ThreadId.make(routeThreadIdRaw) : null;
   const environment = useEnvironmentPresentation(routeEnvironmentId);
@@ -529,6 +531,7 @@ function ThreadTerminal(props: {
           workspaceRoot: selectedThreadProject.workspaceRoot,
           threadShellWorktreePath: selectedThread.worktreePath ?? null,
           threadDetailWorktreePath: selectedThreadDetailWorktreePath,
+          workingDirectory: selectedThreadWorkingDirectory,
         }
       : null,
   });

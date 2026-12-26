@@ -25,6 +25,8 @@ import {
   type TaskFolder,
   type TaskFolderRepository,
   type WorkspaceLayoutCommandsResult,
+  type WorkspaceTaskFolderInput,
+  type WorkspaceTaskFolderResult,
   type WorktreeLayoutCommandKind,
 } from "@t3tools/contracts/workspaceFolders";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
@@ -71,6 +73,7 @@ import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
+import { worktreeWorkingDirectory } from "./worktreeWorkingDirectory.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
 // to leave Git's server-wide process slots to running threads.
@@ -230,6 +233,10 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    /** `find`, and where a new thread of the project would work in that worktree. */
+    readonly forWorktree: (
+      input: WorkspaceTaskFolderInput,
+    ) => Effect.Effect<WorkspaceTaskFolderResult, TaskFolderError>;
     /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
@@ -2227,12 +2234,32 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const forWorktree: TaskFolders["Service"]["forWorktree"] = Effect.fn("TaskFolders.forWorktree")(
+    function* ({ worktreePath, projectId }) {
+      const taskFolder = yield* store.findContaining(worktreePath);
+      const project =
+        projectId === undefined
+          ? Option.none()
+          : yield* projects.get(projectId).pipe(Effect.orElseSucceed(() => Option.none()));
+      // A folder laid out for a plain project already stands in for the project's folder.
+      if (Option.isNone(project) || taskFolder?.projectIsWorktree === false) return { taskFolder };
+      const workingDirectory = yield* worktreeWorkingDirectory({
+        projectRoot: project.value.workspaceRoot,
+        worktreePath,
+      });
+      return { taskFolder, ...(workingDirectory === undefined ? {} : { workingDirectory }) };
+    },
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
+
   return TaskFolders.of({
     plan,
     create,
     createForProjectFolder,
     addRepository,
     find: store.findContaining,
+    forWorktree,
     remove,
     removeWorktree,
     worktreeThreadIds,

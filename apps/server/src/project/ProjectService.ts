@@ -180,7 +180,9 @@ export class ProjectService extends Context.Service<
     ) => Effect.Effect<Option.Option<Project>, ProjectOperationError>;
     /**
      * Where to scan `cwd`'s workspace inventory. A thread's removed managed worktree scans its
-     * project, which turn start recreates the worktree from; anything else, or a failure, is `cwd`.
+     * project, which turn start recreates the worktree from. A thread's folder that is gone from
+     * its worktree scans the worktree, where its turns then run. Anything else, or a failure, is
+     * `cwd`.
      */
     readonly workspaceScanDirectory: (cwd: string) => Effect.Effect<string>;
     readonly snapshot: Effect.Effect<ProjectSnapshot, ProjectOperationError>;
@@ -555,15 +557,29 @@ export const make = Effect.gen(function* () {
   const workspaceScanDirectory = Effect.fn("ProjectService.workspaceScanDirectory")(
     function* (cwd: string) {
       if (yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true))) return cwd;
-      if (!(yield* isManagedWorktreePath(cwd))) return cwd;
-      const snapshot = yield* Effect.flatten(
-        threadProjections.readShellSnapshot({ worktreePath: cwd }),
-      );
-      const thread = [...snapshot.threads, ...snapshot.archivedThreads].find(
-        (candidate) => candidate.branch !== null,
-      );
-      if (thread === undefined) return cwd;
-      return Option.getOrUndefined(yield* readRow(thread.projectId))?.workspaceRoot ?? cwd;
+      // A thread can work in a subfolder of its worktree, which is the nearest checkout above it
+      // or, when that is gone too, a managed worktree's path. Only those are looked up.
+      for (let folder = cwd; ; folder = path.dirname(folder)) {
+        const present = yield* fileSystem.exists(folder);
+        if (
+          !(yield* present
+            ? fileSystem.exists(path.join(folder, ".git"))
+            : isManagedWorktreePath(folder))
+        ) {
+          if (folder === path.dirname(folder)) return cwd;
+          continue;
+        }
+        const snapshot = yield* Effect.flatten(
+          threadProjections.readShellSnapshot({ worktreePath: folder }),
+        );
+        const threads = [...snapshot.threads, ...snapshot.archivedThreads].filter(
+          ({ workingDirectory }) => folder === cwd || workingDirectory === cwd,
+        );
+        if (present) return threads.length === 0 ? cwd : folder;
+        const thread = threads.find(({ branch }) => branch !== null);
+        if (thread === undefined) return cwd;
+        return Option.getOrUndefined(yield* readRow(thread.projectId))?.workspaceRoot ?? cwd;
+      }
     },
     (effect, cwd) => Effect.orElseSucceed(effect, () => cwd),
   );

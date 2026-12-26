@@ -1,9 +1,11 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useProjects } from "~/state/entities";
 
+import { useDraftWorkingDirectory } from "./useDraftWorkingDirectory";
 import { useHandleNewThread } from "./useHandleNewThread";
 
 export interface ActiveProjectTarget {
@@ -24,7 +26,9 @@ export function useActiveProjectTarget(): ActiveProjectTarget | null {
           candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
       )
     : null;
-  const cwd = thread?.worktreePath ?? project?.workspaceRoot;
+  const draftWorkingDirectory = useDraftWorkingDirectory(activeThread ? null : activeDraftThread);
+  const cwd =
+    draftWorkingDirectory ?? threadWorkingDirectory(activeThread ?? thread, project?.workspaceRoot);
 
   if (!thread || !threadId || !project || !cwd) return null;
 

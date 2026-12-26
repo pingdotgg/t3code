@@ -3949,18 +3949,30 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     reply ? scopeThreadRef(props.environmentId, reply.sourceThreadId) : detailRef;
   const diffThreadRef = (reply: MarkdownLinkReply | undefined) =>
     props.detailRef && ownerThreadRef(props.detailRef, reply);
-  // The review screen reads the thread's own folder, so a link outside it offers no diff.
+  // The review screen reads the thread's checkout, so a link outside it offers no diff. Links count
+  // from the shown thread's folder; one moved back to its project's folder has none, but the
+  // reply's own thread may still tell it.
   const latestTurnChangingFile = (
     target: FileChipTarget,
     ref: ScopedThreadRef | null,
     checkpoints?: ReadonlyArray<ThreadCheckpointSummary>,
-  ) =>
-    ref && target.relativePath
+  ) => {
+    const path = target.relativePath ?? target.fullPath;
+    return ref && path
       ? findLatestTurnChangingFile(
           checkpoints ?? appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref)),
-          target.relativePath,
+          path,
+          [props.detailRef, ref]
+            .map(
+              (folderRef) =>
+                folderRef &&
+                appAtomRegistry.get(environmentThreadDetails.threadAtom(folderRef))?.projection
+                  .thread,
+            )
+            .find((thread) => thread?.workingDirectory !== undefined),
         )
       : null;
+  };
   // Prefer the thread workspace before looking across projects or in agent directories.
   const findFileLinkTarget = async (
     linkPath: string,

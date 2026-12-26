@@ -41,6 +41,10 @@ import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  type ThreadFolders,
+  threadWorktreeDirectory,
+} from "../workspace/worktreeWorkingDirectory.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
@@ -119,10 +123,10 @@ export class ProviderRegistry extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
-     * Queues a rescan of `cwd` for every instance that already scanned it, for when T3 itself
-     * changed its skills (a worktree setup script). Clients refetch when the result differs.
+     * Queues a rescan of a thread's folder for every instance that already scanned it, for when T3
+     * itself changed its skills (a worktree setup script). Clients refetch when the result differs.
      */
-    readonly rescanWorkspace: (cwd: string) => Effect.Effect<void>;
+    readonly rescanWorkspace: (thread: ThreadFolders) => Effect.Effect<void>;
 
     /**
      * Modes the instance offers that cannot run in `scanCwd`. Empty for an unknown instance and
@@ -674,6 +678,8 @@ export const layer = Layer.effect(
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
       readonly cwd: string;
+      /** Set when `cwd` is this thread's folder, which can be gone by the time of the scan. */
+      readonly thread?: ThreadFolders;
     }>();
     // Mutable so a provider commit can read and clear it in the same synchronous step.
     const maintenanceActionStatesRef = MutableRef.make<
@@ -1585,16 +1591,31 @@ export const layer = Layer.effect(
       }
       return yield* Fiber.join(claim.scan);
     });
-    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd }) =>
-      refreshWorkspaceSnapshot({ instanceId: instance.instanceId, cwd, rescan: instance }).pipe(
+    yield* Stream.runForEach(Stream.fromQueue(workspaceRescans), ({ instance, cwd, thread }) =>
+      Effect.gen(function* () {
+        const scanCwd = thread && (yield* threadWorktreeDirectory(thread));
+        yield* refreshWorkspaceSnapshot({
+          instanceId: instance.instanceId,
+          cwd,
+          ...(scanCwd == null ? {} : { scanCwd }),
+          rescan: instance,
+        });
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
         Effect.ignoreCause({ log: true }),
       ),
     ).pipe(Effect.forkScoped);
-    const rescanWorkspace = Effect.fn("ProviderRegistry.rescanWorkspace")(function* (cwd: string) {
+    const rescanWorkspace = Effect.fn("ProviderRegistry.rescanWorkspace")(function* (
+      thread: ThreadFolders,
+    ) {
+      // Composers ask by the recorded folder, also while it is missing.
+      const cwd = thread.workingDirectory ?? thread.worktreePath;
+      if (cwd === null) return;
       const instances = yield* instanceRegistry.listInstances;
       yield* Queue.offerAll(
         workspaceRescans,
-        instances.map((instance) => ({ instance, cwd })),
+        instances.map((instance) => ({ instance, cwd, thread })),
       );
     });
 

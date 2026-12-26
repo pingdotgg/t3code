@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1791,7 +1792,7 @@ export function useComposerSend(input: ComposerSendInput) {
             environmentId,
             input: {
               instanceId: ctxSelectedModelSelection.instanceId,
-              cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
+              cwd: threadWorkingDirectory(activeThread, activeProject.workspaceRoot),
               fresh: true,
             },
           });

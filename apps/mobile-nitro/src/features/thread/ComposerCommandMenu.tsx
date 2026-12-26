@@ -1073,7 +1073,7 @@ const NO_SHELL = Atom.make(null);
 
 const WORKSPACE_REFRESH_DEFER_MS = 500;
 
-/** The project a composer's thread belongs to and the checkout its files and skills come from. */
+/** The project a composer's thread belongs to and the folder its files and skills come from. */
 export function useComposerWorkspace(
   threadRef: ScopedThreadRef,
   hasThread: boolean,
@@ -1085,10 +1085,10 @@ export function useComposerWorkspace(
       ? environmentProjects.projectAtom({ environmentId, projectId: picks.projectId })
       : NO_PROJECT,
   );
-  const worktree = useAtomValue(
-    hasThread ? environmentThreadDetails.worktreePathAtom(threadRef) : NO_WORKTREE,
+  const workingDirectory = useAtomValue(
+    hasThread ? environmentThreadDetails.workingDirectoryAtom(threadRef) : NO_WORKTREE,
   );
-  return { project, cwd: worktree ?? (project?.workspaceRoot || null) };
+  return { project, cwd: workingDirectory ?? (project?.workspaceRoot || null) };
 }
 
 /**

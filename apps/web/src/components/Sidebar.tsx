@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -16,6 +17,7 @@ import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import {
@@ -153,6 +155,7 @@ import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { draftTaskFolderAtom } from "../hooks/useDraftWorkingDirectory";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import {
   useEnvironmentIdentities,
@@ -3338,9 +3341,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ref.environmentId === session.environmentId && ref.projectId === session.projectId,
           ),
         );
-        const workspacePath =
-          session.worktreePath ??
-          projectByKey.get(`${session.environmentId}:${session.projectId}`)?.workspaceRoot;
+        const draftProject =
+          projectByKey.get(`${session.environmentId}:${session.projectId}`) ?? null;
+        const workspacePath = session.worktreePath ?? draftProject?.workspaceRoot;
+        // Asked for while the menu is open: Safari refuses a copy that waits for the server.
+        const taskFolder = draftTaskFolderAtom(session, draftProject);
+        const releaseTaskFolder = taskFolder && appAtomRegistry.mount(taskFolder);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildDraftActionMenuItems(
@@ -3355,6 +3361,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             source,
           ),
         );
+        const draftPath =
+          (taskFolder && AsyncResult.getOrElse(appAtomRegistry.get(taskFolder), () => null))
+            ?.workingDirectory ?? workspacePath;
+        releaseTaskFolder?.();
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
           case "project-settings":
@@ -3365,7 +3375,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               });
             return;
           case "copy-path":
-            if (workspacePath) copyPathToClipboard(workspacePath, { path: workspacePath });
+            if (draftPath) copyPathToClipboard(draftPath, { path: draftPath });
             return;
           case "copy-branch":
             if (session.branch) copyBranchToClipboard(session.branch, { branch: session.branch });
@@ -3407,10 +3417,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadByKeyRef.current.get(threadKey) ??
           searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
-        const threadWorkspacePath =
-          thread.worktreePath ??
-          projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
-          null;
+        const threadWorkspacePath = threadWorkingDirectory(
+          thread,
+          projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ?? null,
+        );
         const configLoaded = serverConfigs.has(thread.environmentId);
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);

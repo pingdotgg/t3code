@@ -199,6 +199,19 @@ describe("findLatestTurnChangingFile", () => {
     ).toMatchObject({ path: "lib/parser.ts" });
   });
 
+  it("counts links from the thread's folder in its checkout, never matching a namesake outside", () => {
+    const thread = { worktreePath: "/tree", workingDirectory: "/tree/apps/ios" };
+    const find = (path: string, ...changed: ReadonlyArray<string>) =>
+      findLatestTurnChangingFile([turn(changed)], path, thread)?.path;
+
+    expect(find("./src/a.ts", "src/a.ts", "apps/ios/src/a.ts")).toBe("apps/ios/src/a.ts");
+    expect(find("a.ts", "a.ts", "apps/ios/src/a.ts")).toBe("apps/ios/src/a.ts");
+    expect(find("apps/ios/src/a.ts", "src/a.ts", "apps/ios/src/a.ts")).toBe("apps/ios/src/a.ts");
+    expect(find("/tree/shared/a.ts", "shared/a.ts")).toBe("shared/a.ts");
+    expect(find("src/a.ts", "src/a.ts")).toBeUndefined();
+    expect(find("a.ts", "a.ts", "apps/ios-old/a.ts")).toBeUndefined();
+  });
+
   it("ignores repositories outside the thread folder for both matching and truncation", () => {
     const older = turn(["demo/math.ts"]);
     const outside = (relativePath: string, truncated = false) => ({

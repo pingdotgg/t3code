@@ -15,6 +15,8 @@ interface OpenDiffFilePrimaryActionInput {
   readonly threadRef: ScopedThreadRef | null;
   readonly filePath: string;
   readonly activeCwd: string | undefined;
+  /** The folder the file viewer reads from, when it is not `activeCwd`. */
+  readonly panelRoot?: string | undefined;
   readonly repositoryRoot?: string | undefined;
   /** Opens a path as written: a diff names files, so `report.txt:12` is not a line link. */
   readonly openInEditor: (targetPath: string, options: { readonly exactPath: true }) => void;
@@ -120,6 +122,7 @@ export function openDiffFilePrimaryAction({
   threadRef,
   filePath,
   activeCwd,
+  panelRoot = activeCwd,
   repositoryRoot,
   openInEditor,
 }: OpenDiffFilePrimaryActionInput): void {
@@ -131,7 +134,13 @@ export function openDiffFilePrimaryAction({
   if (!workspaceFilePath) return;
 
   if (threadRef) {
-    useRightPanelStore.getState().openFile(threadRef, projectPanelPath(workspaceFilePath));
+    const fullPath =
+      activeCwd && activeCwd !== panelRoot ? joinDiffFilePath(activeCwd, workspaceFilePath) : null;
+    const panelPath =
+      fullPath === null
+        ? workspaceFilePath
+        : (workspaceRelativeFilePath(fullPath, panelRoot) ?? fullPath);
+    useRightPanelStore.getState().openFile(threadRef, projectPanelPath(panelPath));
     return;
   }
 

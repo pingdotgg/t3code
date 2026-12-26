@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   createTerminalPasteSession,
@@ -134,12 +135,16 @@ function useTerminalThread(threadRef: {
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const detailWorkingDirectory = useAtomValue(
+    environmentThreadDetails.workingDirectoryAtom(threadRef),
+  );
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
   const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   return {
     project,
     threadShellWorktreePath: shell?.worktreePath ?? null,
     threadDetailWorktreePath: detailWorktreePath ?? null,
+    workingDirectory: detailWorkingDirectory ?? threadWorkingDirectory(shell, null),
   };
 }
 
@@ -248,10 +253,8 @@ function ThreadTerminal(props: {
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));
-  const { project, threadShellWorktreePath, threadDetailWorktreePath } = useTerminalThread({
-    environmentId,
-    threadId,
-  });
+  const { project, threadShellWorktreePath, threadDetailWorktreePath, workingDirectory } =
+    useTerminalThread({ environmentId, threadId });
   const workspaceRoot = project?.workspaceRoot ?? null;
   const terminalKey = `${environmentId}:${threadId}:${terminalId}`;
   const activeKnownSession =
@@ -314,6 +317,7 @@ function ThreadTerminal(props: {
             workspaceRoot,
             threadShellWorktreePath,
             threadDetailWorktreePath,
+            workingDirectory,
           }
         : null,
   });

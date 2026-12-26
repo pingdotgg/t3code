@@ -58,6 +58,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import { worktreeWorkingDirectory } from "../../../workspace/worktreeWorkingDirectory.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
   launchCommandId,
@@ -135,6 +136,14 @@ const projectWorktreePath = Effect.fn("mcp.assertProjectWorktree")(function* (
       "worktreePath must be one of the project's git worktrees. t3_worktree_list shows them.",
   });
 });
+
+/** The folder a new thread of the project would work in when it starts in `worktreePath`. */
+const threadFolder = (projectRoot: string | undefined, worktreePath: string) =>
+  projectRoot === undefined
+    ? Effect.succeed(worktreePath)
+    : worktreeWorkingDirectory({ projectRoot, worktreePath }).pipe(
+        Effect.map((folder) => folder ?? worktreePath),
+      );
 
 /** The composer falls back to the project's t3.json when no setting picks the mode. */
 const projectFileThreadEnvMode = Effect.fn("mcp.projectFileThreadEnvMode")(function* (
@@ -526,7 +535,7 @@ const launchesThread = McpToolAccess.startsThreads(
         // The thread runs in this folder, whose own provider config can add models and options.
         const cwd =
           workspaceStrategy?.type === "existing_worktree"
-            ? workspaceStrategy.worktreePath
+            ? yield* threadFolder(project?.workspaceRoot, workspaceStrategy.worktreePath)
             : project?.workspaceRoot;
         const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
           providers: ReadonlyArray<ServerProvider>,
@@ -846,7 +855,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           input.worktreePath === undefined
             ? undefined
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
-        const cwd = worktreePath ?? project.workspaceRoot;
+        const workingDirectory =
+          worktreePath === undefined
+            ? undefined
+            : yield* worktreeWorkingDirectory({
+                projectRoot: project.workspaceRoot,
+                worktreePath,
+              });
+        const cwd = workingDirectory ?? worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;
         let providers = yield* registry.getProviders;
@@ -893,7 +909,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...moved,
             projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
-            ...(worktreePath === undefined ? {} : { worktreePath }),
+            ...(worktreePath === undefined ? {} : { worktreePath, workingDirectory }),
             runtimeMode: offeredMode,
             interactionMode,
             linkOrigin,

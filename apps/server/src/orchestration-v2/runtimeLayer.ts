@@ -328,6 +328,7 @@ const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
+  Layer.provide(TaskFolderStore.layer),
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,

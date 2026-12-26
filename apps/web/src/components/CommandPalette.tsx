@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -112,6 +113,7 @@ import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
+import { useDraftWorkingDirectory } from "../hooks/useDraftWorkingDirectory";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
@@ -553,6 +555,9 @@ function OpenCommandPaletteDialog(props: {
           project.id === activeCopyThreadOrDraft.projectId,
       )
     : undefined;
+  const draftWorkingDirectory = useDraftWorkingDirectory(
+    activeThread ? null : activeCopyThreadOrDraft,
+  );
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
@@ -565,7 +570,8 @@ function OpenCommandPaletteDialog(props: {
     panelRef: referencePanelRef,
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
     workspaceRoot:
-      activeCopyThreadOrDraft?.worktreePath ?? activeCopyProject?.workspaceRoot ?? null,
+      draftWorkingDirectory ??
+      threadWorkingDirectory(activeCopyThreadOrDraft, activeCopyProject?.workspaceRoot ?? null),
     thread:
       pathname === "/pull-requests" || pathname === "/issues" || !activeThread
         ? null
@@ -1842,7 +1848,7 @@ function OpenCommandPaletteDialog(props: {
           environmentId,
           input: {
             instanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
-            cwd: thread.worktreePath ?? project.workspaceRoot,
+            cwd: threadWorkingDirectory(thread, project.workspaceRoot),
             fresh: true,
           },
         });

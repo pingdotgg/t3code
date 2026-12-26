@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -31,6 +31,7 @@ import {
 } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -627,6 +628,81 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
 );
 
 it.live(
+  "a subfolder project's new worktree starts in that folder and snapshots the whole one",
+  () =>
+    withGitRepo("launch-subfolder-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const workspaceRoot = path.join(repo, "apps", "ios");
+        yield* fs.makeDirectory(workspaceRoot, { recursive: true });
+        yield* fs.writeFileString(path.join(workspaceRoot, "AGENTS.md"), "rules");
+        for (const args of [
+          ["branch", "before-ios"],
+          ["add", "apps/ios/AGENTS.md"],
+          ["commit", "-m", "add ios"],
+        ]) {
+          yield* git.execute({ operation: "launch-test", cwd: repo, args });
+        }
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const occurredAt = "2026-06-20T00:00:00.000Z";
+          yield* projects.apply({
+            sequence: 1,
+            eventId: EventId.make("event:launch-subfolder:project"),
+            type: "project.created",
+            aggregateKind: "project",
+            aggregateId: projectId,
+            occurredAt,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            payload: {
+              projectId,
+              title: "iOS",
+              workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: occurredAt,
+              updatedAt: occurredAt,
+            },
+          });
+          const launchFrom = Effect.fnUntraced(function* (baseRef: string) {
+            const { threadId } = yield* launches.launch(
+              launchInput({
+                command: `launch:subfolder-${baseRef}`,
+                thread: `thread:subfolder-${baseRef}`,
+                message: "Start",
+                workspace: { type: "worktree", baseRef, branch: `feature/${baseRef}` },
+              }),
+            );
+            const { thread, checkpointScopes } = yield* preparationSettled(threadId);
+            assert.deepEqual(
+              checkpointScopes.map((scope) => scope.cwd),
+              [thread.worktreePath],
+            );
+            const checkout = (yield* tracker.get(threadId))?.stages.find(
+              (stage) => stage.id === "checkout",
+            );
+            return { thread, checkout };
+          });
+
+          const { thread, checkout } = yield* launchFrom("main");
+          assert.equal(thread.workingDirectory, path.join(thread.worktreePath!, "apps", "ios"));
+          assert.equal(checkout?.status, "done");
+
+          const older = yield* launchFrom("before-ios");
+          assert.isUndefined(older.thread.workingDirectory);
+          assert.equal(older.checkout?.status, "warning");
+        }).pipe(Effect.provide(makeLaunchFixture({ workspaceRoot }).layer));
+      }),
+    ),
+);
+
+it.live(
   "cancels tracked worktree setup before provider work is released and cleans up the worktree",
   () =>
     withGitRepo("launch-cancel-setup-", ({ repo, git }) =>
@@ -1133,6 +1209,67 @@ it.live(
             assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live(
+  "a plain project inside a repository works in its laid-out folder, not a namesake in it",
+  () =>
+    withGitRepo("launch-mirror-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const shop = path.join(repo, "shop");
+        for (const name of ["shop", "api"]) {
+          const cwd = path.join(shop, name);
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "launch@example.test"],
+            ["config", "user.name", "Launch"],
+            ["commit", "--allow-empty", "-m", "initial"],
+          ]) {
+            yield* git.execute({ operation: "launch-test", cwd, args });
+          }
+        }
+        yield* fs.writeFileString(path.join(shop, "README.md"), "shop");
+        const layerGit = GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(shop, { prefix: "t3-launch-mirror-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        yield* Effect.gen(function* () {
+          const taskFolders = yield* TaskFolders.TaskFolders;
+          const fixture = makeLaunchFixture({
+            workspaceRoot: shop,
+            taskFolders: Layer.succeed(TaskFolders.TaskFolders, taskFolders),
+          });
+          yield* Effect.gen(function* () {
+            const launches = yield* ThreadLaunch.ThreadLaunchService;
+            const { threadId } = yield* launches.launch(
+              launchInput({
+                command: "launch:mirror",
+                thread: "thread:mirror",
+                message: "Start",
+                workspace: { type: "worktree", baseRef: "HEAD" },
+              }),
+            );
+            const { thread } = yield* preparationSettled(threadId);
+            const worktreePath = thread.worktreePath!;
+            assert.isTrue(yield* fs.exists(path.join(worktreePath, "README.md")));
+            assert.isTrue(yield* fs.exists(path.join(worktreePath, "shop", ".git")));
+            assert.isUndefined(thread.workingDirectory);
+            const draft = yield* taskFolders.forWorktree({ worktreePath, projectId });
+            assert.isUndefined(draft.workingDirectory);
+          }).pipe(Effect.provide(fixture.layer));
+        }).pipe(
+          Effect.provide(
+            layerTaskFoldersWithGit({ workspaceRoot: shop, trackedFolders: [], thread: null }).pipe(
+              Layer.provide(layerGit),
+              Layer.orDie,
+            ),
+          ),
+        );
       }),
     ),
 );

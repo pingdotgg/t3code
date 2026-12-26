@@ -281,6 +281,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
+import { threadWorktreeDirectory } from "./workspace/worktreeWorkingDirectory.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -365,7 +366,7 @@ import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
 import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isHostPath, isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   parseSocketAckWindow,
@@ -2203,6 +2204,7 @@ export const resolveSearchThreadInput = Effect.fn("ws.orchestrationV2.resolveSea
     if (Option.isNone(records)) return input;
     const thread = records.value.thread;
     const cwd =
+      thread.workingDirectory ??
       thread.worktreePath ??
       Option.match(
         yield* projectService
@@ -4390,8 +4392,9 @@ const layerWsRpc = (
                     ),
                   )).thread;
             const projectId = thread?.projectId ?? input.projectId ?? null;
-            // Some providers (Claude) scan skills per folder: the thread's worktree or project root.
+            // Some providers (Claude) scan skills per folder: where the thread works or project root.
             const cwd =
+              thread?.workingDirectory ??
               thread?.worktreePath ??
               (projectId === null
                 ? undefined
@@ -4785,8 +4788,7 @@ const layerWsRpc = (
             ),
           [WS_METHODS.workspaceListFolders]: (input) => workspaceFolders.list(input),
           [WS_METHODS.workspaceScanFolders]: (input) => workspaceFolders.scan(input),
-          [WS_METHODS.workspaceTaskFolder]: (input) =>
-            taskFolders.find(input.worktreePath).pipe(Effect.map((taskFolder) => ({ taskFolder }))),
+          [WS_METHODS.workspaceTaskFolder]: (input) => taskFolders.forWorktree(input),
           [WS_METHODS.workspaceAddTaskFolderRepository]: (input) =>
             taskFolders.addRepository(input),
           [WS_METHODS.workspaceLayoutCommands]: (input) =>
@@ -4881,10 +4883,31 @@ const layerWsRpc = (
                   resource: input.resource,
                 });
               }
+              const { worktreePath, workingDirectory } = thread.thread;
+              const workspaceRoot = worktreePath ?? project.value.workspaceRoot;
+              const { resource } = input;
+              const fromCheckout = issueAssetUrl({ resource, workspaceRoot });
+              if (
+                worktreePath === null ||
+                workingDirectory === undefined ||
+                isHostPath(resource.path)
+              ) {
+                return yield* fromCheckout;
+              }
+              // Named from the checkout, so a link in its place cannot lead out of it.
+              const folder = path.relative(worktreePath, workingDirectory);
               return yield* issueAssetUrl({
-                resource: input.resource,
-                workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
-              });
+                resource: { ...resource, path: path.join(folder, resource.path) },
+                workspaceRoot,
+              }).pipe(
+                Effect.catch((error) =>
+                  threadWorktreeDirectory(thread.thread).pipe(
+                    Effect.flatMap((current) =>
+                      current === worktreePath ? fromCheckout : Effect.fail(error),
+                    ),
+                  ),
+                ),
+              );
             }),
           [WS_METHODS.assetsPersistChatAttachments]: (input) =>
             persistChatAttachments(input).pipe(Effect.map((attachments) => ({ attachments }))),

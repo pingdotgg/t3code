@@ -1,3 +1,5 @@
+import { useDraftWorkingDirectory } from "~/hooks/useDraftWorkingDirectory";
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -1098,14 +1100,18 @@ export default function ChatView(props: ChatViewProps) {
       })
     : null;
   const draftFallback = draftModelResolution?.fallback ? draftModelResolution : null;
+  const draftWorkingDirectory = useDraftWorkingDirectory(serverThread ? null : draftThread);
   const localDraftThread = draftThread
-    ? buildLocalDraftThread(
-        threadId,
-        draftThread,
-        (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
-          NO_PROVIDER_MODEL_SELECTION,
-        messages,
-      )
+    ? {
+        ...buildLocalDraftThread(
+          threadId,
+          draftThread,
+          (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
+            NO_PROVIDER_MODEL_SELECTION,
+          messages,
+        ),
+        workingDirectory: draftWorkingDirectory,
+      }
     : undefined;
   const isServerThread = serverThread !== null;
   const serverThreadProviders = serverThread
@@ -1552,11 +1558,15 @@ export default function ChatView(props: ChatViewProps) {
         worktreePath: activeThread?.worktreePath ?? null,
       })
     : null;
+  // Skills, scripts and relative paths start here; Git reads `gitCwd`, the root of the checkout.
+  const workingDirectory = activeProject
+    ? threadWorkingDirectory(activeThread, activeProject.workspaceRoot)
+    : null;
   const providerStatuses = resolveProvidersForCwd(
     (providerEnvironmentId === undefined
       ? undefined
       : providersByEnvironment.get(providerEnvironmentId)) ?? EMPTY_PROVIDERS,
-    gitCwd,
+    workingDirectory,
   );
   const composerModelSelectionApplies = draftModelSelectionApplies(
     { modelSelectionExplicit: composerModelSelectionExplicit },
@@ -2086,7 +2096,7 @@ export default function ChatView(props: ChatViewProps) {
     environmentId: openInEnvironmentId,
     keybindings,
     availableEditors,
-    openInCwd: gitCwd,
+    openInCwd: workingDirectory,
   });
   const manualCompactionProviderAvailable = hasAvailableCompactionProvider({
     providers: providerInstanceEntries,
@@ -2139,7 +2149,7 @@ export default function ChatView(props: ChatViewProps) {
   const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
-  const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
+  const activeWorkspaceRoot = threadWorkingDirectory(activeThread, activeProjectCwd) ?? undefined;
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
   const liveIsGitRepo = gitStatusQuery.data?.isRepo;
@@ -2344,11 +2354,12 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeRightPanelSurface,
     runningTerminalIds,
+    activeThreadKnownSessions,
     activeServerOrderedTerminalIds,
     activeTerminalLabelsById,
     panelTerminalIds,
     canReuseTerminal,
-    gitCwd,
+    workingDirectory,
     setTerminalUiLaunchContext,
     setThreadError,
   });
@@ -2875,7 +2886,7 @@ export default function ChatView(props: ChatViewProps) {
   ]);
   const readActiveThreadReferenceCopyTarget = useActiveCopyReferenceReader({
     panelRef: embedded ? null : activeThreadRef,
-    workspaceRoot: gitCwd ?? activeProjectCwd ?? null,
+    workspaceRoot: workingDirectory ?? activeProjectCwd ?? null,
     thread:
       activeThreadRef === null || !isServerThread
         ? null
@@ -2942,7 +2953,7 @@ export default function ChatView(props: ChatViewProps) {
     supportsPullRequests,
     pullRequestsSurfaceAvailable: linkedItemsSurfaceAvailable,
     subagentsSurfaceAvailable,
-    gitCwd,
+    gitCwd: workingDirectory,
     activeProjectCwd,
     onDiffPanelOpen,
   });
@@ -3077,7 +3088,7 @@ export default function ChatView(props: ChatViewProps) {
   const pendingHandoff = usePendingHandoffRow(
     environmentId,
     providerEnvironmentId,
-    gitCwd,
+    workingDirectory,
     useThreadStructureValue(routeThreadDetailRef, selectPendingHandoffSource),
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     freshSessionPending,
@@ -3325,10 +3336,8 @@ export default function ChatView(props: ChatViewProps) {
     (terminalUiLaunchContext.threadId !== activeThreadId ||
       !terminalUiState.terminalOpen ||
       (activeProjectCwd !== null &&
-        projectScriptCwd({
-          project: { cwd: activeProjectCwd },
-          worktreePath: activeThreadWorktreePath,
-        }) === terminalUiLaunchContext.cwd &&
+        // A setup or settle script runs at the root; the next terminal does not.
+        [workingDirectory, gitCwd].includes(terminalUiLaunchContext.cwd) &&
         (activeThreadWorktreePath ?? null) === terminalUiLaunchContext.worktreePath))
   ) {
     setTerminalUiLaunchContext(null);
@@ -3370,7 +3379,11 @@ export default function ChatView(props: ChatViewProps) {
   const getShortcutContextStable = useStableCallback(getShortcutContext);
   const retainedSkillMentions = useAtomValue(serverEnvironment.skillMentionsAtom(environmentId));
   const timelineSkills = activeProviderStatus
-    ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
+    ? resolveProviderMentionSkillsForCwd(
+        activeProviderStatus,
+        workingDirectory,
+        retainedSkillMentions,
+      )
     : EMPTY_PROVIDER_SKILLS;
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
@@ -4409,7 +4422,7 @@ export default function ChatView(props: ChatViewProps) {
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}
                   onFileDownload={downloadFileAttachmentStable}
-                  markdownCwd={gitCwd ?? undefined}
+                  markdownCwd={workingDirectory ?? undefined}
                   resolvedTheme={resolvedTheme}
                   timestampFormat={timestampFormat}
                   workspaceRoot={activeWorkspaceRoot}
@@ -4640,7 +4653,7 @@ export default function ChatView(props: ChatViewProps) {
                                 keybindings={keybindings}
                                 getShortcutContext={getShortcutContextStable}
                                 terminalOpen={Boolean(terminalUiState.terminalOpen)}
-                                gitCwd={gitCwd}
+                                gitCwd={workingDirectory}
                                 pullRequestProjectId={
                                   supportsPullRequests ? (activeProject?.id ?? null) : null
                                 }
@@ -4772,7 +4785,7 @@ export default function ChatView(props: ChatViewProps) {
                                               activeProviderStatus?.instanceId,
                                               multipleModelSelections,
                                             )}
-                                            cwd={gitCwd}
+                                            cwd={workingDirectory}
                                             onRuntimeModeChange={handleRuntimeModeChangeStable}
                                           />
                                         ),
@@ -4847,6 +4860,7 @@ export default function ChatView(props: ChatViewProps) {
                     )
                   }
                   gitCwd={gitCwd}
+                  workingDirectory={workingDirectory}
                   workspace={threadWorkspace}
                   isGitRepo={isGitRepo}
                   offersWorkspaceModes={workspaceModesOffered}
@@ -5047,7 +5061,7 @@ export default function ChatView(props: ChatViewProps) {
   return (
     <FileMetadataThreadProvider
       threadRef={activeThreadRef}
-      cwd={activeWorkspaceRoot}
+      cwd={gitCwd ?? undefined}
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >

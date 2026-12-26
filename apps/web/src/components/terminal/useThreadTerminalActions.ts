@@ -1,3 +1,4 @@
+import { useDraftWorkingDirectory } from "~/hooks/useDraftWorkingDirectory";
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -40,6 +41,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         : null;
   const project = useProject(projectRef);
   const threadWorktreePath = serverWorkspace?.worktreePath ?? draftThread?.worktreePath ?? null;
+  const draftWorkingDirectory = useDraftWorkingDirectory(serverWorkspace ? null : draftThread);
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,
     threadId: threadRef?.threadId ?? null,
@@ -77,6 +79,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
           cwd: projectScriptCwd({
             project: { cwd: project.workspaceRoot },
             worktreePath: threadWorktreePath,
+            workingDirectory: serverWorkspace?.workingDirectory ?? draftWorkingDirectory,
           }),
           worktreePath: threadWorktreePath,
         }

@@ -444,5 +444,9 @@ export function makeStubLaunchResult(
 }
 
 export function makeScheduledTaskServiceLayer(options: ScheduledTaskDepsOptions = {}) {
-  return ScheduledTaskService.layer.pipe(Layer.provideMerge(makeScheduledTaskDepsLayer(options)));
+  return ScheduledTaskService.layer.pipe(
+    Layer.provide(TaskFolderStore.layer),
+    Layer.provideMerge(makeScheduledTaskDepsLayer(options)),
+    Layer.provide(NodeServices.layer),
+  );
 }

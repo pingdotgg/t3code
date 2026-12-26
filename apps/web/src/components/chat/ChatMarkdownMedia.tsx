@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import type {
@@ -413,11 +414,11 @@ type ChatMarkdownAssetResource = Extract<
 export function threadPanelRoot(ref: ScopedThreadRef): string | undefined {
   const shell = readThreadShell(ref);
   if (!shell) return undefined;
-  return (
-    shell.worktreePath ??
-    (shell.projectId
+  return threadWorkingDirectory(
+    shell,
+    shell.projectId
       ? readProject({ environmentId: ref.environmentId, projectId: shell.projectId })?.workspaceRoot
-      : undefined)
+      : undefined,
   );
 }
 

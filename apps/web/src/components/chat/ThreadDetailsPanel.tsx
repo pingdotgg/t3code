@@ -75,6 +75,8 @@ interface ThreadDetailsPanelProps extends Pick<
   showOpenInPicker: boolean;
   openInShortcutEnabled: boolean;
   gitCwd: string | null;
+  /** Where the thread works; `gitCwd` is the root of its checkout. */
+  workingDirectory: string | null;
   workspaceMutationId: string | null;
   isGitRepo: boolean;
   /** False when no worktree can come from this folder, so it offers no workspace modes. */
@@ -115,7 +117,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,
-    props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+    props.activeProjectScripts && visible.scripts ? props.workingDirectory : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
@@ -253,7 +255,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               )}
               environmentId={props.environmentId}
               availableEditors={props.availableEditors}
-              openInCwd={props.gitCwd}
+              openInCwd={props.workingDirectory}
               enableShortcut={props.openInShortcutEnabled}
               displayMode="panel"
             />
@@ -347,7 +349,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <ThreadDetailsUsage
               {...props.usage}
               environmentId={props.environmentId}
-              cwd={props.gitCwd}
+              cwd={props.workingDirectory}
             />
           ) : null,
           context:

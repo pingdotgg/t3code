@@ -81,6 +81,7 @@ import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
+import { projectSubfolder, subfolderInWorktree } from "../workspace/worktreeWorkingDirectory.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
@@ -376,6 +377,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -835,7 +837,14 @@ const make = Effect.gen(function* () {
             ).pipe(Effect.forkIn(preparationScope))
           : null;
       if (branchName !== null) stopBranchName = Fiber.interrupt(branchName);
+      // Set once this launch knows where in its new worktree the thread works; null at the root.
+      let workingDirectory: string | null | undefined;
       if (input.workspaceStrategy.type === "worktree") {
+        // Read while Git makes the worktree, so the launch does not wait for it.
+        const findingSubfolder = yield* projectSubfolder(project.workspaceRoot).pipe(
+          Effect.provide(files),
+          Effect.forkIn(preparationScope),
+        );
         const taskPlan = yield* taskFolders
           .plan({
             projectId: project.id,
@@ -1076,9 +1085,19 @@ const make = Effect.gen(function* () {
               : stage,
           ),
         }));
-        yield* leftOutDetail === undefined
+        // The worktree of a plain project folder already stands in for that folder.
+        const subfolder = projectIsRepository ? yield* Fiber.join(findingSubfolder) : undefined;
+        workingDirectory =
+          (yield* subfolderInWorktree(subfolder, worktreePath).pipe(Effect.provide(files))) ?? null;
+        const checkoutWarning = [
+          ...(leftOutDetail === undefined ? [] : [leftOutDetail]),
+          ...(subfolder !== undefined && workingDirectory === null
+            ? [`No ${subfolder} on this branch: using the main folder`]
+            : []),
+        ].join(" ");
+        yield* checkoutWarning === ""
           ? setupTracker.stageStatus(threadId, "checkout", "done")
-          : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
+          : setupTracker.stageStatus(threadId, "checkout", "warning", checkoutWarning);
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.
@@ -1097,6 +1116,7 @@ const make = Effect.gen(function* () {
             threadId,
             branch: recordedBranch,
             worktreePath,
+            workingDirectory,
           })
           .pipe(
             Effect.mapError(mapError(input, "update-thread", threadId)),
@@ -1281,6 +1301,13 @@ const make = Effect.gen(function* () {
           },
         }));
         if (setup.completion) {
+          // Read now: once the agent starts, the thread can move while the script still runs.
+          const scriptFolders =
+            workingDirectory === undefined
+              ? yield* projections
+                  .getThread(threadId)
+                  .pipe(Effect.orElseSucceed(() => ({ worktreePath: setup.cwd })))
+              : { worktreePath, workingDirectory: workingDirectory ?? undefined };
           const awaitCompletion = Effect.gen(function* () {
             const completion = yield* setup.completion!;
             if (completion.skipped) {
@@ -1288,7 +1315,7 @@ const make = Effect.gen(function* () {
               return;
             }
             // A composer may have scanned the worktree before the script linked its skills.
-            yield* providerRegistry.rescanWorkspace(setup.cwd);
+            yield* providerRegistry.rescanWorkspace(scriptFolders);
             yield* setupTracker.stageStatus(
               threadId,
               "setup-script",

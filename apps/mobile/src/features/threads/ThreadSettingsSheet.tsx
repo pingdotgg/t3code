@@ -89,7 +89,7 @@ import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
-import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
+import { useSelectedThreadWorkingDirectory } from "../../state/use-selected-thread-worktree";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -1284,7 +1284,7 @@ export function ExistingThreadSettingsRouteScreen({
   // Reads the same environmentId/threadId params as the Thread route beneath it.
   const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
     useThreadSelection();
-  const { selectedThreadCwd } = useSelectedThreadWorktree();
+  const selectedThreadWorkingDirectory = useSelectedThreadWorkingDirectory();
   // Streamed text would otherwise re-render the whole model picker on every delta.
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
   const reportedModelSelection = useThreadReportedModelSelection(selectedThreadDetailRef);
@@ -1302,7 +1302,7 @@ export function ExistingThreadSettingsRouteScreen({
 
   const serverConfig = serverConfigForCwd(
     selectedEnvironmentRuntime?.serverConfig ?? null,
-    selectedThreadCwd,
+    selectedThreadWorkingDirectory,
   );
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
@@ -1325,7 +1325,7 @@ export function ExistingThreadSettingsRouteScreen({
       key={draftKey}
       environmentId={selectedThread.environmentId}
       projectId={selectedThread.projectId}
-      cwd={selectedThreadCwd}
+      cwd={selectedThreadWorkingDirectory}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
@@ -1358,7 +1358,7 @@ export function NewTaskThreadSettingsRouteScreen() {
     <ThreadSettingsPickerScreen
       environmentId={flow.selectedEnvironmentId}
       projectId={flow.selectedProject?.id ?? null}
-      cwd={flow.workspaceCwd}
+      cwd={flow.workingDirectory}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}
       prompt={flow.prompt}

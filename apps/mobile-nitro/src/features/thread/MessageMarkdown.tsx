@@ -260,7 +260,7 @@ function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection
     .thread.projectId;
   return (
-    appAtomRegistry.get(environmentThreadDetails.worktreePathAtom(threadRef)) ??
+    appAtomRegistry.get(environmentThreadDetails.workingDirectoryAtom(threadRef)) ??
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
   );
@@ -562,15 +562,28 @@ function fileLinkPaths(
 
 /**
  * The latest turn that changed a file link's file, for Open diff. The review screen reads the
- * thread's own folder, so a link outside it offers none.
+ * thread's checkout, so a link outside it offers none. Links count from the shown thread's folder;
+ * one moved back to its project's folder has none, but the reply's own thread may still tell it.
  */
 function latestTurnChangingLinkedFile(
   paths: ReturnType<typeof fileLinkPaths>,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
+  threadRef: ScopedThreadRef,
+  diffRef: ScopedThreadRef,
 ) {
-  return paths?.relativePath == null
+  const path = paths?.relativePath ?? paths?.fullPath;
+  return path == null
     ? null
-    : findLatestTurnChangingFile(checkpoints, paths.relativePath);
+    : findLatestTurnChangingFile(
+        checkpoints,
+        path,
+        [threadRef, diffRef]
+          .map(
+            (ref) =>
+              appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
+          )
+          .find((thread) => thread?.workingDirectory !== undefined),
+      );
 }
 
 /**
@@ -584,6 +597,7 @@ function threadLinkMenusJson(
   directory: string | null,
   workspaceRoot: string | null,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
+  diffRef: ScopedThreadRef,
   resolve: MessageResolver,
 ): string {
   // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
@@ -611,7 +625,7 @@ function threadLinkMenusJson(
       target,
       paths && {
         ...paths,
-        changed: latestTurnChangingLinkedFile(paths, checkpoints) !== null,
+        changed: latestTurnChangingLinkedFile(paths, checkpoints, threadRef, diffRef) !== null,
       },
     );
     if (ids.length === 0) continue;
@@ -661,6 +675,8 @@ function runLinkMenuAction(
           environmentHomeDirectory(threadRef.environmentId),
         ),
         appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(diffRef)),
+        threadRef,
+        diffRef,
       );
       if (found !== null) openDiff(found.summary.checkpointTurnCount, found.path);
       return;
@@ -746,11 +762,11 @@ function runLinkMenuAction(
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const workingDirectory = useAtomValue(environmentThreadDetails.workingDirectoryAtom(threadRef));
   const project = useAtomValue(
     projectAtomOrNone(threadRef.environmentId, thread?.projection.thread.projectId),
   );
-  return worktreePath ?? project?.workspaceRoot ?? null;
+  return workingDirectory ?? project?.workspaceRoot ?? null;
 }
 
 function openImageInPreview(
@@ -1077,7 +1093,15 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
   const linkMenusJson = useMemo(() => {
     const links = hasLinkMenus
-      ? threadLinkMenusJson(text, threadRef, directory, workspaceRoot, checkpoints ?? [], m)
+      ? threadLinkMenusJson(
+          text,
+          threadRef,
+          directory,
+          workspaceRoot,
+          checkpoints ?? [],
+          diffRef,
+          m,
+        )
       : "";
     if (!videoLinks?.aliases.length) return links;
     // Default menus copy the rendered destination, even during streaming.
@@ -1089,7 +1113,17 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       items.push({ id: "share-video", label: m(msg("Share link")), icon: "square.and.arrow.up" });
     }
     return joinLinksJson(JSON.stringify(videoLinks.aliases.map((url) => ({ url, items }))), links);
-  }, [hasLinkMenus, text, videoLinks, threadRef, directory, workspaceRoot, checkpoints, m]);
+  }, [
+    hasLinkMenus,
+    text,
+    videoLinks,
+    threadRef,
+    directory,
+    workspaceRoot,
+    checkpoints,
+    diffRef,
+    m,
+  ]);
   const onLinkMenuAction = useCallback(
     (url: string, id: string) => {
       const target = videoLinks?.targets.get(url);

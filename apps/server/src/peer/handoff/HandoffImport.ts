@@ -22,6 +22,7 @@ import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { worktreeWorkingDirectory } from "../../workspace/worktreeWorkingDirectory.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffScratch from "./HandoffScratch.ts";
@@ -224,8 +225,17 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      const workingDirectory = yield* worktreeWorkingDirectory({
+        projectRoot: input.repoRoot,
+        worktreePath,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.onError(() => applied.undo),
+      );
       return {
         worktreePath,
+        workingDirectory,
         branch: applied.branch,
         undo: applied.undo,
         commit: cleanupPendingUpload,

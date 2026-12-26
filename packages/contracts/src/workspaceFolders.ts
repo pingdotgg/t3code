@@ -95,12 +95,16 @@ export type TaskFolder = typeof TaskFolder.Type;
 export const WorkspaceTaskFolderInput = Schema.Struct({
   /** A thread's `worktreePath`, or any path inside its task folder. */
   worktreePath: TrimmedNonEmptyString,
+  /** Also answers where a new thread of this project would work in that worktree. */
+  projectId: Schema.optional(ProjectId),
 });
 export type WorkspaceTaskFolderInput = typeof WorkspaceTaskFolderInput.Type;
 
 export const WorkspaceTaskFolderResult = Schema.Struct({
   /** Null for a thread whose worktree is a single checkout. */
   taskFolder: Schema.NullOr(TaskFolder),
+  /** For `projectId`: the thread's `workingDirectory`. Absent when that is the worktree itself. */
+  workingDirectory: Schema.optional(NonBlankString),
 });
 export type WorkspaceTaskFolderResult = typeof WorkspaceTaskFolderResult.Type;
 

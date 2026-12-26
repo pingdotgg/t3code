@@ -1,3 +1,4 @@
+import { threadWorkingDirectory } from "@t3tools/client-runtime/thread-working-directory";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -360,8 +361,7 @@ export function useThreadActionMenu(input: {
         }
         case "copy-path": {
           const workspacePath =
-            thread.worktreePath ??
-            projectCwd ??
+            threadWorkingDirectory(thread, projectCwd) ??
             readProjects().find(
               (candidate) =>
                 candidate.environmentId === thread.environmentId &&

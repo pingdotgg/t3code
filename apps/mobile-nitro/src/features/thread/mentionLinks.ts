@@ -54,7 +54,7 @@ const threadSkillsAtom = Atom.family((key: string) => {
     );
     if (provider === undefined) return NO_SKILLS;
     const cwd =
-      get(environmentThreadDetails.worktreePathAtom(ref)) ??
+      get(environmentThreadDetails.workingDirectoryAtom(ref)) ??
       get(projectAtomOrNone(environmentId, shell?.projectId))?.workspaceRoot;
     const skills = resolveProviderMentionSkillsForCwd(
       provider,

@@ -117,6 +117,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -5777,6 +5778,56 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a chosen folder is used exactly, also when it holds the project's subfolder", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-exact-move-" }),
+      );
+      for (const folder of ["repo/.git", "repo/src", "worktree/src", "replacement/src"]) {
+        yield* fileSystem.makeDirectory(`${root}/${folder}`, { recursive: true });
+      }
+      const projectId = ProjectId.make("exact-move-project");
+      yield* projects.create({
+        commandId: CommandId.make("exact-move-project"),
+        projectId,
+        title: "Subfolder",
+        workspaceRoot: `${root}/repo/src`,
+      });
+      const threadId = ThreadId.make("exact-move");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("exact-move-create"),
+        threadId,
+        projectId,
+        title: "Exact move",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: `${root}/worktree`,
+      });
+      const agentCwd = Effect.gen(function* () {
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        return (yield* policy.resolve({ thread, modelSelection })).cwd;
+      });
+      assert.equal(yield* agentCwd, `${root}/worktree/src`);
+
+      yield* fileSystem.remove(`${root}/worktree`, { recursive: true });
+      yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "directory", path: `${root}/replacement` },
+      });
+      assert.equal(yield* agentCwd, `${root}/replacement`);
     }).pipe(Effect.scoped),
   );
 

@@ -35,8 +35,13 @@ export function projectScriptCwd(input: {
     cwd: string;
   };
   worktreePath?: string | null;
+  /** Where the thread works inside that worktree, when not at its root. */
+  workingDirectory?: string | null | undefined;
+  /** A setup or settle script starts at the worktree's root, as when it runs by itself. */
+  script?: Pick<ProjectScript, "runOnWorktreeCreate" | "runOnSettle">;
 }): string {
-  return input.worktreePath ?? input.project.cwd;
+  const runsByItself = input.script?.runOnWorktreeCreate || input.script?.runOnSettle;
+  return (runsByItself ? null : input.workingDirectory) ?? input.worktreePath ?? input.project.cwd;
 }
 
 export function projectScriptRuntimeEnv(

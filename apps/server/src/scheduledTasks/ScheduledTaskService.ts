@@ -52,10 +52,12 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
+import * as FileSystem from "effect/FileSystem";
 import * as Duration from "effect/Duration";
 import * as Metric from "effect/Metric";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -86,6 +88,11 @@ import {
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { MAX_OVERDUE_ARM_MS } from "../orchestration-v2/usageLimitRecovery.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import {
+  existingWorktreeWorkingDirectory,
+  threadWorktreeDirectory,
+} from "../workspace/worktreeWorkingDirectory.ts";
 import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
@@ -594,6 +601,9 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const files = yield* Effect.context<
+      FileSystem.FileSystem | Path.Path | TaskFolderStore.TaskFolderStore
+    >();
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -1476,7 +1486,16 @@ export const layer = Layer.effect(
           : task.workspaceStrategy.type === "existing_worktree"
             ? task.workspaceStrategy.worktreePath
             : null;
-      const cwd = worktreePath ?? root;
+      const workingDirectory =
+        thread !== null
+          ? yield* threadWorktreeDirectory(thread).pipe(Effect.provide(files))
+          : worktreePath === null || root === undefined
+            ? undefined
+            : yield* existingWorktreeWorkingDirectory({ projectRoot: root, worktreePath }).pipe(
+                Effect.provide(files),
+                Effect.orElseSucceed(() => undefined),
+              );
+      const cwd = workingDirectory ?? worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
       const shell = (yield* HostProcess.isWindows) ? "cmd.exe" : "/bin/sh";
       const runIn = (folder: string) =>

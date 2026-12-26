@@ -52,6 +52,7 @@ import {
   getProjectionArrayReplacementIndex,
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
+import { threadWorkingDirectory } from "../threadWorkingDirectory.ts";
 
 const NO_FORK = Atom.make(null);
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
@@ -1073,6 +1074,14 @@ export function createEnvironmentThreadDetailAtoms<E>(
         Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread.worktreePath ?? null,
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-worktree:${key}`)),
   );
+  const workingDirectoryAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) =>
+      threadWorkingDirectory(
+        Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread,
+        null,
+      ),
+    ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-working-directory:${key}`)),
+  );
   const pendingRequestsAtomFamily = stateFamily(
     "environment-thread-pending-requests",
     makePendingRequestsSelector,
@@ -1121,6 +1130,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
 
   return {
     worktreePathAtom: (ref: ScopedThreadRef) => worktreePathAtomFamily(threadKey(ref)),
+    /** Where a thread in a worktree works; null in its project folder. */
+    workingDirectoryAtom: (ref: ScopedThreadRef) => workingDirectoryAtomFamily(threadKey(ref)),
     workspaceMutationIdAtom: (ref: ScopedThreadRef) =>
       workspaceMutationIdAtomFamily(threadKey(ref)),
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
