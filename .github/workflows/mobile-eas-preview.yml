@@ -47,7 +47,7 @@ jobs:
         if: steps.expo-token.outputs.present == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       # The steps below run dependency and build scripts; they get no token.
       - name: Drop checkout credentials
@@ -106,7 +106,8 @@ jobs:
           echo "fingerprint=$hash" >> "$GITHUB_OUTPUT"
           tag="mobile-ios-preview-build/$hash"
           link=""
-          if git fetch --quiet origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null; then
+          # Without --depth the tag's commit brings the full history into this shallow checkout.
+          if git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null; then
             link="$(git tag -l --format='%(contents)' "$tag" | node "$GITHUB_WORKSPACE/.github/scripts/mobile-ios-preview-record.cjs" read)"
           fi
           if [ -z "$link" ]; then
@@ -168,7 +169,7 @@ jobs:
         if: steps.expo-token.outputs.present == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       # The steps below run dependency and build scripts; they get no token.
       - name: Drop checkout credentials
@@ -227,7 +228,7 @@ jobs:
           echo "fingerprint=$hash" >> "$GITHUB_OUTPUT"
           tag="mobile-android-preview-build/$hash"
           link=""
-          if git fetch --quiet origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null; then
+          if git fetch --quiet --depth=1 origin "refs/tags/$tag:refs/tags/$tag" 2>/dev/null; then
             link="$(git tag -l --format='%(contents:subject)' "$tag")"
           else
             # A client EAS built before this job existed; expired ones are gone.
