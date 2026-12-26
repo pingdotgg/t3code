@@ -1,6 +1,10 @@
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, type ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -37,6 +41,26 @@ describe("Spec: Provider turn startup", () => {
         Story.runs(thread, ["interrupted", "running"]),
       );
     },
+  );
+
+  it.effect("resends a message that failed on a missing workspace once the thread moves", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-moved-" });
+      const thread = Thread.ref("missing-workspace");
+      yield* story(
+        Story.when(Thread.create(thread, { worktreePath: `${cwd}/removed` })),
+        Story.when(Thread.send(thread, "Original request")),
+        Story.runs(thread, ["failed"]),
+
+        Story.when(Thread.updateMetadata(thread, { worktreePath: cwd })),
+        Story.when(Thread.continue(thread)),
+        Story.call(Provider.startTurn, { threadId: thread, text: /Original request$/, cwd }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.runs(thread, ["failed", "running"]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("gives actionable guidance when native resume needs a new message", () => {
@@ -274,7 +298,165 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
     assert.equal(turnItems.findLast((item) => item.type === "error")?.title, title);
   });
 
+NodeV8.setFlagsFromString("--expose-gc");
+const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
+
 describe("Regressions: Provider turn startup", () => {
+  it.effect("a turn started after a provider switch lets go of earlier handoffs", () => {
+    const thread = Thread.ref("switch-back-release");
+    const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+    const claudeModel = {
+      instanceId: ProviderInstanceId.make("claude"),
+      model: "claude-sonnet-4-6",
+    };
+    let loaded: ReadonlyArray<WeakRef<object>> = [];
+    let loadedEveryRun = false;
+    const switchStory = Story.make({
+      name: "switch-back-release",
+      defaultModel: codexModel,
+      providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (threadId, runId) =>
+          store.getTurnStartContext(threadId, runId).pipe(
+            Effect.tap((context) =>
+              Effect.sync(() => {
+                loadedEveryRun = !context.omittedCompletedRuns;
+                loaded = context.contextHandoffs
+                  .filter((handoff) => handoff.delivery !== undefined)
+                  .map((handoff) => new WeakRef(handoff));
+              }),
+            ),
+          ),
+      }),
+    });
+    const { codex, claude } = switchStory.providers;
+    return switchStory(
+      Story.runningTurn(thread, "First request"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.switchProvider(thread, claudeModel)),
+      Story.when(Thread.send(thread, "Second request")),
+      Story.call(codex.unloadThread, { threadId: thread }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(thread, /Second request/, { provider: claude, model: claudeModel.model }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.switchProvider(thread, codexModel)),
+      Story.when(Thread.send(thread, "Third request")),
+      Story.call(claude.unloadThread, { threadId: thread }),
+      Story.succeed(claude.unloadThread),
+      Story.turnStarts(thread, /Third request/, { provider: codex, model: codexModel.model }),
+      Story.projection(thread, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "running");
+        // Only a start that loads every run can reuse the loaded context for its run records.
+        assert.isTrue(loadedEveryRun);
+        assert.lengthOf(loaded, 1);
+        collectGarbage();
+        assert.isUndefined(loaded[0]?.deref());
+      }),
+    );
+  });
+
+  it.effect.each([
+    { carriesOver: "nothing", recovers: false },
+    { carriesOver: "a turn run here", recovers: true },
+  ] as const)(
+    "[#64835] an import with $carriesOver to carry over, whose load fails, moves to a fresh session: $recovers",
+    ({ recovers }) => {
+      const thread = Thread.ref("imported-session");
+      const ref = {
+        driver: ProviderDriverKind.make("codex"),
+        nativeId: "original",
+        strength: "strong",
+      } as const;
+      const resume = [
+        Story.call(Provider.resumeThread, { threadId: thread, nativeThreadId: ref.nativeId }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ driver, providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerThreadId,
+              providerSessionId: ProviderSessionId.make("import"),
+            }),
+        ),
+      ];
+      return Story.make({
+        name: "imported-session",
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.when(Thread.create(thread, { importedNativeThread: { ref } })),
+        ...(recovers
+          ? [
+              Story.when(Thread.send(thread, "Earlier constraints")),
+              Story.call(Provider.resumeThread, { threadId: thread }),
+              Story.succeed(Provider.resumeThread),
+              Story.turnStarts(thread, "Earlier constraints"),
+              Story.emit(Provider.turnCompleted(thread)),
+              Story.emit(Provider.streamEnded(thread)),
+            ]
+          : []),
+        Story.when(Thread.send(thread, "Continue here")),
+        resume,
+        recovers
+          ? Story.turnStarts(thread, /Earlier constraints[\s\S]*Continue here/)
+          : [
+              ...retryDelays.flatMap((delay) => [Story.advance(delay), ...resume]),
+              Story.runs(thread, ["failed"]),
+              Story.projection(thread, ({ providerThreads }) => {
+                assert.deepEqual(
+                  providerThreads.map((item) => [item.status, item.nativeThreadRef]),
+                  [["not_loaded", ref]],
+                );
+              }),
+            ],
+      );
+    },
+  );
+
+  it.effect(
+    "[#59997] a failed native resume restores prompts before the latest completed run",
+    () => {
+      const parent = Thread.ref("resume-source");
+      const thread = Thread.ref("resume-older-prompts");
+      return Story.make({
+        name: "resume-older-prompts",
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.runningTurn(parent, "Original constraints"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, thread)),
+        Story.when(Thread.send(thread, "Keep the first decision")),
+        Story.call(Provider.forkThread, { threadId: thread }),
+        Story.succeed(Provider.forkThread),
+        Story.turnStarts(thread, "Keep the first decision"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "Keep the second decision")),
+        Story.turnStarts(thread, "Keep the second decision"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.streamEnded(thread)),
+        Story.when(Thread.send(thread, "Continue here")),
+        Story.call(Provider.resumeThread, { threadId: thread }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ driver, providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerThreadId,
+              providerSessionId: ProviderSessionId.make("missing"),
+            }),
+        ),
+        Story.turnStarts(
+          thread,
+          /Keep the first decision[\s\S]*Keep the second decision[\s\S]*Continue here/,
+        ),
+        Story.projection(thread, ({ contextHandoffs }) => {
+          assert.equal(contextHandoffs.at(-1)?.strategy, "full_thread_summary");
+          assert.deepEqual(contextHandoffs.at(-1)?.coveredRunOrdinals, { from: 1, to: 2 });
+        }),
+      );
+    },
+  );
+
   it.effect(
     "[#16367] fails immediately without retrying when opening a session requires sign-in",
     () => {
@@ -350,6 +532,27 @@ describe("Regressions: Provider turn startup", () => {
     );
   });
 
+  it.effect("[#63941] two Stops during the start keep the native session", () => {
+    const thread = Thread.ref("stopped-twice-during-start");
+    const stoppedStart = (text: string) => [
+      Story.when(Thread.send(thread, text)),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      Story.when(Thread.stop(thread)),
+    ];
+    return Story.make({ name: "stopped-twice-during-start" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      ...stoppedStart("First stopped"),
+      ...stoppedStart("Second stopped"),
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.turnStarts(thread, /Continue here$/),
+      Story.projection(thread, ({ providerThreads, turnItems }) => {
+        assert.equal(providerThreads[0]?.nativeThreadRef?.nativeId, `native:codex:${thread}`);
+        assert.isFalse(turnItems.some((item) => item.type === "handoff"));
+      }),
+    );
+  });
+
   // Codex keeps a rejected input in its native thread, so every later turn on it fails too.
   it.effect.each([
     {
@@ -363,6 +566,18 @@ describe("Regressions: Provider turn startup", () => {
       message:
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
     },
+    {
+      name: "[#61812] audio data URL too long",
+      code: "other",
+      message:
+        '{"type":"error","status":400,"error":{"message":"Invalid \'input[6].content[2].audio_url\': string too long. Expected a string with maximum length 52428800, but got a string with length 52437814 instead.","type":"invalid_request_error","param":"input[6].content[2].audio_url","code":"string_above_max_length"}}',
+    },
+    {
+      name: "audio input not supported by the model",
+      code: "other",
+      message:
+        '{"error":{"code":"invalid_value","message":"Audio input is not supported by this model.","param":"input","type":"invalid_request_error"}}',
+    },
   ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
     const thread = Thread.ref("rejected-native-input");
     return Story.make({ name: "rejected-native-input" })(
@@ -374,13 +589,38 @@ describe("Regressions: Provider turn startup", () => {
       Story.runs(thread, ["completed", "failed"]),
 
       Story.when(Thread.send(thread, "Text only follow-up")),
+      Story.turnStarts(thread, /Text only follow-up$/),
       Story.projection(thread, ({ providerThreads }) => {
-        assert.equal(
-          providerThreads[0]?.status,
-          "error",
+        assert.match(
+          providerThreads[0]?.nativeThreadRef?.nativeId ?? "",
+          new RegExp(`^native:codex:${thread}:fresh-\\d+$`),
           "the follow-up must leave the native thread that holds the rejected input",
         );
       }),
+    );
+  });
+
+  it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
+    const thread = Thread.ref("inter-thread-receiver");
+    const body = `MARKER_UPDATE_BODY ${"recognizable update text ".repeat(80)}`;
+    return Story.make({
+      name: "inter-thread-receiver",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, body, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("inter-thread-sender"),
+        }),
+      ),
+      // Codex keeps every user message verbatim across compactions, so the body must not be one.
+      Story.turnStarts(
+        thread,
+        /^(?![\s\S]*MARKER_UPDATE_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+      ),
     );
   });
 });

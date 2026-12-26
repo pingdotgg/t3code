@@ -1,13 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderReplayEntry, type ProviderReplayTranscript } from "@t3tools/contracts";
+import {
+  ProviderReplayEntry,
+  type ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { OpenCodeAdapterDriver, OpenCodeDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeAdapterDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeDriver } from "@t3tools/provider-opencode/server/driver";
 import * as OpenCodeRuntime from "@t3tools/provider-opencode/server/OpenCodeRuntime";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -133,6 +137,7 @@ function materializeMessageIds(value: unknown, messageIds: ReadonlyMap<string, s
 export class OpenCodeReplayController {
   private cursor = 0;
   exited = false;
+  exits = 0;
 
   get finished(): boolean {
     return this.cursor >= this.transcript.entries.length;
@@ -146,8 +151,18 @@ export class OpenCodeReplayController {
     this.transcript = transcript;
   }
 
-  async expectOutbound(actual: unknown): Promise<void> {
+  async expectOutbound(
+    actual: unknown,
+    options?: { readonly waitForInbound?: boolean },
+  ): Promise<void> {
     try {
+      if (options?.waitForInbound === true) {
+        while (this.transcript.entries[this.cursor]?.type === "emit_inbound") {
+          this.throwFailure();
+          await this.changed();
+        }
+        this.throwFailure();
+      }
       const entry = this.transcript.entries[this.cursor];
       const expectedFrame = entry?.type === "expect_outbound" ? frameRecord(entry.frame) : null;
       const actualFrame = frameRecord(actual);
@@ -268,6 +283,7 @@ export class OpenCodeReplayController {
         this.advance();
         if (entry.status === "success") {
           this.exited = true;
+          this.exits += 1;
           return;
         }
         const mismatch = new OpenCodeReplayMismatchError({
@@ -402,7 +418,7 @@ function layerOpenCodeReplayRuntime(transcript: OpenCodeSdkReplayTranscript) {
               detail: "OpenCode replay does not execute commands.",
             }),
           ),
-        createOpenCodeSdkClient: () => client,
+        createOpenCodeSdkClient: () => Effect.succeed(client),
         loadOpenCodeInventory: () =>
           Effect.fail(
             new OpenCodeRuntime.OpenCodeRuntimeError({

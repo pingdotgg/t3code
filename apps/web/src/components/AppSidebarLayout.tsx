@@ -1,4 +1,4 @@
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -33,6 +33,7 @@ import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
+import { readPagePanelRef } from "../state/pagePanel";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
@@ -85,7 +86,7 @@ function readViewportWidth(): number {
 let windowFullscreenSnapshot: boolean | null = null;
 
 function macosDesktopBridge() {
-  if (!isElectron || !isMacPlatform(navigator.platform)) return null;
+  if (!isMacPlatform(navigator.platform)) return null;
   return window.desktopBridge ?? null;
 }
 
@@ -139,7 +140,10 @@ function isKeybindingCaptureTarget(event: KeyboardEvent) {
 
 function readRoutePanelsOpen(router: AnyRouter) {
   const routeThreadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-  if (!routeThreadRef) return { terminalOpen: false, previewOpen: false, rightPanelOpen: false };
+  if (!routeThreadRef) {
+    const rightPanelOpen = isRightPanelOpen(readPagePanelRef(router.state.location.pathname));
+    return { terminalOpen: false, previewOpen: false, rightPanelOpen };
+  }
   return {
     terminalOpen: selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
@@ -360,6 +364,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
+  // Wrapped fills the window under the dialogs, where this control would sit on top of it.
+  const wrappedOpen = useLocation({ select: (location) => location.pathname === "/wrapped" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
@@ -430,7 +436,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       ref={appShellCommandsRef}
       className={cn(
         "pointer-events-none fixed left-[var(--workspace-controls-left)] top-[var(--workspace-controls-top)] z-50 flex h-[var(--workspace-topbar-height)] items-center",
-        mobileSidebarSheetMounted && "hidden",
+        (mobileSidebarSheetMounted || wrappedOpen) && "hidden",
       )}
       data-sidebar-control=""
     >
@@ -466,7 +472,6 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -481,7 +486,7 @@ export function AppSidebarLayout({
     panelAnimationsActive,
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
-  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+  const isMacosDesktop = macosDesktopBridge() !== null;
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -511,12 +516,16 @@ export function AppSidebarLayout({
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
   } as CSSProperties;
+  const threadsLabel = gt`Threads`;
+  const sidebarArea = workspaceAreaProps("sidebar", 0, threadsLabel);
+  const threadSidebar = <ThreadSidebar routeReveal={sidebarRouteReveal} />;
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        data-window-fullscreen={isWindowFullscreen ? "" : undefined}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
@@ -529,7 +538,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={gt`Threads`}
+              aria-label={threadsLabel}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,
@@ -542,7 +551,7 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              {threadSidebar}
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

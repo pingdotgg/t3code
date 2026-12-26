@@ -1,6 +1,6 @@
 import { act, render, type Screen } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
-import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type StorageCleanupReport } from "@t3tools/contracts/settings";
 import { type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -154,6 +154,26 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
   await expect.element(daysInput(screen)).toHaveFocus();
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+});
+
+it("saves an untouched first age when focus leaves the row, not when the window loses focus", async () => {
+  setup();
+  await using screen = await render(panel());
+  await userEvent.click(ruleSwitch(screen));
+  await expect.element(daysInput(screen)).toHaveFocus();
+
+  // The browser sends this while the field stays the document's active element.
+  await act(() =>
+    daysInput(screen)
+      .element()
+      .dispatchEvent(new FocusEvent("focusout", { bubbles: true })),
+  );
+  await expect.element(ruleSwitch(screen)).toBeChecked();
+  expect(state.update).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  expect(saves()).toEqual([{ browserArtifactsAfterDays: 8 }]);
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 

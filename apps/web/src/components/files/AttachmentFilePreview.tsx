@@ -3,13 +3,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
+import { downloadWithRetry, readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import {
+  type FilePreviewDecodeError,
+  isFilePreviewDecodeError,
   filePreviewKind,
   officePreviewKind,
   FILE_TEXT_PREVIEW_MAX_BYTES,
@@ -49,6 +53,7 @@ import { cn } from "~/lib/utils";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
 import { BinaryFilePreview } from "./BinaryFilePreview";
+import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
@@ -146,6 +151,7 @@ export function AttachmentFilePreview(props: {
    * renders its actions into this element. `null` while the host's slot is mounting.
    */
   actionsTarget?: HTMLElement | null | undefined;
+  hideSave?: boolean | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
@@ -225,14 +231,22 @@ export function AttachmentFilePreview(props: {
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
+  const [reconnects, setReconnects] = useState(0);
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
   const [revision, setRevision] = useState(0);
   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [contentError, setContentError] = useState<string | null>(null);
+  const [contentError, setContentError] = useState<string | FilePreviewDecodeError | null>(null);
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
+  /** The request that `remoteUrl` answers. */
+  const openRequest = useRef<string | null>(null);
+  /** The URL whose bytes a viewer that downloads for itself has read. */
+  const loadedViewerUrl = useRef<string | null>(null);
+  /** A large text's download is tried once more by itself, as `downloadWithRetry` does for others. */
+  const retriedDownload = useRef(false);
+  const reauthorize = useEffectEvent(() => refresh());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
@@ -258,33 +272,6 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
   }, [props.file, props.name, revision]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
-  useEffect(() => {
-    if (props.file) return;
-    let cancelled = false;
-    // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL and error.
-    setRemoteUrl(null);
-    setError(null);
-    void refresh()
-      .then((url) => {
-        if (cancelled) return;
-        if (!url)
-          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
-        authorizedAt.current = Date.now();
-        setRemoteUrl(url);
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled)
-          setError(
-            thrownErrorMessage(cause, readMessages()) ??
-              readMessages()(msg("The attachment is unavailable.")),
-          );
-      });
-    return () => {
-      cancelled = true;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
-  }, [props.file, refresh, revision]);
   const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
   const streamsText =
     kind === "text" &&
@@ -302,7 +289,7 @@ export function AttachmentFilePreview(props: {
     const file = props.file;
     void (async () => {
       if (!file && Date.now() - authorizedAt.current > STALE_URL_MS) {
-        const target = await refresh();
+        const target = await reauthorize();
         if (controller.signal.aborted) return;
         if (!target)
           throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
@@ -312,27 +299,83 @@ export function AttachmentFilePreview(props: {
           return;
         }
       }
-      const response = file
-        ? { ok: true, body: file.stream() }
-        : await fetch(url, {
-            signal: controller.signal,
-            ...(props.sizeBytes > 0
-              ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
-              : {}),
-            cache: revision === 0 ? "default" : "reload",
-          });
-      const result = await readFilePreviewResponse(response, controller.signal);
+      const { signal } = controller;
+      const result = file
+        ? await readFilePreviewResponse({ ok: true, body: file.stream() }, signal)
+        : await downloadWithRetry(
+            async (_, isRetry) =>
+              readFilePreviewResponse(
+                await fetch(url, {
+                  signal,
+                  ...(props.sizeBytes > 0
+                    ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
+                    : {}),
+                  cache: revision === 0 && !isRetry ? "default" : "reload",
+                }),
+                signal,
+              ),
+            { signal },
+          );
       if (!controller.signal.aborted) setContent(result);
     })().catch((cause: unknown) => {
       if (!controller.signal.aborted)
         setContentError(
-          thrownErrorMessage(cause, readMessages()) ??
-            readMessages()(msg("Could not load this file.")),
+          isFilePreviewDecodeError(cause)
+            ? cause
+            : (thrownErrorMessage(cause, readMessages()) ??
+                readMessages()(msg("Could not load this file."))),
         );
     });
     return () => controller.abort();
-  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
-  const failure = error ?? (needsText ? contentError : null);
+  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file]);
+  const unsupported = needsText && typeof contentError === "object" ? contentError : null;
+  const failure = error ?? (needsText && typeof contentError === "string" ? contentError : null);
+  const isLoaded = useEffectEvent(
+    () =>
+      failure === null &&
+      (needsText && !streamsText
+        ? content !== null || unsupported !== null
+        : loadedViewerUrl.current === url || ["image", "audio", "video"].includes(kind)),
+  );
+  const request = JSON.stringify([props.asset?.environmentId, resource, revision]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
+  useEffect(() => {
+    if (props.file) return;
+    // Losing or regaining the connection changes `refresh`, not the file: what is open stays, and
+    // reconnecting loads again only what has not finished. That includes every HTML file, as only
+    // an HTML render tells when it is complete.
+    const isOpen = openRequest.current === request;
+    if (isOpen && isLoaded()) return;
+    let cancelled = false;
+    if (!isOpen) {
+      openRequest.current = null;
+      setRemoteUrl(null);
+      setError(null);
+    }
+    void refresh()
+      .then((next) => {
+        if (cancelled) return;
+        if (!next) {
+          if (isOpen) return;
+          throw new Error(readMessages()(msg("Reconnect to the environment and try again.")));
+        }
+        authorizedAt.current = Date.now();
+        openRequest.current = request;
+        setError(null);
+        setRemoteUrl(next);
+        if (isOpen) setReconnects((value) => value + 1);
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled && !isOpen)
+          setError(
+            thrownErrorMessage(cause, readMessages()) ??
+              readMessages()(msg("The attachment is unavailable.")),
+          );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [props.file, refresh, request]);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
@@ -383,6 +426,10 @@ export function AttachmentFilePreview(props: {
   const extension =
     dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
 
+  const handleViewerLoad = () => {
+    loadedViewerUrl.current = url;
+  };
+
   const body = failure ? (
     <FileSurfaceFailure
       message={failure}
@@ -400,12 +447,18 @@ export function AttachmentFilePreview(props: {
         sizeBytes={props.sizeBytes}
         isLocalFile={isLocalFile}
         onRetry={() => setRevision((value) => value + 1)}
+        onLoad={handleViewerLoad}
+        onDownloadError={() => {
+          if (retriedDownload.current) return;
+          retriedDownload.current = true;
+          setRevision((value) => value + 1);
+        }}
         delimiter={rendered ? delimiter : null}
         copyContents={copyContents}
         wordWrap={wordWrap}
       />
     </Suspense>
-  ) : !url || (needsText && !content) ? (
+  ) : !url || (needsText && !content && !unsupported) ? (
     <FileSurfaceLoading />
   ) : needsText && content ? (
     delimiter && rendered ? (
@@ -446,10 +499,11 @@ export function AttachmentFilePreview(props: {
       kind={kind}
       isLocalFile={isLocalFile}
       onRetry={() => setRevision((value) => value + 1)}
+      onLoad={handleViewerLoad}
     />
   ) : kind === "font" ? (
     <Suspense fallback={<FileSurfaceLoading />}>
-      <FontFilePreview src={url} name={props.name} />
+      <FontFilePreview src={url} name={props.name} onLoad={handleViewerLoad} />
     </Suspense>
   ) : officeKind ? (
     <Suspense fallback={<FileSurfaceLoading />}>
@@ -459,9 +513,10 @@ export function AttachmentFilePreview(props: {
         kind={officeKind}
         sizeBytes={props.sizeBytes}
         isLocalFile={isLocalFile}
+        onLoad={handleViewerLoad}
       />
     </Suspense>
-  ) : kind === "pdf" || kind === "html" ? (
+  ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
       src={url}
       title={props.name}
@@ -469,6 +524,10 @@ export function AttachmentFilePreview(props: {
       isLocalFile={isLocalFile}
       htmlRender={props.htmlRender === true}
       threadRef={props.threadRef}
+      // The page that loads after a reconnect replaces the open one once it is ready.
+      documentId={kind === "html" ? props.name : undefined}
+      reconnects={reconnects}
+      onComplete={handleViewerLoad}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
       // A draft keeps its Blob key after upload, so finishing the upload does not reload the PDF.
       documentKey={
@@ -510,7 +569,9 @@ export function AttachmentFilePreview(props: {
         <T>No preview for this file</T>
       </p>
       <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
-        {extension ? (
+        {unsupported ? (
+          previewFailureText(unsupported, messages)
+        ) : extension ? (
           <T>
             Save it to open in an app that supports <Var>{extension}</Var> files.
           </T>
@@ -612,7 +673,7 @@ export function AttachmentFilePreview(props: {
           <FolderOpenIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {url ? (
+      {url && !props.hideSave ? (
         <FileSurfaceAction
           label={saving ? gt`Preparing file…` : gt`Save file`}
           disabled={saving}

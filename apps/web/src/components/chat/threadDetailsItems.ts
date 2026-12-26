@@ -1,4 +1,4 @@
-import type { ClientSettings } from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import { arrayMove } from "@dnd-kit/sortable";
 import { msg } from "gt-react";
 
@@ -9,7 +9,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "openIn", label: msg("Open in editor"), defaultVisible: true },
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
-  { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
+  { id: "gitActions", label: msg("Git actions"), defaultVisible: false },
   { id: "repositories", label: msg("Repositories"), defaultVisible: true },
   {
     id: "changes",

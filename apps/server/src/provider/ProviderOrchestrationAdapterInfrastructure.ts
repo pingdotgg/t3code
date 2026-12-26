@@ -3,8 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as ClaudeAdapterSupport from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import * as CodexAdapterSupport from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
 import type * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
 import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/CursorAgentSdkProcessRunner";
@@ -14,8 +14,8 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export type ProviderOrchestrationAdapterInfrastructure =
-  | ClaudeAdapter.ClaudeAgentSdkQueryRunner
-  | CodexAdapter.CodexAppServerClientFactory
+  | ClaudeAdapterSupport.ClaudeAgentSdkQueryRunner
+  | CodexAdapterSupport.CodexAppServerClientFactory
   | CursorAgentSdk.CursorAgentSdkRunner
   | CursorSdk.CursorSdk
   | IdAllocator.IdAllocatorV2;
@@ -26,7 +26,7 @@ export const layerIdAllocator = Layer.unwrap(
     const sql = yield* SqlClient.SqlClient;
     const rows = yield* sql<{ readonly threadId: string }>`
       SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
-      WHERE thread_id LIKE 'thread:provider:%'
+      WHERE thread_id GLOB 'thread:provider:*'
     `.pipe(
       Effect.catch((cause) =>
         Effect.logWarning("orchestration-v2.legacy-subagent-thread-ids-unavailable", {
@@ -60,8 +60,8 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
 
 /** Reuse the continuation worker's exact layer reference so memoization shares one queue. */
 export const layer = Layer.mergeAll(
-  ClaudeAdapter.layerQueryRunner,
-  CodexAdapter.layerAppServerClientFactory,
+  ClaudeAdapterSupport.layerQueryRunner,
+  CodexAdapterSupport.layerAppServerClientFactory,
   Layer.unwrap(
     Effect.gen(function* () {
       const path = yield* Path.Path;

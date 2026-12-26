@@ -1,11 +1,10 @@
-import {
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadDetailSnapshot,
-  type ServerConfig,
-  type ThreadId,
-  type VcsListRefsResult,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ThreadDetailSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -61,6 +60,10 @@ export class ConnectionTargetStore extends Context.Service<
     /** Environments removed on this device and not registered again since. */
     readonly listRemoved: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
     readonly listPinned: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    readonly listLastConnectedRoutes: Effect.Effect<
+      ReadonlyMap<EnvironmentId, string>,
+      ConnectionPersistenceError
+    >;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionTargetStore") {}
 
@@ -95,6 +98,10 @@ export class ConnectionRegistrationStore extends Context.Service<
       environmentId: EnvironmentId,
       pinned: boolean,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    readonly setLastConnectedRoute: (
+      environmentId: EnvironmentId,
+      routeId: string | null,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionRegistrationStore") {}
 
@@ -121,6 +128,16 @@ export class EnvironmentCacheStore extends Context.Service<
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ThreadDetailSnapshot,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /**
+     * Saves a copy fetched for a thread this client holds no state for. It writes only while
+     * `wanted()` holds and the stored copy is absent, has a lower sequence, or has another
+     * `eventLogId`, all checked at the write, and never removes a copy. Returns whether it wrote.
+     */
+    readonly saveThreadIfNewer: (
+      environmentId: EnvironmentId,
+      snapshot: OrchestrationV2ThreadDetailSnapshot,
+      wanted: () => boolean,
+    ) => Effect.Effect<boolean, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,

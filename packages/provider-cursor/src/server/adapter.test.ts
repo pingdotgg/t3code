@@ -8,17 +8,22 @@ import {
   CheckpointId,
   EnvironmentId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2ProviderTurn,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2ProviderTurn,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -31,25 +36,28 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
 import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
+import { loadCursorSqlite } from "./sdk.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
-// The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs.
-const cursorBackendUrl = await vi.hoisted(async () => {
-  const NodeNet = await import("node:net");
-  const probe = NodeNet.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  const url = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
-  process.env.CURSOR_BACKEND_URL = url;
-  return url;
+// The SDK reads CURSOR_BACKEND_URL once when it loads, before any test body runs. The server
+// stays bound for the whole file: a released port can be taken by another test process.
+const cursorBackendServer = await vi.hoisted(async () => {
+  const NodeHttp = await import("node:http");
+  const server = NodeHttp.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server.unref();
+  const address = server.address();
+  process.env.CURSOR_BACKEND_URL = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+  return server;
 });
 
 type ToolCallPayload = Extract<
@@ -77,7 +85,7 @@ const toolOk = (callId: string, type: string, args: Record<string, unknown>, val
     result: { status: "success", value },
   } as ToolCallPayload);
 
-const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: string) =>
+const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: unknown) =>
   toolDelta("tool-call-completed", callId, {
     type,
     args,
@@ -382,6 +390,119 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("[#62637] stops a run that keeps repeating its answer without turn-ended", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            // Cursor's SDK resumes from its checkpoint whenever the stream drops before turn-ended,
+            // so each pass is a new step with no tool, prompt or steer behind it.
+            wait: Effect.gen(function* () {
+              for (let stepId = 0; stepId < 10 && !cancelled; stepId++) {
+                yield* emitDelta({ type: "step-started", stepId });
+                yield* emitDelta({ type: "text-delta", text: "The work is done." });
+                yield* emitDelta({ type: "step-completed", stepId, stepDurationMs: 1 });
+              }
+              return cursorRunResult(cancelled ? "cancelled" : "finished", { id: runId });
+            }),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.isTrue(cancelled, "the run repeated its answer until the SDK gave up");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("[#65694] lets a run continue past consecutive server-side tool steps", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            // Cursor runs web search and fetch on its side: it lists the requests but sends no
+            // tool-call updates for them.
+            wait: Effect.gen(function* () {
+              for (const [stepId, callCount] of [8, 8, 0].entries()) {
+                yield* emitDelta({ type: "step-started", stepId });
+                yield* emitDelta({ type: "text-delta", text: "Checking sources." });
+                yield* emitDelta({ type: "tool-requests-listed", callCount });
+                yield* emitDelta({ type: "step-completed", stepId, stepDurationMs: 1 });
+              }
+              yield* emitDelta({ type: "turn-ended" });
+              return cursorRunResult(cancelled ? "cancelled" : "finished", { id: runId });
+            }),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.isFalse(cancelled, "the run was cancelled while it was still using web tools");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("lets a run continue past its answer after turn-ended, a tool call or a steer", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const answered = yield* Deferred.make<void>();
+      const steered = yield* Deferred.make<void>();
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) => {
+          let stepId = 0;
+          const answerTwice = Effect.gen(function* () {
+            for (let pass = 0; pass < 2; pass++) {
+              yield* emitDelta({ type: "step-started", stepId });
+              yield* emitDelta({ type: "text-delta", text: "The work is done." });
+              yield* emitDelta({ type: "step-completed", stepId: stepId++, stepDurationMs: 1 });
+            }
+          });
+          const call = {
+            callId: "read",
+            modelCallId: "model-call",
+            toolCall: { type: "read" as const, args: { path: "a.ts" } },
+          };
+          return Effect.succeed({
+            agentId,
+            runId,
+            wait: Effect.gen(function* () {
+              yield* answerTwice;
+              yield* emitDelta({ type: "turn-ended" });
+              yield* answerTwice;
+              yield* emitDelta({ type: "tool-call-started", ...call });
+              yield* emitDelta({ type: "tool-call-completed", ...call });
+              yield* answerTwice;
+              yield* Deferred.succeed(answered, undefined);
+              yield* Deferred.await(steered);
+              yield* answerTwice;
+              yield* emitDelta({ type: "turn-ended" });
+              return cursorRunResult("finished", { id: runId });
+            }),
+            steer: () =>
+              Deferred.succeed(steered, undefined).pipe(Effect.as("complete_delivered" as const)),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          });
+        },
+      });
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(answered);
+      yield* turn.steer("One more thing.");
+      const terminal = yield* turn.awaitTerminal();
+      assert.isFalse(cancelled);
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
@@ -470,6 +591,28 @@ describe("CursorAdapter", () => {
         });
       assert.isFalse(yield* kept("native-cursor-run-1"));
       assert.isTrue(yield* kept("native-cursor-run-2"));
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("[#30348] says the command sandbox is unavailable when the SDK rejects it", () =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCursorHarness({
+        runtimePolicy: { runtimeMode: "auto" },
+        onSend: () =>
+          Effect.fail(
+            new CursorAgentSdk.CursorAgentSdkRunnerError({
+              method: "run.start",
+              cause: Object.assign(
+                new Error(
+                  "Local SDK sandboxing was requested, but sandboxing is not supported in this environment. Disable local.sandboxOptions.enabled or remove ~/.cursor/sandbox.json to run without sandboxing.",
+                ),
+                { name: "ConfigurationError" },
+              ),
+            }),
+          ),
+      });
+      const error = yield* Effect.flip(thread.startTurn("teste"));
+      assert.match(makeProviderFailure({ cause: error }).message, /sandbox/iu);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -1001,7 +1144,25 @@ describe("CursorAdapter", () => {
                 fileDiagnostics: [{ path: "src/clean.ts", diagnosticsCount: 0, diagnostics: [] }],
               },
             ),
-            toolErr("lints-failed", "readLints", { paths: ["src/a.ts"] }, "lint failed"),
+            toolErr(
+              "lints-failed",
+              "readLints",
+              { paths: ["src/a.ts"] },
+              { errorMessage: "lint failed" },
+            ),
+            toolErr("lints-odd", "readLints", { paths: ["b.ts"] }, { message: "failed", code: 7 }),
+            toolErr(
+              "shell-denied",
+              "shell",
+              { command: "git log" },
+              { command: "git log", error: "Not allowed in readonly mode.", isReadonly: true },
+            ),
+            toolErr(
+              "shell-timeout",
+              "shell",
+              { command: "sleep 9" },
+              { message: "Command timed out", command: "sleep 9", workingDirectory: "/repo" },
+            ),
             toolDelta("tool-call-started", "slow-shell", {
               type: "shell",
               args: { command: "slow-shell" },
@@ -1138,7 +1299,25 @@ describe("CursorAdapter", () => {
             status: "failed",
             results: [{ fileName: "src/a.ts", preview: "lint failed" }],
           },
+          {
+            pattern: "b.ts",
+            status: "failed",
+            results: [
+              {
+                fileName: "b.ts",
+                preview: JSON.stringify({ message: "failed", code: 7 }, null, 2),
+              },
+            ],
+          },
         ],
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "command_execution" && item.status === "failed" ? [item.output] : [],
+          ),
+        ["Not allowed in readonly mode.", "Command timed out"],
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -1206,6 +1385,100 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("coalesces streamed Cursor text and reasoning chunks between flushes", () =>
+    Effect.gen(function* () {
+      const chunks = (prefix: string, count: number) =>
+        Array.from({ length: count }, (_, index) => `${prefix}${index} `);
+      const rootReasoning = chunks("r", 40);
+      const rootText = chunks("t", 80);
+      const childText = chunks("c", 40);
+      const { events, childThreadId } = yield* runCursorTaskTurn(
+        [
+          ...childText.map((text) => ({ type: "text-delta", text }) as const),
+          { type: "step-completed", stepId: 1, stepDurationMs: 1 },
+        ],
+        [{ assistantMessage: { text: childText.join("") } }],
+        [
+          ...rootReasoning.map((text) => ({ type: "thinking-delta", text }) as const),
+          ...rootText.map((text) => ({ type: "text-delta", text }) as const),
+        ],
+      );
+      const textEvents = events.filter(
+        (event) =>
+          (event.type === "message.updated" && event.message.role === "assistant") ||
+          (event.type === "node.updated" &&
+            (event.node.kind === "assistant_message" || event.node.kind === "reasoning")) ||
+          (event.type === "turn_item.updated" &&
+            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")),
+      );
+      // One opening and one completed snapshot per segment: root reasoning (node + item),
+      // root answer and child answer (node + message + item).
+      assert.equal(textEvents.length, 2 * 2 + 2 * 3 + 2 * 3, "text snapshots per streamed chunk");
+      assert.deepEqual(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.status === "completed" &&
+          (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
+            ? [{ child: event.turnItem.threadId === childThreadId, text: event.turnItem.text }]
+            : [],
+        ),
+        [
+          { child: true, text: childText.join("") },
+          { child: false, text: rootReasoning.join("") },
+          { child: false, text: rootText.join("") },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("flushes pending Cursor text on its timer and completes it before the next tool", () =>
+    Effect.gen(function* () {
+      const text = (value: string): InteractionUpdate => ({ type: "text-delta", text: value });
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-flush",
+        onSend: ({ emitDelta, agentId }) =>
+          Effect.succeed({
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.gen(function* () {
+              for (const value of ["a", "b", "c"]) yield* emitDelta(text(value));
+              yield* TestClock.adjust("50 millis");
+              yield* emitDelta(text("d"));
+              yield* emitDelta(toolDelta("tool-call-started", "read-1", readTool("a.txt")));
+              yield* TestClock.adjust("50 millis");
+              yield* emitDelta(
+                toolDelta("tool-call-completed", "read-1", readTool("a.txt", "ok\n")),
+              );
+              return cursorRunResult("finished");
+            }),
+            cancel: Effect.void,
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(
+        harness
+          .events()
+          .flatMap((event) =>
+            event.type === "message.updated"
+              ? [`${event.message.text}:${event.message.streaming ? "live" : "done"}`]
+              : event.type === "node.updated"
+                ? [`${event.node.kind}:${event.node.status}`]
+                : [],
+          ),
+        [
+          "assistant_message:running",
+          "a:live",
+          "abc:live",
+          "assistant_message:completed",
+          "abcd:done",
+          "tool_call:running",
+          "tool_call:completed",
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fills a Cursor Task child from its saved steps where live updates fell short", () =>
     Effect.gen(function* () {
       const { events, childThreadId } = yield* runCursorTaskTurn(
@@ -1256,6 +1529,41 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("keeps saved Cursor Task steps without call IDs as separate child items", () =>
+    Effect.gen(function* () {
+      const { events, childThreadId } = yield* runCursorTaskTurn(
+        [],
+        [
+          { toolCall: { readToolCall: { args: { path: "one.json" }, result: { success: {} } } } },
+          { toolCall: { readToolCall: { args: { path: "two.json" }, result: { success: {} } } } },
+          { type: "toolCall", message: readTool("three.json", "{}") },
+          { type: "toolCall", message: readTool("four.json", "{}") },
+          {
+            toolCall: {
+              toolCallId: "1",
+              readToolCall: { args: { path: "five.json" }, result: { success: {} } },
+            },
+          },
+        ],
+      );
+      const itemIdsByTitle = new Map<string, string>();
+      for (const e of events) {
+        if (e.type === "turn_item.updated" && e.turnItem.threadId === childThreadId) {
+          if (e.turnItem.type === "dynamic_tool")
+            itemIdsByTitle.set(e.turnItem.title ?? "", e.turnItem.id);
+        }
+      }
+      assert.deepEqual([...itemIdsByTitle.keys()].toSorted(), [
+        "Read five.json",
+        "Read four.json",
+        "Read one.json",
+        "Read three.json",
+        "Read two.json",
+      ]);
+      assert.equal(new Set(itemIdsByTitle.values()).size, 5);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("keeps the last 256 KiB of streamed shell output when the result carries none", () =>
     Effect.gen(function* () {
       const chunks = Array.from({ length: 3000 }, (_, index) => `${index}`.padEnd(255, ".") + "\n");
@@ -1300,6 +1608,70 @@ describe("CursorAdapter", () => {
         );
       assert.lengthOf(completedCommands, 1);
       assert.equal(completedCommands[0]?.output, chunks.join("").slice(-256 * 1024));
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("labels file changes without a path by their tool instead of failing the turn", () =>
+    Effect.gen(function* () {
+      const edited = { linesAdded: 1, linesRemoved: 0, diffString: "+x" };
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-pathless",
+        onSend: Effect.fn("CursorPathless.onSend")(function* ({ emitDelta, agentId }) {
+          for (const update of [
+            toolDelta("tool-call-started", "edit-started", {
+              type: "edit",
+              args: {},
+            } as ToolCallPayload),
+            toolErr("edit-failed", "edit", {}, { message: "path: Invalid input", path: "" }),
+            toolErr("read-failed", "read", {}, "path: Invalid input"),
+            toolOk("image-blank", "generateImage", { filePath: " " }, {}),
+            toolOk("edit-none", "edit", {}, edited),
+            toolOk("write-blank", "write", { path: "  ", fileText: "x" }, {}),
+            toolOk("delete-empty", "delete", { path: "" }, {}),
+            toolOk("edit-real", "edit", { path: "src/a.ts" }, edited),
+          ]) {
+            yield* emitDelta(update);
+          }
+          return {
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.succeed(cursorRunResult("finished")),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      const isTurnItem = Schema.is(OrchestrationV2TurnItem);
+      assert.deepEqual(
+        harness.eventsOf("turn_item.updated").filter((event) => !isTurnItem(event.turnItem)),
+        [],
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "file_change"
+              ? [[item.nativeItemRef?.nativeId, item.fileName, item.status]]
+              : item.type === "dynamic_tool"
+                ? [[item.nativeItemRef?.nativeId, item.title, item.status]]
+                : [],
+          ),
+        [
+          ["edit-started", "edit", "interrupted"],
+          ["edit-failed", "edit", "failed"],
+          ["read-failed", "Read file", "failed"],
+          ["image-blank", "generated-image", "completed"],
+          ["edit-none", "edit", "completed"],
+          ["write-blank", "write", "completed"],
+          ["delete-empty", "delete", "completed"],
+          ["edit-real", "src/a.ts", "completed"],
+        ],
+      );
+      const failedEdit = harness
+        .turnItems()
+        .find((item) => item.type === "file_change" && item.status === "failed");
+      assert.propertyVal(failedEdit, "diffStr", "path: Invalid input");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -1439,7 +1811,7 @@ describe("CursorAdapter", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 0): sleep 6",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "completed",
                 summary: 'Command "sleep 6" finished (exit 0)',
                 detail: "sleep 6",
@@ -1451,7 +1823,7 @@ describe("CursorAdapter", () => {
               delivery: "message_text",
               detail: "Background command completed (exit 1): sleep 8\n\nOutput: /terminals/8.txt",
               notification: {
-                source: { kind: "command" },
+                source: { kind: "command", commandCount: 1 },
                 outcome: "failed",
                 summary: 'Command "sleep 8" failed (exit 1)',
                 detail: "sleep 8",
@@ -1482,10 +1854,20 @@ describe("CursorAdapter", () => {
         );
         yield* fileSystem.symlink(outside, path.join(rules, "external.mdc"));
       }
-      const agent = yield* Effect.acquireRelease(
+      const store = yield* Effect.acquireRelease(
         Effect.promise(() =>
-          Agent.create(liveAgentOptions("composer-2", workspace, "cursor-ancestor-rules-thread")),
+          loadCursorSqlite().SqliteLocalAgentStore.open({ workspaceRef: workspace }),
         ),
+        (store) => Effect.promise(() => store.dispose()),
+      );
+      const options = liveAgentOptions(
+        "composer-2",
+        workspace,
+        "cursor-ancestor-rules-thread",
+        "full-access",
+      );
+      const agent = yield* Effect.acquireRelease(
+        Effect.promise(() => Agent.create({ ...options, local: { ...options.local, store } })),
         (agent) => Effect.sync(() => agent.close()),
       );
       yield* Effect.promise(() => agent.send("What is 17 + 25?"));
@@ -1507,7 +1889,13 @@ describe("CursorAdapter", () => {
         Effect.acquireRelease(
           runner.open({
             operation: "create",
-            options: liveAgentOptions(model, home, `cursor-new-model-${model}`),
+            // Full access prewarms a second SDK store that stays open during Windows cleanup.
+            options: liveAgentOptions(
+              model,
+              home,
+              `cursor-new-model-${model}`,
+              "auto-accept-edits",
+            ),
             threadId: ThreadId.make(`cursor-new-model-${model}`),
             providerSessionId: ProviderSessionId.make(`cursor-new-model-${model}`),
           }),
@@ -1515,6 +1903,9 @@ describe("CursorAdapter", () => {
         );
 
       yield* open("composer-2");
+      // An unavailable catalog lets every model through, masking a broken fixture.
+      const missing = yield* Effect.flip(open("composer-2.5"));
+      assert.match(String(missing.cause), /Cannot use this model: composer-2\.5/);
       backend.models.push("composer-2.5");
       const exit = yield* Effect.exit(open("composer-2.5"));
       assert.isTrue(
@@ -1854,9 +2245,21 @@ describe("CursorAdapter", () => {
           yield* fileSystem.writeFileString(path.join(dir, "SKILL.md"), body);
         }
 
+        const plugin = path.join(workspace, ".cursor", "plugins", "local", "acme", "skills");
+        for (const [name, metadata] of [
+          ["deploy", "name: acme-deploy"],
+          ["private", "user-invocable: false"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(plugin, name), { recursive: true });
+          yield* fileSystem.writeFileString(
+            path.join(plugin, name, "SKILL.md"),
+            `---\n${metadata}\n---\n`,
+          );
+        }
+
         const turn = yield* thread.startTurn("Review the code.");
-        yield* turn.steer("$review Look at the tests instead.");
-        assert.deepEqual(steered, ["/review Look at the tests instead."]);
+        yield* turn.steer("$review $acme-deploy $private Look at the tests instead.");
+        assert.deepEqual(steered, ["/review /acme-deploy $private Look at the tests instead."]);
         assert.equal(cancelled, 0);
 
         yield* turn.steer("$grill-me My plan.");
@@ -1944,11 +2347,11 @@ describe("CursorAdapter", () => {
   );
 });
 
-const liveAgentOptions = (model: string, cwd: string, threadId: string) =>
+const liveAgentOptions = (model: string, cwd: string, threadId: string, runtimeMode: RuntimeMode) =>
   makeCursorAgentOptions({
     apiKey: "synthetic-cursor-api-key",
     modelSelection: { instanceId: CURSOR_INSTANCE, model },
-    runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd },
+    runtimePolicy: { runtimeMode, interactionMode: "default", cwd },
     threadId: ThreadId.make(threadId),
     platform: "linux",
   });
@@ -1977,6 +2380,7 @@ const liveCursorEnv = Effect.fn("CursorTest.liveEnv")(function* (prefix: string)
 const runCursorTaskTurn = Effect.fn("CursorTest.runTaskTurn")(function* (
   taskUpdates: ReadonlyArray<CursorTaskUpdate>,
   conversationSteps: ReadonlyArray<unknown>,
+  afterTask: ReadonlyArray<InteractionUpdate> = [],
 ) {
   const args = {
     description: "Explore",
@@ -2006,6 +2410,7 @@ const runCursorTaskTurn = Effect.fn("CursorTest.runTaskTurn")(function* (
           backgroundReason: "unspecified",
         }),
       );
+      for (const update of afterTask) yield* emitDelta(update);
       return {
         agentId,
         runId: "native-cursor-run",
@@ -2032,7 +2437,7 @@ const fakeCursorBackend = Effect.gen(function* () {
   const runFrame = Buffer.alloc(5 + requestContextExec.length);
   runFrame.writeUInt32BE(requestContextExec.length, 1);
   requestContextExec.copy(runFrame, 5);
-  const server = NodeHttp.createServer((request, response) => {
+  const handleRequest = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
@@ -2041,9 +2446,20 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ accessToken: "synthetic-access-token" }));
           return;
-        case "/v1/models":
-          response.setHeader("content-type", "application/json");
-          response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
+        case "/aiserver.v1.AiService/AvailableModels":
+          response.setHeader("content-type", "application/proto");
+          // Local validation needs useModelParameters (11) and a gateway ID (49) per model.
+          response.end(
+            Buffer.concat([
+              Buffer.from([11 << 3, 1]),
+              ...models.map((id) =>
+                protoField(
+                  2,
+                  Buffer.concat([protoField(1, Buffer.from(id)), protoField(49, Buffer.from(id))]),
+                ),
+              ),
+            ]),
+          );
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
@@ -2070,15 +2486,13 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.end();
       }
     });
-  });
+  };
   yield* Effect.acquireRelease(
-    Effect.callback<void>((resume) => {
-      server.listen(Number(new URL(cursorBackendUrl).port), "127.0.0.1", () => resume(Effect.void));
-    }),
+    Effect.sync(() => cursorBackendServer.on("request", handleRequest)),
     () =>
-      Effect.callback<void>((resume) => {
-        server.closeAllConnections();
-        server.close(() => resume(Effect.void));
+      Effect.sync(() => {
+        cursorBackendServer.off("request", handleRequest);
+        cursorBackendServer.closeAllConnections();
       }),
   );
   return { requestContext, models };

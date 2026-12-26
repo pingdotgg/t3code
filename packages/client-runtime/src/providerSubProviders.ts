@@ -1,4 +1,4 @@
-import type { ServerProviderSubProvider } from "@t3tools/contracts";
+import type { ServerProviderSubProvider } from "@t3tools/contracts/server";
 
 export interface SubProviderGroup<Model> {
   readonly subProvider: ServerProviderSubProvider;

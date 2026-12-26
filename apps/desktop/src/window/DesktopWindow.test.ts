@@ -1,12 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DesktopSnapShotId } from "@t3tools/contracts";
+import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Electron from "electron";
@@ -14,10 +15,6 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
-  systemPreferences: {
-    subscribeNotification: vi.fn(),
-    unsubscribeNotification: vi.fn(),
-  },
   session: {
     fromPartition: vi.fn(() => ({
       getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/1.2.3"),
@@ -35,6 +32,12 @@ vi.mock("electron", async (importOriginal) => ({
   },
 }));
 
+const trayHost = vi.hoisted(() => ({ available: true }));
+vi.mock("./LinuxTrayHost.ts", async () => {
+  const { sync } = await import("effect/Effect");
+  return { linuxTrayHostAvailable: sync(() => trayHost.available) };
+});
+
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -49,9 +52,10 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -123,6 +127,7 @@ function makeFakeBrowserWindow() {
     getBackgroundColor: vi.fn(() => "#000000"),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
@@ -131,7 +136,11 @@ function makeFakeBrowserWindow() {
     loadURL: vi.fn<(url: string) => Promise<void>>(() => Promise.resolve()),
     maximize: vi.fn(),
     on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
-      windowListeners.set(eventName, listener);
+      const earlier = windowListeners.get(eventName);
+      windowListeners.set(eventName, (...args) => {
+        earlier?.(...args);
+        listener(...args);
+      });
     }),
     once: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       windowListeners.set(eventName, listener);
@@ -139,12 +148,14 @@ function makeFakeBrowserWindow() {
     restore: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
+    setBounds: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setWindowButtonPosition: vi.fn(),
     show: vi.fn(),
+    unmaximize: vi.fn(),
     webContents,
   };
 
@@ -152,12 +163,16 @@ function makeFakeBrowserWindow() {
     window: window as unknown as Electron.BrowserWindow,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
+    close: window.close,
+    hide: window.hide,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
     isMaximized: window.isMaximized,
     isMinimized: window.isMinimized,
     loadURL: window.loadURL,
     maximize: window.maximize,
+    setBounds: window.setBounds,
+    unmaximize: window.unmaximize,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
     reloadIgnoringCache: webContents.reloadIgnoringCache,
@@ -267,6 +282,7 @@ function layerTest(input: {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
+    getPreferences: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
@@ -298,6 +314,7 @@ function layerTest(input: {
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
     applyWslWindowsFallbackInMemory: Effect.die("unexpected WSL Windows fallback"),
+    useWindowsForLaunch: Effect.die("unexpected WSL Windows fallback"),
   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
@@ -341,6 +358,7 @@ function layerTest(input: {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
           shutdown: Effect.void,
+          mainRendererGone: Stream.empty,
         }),
         input.platform === undefined
           ? layerDesktopEnvironment
@@ -650,6 +668,22 @@ describe("DesktopWindow", () => {
         assert.equal(popup.reload.mock.calls.length, 0);
         assert.equal(popup.reloadIgnoringCache.mock.calls.length, 0);
         assert.equal(popup.toggleDevTools.mock.calls.length, 0);
+
+        const openSettingsWhileLoading = Effect.gen(function* () {
+          fakeWindow.window.webContents.isLoadingMainFrame = () => true;
+          yield* desktopWindow.dispatchMenuAction("open-settings");
+          fakeWindow.webContentsOnce.mock.calls.findLast(
+            ([name]) => name === "did-finish-load",
+          )?.[1]();
+        });
+        // A reload keeps its page and gets the message; a new window opens at Settings.
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 2);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/");
+        yield* Ref.set(mainWindow, Option.none());
+        yield* openSettingsWhileLoading;
+        assert.equal(fakeWindow.send.mock.calls.length, 2);
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/#/settings");
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -777,6 +811,80 @@ describe("DesktopWindow", () => {
           Effect.provide(layer),
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
         );
+      }),
+  );
+
+  it.effect.each([
+    { closeToTray: true, quitting: false, sessionEnding: false, expectHidden: true },
+    { closeToTray: false, quitting: false, sessionEnding: false, expectHidden: false },
+    { closeToTray: true, quitting: true, sessionEnding: false, expectHidden: false },
+    { closeToTray: true, quitting: false, sessionEnding: true, expectHidden: false },
+  ] as const)(
+    "hides instead of closing only while the tray owns the app (closeToTray=$closeToTray quitting=$quitting sessionEnding=$sessionEnding)",
+    ({ closeToTray, quitting, sessionEnding, expectHidden }) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          // Quitting before creation blocks the window; flip the refs after it exists.
+          yield* Ref.set(state.closeToTray, closeToTray);
+          yield* Ref.set(state.quitting, quitting);
+
+          const close = fakeWindow.windowListeners.get("close");
+          const sessionEnd = fakeWindow.windowListeners.get("session-end");
+          if (!close) {
+            return yield* Effect.die("window lifecycle listeners were not registered");
+          }
+          fakeWindow.windowListeners.get("query-session-end")?.();
+          if (sessionEnding) sessionEnd?.();
+          const preventDefault = vi.fn();
+          close({ preventDefault });
+          yield* Effect.promise(() => Promise.resolve());
+
+          assert.equal(preventDefault.mock.calls.length, expectHidden ? 1 : 0);
+          assert.equal(fakeWindow.hide.mock.calls.length, expectHidden ? 1 : 0);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each([{ available: true }, { available: false }] as const)(
+    "on Linux, closing to the tray never hides the window without a tray host (available=$available)",
+    ({ available }) =>
+      Effect.gen(function* () {
+        trayHost.available = available;
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "linux",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          yield* Ref.set(state.closeToTray, true);
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) return yield* Effect.die("the close listener was not registered");
+          close({ preventDefault: vi.fn() });
+          assert.equal(fakeWindow.hide.mock.calls.length, available ? 1 : 0);
+          assert.equal(fakeWindow.close.mock.calls.length, available ? 0 : 1);
+
+          // Electron emits close again for the window.close() above; that one must go through.
+          const preventDefault = vi.fn();
+          close({ preventDefault });
+          assert.equal(preventDefault.mock.calls.length, available ? 1 : 0);
+        }).pipe(Effect.provide(layer));
       }),
   );
 
@@ -1051,6 +1159,212 @@ describe("DesktopWindow", () => {
         if (typeof overlay === "object") {
           assert.equal(overlay.height, expectedHeight);
         }
+      }),
+  );
+
+  it.effect("conceals pop-out windows with the main window during hold-to-quit", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers();
+      const fakeWindow = makeFakeBrowserWindow();
+      const popout = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const didCreateWindow = fakeWindow.webContentsListeners.get("did-create-window");
+        if (!didCreateWindow) {
+          return yield* Effect.die("did-create-window listener was not registered");
+        }
+        didCreateWindow(popout.window, { frameName: "t3-thread-popout:1" });
+
+        const popoutBeforeInput = popout.webContentsListeners.get("before-input-event");
+        if (!popoutBeforeInput) {
+          return yield* Effect.die("popout before-input-event listener was not registered");
+        }
+
+        const keyDown = {
+          type: "keyDown",
+          key: "q",
+          code: "KeyQ",
+          meta: true,
+          control: false,
+          alt: false,
+          shift: false,
+          isAutoRepeat: false,
+        };
+        popoutBeforeInput({ preventDefault: vi.fn() }, keyDown);
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+
+        assert.deepEqual(fakeWindow.send.mock.calls, [
+          [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
+        ]);
+
+        vi.advanceTimersByTime(QUIT_HOLD_DURATION_MS);
+        popoutBeforeInput({ preventDefault: vi.fn() }, { ...keyDown, isAutoRepeat: true });
+
+        assert.deepEqual(fakeWindow.setOpacity.mock.calls, [[0]]);
+        assert.deepEqual(popout.setOpacity.mock.calls, [[0]]);
+      }).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => vi.useRealTimers())));
+    }),
+  );
+
+  it.effect("handles the quit shortcut only from a focused Browser page", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+        const didAttachWebview = fakeWindow.webContentsListeners.get("did-attach-webview");
+        if (!didAttachWebview) {
+          return yield* Effect.die("did-attach-webview listener was not registered");
+        }
+        const guestListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        let focused = false;
+        const guest = {
+          focusedFrame: {},
+          isFocused: () => focused,
+          on: (eventName: string, listener: (...args: readonly unknown[]) => void) => {
+            guestListeners.set(eventName, listener);
+          },
+        };
+        didAttachWebview({}, guest);
+        const guestBeforeInput = guestListeners.get("before-input-event");
+        if (!guestBeforeInput) {
+          return yield* Effect.die("guest before-input-event listener was not registered");
+        }
+
+        const keyDown = {
+          type: "keyDown",
+          key: "q",
+          code: "KeyQ",
+          meta: true,
+          control: false,
+          alt: false,
+          shift: false,
+          isAutoRepeat: false,
+        };
+        const unfocusedEvent = { preventDefault: vi.fn() };
+        guestBeforeInput(unfocusedEvent, keyDown);
+        assert.equal(unfocusedEvent.preventDefault.mock.calls.length, 0);
+
+        focused = true;
+        const focusedEvent = { preventDefault: vi.fn() };
+        guestBeforeInput(focusedEvent, keyDown);
+        assert.equal(focusedEvent.preventDefault.mock.calls.length, 1);
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+        assert.deepEqual(fakeWindow.send.mock.calls, [
+          [QUIT_SHORTCUT_CHANNEL, { state: "down", mode: "hold" }],
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "returns restored Windows windows and pop-outs to their previous display only while it is connected",
+    () =>
+      Effect.gen(function* () {
+        const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
+        const displayTwo = { x: 1920, y: 0, width: 1920, height: 1080 };
+        const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
+        const mainWindow = makeFakeBrowserWindow();
+        const popout = makeFakeBrowserWindow();
+        const displayTwoNormalBounds = { x: 2330, y: 126, width: 1100, height: 780 };
+
+        const layer = layerTest({
+          window: mainWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "win32",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const didCreateWindow = mainWindow.webContentsListeners.get("did-create-window");
+          if (!didCreateWindow) {
+            return yield* Effect.die("did-create-window listener was not registered");
+          }
+          didCreateWindow(popout.window, { frameName: "t3-thread-popout:1" });
+
+          const afterRestoreEvent = Effect.callback<void>((resume) => {
+            setImmediate(() => resume(Effect.void));
+          });
+
+          for (const fakeWindow of [mainWindow, popout]) {
+            getAllDisplays.mockReturnValue([
+              { bounds: displayOne, workArea: displayOne },
+              { bounds: displayTwo, workArea: displayTwo },
+            ] as unknown as Electron.Display[]);
+            fakeWindow.isMaximized.mockReturnValue(true);
+            fakeWindow.getBounds.mockReturnValue(displayTwo);
+            fakeWindow.getNormalBounds.mockReturnValue(displayTwoNormalBounds);
+
+            const move = fakeWindow.windowListeners.get("move");
+            const minimize = fakeWindow.windowListeners.get("minimize");
+            const restore = fakeWindow.windowListeners.get("restore");
+            if (!move || !minimize || !restore) {
+              return yield* Effect.die("expected move, minimize, and restore listeners");
+            }
+
+            move();
+            fakeWindow.isMinimized.mockReturnValue(true);
+            fakeWindow.getBounds.mockReturnValue({ x: -32000, y: -32000, width: 160, height: 28 });
+            minimize();
+
+            // Electron can emit move on the primary display before emitting restore.
+            fakeWindow.isMinimized.mockReturnValue(false);
+            fakeWindow.getBounds.mockReturnValue(displayOne);
+            move();
+            restore();
+            assert.equal(fakeWindow.setBounds.mock.calls.length, 0);
+            yield* afterRestoreEvent;
+
+            assert.equal(fakeWindow.unmaximize.mock.calls.length, 1);
+            assert.deepEqual(fakeWindow.setBounds.mock.calls, [[displayTwoNormalBounds]]);
+            assert.equal(fakeWindow.maximize.mock.calls.length, 1);
+            assert.isBelow(
+              fakeWindow.unmaximize.mock.invocationCallOrder[0]!,
+              fakeWindow.setBounds.mock.invocationCallOrder[0]!,
+            );
+            assert.isBelow(
+              fakeWindow.setBounds.mock.invocationCallOrder[0]!,
+              fakeWindow.maximize.mock.invocationCallOrder[0]!,
+            );
+
+            fakeWindow.getBounds.mockReturnValue(displayTwo);
+            move();
+            fakeWindow.isMinimized.mockReturnValue(true);
+            minimize();
+            getAllDisplays.mockReturnValue([
+              { bounds: displayOne, workArea: displayOne },
+            ] as unknown as Electron.Display[]);
+            fakeWindow.isMinimized.mockReturnValue(false);
+            fakeWindow.getBounds.mockReturnValue(displayOne);
+            restore();
+            yield* afterRestoreEvent;
+
+            assert.equal(fakeWindow.setBounds.mock.calls.length, 1);
+          }
+        }).pipe(
+          Effect.provide(layer),
+          Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
+        );
       }),
   );
 });

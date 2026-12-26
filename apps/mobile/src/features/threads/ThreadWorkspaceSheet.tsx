@@ -3,23 +3,28 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { isMoveThreadTarget } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { AppBar } from "../../components/ui/AppBar";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { cn } from "../../lib/cn";
 import { useProject, useProjects } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
 import { useCanMoveThreadWorkspace, type useMissingWorkspace } from "./useThreadWorkspace";
 
 type WorkspaceTarget = {
@@ -70,7 +75,9 @@ export function MissingWorkspaceCard({
               )
             }
           />
-          <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
+          {thread.lineage.sideChat !== true ? (
+            <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
+          ) : null}
         </View>
       ) : null}
       <Button
@@ -93,12 +100,10 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
     environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId }),
   );
   const current = useProject(thread ? scopeProjectRef(environmentId, thread.projectId) : null);
-  const projects = useProjects().filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      project.archivedAt == null &&
-      !project.isScratch &&
-      (project.id !== thread?.projectId || thread.worktreePath !== null),
+  const projects = useProjectsInSidebarOrder(
+    useProjects().filter(
+      (project) => !project.isScratch && isMoveThreadTarget(project, environmentId, thread),
+    ),
   );
   const move = useAtomCommand(projectEnvironment.moveThreadWorkspace, { reportFailure: false });
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
@@ -157,16 +162,26 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
             <Pressable
               key={project.id}
               accessibilityRole="radio"
+              accessibilityLabel={`${project.title}, ${project.workspaceRoot}`}
               accessibilityState={{ checked: selection === project.id }}
               disabled={pending}
               onPress={() => setSelection(project.id)}
-              className={
-                selection === project.id
-                  ? "rounded-xl border border-primary bg-subtle p-3"
-                  : "rounded-xl border border-subtle-strong p-3"
-              }
+              className={cn(
+                "gap-1 rounded-xl border p-3",
+                selection === project.id ? "border-primary bg-subtle" : "border-subtle-strong",
+              )}
             >
-              <Text className="font-t3-medium">{project.title}</Text>
+              <View className="flex-row items-center gap-2">
+                <ProjectFavicon
+                  environmentId={project.environmentId}
+                  faviconPath={project.faviconPath}
+                  projectIcon={project.projectIcon}
+                  projectTitle={project.title}
+                  size={18}
+                  workspaceRoot={project.workspaceRoot}
+                />
+                <Text className="flex-1 font-t3-medium">{project.title}</Text>
+              </View>
               <Text className="font-mono text-xs text-foreground-secondary">
                 {project.workspaceRoot}
               </Text>
@@ -175,16 +190,22 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
           {!current?.isScratch ? (
             <Pressable
               accessibilityRole="radio"
+              accessibilityLabel={gt`No project`}
               accessibilityState={{ checked: selection === "scratch" }}
               disabled={pending}
               onPress={() => setSelection("scratch")}
-              className={
-                selection === "scratch"
-                  ? "rounded-xl border border-primary bg-subtle p-3"
-                  : "rounded-xl border border-subtle-strong p-3"
-              }
+              className={cn(
+                "flex-row items-center gap-2 rounded-xl border p-3",
+                selection === "scratch" ? "border-primary bg-subtle" : "border-subtle-strong",
+              )}
             >
-              <Text className="font-t3-medium">
+              <SymbolView
+                name="text.bubble"
+                size={18}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+              <Text className="flex-1 font-t3-medium">
                 <T>No project</T>
               </Text>
             </Pressable>

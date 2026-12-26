@@ -1,4 +1,4 @@
-import type { PullRequestListFilters } from "@t3tools/contracts";
+import type { PullRequestListFilters } from "@t3tools/contracts/pullRequest";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 const REVIEW_VALUES: Record<string, PullRequestListFilters["review"]> = {
@@ -92,7 +92,8 @@ export function parsePullRequestQuery(raw: string): {
       }
       case "author": {
         if (negated) continue;
-        const login = boundedText(value, MAX_QUALIFIER_LENGTH);
+        // `@me` stays as typed: without a known viewer it reaches GitHub, which reads it as you.
+        const login = boundedText(value.replace(/^@(?!me$)(?=[^\s@])/iu, ""), MAX_QUALIFIER_LENGTH);
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
         continue;
@@ -127,7 +128,7 @@ export function parsePullRequestQuery(raw: string): {
         if (IGNORED_QUALIFIERS.has(qualifierKey)) continue;
         // GitHub also scopes PR searches with `type:pr`; keep other `type:*` tokens as labels.
         if (!negated && qualifierKey === "type" && value.toLowerCase() === "pr") continue;
-        if (!value.startsWith("/")) {
+        if (!value.startsWith("/") && !/^[A-Za-z]:\\/.test(token)) {
           const namespace = `${qualifier?.[2] ?? ""}:`;
           const names = boundedNames(
             splitQualifierList(`${namespace}${qualifier?.[3] ?? ""}`)

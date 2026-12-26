@@ -4,6 +4,7 @@ import type { MessageResolver } from "../i18n/messages";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
 import {
   buildFileDiffContentVersion,
+  buildFileDiffEntries,
   buildFileDiffIdentityKey,
   getDiffLineStat,
   getRenderablePatch,
@@ -243,11 +244,24 @@ describe("getRenderablePatch", () => {
     if (first?.kind === "files" && second?.kind === "files") {
       expect(second.sourceFiles).toBe(first.sourceFiles);
       expect(second.files[0]).not.toBe(first.files[0]);
+      const firstEntries = buildFileDiffEntries(first.files);
+      const secondEntries = buildFileDiffEntries(second.files);
+      expect(firstEntries[0]?.fileDiff).toBe(first.files[0]);
+      expect(secondEntries[0]?.fileDiff).toBe(second.files[0]);
+      expect(secondEntries[0]?.fileKey).toBe(firstEntries[0]?.fileKey);
+      expect(secondEntries[0]?.fileVersion).toBe(firstEntries[0]?.fileVersion);
       const originalCacheKey = first.files[0]?.cacheKey;
       first.files[0]!.cacheKey = "mutated:hydrated";
       expect(second.files[0]?.cacheKey).toBe(originalCacheKey);
       const third = getRenderablePatch(patch, "cache-scope");
       expect(third?.kind === "files" ? third.files[0]?.cacheKey : null).toBe(originalCacheKey);
+      const preHydrateVersion = buildFileDiffContentVersion(first.files[0]!);
+      hydratePartialDiff("merge", first.files[0]!, {
+        oldFile: { name: "cached.ts", contents: "const a = 1;\n" },
+        newFile: { name: "cached.ts", contents: "const a = 2;\n" },
+      });
+      expect(buildFileDiffContentVersion(first.files[0]!)).not.toBe(preHydrateVersion);
+      expect(buildFileDiffContentVersion(second.files[0]!)).toBe(preHydrateVersion);
     }
 
     const resolveA = (() => "reason-a") as MessageResolver;

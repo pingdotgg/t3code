@@ -1,7 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- builds archive fixtures with zlib on disk
+// oxlint-disable effecttsgo/node-builtin-import -- writes fixture attachment files synchronously in temp directories
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeZlib from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -13,67 +12,41 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
+import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
 import * as DocumentText from "./DocumentText.ts";
-import { extractDocumentText } from "./documentTextWorker.ts";
 
 const layer = Layer.merge(
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-document-text-" }),
   DocumentText.layer,
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
-function buildZip(parts: Readonly<Record<string, string>>): {
-  readonly local: Buffer[];
-  readonly central: Buffer[];
-  readonly end: Buffer;
-} {
-  const local: Buffer[] = [];
-  const central: Buffer[] = [];
-  let offset = 0;
-  for (const [name, content] of Object.entries(parts)) {
-    const data = Buffer.from(content);
-    const compressed = /\.(bmp|bin)$/.test(name) ? NodeZlib.deflateRawSync(data) : data;
-    const filename = Buffer.from(name);
-    const header = Buffer.alloc(30);
-    header.writeUInt32LE(0x04034b50);
-    header.writeUInt16LE(20, 4);
-    header.writeUInt16LE(compressed === data ? 0 : 8, 8);
-    header.writeUInt32LE(NodeZlib.crc32(data), 14);
-    header.writeUInt32LE(compressed.length, 18);
-    header.writeUInt32LE(data.length, 22);
-    header.writeUInt16LE(filename.length, 26);
-    const directory = Buffer.alloc(46);
-    directory.writeUInt32LE(0x02014b50);
-    directory.writeUInt16LE(20, 4);
-    directory.writeUInt16LE(20, 6);
-    directory.writeUInt16LE(compressed === data ? 0 : 8, 10);
-    directory.writeUInt32LE(NodeZlib.crc32(data), 16);
-    directory.writeUInt32LE(compressed.length, 20);
-    directory.writeUInt32LE(data.length, 24);
-    directory.writeUInt16LE(filename.length, 28);
-    directory.writeUInt32LE(offset, 42);
-    local.push(header, filename, compressed);
-    central.push(directory, filename);
-    offset += header.length + filename.length + compressed.length;
-  }
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(central.length / 2, 8);
-  end.writeUInt16LE(central.length / 2, 10);
-  end.writeUInt32LE(Buffer.concat(central).length, 12);
-  end.writeUInt32LE(offset, 16);
-  return { local, central, end };
-}
-
 describe("DocumentText", () => {
+  it.effect("extracts Office files as Markdown", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "report.docx");
+      const row = (...cells: string[]) =>
+        `<w:tr>${cells.map((cell) => `<w:tc>${docxParagraph(cell)}</w:tc>`).join("")}</w:tr>`;
+      NodeFS.writeFileSync(
+        path,
+        docxFixture(`<w:tbl>${row("Item", "Total")}${row("North", "12")}</w:tbl>`),
+      );
+      expect(NodeFS.readFileSync((yield* documents.ensure(path))!, "utf8").trim()).toBe(
+        "| Item | Total |\n| --- | --- |\n| North | 12 |",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps unrelated files available during extraction", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
-      const path = NodePath.join(config.attachmentsDir, "blocked.rtf");
-      const cached = NodePath.join(config.attachmentsDir, "cached.rtf");
-      NodeFS.writeFileSync(path, String.raw`{\rtf1 Available}`);
+      const path = NodePath.join(config.attachmentsDir, "blocked.docx");
+      const cached = NodePath.join(config.attachmentsDir, "cached.docx");
+      NodeFS.writeFileSync(path, docxFixture(docxParagraph("Available")));
       NodeFS.writeFileSync(extractedTextPath(cached), "Cached text");
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
@@ -93,7 +66,7 @@ describe("DocumentText", () => {
         expect(yield* Fiber.join(duplicate)).toBe(expected);
         expect(yield* documents.ensure(path)).toBe(expected);
         expect(reads).toBe(1);
-        expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Available");
+        expect(NodeFS.readFileSync(extractedTextPath(path), "utf8").trim()).toBe("Available");
       }).pipe(
         Effect.provide(Layer.fresh(DocumentText.layer)),
         Effect.provideService(FileSystem.FileSystem, {
@@ -117,11 +90,11 @@ describe("DocumentText", () => {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       const [first, second, third] = ["first", "second", "third"].map((name) =>
-        NodePath.join(config.attachmentsDir, `${name}.rtf`),
+        NodePath.join(config.attachmentsDir, `${name}.docx`),
       );
-      NodeFS.writeFileSync(first!, String.raw`{\rtf1 First}`);
+      NodeFS.writeFileSync(first!, docxFixture(docxParagraph("First")));
       NodeFS.writeFileSync(second!, "invalid document");
-      NodeFS.writeFileSync(third!, String.raw`{\rtf1 Third}`);
+      NodeFS.writeFileSync(third!, docxFixture(docxParagraph("Third")));
       const started = yield* Queue.unbounded<string>();
       const releases = new Map<string, Deferred.Deferred<void>>();
       for (const path of [first!, second!, third!])
@@ -175,8 +148,8 @@ describe("DocumentText", () => {
         '#!/usr/bin/env node\nimport * as v8 from "node:v8";\nprocess.stdout.write(String(v8.getHeapStatistics().heap_size_limit));\n',
       );
       yield* fs.chmod(probeExecutable, 0o755);
-      const path = NodePath.join(config.attachmentsDir, "heap.rtf");
-      NodeFS.writeFileSync(path, String.raw`{\rtf1 hello}`);
+      const path = NodePath.join(config.attachmentsDir, "heap.docx");
+      NodeFS.writeFileSync(path, docxFixture(docxParagraph("hello")));
       const extracted = yield* Effect.gen(function* () {
         return yield* (yield* DocumentText.DocumentText).ensure(path);
       }).pipe(
@@ -193,406 +166,6 @@ describe("DocumentText", () => {
       expect(heapLimit).toBeGreaterThan(192 * 1024 * 1024);
       // Newer V8 versions reserve up to 192 MiB for the young generation as well.
       expect(heapLimit).toBeLessThanOrEqual(384 * 1024 * 1024);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("extracts RTF text, codepages, tables, and enforces limits", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
-
-      const cases = [
-        [
-          "symbols-and-hidden",
-          String.raw`{\rtf1\ansi{\fonttbl hidden}Pages 1\endash 5\emdash\lquote left\rquote\ldblquote right\rdblquote\bullet\tab\u945?{\*\secret hidden}}`,
-          "Pages 1–5—‘left’“right”•\tα",
-        ],
-        [
-          "tracked-deletion",
-          String.raw`{\rtf1\ansi The fee is {\deleted\revauthdel1\revdttmdel1 $500}{\revised\revauth1 $700}.}`,
-          "The fee is $700.",
-        ],
-        [
-          "codepages",
-          String.raw`{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2 {\ansicpg1252 \'e9} \'cc\'ee\'f1\'ea\'e2\'e0}`,
-          "Привет é Москва",
-        ],
-        [
-          "tables",
-          String.raw`{\rtf1\ansi Stock\par\trowd\cellx2000\cellx4000\pard\intbl Item\cell Qty\cell\row\trowd\cellx2000\cellx4000\pard\intbl Granny\tab Smith\par\pard\intbl apples\cell 3\cell\row\pard Total\tab 3\par}`,
-          "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
-        ],
-        [
-          "placeholder-fields",
-          String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\field{\*\fldinst MACROBUTTON  None caf\u233\'e9 \u1048\'3f\u1084\'3f\u1103\'3f \u21517\'3f\u21069\'3f a \{b\} c\\d}} {\v{\field{\*\fldinst MACROBUTTON  None secret}}}{\field{\*\fldinst MACROBUTTON NoMacro [old]}{\fldrslt [shown]}}{\field{\*\fldinst MACROBUTTON NoMacro}{\fldrslt  once}}\par}`,
-          "Name: fill me caf\u00e9 \u0418\u043c\u044f \u540d\u524d a {b} c\\d [shown] once",
-        ],
-      ] as const;
-
-      for (const [name, source, expected] of cases) {
-        const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
-        NodeFS.writeFileSync(path, source);
-        expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
-        expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
-        expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
-      }
-
-      const unsupportedPath = NodePath.join(config.attachmentsDir, "unsupported-codepage.rtf");
-      NodeFS.writeFileSync(unsupportedPath, String.raw`{\rtf1\ansi\ansicpg99999 \'82\'a0}`);
-      yield* Effect.promise(async () => {
-        await expect(extractDocumentText(unsupportedPath, ".rtf")).rejects.toThrow(
-          "Unsupported RTF code page",
-        );
-      });
-      expect(yield* documents.ensure(unsupportedPath)).toBeUndefined();
-      expect(NodeFS.existsSync(extractedTextPath(unsupportedPath))).toBe(false);
-
-      const deepPath = NodePath.join(config.attachmentsDir, "deep.rtf");
-      NodeFS.writeFileSync(
-        deepPath,
-        String.raw`{\rtf1 Kept` + "{".repeat(128) + "Lost" + "}".repeat(129),
-      );
-      expect(yield* Effect.promise(() => extractDocumentText(deepPath, ".rtf"))).toBe(
-        "Kept\n\n[Extracted text truncated at document extraction limits.]",
-      );
-
-      const truncatedPath = NodePath.join(config.attachmentsDir, "truncated.rtf");
-      NodeFS.writeFileSync(
-        truncatedPath,
-        String.raw`{\rtf1 ` + "x".repeat(999_999) + String.raw`\u-10179?\u-8576? After}`,
-      );
-      const unicodeTruncated = yield* Effect.promise(() =>
-        extractDocumentText(truncatedPath, ".rtf"),
-      );
-      expect(unicodeTruncated).toContain("[Extracted text truncated");
-      expect(unicodeTruncated.isWellFormed()).toBe(true);
-      expect(unicodeTruncated.startsWith("x".repeat(999_999))).toBe(true);
-
-      NodeFS.truncateSync(truncatedPath, 17 * 1024 * 1024);
-      expect(yield* Effect.promise(() => extractDocumentText(truncatedPath, ".rtf"))).toContain(
-        "[Extracted text truncated",
-      );
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("extracts Jupyter notebook cells and outputs once within limits", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
-      const path = NodePath.join(config.attachmentsDir, "survey.ipynb");
-      const rawSource = String.raw`\begin{tabular}{lr} North & 120 \\ \end{tabular}`;
-      const placeholder = "<IPython.core.display.Markdown object>";
-      const notebookWithBom =
-        "\uFEFF" +
-        JSON.stringify({
-          cells: [
-            { cell_type: "markdown", source: ["# Survey\n", "Vessel: Larkspur"] },
-            {
-              cell_type: "code",
-              source: ["print(43 * 7)\n"],
-              outputs: [
-                { output_type: "stream", name: "stdout", text: "\u001b[32m301\u001b[0m\n" },
-                {
-                  output_type: "stream",
-                  name: "stderr",
-                  text: [
-                    "\r\u001b[32m 10%|#         |\u001b[0m",
-                    "\r\u001b[32m100%|##########|\u001b[0m\n",
-                  ],
-                },
-                {
-                  output_type: "display_data",
-                  data: { "text/markdown": ["| Region | Tonnes |\n", "| North | 120 |"] },
-                  metadata: {},
-                },
-                {
-                  output_type: "display_data",
-                  data: { "text/plain": [placeholder], "text/markdown": ["**Total: 120**"] },
-                  metadata: {},
-                },
-                {
-                  output_type: "display_data",
-                  data: { "text/plain": placeholder, "text/markdown": " \0" },
-                  metadata: {},
-                },
-                {
-                  output_type: "display_data",
-                  data: { "image/png": "iVBORw0KGgo=", "text/html": "<script>chart()</script>" },
-                  metadata: {},
-                },
-                {
-                  output_type: "execute_result",
-                  execution_count: 2,
-                  data: { "text/markdown": "*Markdown summary*", "text/plain": "Plain summary" },
-                  metadata: {},
-                },
-                {
-                  output_type: "error",
-                  ename: "\u001b[31mZeroDivisionError\u001b[0m",
-                  evalue: "\u001b[31mdivision by zero\u001b[0m",
-                  traceback: [
-                    "\u001b[31m----> 1 1 / 0\u001b[0m",
-                    "ZeroDivisionError: division by zero",
-                  ],
-                },
-              ],
-            },
-            { cell_type: "raw", source: [rawSource] },
-          ],
-        });
-      NodeFS.writeFileSync(path, notebookWithBom);
-      NodeFS.writeFileSync(path + ".txt", placeholder);
-
-      const sidecar = extractedTextPath(path);
-      expect(yield* documents.ensure(path)).toBe(sidecar);
-      const extracted = NodeFS.readFileSync(sidecar, "utf8");
-      expect(extracted).toContain("Vessel: Larkspur");
-      expect(extracted).toContain("301\n");
-      expect(extracted).toContain("100%|##########|\n");
-      expect(extracted).not.toContain("10%|#");
-      expect(extracted).toContain("| Region | Tonnes |\n| North | 120 |\n");
-      expect(extracted).toContain(`**Total: 120**\n${placeholder}\n`);
-      expect(extracted).toContain("Plain summary\nZeroDivisionError: division by zero");
-      expect(extracted).not.toContain("*Markdown summary*");
-      expect(extracted).not.toContain("iVBORw0KGgo");
-      expect(extracted).not.toContain("<script>");
-      expect(extracted).not.toContain("\u001b");
-      expect(extracted).toContain(`## Cell 3 (raw)\n${rawSource}`);
-
-      const before = NodeFS.statSync(sidecar).mtimeMs;
-      // A changed binary would fail parsing if the cached extraction were not reused.
-      NodeFS.writeFileSync(path, "invalid notebook");
-      const results = yield* Effect.all([documents.ensure(path), documents.ensure(path)], {
-        concurrency: "unbounded",
-      });
-      expect(results).toEqual([sidecar, sidecar]);
-      expect(NodeFS.statSync(sidecar).mtimeMs).toBe(before);
-
-      const limitedPath = NodePath.join(config.attachmentsDir, "limited.ipynb");
-      NodeFS.writeFileSync(
-        limitedPath,
-        JSON.stringify({ cells: Array.from({ length: 10_001 }, () => ({ source: "Kept" })) }),
-      );
-      const limited = yield* Effect.promise(() => extractDocumentText(limitedPath, ".ipynb"));
-      expect(limited).toContain("## Cell 10000");
-      expect(limited).not.toContain("## Cell 10001");
-      expect(limited.match(/\[Extracted text truncated/g)).toHaveLength(1);
-
-      const errorPath = NodePath.join(config.attachmentsDir, "limited-error.ipynb");
-      NodeFS.writeFileSync(
-        errorPath,
-        JSON.stringify({
-          cells: [
-            {
-              cell_type: "code",
-              source: "1 / 0",
-              outputs: [
-                {
-                  output_type: "error",
-                  ename: "ZeroDivisionError",
-                  evalue: "division by zero",
-                  traceback: ["\u001b[31m" + "trace".repeat(250_000) + "\u001b[0m", "After limit"],
-                },
-              ],
-            },
-          ],
-        }),
-      );
-      const errorLimited = yield* Effect.promise(() => extractDocumentText(errorPath, ".ipynb"));
-      expect(errorLimited).toContain("ZeroDivisionError: division by zero\ntrace");
-      expect(errorLimited.length).toBeLessThan(1_000_100);
-      expect(errorLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
-      expect(errorLimited).not.toContain("After limit");
-      expect(errorLimited).not.toContain("\u001b");
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("extracts office and EPUB archives within size and entry limits", () =>
-    Effect.gen(function* () {
-      const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
-      const cases: ReadonlyArray<{
-        readonly ext: string;
-        readonly parts: Readonly<Record<string, string>>;
-        readonly expected: ReadonlyArray<string>;
-        readonly absent?: ReadonlyArray<string>;
-      }> = [
-        {
-          ext: "docx",
-          parts: {
-            "word/document.xml":
-              '<w:document xmlns:w="urn:w" xmlns:wps="urn:wps"><w:body>' +
-              '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Report &amp; totals</w:t></w:r></w:p>' +
-              "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>North</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>" +
-              "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
-              "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
-              "</w:body></w:document>",
-            "word/media/black.bmp": "\0".repeat(64 * 1024),
-            "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
-          },
-          expected: ["## Report & totals", "North\t12 34", "Fee $700", "Callout box"],
-          absent: ["$500", "[Extracted text truncated"],
-        },
-        {
-          ext: "xlsx",
-          parts: {
-            "xl/workbook.xml":
-              '<workbook><sheets><sheet name="Inventory" r:id="a"/><sheet name="Flags" r:id="b"/></sheets></workbook>',
-            "xl/_rels/workbook.xml.rels":
-              '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
-            "xl/sharedStrings.xml": "<sst><si><t>Lantern</t></si></sst>",
-            "xl/styles.xml":
-              '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
-            "xl/worksheets/a.xml":
-              '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row></worksheet>',
-            "xl/worksheets/b.xml":
-              '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
-              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
-          },
-          expected: [
-            "## Sheet: Inventory",
-            "Lantern\t33",
-            "## Sheet: Flags",
-            "true\tfalse",
-            "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
-          ],
-        },
-        {
-          ext: "pptx",
-          parts: {
-            "ppt/presentation.xml":
-              '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
-            "ppt/_rels/presentation.xml.rels":
-              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
-            "ppt/slides/slide1.xml":
-              '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Title One</a:t></a:r></a:p><a:p><a:r><a:t>Invoice INV-0042</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
-            "ppt/slides/_rels/slide1.xml.rels":
-              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notes1.xml"/></Relationships>',
-            "ppt/notesSlides/notes1.xml":
-              '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
-          },
-          expected: ["## Slide 1\nTitle One\nInvoice INV-0042\nNotes:\nConfirm the due date."],
-        },
-        {
-          ext: "odt",
-          parts: {
-            "content.xml":
-              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
-              "<office:body><office:text>" +
-              "<text:tracked-changes><text:changed-region><text:deletion><text:p>$500</text:p></text:deletion></text:changed-region></text:tracked-changes>" +
-              '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
-              "</office:text></office:body></office:document-content>",
-          },
-          expected: ["Fee $700[1: Includes freight.]"],
-          absent: ["$500", "Reviewer note"],
-        },
-        {
-          ext: "ods",
-          parts: {
-            "content.xml":
-              '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
-              '<table:table table:name="Cargo"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
-              '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
-              "</office:document>",
-          },
-          expected: ["## Sheet: Cargo\nViolet\t19", "## Sheet: Second\nSouth"],
-          absent: ["[Extracted text truncated"],
-        },
-        {
-          ext: "odp",
-          parts: {
-            "content.xml":
-              '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:ooo="http://openoffice.org/2010/draw">' +
-              '<office:body><office:presentation><draw:page draw:name="Q4 &amp; Results">' +
-              '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
-              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
-              '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
-              '<presentation:notes><draw:frame presentation:class="notes"><draw:text-box><text:p>Speaker notes</text:p></draw:text-box></draw:frame></presentation:notes>' +
-              '</draw:page><draw:page draw:name="page2"><text:p><text:page-name>&lt;slide-name&gt;</text:page-name> / <text:page-name>Cached title</text:page-name></text:p></draw:page></office:presentation></office:body></office:document-content>',
-          },
-          expected: [
-            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n\nNotes:\nSpeaker notes",
-            "## Slide 2\nSlide 2 / Cached title",
-          ],
-          absent: ["Hidden draft"],
-        },
-        {
-          ext: "epub",
-          parts: {
-            "META-INF/container.xml":
-              '<container><rootfile full-path="OEBPS/book.opf"/></container>',
-            "OEBPS/book.opf":
-              '<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
-            "OEBPS/b.xhtml":
-              '<!DOCTYPE html><html><head><title>My Novel</title></head><body><h1>First chapter</h1><p>Map: <img src="map.png" alt="North &amp; south piers"/>.</p><table><tr><th>Heading</th><th>Total</th></tr><tr><td>Value</td><td>731</td></tr></table><p hidden="">Draft note</p><p style="display:none!important">Hidden styled</p><template><p>Template text</p></template></body></html>',
-            "OEBPS/a.xhtml":
-              '<html><body><p>Last chapter</p><pre><code>payload = """A\n<span></span>\n\nB"""</code></pre><p>One\n\n\nTwo</p></body></html>',
-          },
-          expected: [
-            "## Chapter 1",
-            "# First chapter",
-            "Map: North & south piers.",
-            "Heading\tTotal",
-            "Value\t731",
-            "## Chapter 2",
-            'Last chapter\npayload = """A\n\n\nB"""\nOne\n\nTwo',
-          ],
-          absent: ["My Novel", "Draft note", "Hidden styled", "Template text"],
-        },
-        {
-          ext: "docx",
-          parts: {
-            "word/document.xml": `<w:document><w:body><w:p><w:r><w:t>${"A".repeat(1_000_000)}</w:t></w:r></w:p></w:body></w:document>`,
-          },
-          expected: ["A".repeat(32), "[Extracted text truncated at document extraction limits.]"],
-        },
-      ];
-
-      const verifiedViaWorker = new Set<string>();
-      for (const [caseIndex, item] of cases.entries()) {
-        const { local, central, end } = buildZip(item.parts);
-        const path = NodePath.join(config.attachmentsDir, `structure-${caseIndex}.${item.ext}`);
-        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        const extracted = yield* Effect.promise(() => extractDocumentText(path, `.${item.ext}`));
-        let previous = -1;
-        for (const expected of item.expected) {
-          const index = extracted.indexOf(expected);
-          expect(index, `${item.ext}: ${expected} in ${extracted.slice(0, 500)}`).toBeGreaterThan(
-            previous,
-          );
-          previous = index;
-        }
-        for (const absent of item.absent ?? []) expect(extracted).not.toContain(absent);
-        expect(extracted.length).toBeLessThan(1_000_100);
-        expect(extracted.match(/\[Extracted text truncated/g)?.length ?? 0).toBeLessThanOrEqual(1);
-
-        if (!verifiedViaWorker.has(item.ext)) {
-          verifiedViaWorker.add(item.ext);
-          if (item.ext === "odp") NodeFS.writeFileSync(path + ".txt", "<slide-name> / 1");
-          if (item.ext === "xlsx") NodeFS.writeFileSync(path + ".txt", "Stale text");
-          if (item.ext === "epub") NodeFS.writeFileSync(path + ".txt", 'payload = """A\n\nB"""');
-          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
-          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
-        }
-
-        if (caseIndex === 0) {
-          // Exceeding ZIP entry count or uncompressed size limits truncates cleanly.
-          end.writeUInt16LE(2049, 8);
-          end.writeUInt16LE(2049, 10);
-          NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-          expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toContain(
-            "[Extracted text truncated",
-          );
-          end.writeUInt16LE(central.length / 2, 8);
-          end.writeUInt16LE(central.length / 2, 10);
-          central[0]!.writeUInt16LE(8, 10);
-          central[0]!.writeUInt32LE(33 * 1024 * 1024, 24);
-          NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-          expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toContain(
-            "[Extracted text truncated",
-          );
-        }
-      }
     }).pipe(Effect.provide(layer)),
   );
 });
