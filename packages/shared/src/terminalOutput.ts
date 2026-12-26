@@ -53,12 +53,51 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
   return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
 }
 
+function maskConcealed(text: string): string {
+  return text.replace(/[^\t\n\r]/gu, " ");
+}
+
+/** Strips SGR sequences while keeping concealed text hidden. */
+function plainConcealed(text: string, initialPen: Pen): string {
+  let pen = initialPen;
+  let plain = "";
+  let cursor = 0;
+  for (const match of text.matchAll(SGR)) {
+    if (match.index > cursor) {
+      const segment = text.slice(cursor, match.index);
+      plain += pen.conceal ? maskConcealed(segment) : segment;
+    }
+    cursor = match.index + match[0].length;
+    pen = applySgr(pen, match[0]);
+  }
+  if (cursor < text.length) {
+    const rest = text.slice(cursor);
+    plain += pen.conceal ? maskConcealed(rest) : rest;
+  }
+  return plain;
+}
+
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
 function foldLine(line: string, linePen: Pen) {
   let pen = linePen;
   if (!CURSOR_MOVE.test(line)) {
-    for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
-    return { text: line, cursor: "", pen };
+    if (!pen.conceal && !line.includes(ESC)) return { text: line, cursor: "", pen };
+    let text = "";
+    let cursor = 0;
+    for (const match of line.matchAll(SGR)) {
+      if (match.index > cursor) {
+        const segment = line.slice(cursor, match.index);
+        text += pen.conceal ? maskConcealed(segment) : segment;
+      }
+      text += match[0];
+      cursor = match.index + match[0].length;
+      pen = applySgr(pen, match[0]);
+    }
+    if (cursor < line.length) {
+      const rest = line.slice(cursor);
+      text += pen.conceal ? maskConcealed(rest) : rest;
+    }
+    return { text, cursor: "", pen };
   }
   const plain = penSgr({});
   const characters: Array<string> = [];
@@ -89,7 +128,7 @@ function foldLine(line: string, linePen: Pen) {
         styles[blank] = plain;
       }
       for (const character of token) {
-        characters[column] = character;
+        characters[column] = pen.conceal && character !== "\t" ? " " : character;
         styles[column] = style;
         column += 1;
       }
@@ -284,6 +323,7 @@ interface Pen {
   underline?: boolean;
   strike?: boolean;
   inverse?: boolean;
+  conceal?: boolean;
   /** SGR parameters that select each colour as a foreground. */
   color?: string | undefined;
   backgroundColor?: string | undefined;
@@ -313,11 +353,13 @@ function applySgr(pen: Pen, sequence: string): Pen {
     else if (code === 3) next.italic = true;
     else if (code === 4) next.underline = true;
     else if (code === 7) next.inverse = true;
+    else if (code === 8) next.conceal = true;
     else if (code === 9) next.strike = true;
     else if (code === 22) next.bold = next.dim = false;
     else if (code === 23) next.italic = false;
     else if (code === 24) next.underline = false;
     else if (code === 27) next.inverse = false;
+    else if (code === 28) next.conceal = false;
     else if (code === 29) next.strike = false;
     else if (code >= 30 && code <= 37) next.color = `${code}`;
     else if (code >= 90 && code <= 97) next.color = `${code}`;
@@ -348,6 +390,7 @@ function penSgr(pen: Pen): string {
     pen.italic && "3",
     pen.underline && "4",
     pen.inverse && "7",
+    pen.conceal && "8",
     pen.strike && "9",
     pen.color,
     pen.backgroundColor?.replace(/^\d+/u, (code) => `${Number(code) + 10}`),
@@ -399,16 +442,26 @@ export function terminalOutputSpans(
   let cursor = 0;
   for (const match of text.matchAll(SGR)) {
     if (match.index > cursor) {
-      spans.push({ text: text.slice(cursor, match.index), style: spanStyle(pen, palette) });
+      const segment = text.slice(cursor, match.index);
+      spans.push({
+        text: pen.conceal ? maskConcealed(segment) : segment,
+        style: spanStyle(pen, palette),
+      });
     }
     cursor = match.index + match[0].length;
     pen = applySgr(pen, match[0]);
     if (spans.length >= maxSpans) {
-      pen = {};
-      break;
+      const rest = plainConcealed(text.slice(cursor), pen);
+      if (rest !== "") spans.push({ text: rest, style: null });
+      return spans;
     }
   }
-  const rest = text.slice(cursor).replace(SGR, "");
-  if (rest !== "") spans.push({ text: rest, style: spanStyle(pen, palette) });
+  if (cursor < text.length) {
+    const rest = text.slice(cursor);
+    spans.push({
+      text: pen.conceal ? maskConcealed(rest) : rest,
+      style: spanStyle(pen, palette),
+    });
+  }
   return spans;
 }
