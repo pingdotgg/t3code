@@ -6,6 +6,7 @@ import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 import {
   describeMcpElicitation,
   mcpElicitationOffersSessionApproval,
+  mcpElicitationRequiresConfirmation,
   toMcpElicitationResponse,
 } from "./CodexMcpElicitation.ts";
 
@@ -73,6 +74,53 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
+  it("maps persistent buttons to grants, never to refusals", () => {
+    const form = (fields: Record<string, ReadonlyArray<string>>) => ({
+      ...request,
+      _meta: {},
+      requestedSchema: {
+        type: "object" as const,
+        properties: Object.fromEntries(
+          Object.entries(fields).map(([key, values]) => [
+            key,
+            { type: "string" as const, enum: values, enumNames: values },
+          ]),
+        ),
+        required: Object.keys(fields),
+      },
+    });
+    const always = (fields: Record<string, ReadonlyArray<string>>) => ({
+      label: describeMcpElicitation(form(fields)).options.find(
+        (option) => option.decision === "acceptAlways",
+      )?.label,
+      content: toMcpElicitationResponse(form(fields), "acceptAlways").content,
+    });
+
+    NodeAssert.deepStrictEqual(
+      always({ choice: ["allow_once", "allow_always", "deny_once", "deny_always"] }),
+      { label: "allow_always", content: { choice: "allow_always" } },
+    );
+    NodeAssert.deepStrictEqual(always({ choice: ["ALLOW_ONCE", "DENY_ALWAYS"] }), {
+      label: undefined,
+      content: undefined,
+    });
+    NodeAssert.deepStrictEqual(always({ choice: ["once", "always_allow_dont_ask_again"] }), {
+      label: "always_allow_dont_ask_again",
+      content: { choice: "always_allow_dont_ask_again" },
+    });
+    NodeAssert.deepStrictEqual(always({ read: ["once", "always"], write: ["once", "always"] }), {
+      label: "always",
+      content: { read: "always", write: "always" },
+    });
+    NodeAssert.deepStrictEqual(
+      always({ read: ["once", "Always allow reading"], write: ["once", "Always allow writing"] }),
+      {
+        label: "Always allow reading + Always allow writing",
+        content: { read: "Always allow reading", write: "Always allow writing" },
+      },
+    );
+  });
+
   it("declines required form fields that an approval prompt cannot collect", () => {
     const inputRequest = {
       ...request,
@@ -120,6 +168,27 @@ describe("Codex MCP elicitation approvals", () => {
       NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once", denial])), false);
     }
     NodeAssert.equal(mcpElicitationOffersSessionApproval(form(["once"])), false);
+  });
+
+  it("requires confirmation when a choice can be refused, however the server spells it", () => {
+    const form = (values: ReadonlyArray<string>) => ({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: { approval: { type: "string", enum: values } },
+        required: ["approval"],
+      },
+    });
+    for (const values of [
+      ["allow_once", "deny_once"],
+      ["Allow once", "Deny once"],
+      ["approve", "reject"],
+      ["ALLOW_ONCE", "ALLOW_ALWAYS", "DENY"],
+      ["allow", "don't allow"],
+    ]) {
+      NodeAssert.equal(mcpElicitationRequiresConfirmation(form(values)), true, values.join());
+    }
+    NodeAssert.equal(mcpElicitationRequiresConfirmation(form(["once", "always"])), false);
   });
 
   it("does not approve URL elicitations without opening their requested URL", () => {

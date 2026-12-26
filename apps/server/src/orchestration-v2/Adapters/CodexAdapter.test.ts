@@ -1321,6 +1321,66 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks before answering a server's allow-once or deny-once choice in Full access", () =>
+    Effect.gen(function* () {
+      let reply: unknown;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "mcp-approval-choice",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                threadId,
+                turnId,
+                serverName: "mail",
+                mode: "form",
+                message: "Send to dana@example.com?",
+                requestedSchema: {
+                  type: "object",
+                  properties: {
+                    approval_choice: {
+                      type: "string",
+                      enum: [
+                        "ALLOW_ONCE",
+                        "ALLOW_AUDIENCE_ALWAYS",
+                        "ALLOW_TOOL_ALWAYS",
+                        "DENY_ONCE",
+                      ],
+                      enumNames: [
+                        "Allow once",
+                        "Always allow these recipients",
+                        "Always allow this tool",
+                        "Deny once",
+                      ],
+                    },
+                  },
+                  required: ["approval_choice"],
+                },
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Send the message.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const request = yield* turn
+        .awaitRequest()
+        .pipe(Effect.raceFirst(turn.awaitTerminal().pipe(Effect.as(undefined))));
+      assert.isDefined(request, "The turn ended without asking for confirmation");
+      const card = harness.turnItems().findLast((item) => item.type === "approval_request");
+      assert.deepInclude(card, { appName: "mail", prompt: "Send to dana@example.com?" });
+      assert.deepEqual(
+        card?.options?.map((option) => option.decision),
+        ["cancel", "decline", "accept"],
+      );
+      assert.isUndefined(reply);
+      yield* turn.respond({ requestId: request.id, decision: "accept" });
+      yield* turn.awaitTerminal();
+      assert.deepEqual(reply, { action: "accept", content: { approval_choice: "ALLOW_ONCE" } });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {

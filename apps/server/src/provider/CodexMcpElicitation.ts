@@ -69,6 +69,11 @@ type McpElicitationPersistenceDecision = Extract<
   "acceptForSession" | "acceptAlways"
 >;
 
+const defaultPersistenceLabels = {
+  acceptForSession: "Always allow this session",
+  acceptAlways: "Always allow",
+};
+
 function mcpElicitationPersistenceDecision(
   value: string,
 ): McpElicitationPersistenceDecision | null {
@@ -137,50 +142,50 @@ export function describeMcpElicitation(
     metadata?.connector_name ??
     metadata?.connectorName ??
     payload.serverName;
-  const persistenceOptions = new Map<McpElicitationPersistenceDecision, string>();
+  const persistenceOptions = new Map<McpElicitationPersistenceDecision, Set<string>>();
   const persist = metadata?.persist;
   for (const value of typeof persist === "string" ? [persist] : (persist ?? [])) {
     const decision = mcpElicitationPersistenceDecision(value);
-    if (decision) persistenceOptions.set(decision, "");
+    if (decision) persistenceOptions.set(decision, new Set());
   }
   if (metadata?.allowPersistentApproval) {
-    persistenceOptions.set("acceptAlways", "");
+    persistenceOptions.set("acceptAlways", new Set());
   }
 
+  // One button can grant several fields together. Show each distinct label once.
+  const addGrant = (
+    decision: McpElicitationPersistenceDecision,
+    label: string | null | undefined,
+  ) => {
+    const labels = persistenceOptions.get(decision) ?? new Set<string>();
+    labels.add(label?.trim() || defaultPersistenceLabels[decision]);
+    persistenceOptions.set(decision, labels);
+  };
   const form = mcpElicitationFormFields(payload);
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     for (const option of mcpElicitationFieldOptions(field)) {
       const decision = mcpElicitationPersistenceDecision(option.value);
-      if (decision) persistenceOptions.set(decision, option.label ?? "");
+      if (decision && !isRefusingChoice(option.value)) {
+        addGrant(decision, option.label);
+      }
     }
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
-      persistenceOptions.set("acceptAlways", field.title ?? "");
+      addGrant("acceptAlways", field.title);
     }
   }
 
+  const persistentOption = (decision: McpElicitationPersistenceDecision) => {
+    const labels = persistenceOptions.get(decision);
+    if (!labels || toMcpElicitationResponse(payload, decision).action !== "accept") return [];
+    return [{ decision, label: [...labels].join(" + ") || defaultPersistenceLabels[decision] }];
+  };
   return {
     appName,
     options: [
       { decision: "cancel", label: "Cancel" },
       { decision: "decline", label: "Decline" },
-      ...(persistenceOptions.has("acceptForSession") &&
-      toMcpElicitationResponse(payload, "acceptForSession").action === "accept"
-        ? [
-            {
-              decision: "acceptForSession" as const,
-              label: persistenceOptions.get("acceptForSession") || "Always allow this session",
-            },
-          ]
-        : []),
-      ...(persistenceOptions.has("acceptAlways") &&
-      toMcpElicitationResponse(payload, "acceptAlways").action === "accept"
-        ? [
-            {
-              decision: "acceptAlways" as const,
-              label: persistenceOptions.get("acceptAlways") || "Always allow",
-            },
-          ]
-        : []),
+      ...persistentOption("acceptForSession"),
+      ...persistentOption("acceptAlways"),
       { decision: "accept", label: "Approve" },
     ],
   };
@@ -242,6 +247,7 @@ const APPROVING_CHOICE_WORDS = new Set([
 ]);
 
 const NEGATED_CHOICE_WORDS = new Set([
+  "abort",
   "ban",
   "banned",
   "block",
@@ -284,14 +290,27 @@ const NEGATED_CHOICE_WORDS = new Set([
 ]);
 
 // Whole words only, camelCase split first, so "unblock" is not read as a denial.
-function isApprovingSessionChoice(value: string): boolean {
-  if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
-  const words = value
+function choiceWords(value: string): ReadonlyArray<string> {
+  return value
     .replace(/['’]/g, "")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z]+/)
     .filter((word) => word.length > 0);
+}
+
+// "Always allow, don't ask again" grants: its negation is about asking, not about the action.
+function isRefusingChoice(value: string): boolean {
+  return choiceWords(value)
+    .join(" ")
+    .replace(/\b(?:dont|do not|never|no|not|stop) (?:ask|asking|prompt|prompting)\b/g, "")
+    .split(" ")
+    .some((word) => NEGATED_CHOICE_WORDS.has(word));
+}
+
+function isApprovingSessionChoice(value: string): boolean {
+  if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
+  const words = choiceWords(value);
   if (words.length === 0 || words.some((word) => NEGATED_CHOICE_WORDS.has(word))) {
     return false;
   }
@@ -332,15 +351,18 @@ export function toMcpElicitationResponse(
 
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     const options = mcpElicitationFieldOptions(field);
-    const chosenOption = options.find((option) =>
+    const matchingOptions = options.filter((option) =>
       persist
-        ? mcpElicitationPersistenceDecision(option.value) === decision
+        ? mcpElicitationPersistenceDecision(option.value) === decision &&
+          !isRefusingChoice(option.value)
         : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
             option.value.trim(),
           ) && mcpElicitationPersistenceDecision(option.value) === null,
     );
-    if (chosenOption) {
-      content[key] = chosenOption.value;
+    // One card decision cannot identify which of a field's persistence scopes was chosen.
+    if (persist && matchingOptions.length > 1) return { action: "cancel" };
+    if (matchingOptions[0]) {
+      content[key] = matchingOptions[0].value;
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       content[key] = decision === "acceptAlways";
     } else if (field.default !== undefined && field.default !== null) {
@@ -357,4 +379,22 @@ export function toMcpElicitationResponse(
     ...(persist ? { _meta: { persist } } : {}),
     ...(form ? { content } : {}),
   };
+}
+
+// A field that lists a refusal beside the grant T3 would send is the server asking a person
+// to decide, even when Codex can run the tool without asking for local permission.
+export function mcpElicitationRequiresConfirmation(payload: McpElicitationResponseInput): boolean {
+  const { content } = toMcpElicitationResponse(payload, "accept");
+  if (typeof content !== "object" || content === null) return false;
+  const answers = new Map(Object.entries(content));
+  return Object.entries(mcpElicitationFormFields(payload)?.properties ?? {}).some(
+    ([key, field]) => {
+      const answer = answers.get(key);
+      return (
+        typeof answer === "string" &&
+        !isRefusingChoice(answer) &&
+        mcpElicitationFieldOptions(field).some((option) => isRefusingChoice(option.value))
+      );
+    },
+  );
 }
