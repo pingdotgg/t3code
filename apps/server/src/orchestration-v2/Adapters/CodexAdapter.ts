@@ -1582,6 +1582,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   appliedServiceTier?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
+  turnRetryStop?: Deferred.Deferred<never, ProviderAdapter.ProviderAdapterProtocolError>;
   closedCommandItemIds?: ReadonlySet<string>;
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
@@ -3199,6 +3200,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             >;
           }
         >();
+        const unloadingThreads = new Set<ProviderThreadId>();
         const goalActivations = new Map<
           string,
           { stopped: boolean; wakeObjective: string | undefined }
@@ -9009,10 +9011,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (
                 attempt > maxAttempts ||
                 (previous !== undefined && retryRemainingMs(previous, now) <= retryDelayMs) ||
-                (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
+                (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId) ||
+                unloadingThreads.has(context.providerThread.id)
               )
                 return false;
 
+              const stop = Deferred.makeUnsafe<
+                never,
+                ProviderAdapter.ProviderAdapterProtocolError
+              >();
+              context.turnRetryStop = stop;
               context.turnRetryAttempts = { ...context.turnRetryAttempts, [reason]: attempt };
               const pending = yield* Deferred.make<ActiveCodexTurnContext | undefined>();
               context.turnRetryPending = pending;
@@ -9042,17 +9050,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 driver: CODEX_PROVIDER,
                 turnItem: codexRetryTurnItem(context, state, "running", now),
               });
-              yield* Effect.sleep(retryDelayMs).pipe(
+              yield* Deferred.await(stop).pipe(
+                Effect.timeoutOption(retryDelayMs),
+                Effect.ignore,
                 Effect.andThen(
                   Effect.gen(function* () {
                     const nativeThreadId = yield* getNativeThreadId(context.providerThread);
-                    const stop = yield* Deferred.make<
-                      never,
-                      ProviderAdapter.ProviderAdapterProtocolError
-                    >();
                     const claimed = yield* turnTerminalizationPermit.withPermits(1)(
                       Effect.gen(function* () {
                         if (
+                          Deferred.isDoneUnsafe(stop) ||
                           (yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context ||
                           goalStops.has(nativeThreadId) ||
                           (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
@@ -9068,7 +9075,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         return true;
                       }),
                     );
-                    if (!claimed) return;
+                    if (!claimed) {
+                      if (Deferred.isDoneUnsafe(stop)) {
+                        yield* finalizeCodexTurn({
+                          ...terminal,
+                          status: "interrupted",
+                          completedAt: yield* DateTime.now,
+                        });
+                      }
+                      return;
+                    }
                     // Notifications before the RPC response also take the terminalization permit.
                     yield* startNativeTurn(
                       {
@@ -10685,6 +10701,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
+              unloadingThreads.add(unloadInput.providerThread.id);
+              // A retry ends here unless its turn/start is already sent. A sent one is a running
+              // turn: it stays open until Codex confirms the unload, and when the unload fails.
+              const startSent =
+                (yield* Ref.get(pendingRootTurns)).get(nativeThreadId)?.startSent === true;
+              for (const context of [
+                ...(yield* Ref.get(activeTurns)).values(),
+                startSent ? undefined : turnContinuations.get(nativeThreadId)?.context,
+              ]) {
+                if (
+                  context?.turnRetryStop !== undefined &&
+                  context.providerThread.id === unloadInput.providerThread.id
+                )
+                  yield* Deferred.fail(context.turnRetryStop, retryStopped);
+              }
               sessionApprovals.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);
@@ -10718,27 +10749,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
               }
-              // No turn/completed arrives for an unloaded thread, so a Stop Codex never
-              // confirmed would otherwise keep its turn open for the life of the session.
+              // No turn/completed arrives for an unloaded thread, so a turn left open here
+              // would stay open for the life of the session.
               yield* endOrphanTurn(nativeThreadId);
               // Force stop can unload one thread while the shared session stays alive.
               // A stopped start can no longer register on this attachment.
               const retry = turnContinuations.get(nativeThreadId);
-              if (
-                retry?.context.turnRetryPending !== undefined &&
-                Deferred.isDoneUnsafe(retry.stop)
-              ) {
+              if (retry?.context.turnRetryPending !== undefined) {
+                yield* Deferred.fail(retry.stop, retryStopped);
                 yield* Deferred.fail(retry.unloaded, retryStopped);
                 yield* Deferred.await(retry.context.turnRetryPending);
               }
-              const interrupting = yield* Ref.get(interruptingNativeTurns);
               const completedAt = yield* DateTime.now;
               for (const context of (yield* Ref.get(activeTurns)).values()) {
-                if (
-                  context.providerThread.id !== unloadInput.providerThread.id ||
-                  !interrupting.has(context.nativeTurnId)
-                )
-                  continue;
+                if (context.providerThread.id !== unloadInput.providerThread.id) continue;
                 yield* finalizeCodexTurn({
                   context,
                   nativeTurnId: context.nativeTurnId,
@@ -10749,6 +10773,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
             (effect, unloadInput) =>
               effect.pipe(
+                Effect.ensuring(
+                  Effect.sync(() => unloadingThreads.delete(unloadInput.providerThread.id)),
+                ),
                 Effect.mapError((cause) =>
                   cause._tag === "ProviderAdapterProtocolError"
                     ? cause
