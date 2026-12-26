@@ -86,6 +86,8 @@ class T3KeyboardCommandsView(
         "copyThreadReference"
       event.keyCode == KeyEvent.KEYCODE_H && event.isShiftPressed && !event.isAltPressed ->
         "cycleHost"
+      event.keyCode == KeyEvent.KEYCODE_O && event.isAltPressed && !event.isShiftPressed ->
+        "arrangeThreads"
       event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 &&
         !event.isShiftPressed && !event.isAltPressed ->
         "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
