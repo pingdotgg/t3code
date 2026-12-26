@@ -1,8 +1,6 @@
 import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
-import {
-  DesktopServerExposureModeSchema,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-} from "@t3tools/contracts/ipc";
+import type { RemoteEnvironmentRequestError } from "@t3tools/client-runtime/rpc";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import { currentDesktopBootstrapToken } from "@t3tools/shared/desktopBootstrapToken";
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
@@ -17,7 +15,9 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
+import { msg } from "gt-i18n";
 
+import { m } from "../i18n/messages.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 
 // Each /oauth/token attempt may take 10 s, so a backend busy after ready needs several attempts.
@@ -25,6 +25,18 @@ const BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT = Duration.seconds(60);
 const BOOTSTRAP_TRANSIENT_RETRY_INTERVAL = Duration.millis(500);
 const BEARER_REFRESH_SKEW_MS = 60_000;
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
+
+const isTransientBearerBootstrapError = (error: RemoteEnvironmentRequestError): boolean => {
+  switch (error._tag) {
+    case "RemoteEnvironmentAuthFetchError":
+    case "RemoteEnvironmentAuthTimeoutError":
+      return true;
+    case "RemoteEnvironmentAuthUndeclaredStatusError":
+      return TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status);
+    default:
+      return false;
+  }
+};
 
 export class DesktopLocalEnvironmentAuthBackendNotConfiguredError extends Schema.TaggedError<DesktopLocalEnvironmentAuthBackendNotConfiguredError>()(
   "DesktopLocalEnvironmentAuthBackendNotConfiguredError",
@@ -37,13 +49,20 @@ export class DesktopLocalEnvironmentAuthBackendNotConfiguredError extends Schema
 
 export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.TaggedError<DesktopLocalEnvironmentAuthSessionBootstrapError>()(
   "DesktopLocalEnvironmentAuthSessionBootstrapError",
-  { cause: Schema.Defect(), unansweredOn: Schema.optionalKey(DesktopServerExposureModeSchema) },
+  {
+    cause: Schema.Defect(),
+    unansweredOn: Schema.optionalKey(Schema.Literals(["wildcard", "specific"])),
+  },
 ) {
   override get message(): string {
-    if (this.unansweredOn === "network-accessible") {
-      return "The local T3 Code server didn't respond. Network access is on. Check whether a VPN or firewall is blocking local connections.";
+    if (this.unansweredOn === "wildcard") {
+      return m(
+        msg(
+          "The local T3 Code server didn't respond. Check whether a VPN or firewall is blocking local connections.",
+        ),
+      );
     }
-    if (this.unansweredOn === "local-only") return "The local T3 Code server didn't respond.";
+    if (this.unansweredOn === "specific") return m(msg("The local T3 Code server didn't respond."));
     return "Failed to create the local desktop bearer session.";
   }
 }
@@ -102,9 +121,14 @@ export const make = Effect.gen(function* () {
         if (!credential) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
-        // The outer deadline hides the last attempt. Remember only whether a ready
-        // backend failed to answer, never the request or the credential.
+        // The outer deadline hides the last attempt. Once headers arrive the server
+        // has answered, even if reading the token body later times out.
         let unanswered = false;
+        const authClient = HttpClient.tap(httpClient, () =>
+          Effect.sync(() => {
+            unanswered = false;
+          }),
+        );
         const exchange = Effect.gen(function* () {
           unanswered = false;
           // Each attempt goes only to a backend that is currently ready.
@@ -119,20 +143,13 @@ export const make = Effect.gen(function* () {
               label: "T3 Code Desktop",
               deviceType: "desktop",
             },
-          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+          }).pipe(Effect.provideService(HttpClient.HttpClient, authClient));
         });
         const session = yield* exchange.pipe(
           Effect.retry({
-            while: (error) => {
-              unanswered =
-                error._tag === "RemoteEnvironmentAuthFetchError" ||
-                error._tag === "RemoteEnvironmentAuthTimeoutError";
-              return (
-                unanswered ||
-                (error._tag === "RemoteEnvironmentAuthUndeclaredStatusError" &&
-                  TRANSIENT_BOOTSTRAP_STATUS_CODES.has(error.status))
-              );
-            },
+            while: (error) =>
+              error._tag !== "DesktopLocalEnvironmentAuthBackendNotConfiguredError" &&
+              isTransientBearerBootstrapError(error),
             schedule: Schedule.spaced(BOOTSTRAP_TRANSIENT_RETRY_INTERVAL),
           }),
           Effect.timeout(BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT),
@@ -144,8 +161,8 @@ export const make = Effect.gen(function* () {
                   ...(cause._tag === "TimeoutError" && unanswered
                     ? {
                         unansweredOn: isWildcardHost(config.bootstrap.host)
-                          ? "network-accessible"
-                          : "local-only",
+                          ? "wildcard"
+                          : "specific",
                       }
                     : {}),
                 }),
