@@ -823,6 +823,84 @@ it.effect("asks an agent's thread to sign in to a server it adds, and forgets on
   ),
 );
 
+it.effect(
+  "handles OAuth sign-in notices, leftover grants, and shared grants for a project's server",
+  () => {
+    const otherProjectId = ProjectId.make("project-other");
+    const sharedUrl = "https://shared.example/mcp";
+    const shared = {
+      enabled: true,
+      transport: { type: "http" as const, url: sharedUrl, headers: [] },
+    };
+    const own = {
+      enabled: true,
+      transport: { type: "http" as const, url: "https://project-added.example/mcp", headers: [] },
+    };
+    return withToolsHarness(
+      true,
+      {
+        extraServers: {
+          shared,
+          cross: own,
+        },
+      },
+      ({ service, calls, readNotices }) =>
+        Effect.gen(function* () {
+          const projName = McpServerName.make("proj");
+          yield* service.saveServer({ threadId, projectId, name: projName, config: own });
+          // Saving for another project never posts a sign-in card in this thread, even if the
+          // thread reaches an environment server at the same name and URL.
+          yield* service.saveServer({
+            threadId,
+            projectId: otherProjectId,
+            name: McpServerName.make("cross"),
+            config: own,
+          });
+          assert.deepStrictEqual(yield* readNotices, ["proj (requested)"]);
+
+          yield* service.gatewaySignInStart({ server: projName, projectId });
+          yield* service.gatewaySignInComplete({ server: projName, projectId, callbackUrl });
+          yield* service.saveServer({ threadId, projectId, name: projName, config: null });
+          assert.deepStrictEqual(calls.serverChanged, ["proj"]);
+
+          // Added back, the project's server starts signed out.
+          yield* service.saveServer({
+            threadId: undefined,
+            projectId,
+            name: projName,
+            config: own,
+          });
+          assert.strictEqual(
+            (yield* service.gatewayServers({ projectId })).servers.find((s) => s.name === "proj")
+              ?.signIn,
+            "signed-out",
+          );
+
+          // Removing a project server at the environment's address keeps the shared grant.
+          const sharedName = McpServerName.make("shared");
+          yield* service.gatewaySignInStart({ server: sharedName });
+          yield* service.gatewaySignInComplete({ server: sharedName, callbackUrl });
+          yield* service.saveServer({
+            threadId: undefined,
+            projectId,
+            name: sharedName,
+            config: shared,
+          });
+          yield* service.saveServer({
+            threadId: undefined,
+            projectId,
+            name: sharedName,
+            config: null,
+          });
+          assert.strictEqual(
+            (yield* service.gatewayServers({})).servers.find((s) => s.name === "shared")?.signIn,
+            "signed-in",
+          );
+        }),
+    );
+  },
+);
+
 it.effect("lists a server's saved address, never one its variables expanded", () =>
   withToolsHarness(
     true,
