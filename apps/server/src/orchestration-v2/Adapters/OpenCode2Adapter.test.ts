@@ -4196,6 +4196,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps unfinished MCP removals when unloading times out during a late add", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      yield* setMcpSession(mcp, {
+        servers: [
+          {
+            name: "docs",
+            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+          },
+        ],
+        disabledSkills: [],
+        fingerprint: "docs",
+      });
+      const location = { "location[directory]": WORK };
+      const control = { server: "t3-code-c26f2f1fb6fbbcc2", ...location };
+      const docs = { server: "t3u-c26f2f1f-docs", ...location };
+      const { thread, session } = yield* openResumed([
+        ...req("session.update", "<any>"),
+        ...req("mcp.add", control, { status: 500, body: { message: "lost reply" } }),
+        ...req("mcp.add", docs),
+        ...listMcp(docs.server, "connected"),
+        ...promptSeq(),
+        execOk(),
+        ...req("mcp.remove", control, {
+          status: 404,
+          body: { _tag: "McpServerNotFoundError", server: control.server, message: "missing" },
+        }),
+        ...req("mcp.remove", docs),
+        ...Array.from({ length: 5 }, () => req("mcp.list", location, dirResp([]))).flat(),
+        // Shutdown retries only the registration still unaccounted for at ten seconds.
+        ...req("mcp.remove", control),
+      ]);
+      const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+      yield* TestClock.adjust("250 millis");
+      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      const unloading = yield* session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+      }).pipe(Effect.timeoutOption("10 seconds"), Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(Option.isNone(yield* Fiber.join(unloading)));
+    }),
+  );
+
   it.effect.each(["404", "timeout"] as const)(
     "starts user MCP servers independently and removes a late add after a DELETE %s",
     (failure) =>

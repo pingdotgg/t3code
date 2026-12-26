@@ -5634,8 +5634,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
-    const strandedUserMcp: Array<McpRegistration.Registration> = [];
+    // Unload can time out while a late add is still being reconciled.
+    const pendingMcpRemovals = new Set<McpRegistration.Registration>();
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -5644,7 +5644,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
-          ...strandedUserMcp,
+          ...pendingMcpRemovals,
         ],
         removeMcp,
         { concurrency: 8, discard: true },
@@ -7056,13 +7056,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
-        strandedUserMcp.push(
-          ...(yield* Effect.filter(
-            state.userMcp,
-            (mcp) => removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
-            { concurrency: 8 },
-          )),
+        // Hand every registration to shutdown before the first wait. Keep credentials
+        // and startup fibers out of the retry set, and start every DELETE independently.
+        const registrations = state.mcp ? [state.mcp, ...state.userMcp] : state.userMcp;
+        const removals = registrations.map((mcp) => {
+          const retry = {
+            name: mcp.name,
+            directory: mcp.directory,
+            unconfirmed: mcp.unconfirmed === true,
+          };
+          pendingMcpRemovals.add(retry);
+          return { mcp, retry };
+        });
+        yield* Effect.forEach(
+          removals,
+          Effect.fnUntraced(function* ({ mcp, retry }) {
+            if (yield* removeMcp(mcp)) pendingMcpRemovals.delete(retry);
+          }),
+          { concurrency: "unbounded", discard: true },
         );
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
