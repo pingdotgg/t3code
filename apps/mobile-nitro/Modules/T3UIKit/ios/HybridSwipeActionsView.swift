@@ -272,8 +272,11 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     let width = actionsWidth
     let threshold = fullSwipeThreshold
     let isCompact = compact || height < Metrics.circle + Metrics.labelOffset * 2 + Metrics.labelHeight
-    let circle = isCompact ? Metrics.compactCircle : Metrics.circle
-    let showsLabel = !isCompact || height >= circle + 12
+    let showsLabel = !isCompact || height >= Metrics.compactCircle + 12
+    // An open row clips to its bounds, so a row too short for both gives the label its room first.
+    let compactCircle =
+      showsLabel ? min(Metrics.compactCircle, height - Metrics.labelHeight) : Metrics.compactCircle
+    let circle = isCompact ? compactCircle : Metrics.circle
     let stackHeight = circle + (showsLabel ? Metrics.labelHeight : 0)
     let circleTop = ((height - stackHeight) / 2).rounded()
     let stretch = max(reveal - width, 0)
