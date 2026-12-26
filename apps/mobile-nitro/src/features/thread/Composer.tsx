@@ -14,7 +14,7 @@ import {
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { atomCommandFailureMessage, executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
@@ -1227,7 +1227,6 @@ export const Composer = memo(function Composer(props: {
     config: picks.config,
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
   });
-  const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const performSend = async (
@@ -1479,7 +1478,7 @@ export const Composer = memo(function Composer(props: {
           ? "This thread is still loading."
           : m(msg("Could not load conversation"))
         : result._tag === "Failure"
-          ? failureText(result.cause)
+          ? atomCommandFailureMessage(result, m)
           : null;
     if (result?._tag === "Failure" && isBackgroundWorkRefusal(Cause.squash(result.cause))) {
       props.run?.onBackgroundWorkRefusal();
