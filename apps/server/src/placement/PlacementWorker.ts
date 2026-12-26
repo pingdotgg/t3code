@@ -810,7 +810,9 @@ export const makePlacementWorker = Effect.fn("PlacementWorker.make")(function* (
     // An unread account ranks as free, so only a reading or a rule without a minimum counts.
     const reading = placementReading(thread.modelSelection, providers, book.sources, nowMs);
     return (
-      (rule?.minSessionPercent === undefined && rule?.minWeeklyPercent === undefined) ||
+      (rule?.minSessionPercent === undefined &&
+        rule?.minWeeklyPercent === undefined &&
+        rule?.minCreditPercent === undefined) ||
       (reading !== null && reading.windows.length > 0)
     );
   };
