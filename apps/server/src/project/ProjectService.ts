@@ -781,7 +781,9 @@ export const make = Effect.gen(function* () {
             const root = yield* fileSystem.stat(current.workspaceRoot).pipe(
               Effect.map((stat) => (stat.type === "Directory" ? "present" : "missing")),
               Effect.catch((error) =>
-                Effect.succeed(error.reason._tag === "NotFound" ? "missing" : "unreadable"),
+                Effect.succeed(
+                  WorkspacePaths.isUnreachableFolder(error) ? "missing" : "unreadable",
+                ),
               ),
             );
             if (root === "unreadable") {

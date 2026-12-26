@@ -4,6 +4,7 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   resolveQueuedEditExit,
+  withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -538,10 +539,10 @@ export async function saveQueuedRunEdit(
   );
   if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
   const attachments = [...keptAttachments, ...uploaded.references];
-  // The composer draft holds the mentions; the message's attachment records stay on edit.context.
+  // The composer sends the mentions its text still names, so only attachment records come from here.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
-      !("attachmentId" in record) ||
+      "attachmentId" in record &&
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
   const recordsChanged =
@@ -560,13 +561,13 @@ export async function saveQueuedRunEdit(
           ? {
               context: {
                 version: 1,
-                records: [
+                records: withoutRemovedScreenshots([
                   ...new Map(
                     [...keptRecords, ...addedRecords].map(
                       (record) => [record.contextId, record] as const,
                     ),
                   ).values(),
-                ],
+                ]),
               },
             }
           : {}),
