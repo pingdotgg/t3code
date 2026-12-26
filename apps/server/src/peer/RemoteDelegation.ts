@@ -873,7 +873,17 @@ const make = Effect.gen(function* () {
         runLimit: 1,
       });
       const part = rest.items[0];
-      if (part === undefined) break;
+      // A rewind can hide the item between reads. Retry the wait before committing a partial reply.
+      if (
+        part?.itemId !== reply.itemId ||
+        part.runId !== reply.runId ||
+        part.updatedAt !== reply.updatedAt
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "The delegated reply changed while it was being read.",
+        });
+      }
       text += part.text ?? "";
       textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
     }
