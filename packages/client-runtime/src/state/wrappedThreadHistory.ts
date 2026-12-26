@@ -87,20 +87,24 @@ function makeModels(providers: ServerConfig["providers"]) {
       if (shown !== undefined) names.set(slug, shown);
     }
   }
+  const listedName = (id: string) => names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
+  // A custom id of the retired provider can hold another lab's name.
+  const familyOf = (driver: string, id: string) =>
+    wrappedFamilyOf(driver, listedName(id) === undefined && retiredVendorName(driver) ? "" : id);
   const models: WrappedModel[] = [];
   const indexes = new Map<string, number>();
   return {
     models,
+    familyOf,
     // A retired provider is only listed while its settings are, and by default its id is its driver.
     driverOf: (instanceId: string) => drivers.get(instanceId) ?? instanceId,
     indexOf: (driver: string, id: string) => {
-      const listed = names.get(id) ?? names.get(id.replace(EFFORT_SUFFIX, ""));
-      const name = listed ?? retiredVendorName(driver);
+      const name = listedName(id) ?? retiredVendorName(driver);
       if (name === undefined) return undefined;
       const known = indexes.get(name);
       if (known !== undefined) return known;
       indexes.set(name, models.length);
-      return models.push({ name, family: wrappedFamilyOf(driver, listed ? id : "") }) - 1;
+      return models.push({ name, family: familyOf(driver, id) }) - 1;
     },
   };
 }
@@ -115,7 +119,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
   const [{ providers }, shells] = yield* Effect.all([getInitialServerConfig(), readShells()], {
     concurrency: 2,
   });
-  const { models, driverOf, indexOf } = makeModels(providers);
+  const { models, driverOf, familyOf, indexOf } = makeModels(providers);
   const threads = new Map<string, number>();
   const thread = (id: string) => {
     const index = threads.get(id) ?? threads.size;
@@ -159,7 +163,7 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
       prompts.push({
         t: thread(id),
         at,
-        f: wrappedFamilyOf(driver, run.modelSelection.model),
+        f: familyOf(driver, run.modelSelection.model),
         ...(m === undefined ? {} : { m }),
       });
     }
