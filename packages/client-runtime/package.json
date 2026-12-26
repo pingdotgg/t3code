@@ -87,6 +87,7 @@
     "./provider-sign-in": "./src/providerSignIn.ts",
     "./provider-instance-draft": "./src/providerInstanceDraft.ts",
     "./provider-instance-saves": "./src/providerInstanceSaves.ts",
+    "./api-gateways": "./src/apiGateways.ts",
     "./provider-instance-settings": "./src/providerInstanceSettings.ts",
     "./provider-secret-forms": "./src/providerSecretForms.ts",
     "./provider-settings-form": "./src/providerSettingsForm.ts",

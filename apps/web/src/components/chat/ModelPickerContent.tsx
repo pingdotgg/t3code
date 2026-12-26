@@ -1241,6 +1241,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     instanceId={model.instanceId}
                     driverKind={model.driverKind}
                     providerDisplayName={model.instanceDisplayName}
+                    showProviderName={
+                      (isSearching || selectedInstanceId === "favorites") &&
+                      entryByInstanceId.get(model.instanceId)?.snapshot.gatewayStatus !== undefined
+                    }
                     providerAccentColor={model.instanceAccentColor}
                     acpRegistryAgentId={model.acpRegistryAgentId}
                     acpRegistryIconUrl={model.acpRegistryIconUrl}

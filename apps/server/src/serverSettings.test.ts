@@ -1202,6 +1202,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const openCode = ProviderInstanceId.make("opencode");
       const hub = UsageLimitSourceId.make("hub");
       const router = ProviderInstanceId.make("openrouter");
+      const gateway = ProviderInstanceId.make("gateway");
       const reference = {
         provider: SecretProviderId.make("personal"),
         reference: "op://Private/Hub/key",
@@ -1216,6 +1217,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           [openCode]: {
             driver: ProviderDriverKind.make("opencode"),
             config: { serverUrl: input.serverUrl, serverPassword: input.secret },
+          },
+          [gateway]: {
+            driver: ProviderDriverKind.make("codex"),
+            config: { setupMode: "gateway", gatewayUrl: input.baseUrl, gatewayKey: input.secret },
           },
         },
         usageLimitSources: {
@@ -1250,15 +1255,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ?.serverPassword,
         settings.usageLimitSources[hub]?.managementKey,
         settings.textGenerators[router]?.apiKey,
+        (settings.providerInstances[gateway]?.config as { gatewayKey?: unknown })?.gatewayKey,
       ];
-      const kept = (secret: SettingsSecretValue) => [secret, secret, secret];
+      const kept = (secret: SettingsSecretValue) => [secret, secret, secret, secret];
       yield* decodeServerSettingsPatch({
         secretProviders: {
           personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
         },
       }).pipe(Effect.flatMap(service.updateSettings));
 
-      yield* service.updateSettings(patch({ ...saved, secret: "saved-fixture" }));
+      const initial = yield* service.updateSettings(patch({ ...saved, secret: "saved-fixture" }));
+      assert.deepEqual(
+        secrets(
+          ServerSettingsModule.redactServerSettingsForClient(initial, { secretReferences: true }),
+        ),
+        kept(SECRET_REDACTED),
+      );
       assert.deepEqual(
         secrets(yield* service.updateSettings(patch({ ...saved, secret: SECRET_REDACTED }))),
         kept("saved-fixture"),

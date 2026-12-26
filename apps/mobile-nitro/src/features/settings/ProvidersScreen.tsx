@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomValue, useAtomRefresh } from "@effect/atom-react";
 import {
   CHATGPT_ACCOUNT_HINT,
   CHATGPT_SIGN_OUT_HINT,
@@ -22,9 +22,20 @@ import {
   providerUsesCredentials,
   signsInOutsideApp,
 } from "@t3tools/client-runtime/provider-sign-in";
+import {
+  type ApiGateway,
+  type GatewayCatalogModel,
+  createGatewayRefreshAtom,
+  gatewayCatalogRows,
+  gatewayRefreshKey,
+  gatewayTestPrompt,
+  gatewayTestResult,
+  gatewaysInScope,
+} from "@t3tools/client-runtime/api-gateways";
 import { newProviderEnvironments, newProviderOptions } from "@t3tools/client-runtime/new-provider";
 import {
   type ProviderAccountRow,
+  type ProvidersEnvironment,
   providerCellKey,
   providerRowNote,
   providerRowVersion,
@@ -51,7 +62,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -67,7 +78,7 @@ import { GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirm, showAlert } from "../../ui/uikit.ts";
+import { chooseOption, confirm, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { startAddProvider } from "./addProviderEditor.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
@@ -82,12 +93,18 @@ import { TextGeneratorsSection } from "./TextGeneratorScreens.tsx";
 import { UpdateAllProviders } from "./UpdateAllProviders.tsx";
 import { UsageSourcesSection } from "./UsageSourceScreens.tsx";
 
+const refreshAtom = createGatewayRefreshAtom(serverEnvironment.refreshProviders);
+
 /** apps/mobile's Settings → Providers: every account once, with its state on each environment. */
 export function ProvidersScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { scopeConfigPending } = useSettingsScopeFilter();
   const { environments, online, rows, projectSelected } = useProviderAccounts();
+  const gateways = gatewaysInScope(projectSelected ? [] : online);
+  const check = refreshAtom(gatewayRefreshKey(gateways));
+  const result = useAtomValue(check);
+  const refresh = useAtomRefresh(check);
   const { featured, more, agents } = newProviderOptions(
     newProviderEnvironments(online, projectSelected),
   );
@@ -170,6 +187,16 @@ export function ProvidersScreen() {
             ) : null}
           </EnvironmentMatrix>
         )}
+        {gateways.length ? (
+          <GatewayCatalog
+            key="gateways"
+            gateways={gateways}
+            environments={online}
+            refreshing={result.waiting}
+            failed={result._tag === "Success" && result.value}
+            onRefresh={refresh}
+          />
+        ) : null}
         {online.length === 0 || projectSelected ? null : (
           <UsageSourcesSection key="usage" environments={environments} online={online} />
         )}
@@ -179,6 +206,130 @@ export function ProvidersScreen() {
         {projectSelected ? null : <ProvidersAdvancedSection key="advanced" online={online} />}
       </SettingsPage>
     </>
+  );
+}
+
+function GatewayCatalog(props: {
+  readonly gateways: ReadonlyArray<ApiGateway>;
+  readonly environments: ReadonlyArray<ProvidersEnvironment>;
+  readonly refreshing: boolean;
+  readonly failed: boolean;
+  readonly onRefresh: () => void;
+}) {
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const m = useMessages();
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(20);
+  const [testing, setTesting] = useState<string | null>(null);
+  const running = useRef(false);
+  const catalog = gatewayCatalogRows(
+    props.gateways,
+    props.environments,
+    query,
+    limit,
+    useFormattingLocale(),
+    m,
+  );
+  const testLabel = m(msg("Test model"));
+  const choose = async ({ id, choices }: GatewayCatalogModel) => {
+    const index =
+      choices.length === 1
+        ? 0
+        : await chooseOption(
+            testLabel,
+            choices.map(({ title }) => ({ title, selected: false })),
+          );
+    const gateway = choices[index]?.gateway;
+    if (!gateway || !navigation.isFocused()) return;
+    const confirmed = await confirm({
+      title: testLabel,
+      message: gatewayTestPrompt(gateway, id, m),
+      confirmText: testLabel,
+    });
+    if (!confirmed) return;
+    setTesting(id);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.testApiGateway,
+      {
+        environmentId: gateway.environmentId,
+        input: { instanceId: gateway.instanceId, model: id },
+      },
+      { reportFailure: false },
+    );
+    if (navigation.isFocused()) await showAlert(testLabel, gatewayTestResult(result, m));
+  };
+  const test = (model: GatewayCatalogModel) => {
+    if (running.current) return;
+    running.current = true;
+    void choose(model).finally(() => {
+      running.current = false;
+      setTesting(null);
+    });
+  };
+  return (
+    <GroupedSection title={m(msg("API gateways"))} separated>
+      {catalog.canRefresh ? (
+        <ActionRow
+          key="refresh"
+          icon="arrow.clockwise"
+          title={m(msg("Refresh"))}
+          busyTitle={m(msg("Refreshing…"))}
+          busy={props.refreshing}
+          spinner
+          problem={
+            props.failed && !props.refreshing ? m(msg("Could not refresh providers")) : undefined
+          }
+          onPress={props.onRefresh}
+        />
+      ) : null}
+      {catalog.showSearch ? (
+        <FieldRow
+          key="search"
+          placeholder={m(msg("Search models or gateways"))}
+          defaultValue={query}
+          verbatim
+          onChange={(text) => {
+            setQuery(text);
+            setLimit(20);
+          }}
+        />
+      ) : null}
+      {catalog.notices.map(({ gateway: { environmentId, instanceId }, title, note }) => (
+        <MatrixListRow
+          key={providerCellKey(environmentId, instanceId)}
+          title={title}
+          note={note}
+          chevron
+          onPress={() => navigation.push("Provider", { environmentId, instanceId })}
+        />
+      ))}
+      {!catalog.models.length && !catalog.notices.length ? (
+        <MatrixListRow key="empty" dimmed title={m(msg("No models found"))} />
+      ) : null}
+      {catalog.models.map((model) => (
+        <MatrixListRow
+          key={`model:${model.id}`}
+          title={model.title}
+          note={{ tone: "muted", text: model.note }}
+          {...(model.choices.length
+            ? {
+                action: testing === model.id ? m(msg("Checking…")) : testLabel,
+                disabled: testing !== null,
+                onPress: () => test(model),
+              }
+            : {})}
+        />
+      ))}
+      {catalog.more ? (
+        <ActionRow
+          key="more"
+          icon="plus"
+          title={m(msg("Show more"))}
+          onPress={() => setLimit(limit + 50)}
+        />
+      ) : null}
+    </GroupedSection>
   );
 }
 

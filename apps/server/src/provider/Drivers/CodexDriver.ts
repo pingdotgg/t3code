@@ -81,6 +81,7 @@ import {
   resolveCodexHomeLayout,
   withCodexSqliteHome,
 } from "./CodexHomeLayout.ts";
+import { makeCodexGateway } from "./CodexGateway.ts";
 import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { makeCodexCliAuth } from "../CodexCliAuth.ts";
 import { codexUsageReader } from "./codexUsage.ts";
@@ -214,6 +215,15 @@ export const CodexDriver: ProviderDriver<
     enabled,
     config,
   }) {
+    if (config.setupMode === "gateway")
+      return yield* makeCodexGateway({
+        instanceId,
+        displayName,
+        accentColor,
+        environment,
+        enabled,
+        config,
+      });
     if (config.setupMode === "managed")
       return yield* makeManagedCodexProvider({
         instanceId,

@@ -1,5 +1,8 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  isGatewayUnavailable,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
@@ -16,6 +19,7 @@ export type ModelOption = {
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly isGateway?: boolean;
   readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly isDefault: boolean;
@@ -126,15 +130,12 @@ function computeModelOptions(
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
+    !isGatewayUnavailable(provider) &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
-    const providerLabel = resolveProviderInstanceDisplayName({
-      instanceId: provider.instanceId,
-      driver: provider.driver,
-      displayName: provider.displayName,
-    });
+    const providerLabel = resolveProviderInstanceDisplayName(provider);
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
@@ -160,6 +161,7 @@ function computeModelOptions(
           ) ?? model.name,
         providerKey: provider.instanceId,
         providerLabel,
+        ...(provider.gatewayStatus ? { isGateway: true } : {}),
         providerIconUrl: provider.iconUrl ?? null,
         driver: provider.driver,
         isDefault: model.isDefault === true,
@@ -213,7 +215,7 @@ export function withOption(
 
 /**
  * apps/mobile's isModelSelectionUnavailable: the selection's provider is off for the project,
- * barred by policy, or an Antigravity model it can no longer run.
+ * barred by policy, or unable to run its selected model.
  */
 export function isModelSelectionUnavailable(
   config: ServerConfig | null,
@@ -230,7 +232,7 @@ export function isModelSelectionUnavailable(
           selection.instanceId
         ]?.enabled
       : undefined;
-  if (projectOverride === false) return true;
+  if (projectOverride === false || isGatewayUnavailable(provider)) return true;
   if (
     provider !== undefined &&
     !(config.settings

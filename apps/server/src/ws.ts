@@ -4288,6 +4288,16 @@ const layerWsRpc = (
                   ),
                 ),
             ),
+          [WS_METHODS.serverTestApiGateway]: ({ instanceId, model }) =>
+            providerInstances
+              .getInstance(instanceId)
+              .pipe(
+                Effect.flatMap((instance) =>
+                  instance?.enabled && instance.testGatewayModel
+                    ? instance.testGatewayModel(model)
+                    : Effect.succeed({ status: "unavailable" as const }),
+                ),
+              ),
           [WS_METHODS.serverUpdateProvider]: (input) =>
             providerMaintenanceRunner.updateProvider(input),
           [WS_METHODS.providerConsumeResetCredit]:

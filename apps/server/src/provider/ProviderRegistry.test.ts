@@ -2054,15 +2054,16 @@ it.layer(
         // The lock is machine-wide, so another run of this test must not share it.
         const installerLockKey = `shared-installer-${process.pid}`;
         const settings = yield* ServerSettingsModule.ServerSettingsService;
-        const makeInstance = (name: string) =>
+        const makeInstance = (name: string, gatewayEnabled?: boolean) =>
           Effect.gen(function* () {
             const driver = ProviderDriverKind.make("codex");
             const instanceId = ProviderInstanceId.make(name);
             const provider = {
               instanceId,
               driver,
+              ...(gatewayEnabled === undefined ? {} : { gatewayStatus: "listed" as const }),
               status: "ready",
-              enabled: true,
+              enabled: gatewayEnabled ?? true,
               installed: true,
               auth: { status: "authenticated" },
               checkedAt: "2026-06-10T00:00:00.000Z",
@@ -2084,7 +2085,7 @@ it.layer(
                 continuationKey: `codex:instance:${name}`,
               },
               displayName: undefined,
-              enabled: true,
+              enabled: provider.enabled,
               snapshot: {
                 resolveMaintenance: (options) =>
                   Ref.update(maintenanceReads, (reads) => [...reads, options?.fresh === true]).pipe(
@@ -2154,7 +2155,9 @@ it.layer(
           });
         const first = yield* makeInstance("codex_first");
         const second = yield* makeInstance("codex_second");
-        const instances = [first.instance, second.instance];
+        const gateway = yield* makeInstance("gateway", true);
+        const disabled = yield* makeInstance("disabled", false);
+        const instances = [first.instance, second.instance, gateway.instance, disabled.instance];
         const layerInstanceRegistry = Layer.succeed(
           ProviderInstanceRegistry.ProviderInstanceRegistry,
           {
@@ -2225,9 +2228,13 @@ it.layer(
           yield* registry.invalidateModelCaches({ ...workspace, fresh: true });
           assert.deepStrictEqual(yield* first.takeMaintenanceReads, [false]);
 
-          // An opened model picker probes only when the manifest differs from what the last pass saw.
+          // Opening the picker updates enabled gateways even if the bundled catalog stayed the same.
           const probesBefore = yield* Ref.get(second.probes);
+          const gatewayBefore = yield* Ref.get(gateway.probes);
+          const disabledBefore = yield* Ref.get(disabled.probes);
           yield* registry.refreshModelCatalog;
+          assert.strictEqual(yield* Ref.get(gateway.probes), gatewayBefore + 1);
+          assert.strictEqual(yield* Ref.get(disabled.probes), disabledBefore);
           assert.strictEqual(yield* Ref.get(second.probes), probesBefore);
           assert.strictEqual(yield* readCachedVersion("codex_second-package", "3.0.0"), "2.0.0");
           yield* Ref.set(manifest, {

@@ -129,6 +129,128 @@ const silentParentWatcher = (_path: string, ready: Deferred.Deferred<void>) =>
   Stream.unwrap(Deferred.succeed(ready, undefined).pipe(Effect.as(Stream.never)));
 
 it.layer(layerTest)("CodexDriver", (it) => {
+  it.effect("a gateway lists models with its own key and keeps the last catalog on failure", () =>
+    Effect.gen(function* () {
+      const installation = yield* CodexInstallation.CodexInstallation;
+      const executable = {
+        executablePath: "/test/codex",
+        source: "local" as const,
+        managedVersionDirectory: null,
+        version: "0.177.0",
+      };
+      const instanceId = ProviderInstanceId.make("gateway-test");
+      const launches: Array<
+        Parameters<CodexAdapterSupport.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
+      let status = 200;
+      let name = "First";
+      let testRequests = 0;
+      const instance = yield* CodexDriver.create({
+        instanceId,
+        displayName: "Test",
+        enabled: true,
+        environment: [],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          setupMode: "gateway",
+          gatewayUrl: "https://gateway.test/api/v1/",
+          gatewayKey: "gateway-fixture",
+          customModels: ["manual", "shared"],
+        },
+      }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          OPENAI_API_KEY: "ambient",
+          T3CODE_CODEX_LAUNCH_ARGS: "--unrelated",
+        }),
+        Effect.provideService(CodexInstallation.CodexInstallation, {
+          ...installation,
+          resolve: () => Effect.succeed(executable),
+          acquire: () => Effect.succeed(executable),
+        }),
+        Effect.provideService(CodexAdapterSupport.CodexAppServerClientFactory, {
+          open: (launch) =>
+            Effect.sync(() => launches.push(launch)).pipe(
+              Effect.andThen(Effect.die("Stop at the gateway launch")),
+            ),
+        }),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              expect(request.headers.authorization).toBe("Bearer gateway-fixture");
+              if (request.method === "POST") {
+                expect(request.url).toBe("https://gateway.test/api/v1/responses");
+                testRequests++;
+                const event = testRequests === 1 ? "failed" : "completed";
+                return HttpClientResponse.fromWeb(
+                  request,
+                  new Response(
+                    `data: ${JSON.stringify({ type: "response." + event, response: { status: event } })}\n\n`,
+                    { headers: { "Content-Type": "text/event-stream" } },
+                  ),
+                );
+              }
+              expect(request.url).toBe("https://gateway.test/api/v1/models");
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json(
+                  status === 200
+                    ? {
+                        data: [{ id: "shared", name }, { id: "shared" }],
+                      }
+                    : { error: { message: "gateway-fixture" } },
+                  { status },
+                ),
+              );
+            }),
+          ),
+        ),
+      );
+      const listed = yield* instance.snapshot.refresh;
+      expect(listed.models.map((model) => model.slug)).toEqual(["shared", "manual"]);
+      expect(listed.gatewayStatus).toBe("listed");
+      name = "Renamed";
+      const updated = yield* instance.snapshot.refresh;
+      expect(updated.models[0]?.name).toBe("Renamed");
+      status = 503;
+      const failed = yield* instance.snapshot.refresh;
+      expect(failed.gatewayStatus).toBe("failed");
+      expect(failed.models).toEqual(updated.models);
+      expect(JSON.stringify(failed)).not.toContain("gateway-fixture");
+      const testModel = instance.testGatewayModel!;
+      expect((yield* testModel("unknown")).status).toBe("unavailable");
+      expect(testRequests).toBe(0);
+      // A streaming error can still have a 200 status. Only a completed response is a success.
+      expect((yield* testModel("shared")).status).toBe("failed");
+      expect((yield* testModel("manual")).status).toBe("ok");
+      expect(launches).toHaveLength(0);
+      yield* instance.orchestrationAdapter
+        .openSession({
+          threadId: ThreadId.make("gateway-thread"),
+          providerSessionId: ProviderSessionId.make("gateway-session"),
+          modelSelection: { instanceId, model: "manual" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: (yield* ServerConfig.ServerConfig).stateDir,
+          }),
+        })
+        .pipe(Effect.scoped, Effect.exit);
+      expect(launches).toHaveLength(1);
+      const launch = launches[0]!;
+      expect(launch.settings.launchArgs).toContain("https://gateway.test/api/v1");
+      expect(launch.settings.launchArgs).not.toContain("gateway-fixture");
+      expect(launch.environment.T3_CODEX_GATEWAY_API_KEY).toBe("gateway-fixture");
+      expect(launch.environment.OPENAI_API_KEY).toBeUndefined();
+      expect(launch.environment.T3CODE_CODEX_LAUNCH_ARGS).toBeUndefined();
+      status = 401;
+      const refused = yield* instance.snapshot.refresh;
+      expect(refused.gatewayStatus).toBe("rejected");
+      expect(refused.status).toBe("error");
+      expect((yield* testModel("manual")).status).toBe("unavailable");
+      expect(testRequests).toBe(2);
+    }).pipe(Effect.scoped),
+  );
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");

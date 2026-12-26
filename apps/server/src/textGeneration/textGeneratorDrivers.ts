@@ -17,7 +17,11 @@ export interface TextGeneratorConnection {
 /** Why a model API call failed, worded for the person who configured it. */
 export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorRequestError>()(
   "TextGeneratorRequestError",
-  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.String,
+    status: Schema.optional(Schema.Number),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {}
 
 export interface TextGeneratorDriver {
@@ -98,6 +102,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
       option._tag === "Some" ? option.value.error.message : undefined,
     );
     return yield* new TextGeneratorRequestError({
+      status: response.status,
       detail: describeStatus(label, response.status, message),
     });
   }

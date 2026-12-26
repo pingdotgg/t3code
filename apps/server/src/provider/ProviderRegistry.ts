@@ -446,6 +446,8 @@ export const mergeProviderSnapshot = (
 ): ServerProvider => {
   if (
     !previousProvider ||
+    nextProvider.gatewayStatus !== undefined ||
+    previousProvider.gatewayStatus !== undefined ||
     previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing
   ) {
     return nextProvider;
@@ -1680,6 +1682,17 @@ export const layer = Layer.effect(
 
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
+      if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) {
+        // Gateway catalogs come from their own endpoints, independently of the bundled manifest.
+        const live = yield* Ref.get(liveSubsRef);
+        const gateways = (yield* Ref.get(providersRef)).flatMap((provider) => {
+          const instance =
+            provider.gatewayStatus && provider.enabled ? live.get(provider.instanceId) : undefined;
+          return instance ? [instance] : [];
+        });
+        yield* Effect.forEach(gateways, refreshOneSource, { concurrency: 4, discard: true });
+        return;
+      }
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
         if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;

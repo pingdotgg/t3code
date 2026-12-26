@@ -13,6 +13,16 @@ Click **Set up** next to Codex on the Welcome page, or select Codex in **Setting
 
 If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` in the server environment and restart. See [Provider check timeouts](./install.md#provider-check-timeouts).
 
+## Use API gateways
+
+To use several API keys on one environment, open **Settings → Providers → API gateways → Add gateway**. On mobile, choose **Add provider → API gateway**. Give each connection a name, enter its base URL (including the API path, such as `https://api.example.com/v1`) and save the key. You can also choose a [secret reference](./secrets.md). Changing the address requires a new key. To add a second key for the same address on web or desktop, use **Add another key** in the gateway menu. It copies the URL and extra model IDs. Give the new connection a distinct name so you can tell the keys apart in chat.
+
+Use a gateway that supports the OpenAI Responses API and a compatible Codex CLI on the server. Pick the connection by name in the chat model picker. Each connection has its own sessions and uses the same Codex installation.
+
+The Providers page groups gateways by model ID. Opening it or the model picker refreshes the model lists. A successful list request only confirms access to `/models`. Some services list models publicly or restrict individual models. If listing fails, T3 Code keeps the last list for that connection during the current session. You can also enter model IDs manually. A rejected key makes the connection unavailable until a successful check.
+
+To verify a particular model, select **Test model** beside its gateway, or tap the model on mobile and pick a gateway. After confirmation, T3 Code sends a short prompt to `/responses` without chat history or project files. Your provider may charge for this test. Automatic refreshes never send prompts.
+
 ## Use multiple accounts
 
 Configure multiple CLI logins with an **account folder** so work and personal accounts can continue the same threads:

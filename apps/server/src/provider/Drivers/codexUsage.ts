@@ -567,19 +567,23 @@ export const codexUsageReader: ProviderUsageReader<
     if (config === undefined) return [];
     const path = yield* Path.Path;
     const environmentHome = environment.CODEX_HOME?.trim();
-    const layout = yield* resolveCodexHomeLayout(
-      config.setupMode !== "managed" && !config.homePath.trim() && environmentHome
-        ? { ...config, homePath: environmentHome }
-        : config,
-    );
-    const sessionsDir = path.resolve(layout.sharedHomePath, "sessions");
+    const stateDir = (yield* ServerConfig).stateDir;
+    const home =
+      config.setupMode === "gateway"
+        ? path.join(stateDir, "codex-gateways", instanceId)
+        : (yield* resolveCodexHomeLayout(
+            config.setupMode !== "managed" && !config.homePath.trim() && environmentHome
+              ? { ...config, homePath: environmentHome }
+              : config,
+          )).sharedHomePath;
+    const sessionsDir = path.resolve(home, "sessions");
     return [
       {
         dir: sessionsDir,
         transcriptDirs: [
           sessionsDir,
-          path.resolve(layout.sharedHomePath, "archived_sessions"),
-          CodexSampleUsage.instanceDirectory(path, (yield* ServerConfig).stateDir, instanceId),
+          path.resolve(home, "archived_sessions"),
+          CodexSampleUsage.instanceDirectory(path, stateDir, instanceId),
         ],
       },
     ];

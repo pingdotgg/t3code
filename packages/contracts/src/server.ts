@@ -289,8 +289,18 @@ export const McpStartupFailure = Schema.Struct({
 });
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
+/** An explicit, potentially billable Responses API test. Never return the upstream body. */
+export const ApiGatewayTestResult = Schema.Struct({
+  status: Schema.Literals(["ok", "failed", "unavailable"]),
+  httpStatus: Schema.optionalKey(Schema.Number),
+});
+export type ApiGatewayTestResult = typeof ApiGatewayTestResult.Type;
+
 export const ServerProvider = Schema.Struct({
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
+  gatewayStatus: Schema.optionalKey(
+    Schema.Literals(["pending", "listed", "empty", "rejected", "failed", "missing"]),
+  ),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
