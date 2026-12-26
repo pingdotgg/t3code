@@ -23,11 +23,21 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
-  @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
+  // Expo keeps its fetch client private. Found by type, because release builds rename the field.
+  private fun fetchClient(): OkHttpClient? {
+    val fetch = appContext.registry.getModule("ExpoFetchModule")
+    return fetch?.javaClass?.declaredFields.orEmpty()
+      .filter { Lazy::class.java.isAssignableFrom(it.type) }
+      .map { it.apply { isAccessible = true }.get(fetch) as Lazy<*> }
+      .firstNotNullOfOrNull { if (it.isInitialized()) it.value as? OkHttpClient else null }
+  }
+
+  @Suppress("TooGenericExceptionCaught", "LongMethod") // Clears the promise, then rethrows.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
@@ -43,6 +53,12 @@ class T3NativeControlsModule : Module() {
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
+    }
+
+    // Best effort: a failure here must not fail the request that follows.
+    Function("dropIdleFetchConnections") {
+      runCatching { fetchClient()?.connectionPool?.evictAll() }
+      Unit
     }
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
