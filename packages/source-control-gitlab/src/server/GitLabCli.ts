@@ -478,9 +478,10 @@ function parseRepositoryLookup(repository: string): {
       .replace(/\/-(?:\/.*)?$/, "")
       .replace(/^\/+|\/+$/g, "")
       .replace(/\.git$/, "");
-    return projectPath.length === 0
-      ? { host: null, projectPath: repository }
-      : { host: url.host, projectPath };
+    return {
+      host: url.host,
+      projectPath: projectPath.length === 0 ? repository : projectPath,
+    };
   } catch {
     return { host: null, projectPath: repository };
   }

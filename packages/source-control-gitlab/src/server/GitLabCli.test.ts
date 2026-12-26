@@ -290,6 +290,16 @@ layer("GitLabCli.layer", (it) => {
       // The environment token is the default host's login, not this host's.
       env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
     },
+    {
+      repository: "https://gitlab.example.com/-/profile",
+      args: [
+        "api",
+        "--hostname",
+        "gitlab.example.com",
+        "projects/https%3A%2F%2Fgitlab.example.com%2F-%2Fprofile",
+      ],
+      env: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
+    },
   ])("looks up $repository by its project path", ({ repository, args, env }) =>
     Effect.gen(function* () {
       mockedRun.mockReturnValueOnce(
