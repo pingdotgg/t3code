@@ -3564,9 +3564,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         prefixes.add(prefix);
       }
       // A checkout with many custom namespaces can exceed the Windows command line limit.
-      const names = [...prefixes];
-      if (names.join(" ").length > 16_384) return null;
-      return { layout, head, detached, prefixes: names };
+      if ([...prefixes].join(" ").length > 16_384) return null;
+      return { head, detached, prefixes };
     },
     Effect.orElseSucceed(() => null),
   );
@@ -3621,8 +3620,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const visibleRefs =
         scope || includeRootRefs ? result.stdout : filterPrivateCheckpointRefs(result.stdout);
       const marked = scope && /(?:^|\n)\*/.test(visibleRefs);
-      // Git can mark a branch before a checkout detaches HEAD at the same commit.
-      if (scope && (yield* readCheckoutHead(cwd, scope.layout)) !== scope.head) return null;
+      // Git can miss a new namespace or mark a branch just before HEAD detaches.
+      if (scope) {
+        const after = yield* readPickerRefScope(cwd);
+        if (
+          !after ||
+          after.head !== scope.head ||
+          after.prefixes.size !== scope.prefixes.size ||
+          !after.prefixes.isSubsetOf(scope.prefixes)
+        )
+          return null;
+      }
       let identity = "";
       if (scope?.detached) {
         if (marked) return null;

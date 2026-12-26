@@ -7553,7 +7553,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("Windows ref snapshots reject HEAD changes after Git enumerates refs", () =>
+    it.effect("Windows ref snapshots reject HEAD or namespace changes during enumeration", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -7563,22 +7563,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        let moveHead = false;
+        let refToWrite: string | undefined;
         const spawner = ChildProcessSpawner.make((command) => {
           if (
-            moveHead &&
+            refToWrite &&
             ChildProcess.isStandardCommand(command) &&
             command.args.includes("for-each-ref")
           ) {
-            moveHead = false;
+            const file = path.join(cwd, ".git", refToWrite);
+            refToWrite = undefined;
             return delegate.spawn(command).pipe(
               Effect.map((handle) =>
                 ChildProcessSpawner.makeHandle({
                   ...handle,
                   exitCode: handle.exitCode.pipe(
-                    Effect.tap(() =>
-                      fs.writeFileString(path.join(cwd, ".git", "HEAD"), first + "\n"),
-                    ),
+                    Effect.tap(() => fs.writeFileString(file, first + "\n")),
                   ),
                 }),
               ),
@@ -7593,7 +7592,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const snapshot = driver.readStatusRefreshRefs(cwd);
         const detached = yield* snapshot;
         assert.isNotNull(detached);
-        moveHead = true;
+        refToWrite = "HEAD";
         assert.isNull(yield* snapshot);
         const after = yield* snapshot;
         assert.isNotNull(after);
@@ -7601,9 +7600,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         // Git has already marked the current branch when HEAD detaches at the same commit.
         yield* git(cwd, ["checkout", initialBranch]);
-        moveHead = true;
+        refToWrite = "HEAD";
         assert.isNull(yield* snapshot);
         assert.equal(yield* snapshot, after);
+
+        refToWrite = "refs/custom";
+        assert.isNull(yield* snapshot);
+        assert.include((yield* snapshot) ?? "", "refs/custom");
       }),
     );
 
@@ -7620,12 +7623,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isNotNull(before);
         yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", first]);
         assert.equal(yield* snapshot, before);
-        yield* git(cwd, ["update-ref", "refs/custom/topic", first]);
-        yield* git(cwd, ["update-ref", "refs/t3/review-guide/run/base", first]);
-        yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/custom/topic", first]);
+        const customRefs = [
+          "refs/custom/topic",
+          "refs/t3/review-guide/run/base",
+          "refs/t3/orchestration-v2/custom/topic",
+        ];
+        for (const ref of customRefs) yield* git(cwd, ["update-ref", ref, first]);
         const loose = yield* snapshot;
-        assert.isNotNull(loose);
-        assert.notEqual(loose, before);
+        for (const ref of customRefs) assert.include(loose ?? "", ref);
         yield* git(cwd, ["pack-refs", "--all"]);
         assert.equal(yield* snapshot, loose);
         yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/next", first]);
