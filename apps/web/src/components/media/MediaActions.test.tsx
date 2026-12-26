@@ -96,7 +96,7 @@ function openMenu(source: MediaActionSource) {
   };
   const handler = find(MediaActions({ source, children: createElement("img") }));
   if (!handler) throw new Error("Media menu handler missing");
-  handler({
+  const event = {
     defaultPrevented: false,
     preventDefault() {},
     stopPropagation() {},
@@ -105,7 +105,9 @@ function openMenu(source: MediaActionSource) {
     button: 2,
     clientX: 1,
     clientY: 1,
-  });
+  };
+  handler(event);
+  return () => handler(event);
 }
 
 beforeEach(() => {
@@ -184,3 +186,20 @@ it.each(["workspace-file"] as const)(
     expect(state.clipboard).not.toHaveBeenCalled();
   },
 );
+
+it("opens again after a failed menu and while a save is still running", async () => {
+  state.showMenu
+    .mockImplementationOnce(() => {
+      throw new Error("menu unavailable");
+    })
+    .mockResolvedValue("save");
+  state.download.mockReturnValue(new Promise(() => {}));
+  const failed = new Promise<void>((resolve) => (state.menuFinished = resolve));
+
+  const open = openMenu({ kind: "image", name: "a.png", src: "https://host.test/a.png" });
+  await failed;
+  open();
+  await vi.waitFor(() => expect(state.download).toHaveBeenCalledTimes(1));
+  open();
+  await vi.waitFor(() => expect(state.download).toHaveBeenCalledTimes(2));
+});
