@@ -14,6 +14,13 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
 
+/**
+ * A `stat` failure that leaves nothing to work in: the folder is gone, or its drive is. Windows
+ * reports a disconnected mapped drive as UNKNOWN or a socket error, which Effect tags `Unknown`.
+ */
+export const isUnreachableFolder = (error: PlatformError.PlatformError) =>
+  error.reason._tag === "NotFound" || error.reason._tag === "Unknown";
+
 export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRootNotExistsError>()(
   "WorkspaceRootNotExistsError",
   {
