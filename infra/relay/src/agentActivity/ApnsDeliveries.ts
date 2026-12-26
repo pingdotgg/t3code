@@ -1,4 +1,5 @@
 import type {
+  RelayAgentActivityAggregateRow,
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
   RelayAgentAwarenessPreferences,
@@ -6,7 +7,6 @@ import type {
   RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
 import {
-  RelayAgentActivityAggregateState as RelayAgentActivityAggregateStateSchema,
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
@@ -24,10 +24,15 @@ import * as Stream from "effect/Stream";
 import {
   isExpiredAgentActivityState,
   notificationForActivity,
+  sanitizeAgentActivityAggregateRow,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  aggregateRowForState,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -47,11 +52,12 @@ import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
 import { withSpanAttributes } from "../observability.ts";
 
 import {
-  alertForAttentionTransition,
+  alertedResultsAfter,
   alertForActivityRows,
   alertForFirstResult,
-  alertForNewlyTerminal,
   alertForTerminalAggregate,
+  alertRowsForTransition,
+  DeliveredAgentActivity,
   rowPhasesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
@@ -74,6 +80,8 @@ type ChosenLiveActivityDelivery =
       readonly token: string;
       readonly aggregate: RelayAgentActivityAggregateState;
       readonly alert: ApnsLiveActivityAlert | null;
+      /** The result `alert` announces, when the aggregate has no row for it. */
+      readonly finishedResult: RelayAgentActivityAggregateRow | null;
     }
   | {
       readonly kind: "live_activity_end";
@@ -129,8 +137,8 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
   }
 }
 
-const decodeRelayAgentActivityAggregateStateJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
+const decodeDeliveredAgentActivityJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(DeliveredAgentActivity),
 );
 const decodeRelayAgentAwarenessPreferencesJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferencesSchema),
@@ -138,11 +146,19 @@ const decodeRelayAgentAwarenessPreferencesJson = Schema.decodeUnknownOption(
 const decodeSignedApnsDeliveryJob = Schema.decodeUnknownEffect(SignedApnsDeliveryJob);
 const decodeSignedApnsDeliveryJobOption = Schema.decodeUnknownOption(SignedApnsDeliveryJob);
 
-function parseAggregate(value: string | null): RelayAgentActivityAggregateState | null {
+function parseDelivered(value: string | null): DeliveredAgentActivity | null {
   if (!value) {
     return null;
   }
-  return Option.getOrNull(decodeRelayAgentActivityAggregateStateJson(value));
+  return Option.getOrNull(decodeDeliveredAgentActivityJson(value));
+}
+
+function deliveredAggregate(
+  delivered: DeliveredAgentActivity | null,
+): RelayAgentActivityAggregateState | null {
+  if (delivered === null || delivered.alertedResults === undefined) return delivered;
+  const { alertedResults: _alertedResults, ...aggregate } = delivered;
+  return aggregate;
 }
 
 function parsePreferences(value: string): RelayAgentAwarenessPreferences | null {
@@ -212,6 +228,7 @@ function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
   readonly state?: RelayAgentActivityState | null;
+  readonly finished?: boolean;
   readonly nowMs: number;
   readonly replay?: boolean;
 }): ChosenLiveActivityDelivery | "suppressed" | null {
@@ -248,49 +265,56 @@ function chooseLiveActivityDelivery(input: {
     };
   }
   const nextAggregate = input.aggregate;
-  const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  const delivered = parseDelivered(input.target.last_aggregate_json);
   const { state } = input;
-  return shouldUpdateLiveActivity({
-    previousAggregate,
-    nextAggregate,
-    lastDeliveryAt: input.target.last_live_activity_delivery_at,
-    nowMs: input.nowMs,
-  })
-    ? {
-        kind: "live_activity_update",
-        token: input.target.activity_push_token,
-        aggregate: nextAggregate,
-        alert: input.replay
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-              nowMs: input.nowMs,
-              includeUnobserved: true,
-            }) ??
-            (previousAggregate === null && state
-              ? alertForFirstResult({
-                  nextAggregate,
-                  preferences,
-                  nowMs: input.nowMs,
-                  isPublished: (row) =>
-                    row.environmentId === state.environmentId && row.threadId === state.threadId,
-                })
-              : null)),
-      }
-    : "suppressed";
+  if (
+    !shouldUpdateLiveActivity({
+      previousAggregate: deliveredAggregate(delivered),
+      nextAggregate,
+      lastDeliveryAt: input.target.last_live_activity_delivery_at,
+      nowMs: input.nowMs,
+    })
+  ) {
+    return "suppressed";
+  }
+  const finishedResult =
+    input.finished === true && state
+      ? sanitizeAgentActivityAggregateRow(aggregateRowForState(state))
+      : null;
+  const alertRows = input.replay
+    ? []
+    : alertRowsForTransition({
+        previousAggregate: delivered,
+        nextAggregate,
+        preferences,
+        nowMs: input.nowMs,
+        finishedResult,
+      });
+  return {
+    kind: "live_activity_update",
+    token: input.target.activity_push_token,
+    aggregate: nextAggregate,
+    alert:
+      alertForActivityRows(alertRows) ??
+      (delivered === null && state && !input.replay
+        ? alertForFirstResult({
+            nextAggregate,
+            preferences,
+            nowMs: input.nowMs,
+            isPublished: (row) =>
+              row.environmentId === state.environmentId && row.threadId === state.threadId,
+          })
+        : null),
+    finishedResult:
+      finishedResult !== null && alertRows.includes(finishedResult) ? finishedResult : null,
+  };
 }
 
 function chooseDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
   readonly state?: RelayAgentActivityState | null;
+  readonly finished?: boolean;
   readonly nowMs: number;
   readonly replay?: boolean;
 }): ChosenDelivery | null {
@@ -446,6 +470,7 @@ export type SendLiveActivityDeliveryInput =
       readonly kind: "live_activity_update";
       readonly aggregate: RelayAgentActivityAggregateState;
       readonly alert?: ApnsLiveActivityAlert | null;
+      readonly finishedResult?: RelayAgentActivityAggregateRow | null;
     })
   | (SendLiveActivityDeliveryInputBase & {
       readonly kind: "live_activity_end";
@@ -497,6 +522,8 @@ export class ApnsDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly state?: RelayAgentActivityState | null;
+      /** True when the publish of `state` ended a run. */
+      readonly finished?: boolean;
       readonly nowMs: number;
       readonly replay?: boolean;
     }) => Effect.Effect<RelayDeliveryResult | null, ApnsDeliveryError>;
@@ -701,39 +728,52 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    // Few baselines name alerted results, so the rest are parsed only to decide an alert.
+    const delivered =
+      alert !== null || currentTarget.last_aggregate_json?.includes('"alertedResults"')
+        ? parseDelivered(currentTarget.last_aggregate_json)
+        : null;
+    let alertedResult: RelayAgentActivityAggregateRow | null = null;
     if (alert) {
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
-      alert =
-        !preferences?.notificationsEnabled || !aggregate
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-              nowMs: now.epochMilliseconds,
-              includeUnobserved: true,
-            }) ??
-            (previousAggregate === null
-              ? alertForFirstResult({
-                  nextAggregate: aggregate,
-                  preferences,
-                  nowMs: now.epochMilliseconds,
-                  // The job names no thread, so its alert text identifies the published row.
-                  isPublished: (row) => {
-                    const rowAlert = alertForActivityRows([row]);
-                    return (
-                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
-                    );
-                  },
-                })
-              : null));
+      if (!preferences?.notificationsEnabled || !aggregate) {
+        alert = null;
+      } else {
+        const queuedResult =
+          input.kind === "live_activity_update" ? (input.finishedResult ?? null) : null;
+        const finishedResult =
+          queuedResult !== null &&
+          (yield* stateIdentityIsCurrent({ userId: input.target.user_id, ...queuedResult }))
+            ? queuedResult
+            : null;
+        const alertRows = alertRowsForTransition({
+          previousAggregate: delivered,
+          nextAggregate: aggregate,
+          preferences,
+          nowMs: now.epochMilliseconds,
+          finishedResult,
+        });
+        alert =
+          alertForActivityRows(alertRows) ??
+          (delivered === null
+            ? alertForFirstResult({
+                nextAggregate: aggregate,
+                preferences,
+                nowMs: now.epochMilliseconds,
+                // The job names no thread, so its alert text identifies the published row.
+                isPublished: (row) => {
+                  const rowAlert = alertForActivityRows([row]);
+                  return (
+                    rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
+                  );
+                },
+              })
+            : null);
+        if (finishedResult !== null && alertRows.includes(finishedResult)) {
+          alertedResult = finishedResult;
+        }
+      }
     }
     if (
       aggregate !== null &&
@@ -786,6 +826,11 @@ const make = Effect.gen(function* () {
         deviceId: input.target.device_id,
         kind: input.kind,
         aggregate,
+        ...alertedResultsAfter({
+          previous: delivered?.alertedResults,
+          alerted: alertedResult,
+          nowMs: now.epochMilliseconds,
+        }),
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
@@ -999,6 +1044,7 @@ const make = Effect.gen(function* () {
             kind: payload.kind,
             aggregate: payload.aggregate,
             alert: payload.alert ?? null,
+            finishedResult: payload.finishedResult ?? null,
           });
         case "live_activity_end":
           return sendLiveActivity({
@@ -1108,6 +1154,7 @@ const make = Effect.gen(function* () {
         apsEnvironment: input.target.aps_environment,
         aggregate: delivery.aggregate,
         alert,
+        finishedResult: delivery.kind === "live_activity_update" ? delivery.finishedResult : null,
       });
       if (delivery.kind === "live_activity_end" && notification && input.target.push_token) {
         yield* deliveryQueue.enqueuePushNotification({

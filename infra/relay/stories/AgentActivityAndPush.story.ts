@@ -12,6 +12,7 @@ import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const decodeJson = (text: string) => JSON.parse(text) as Record<string, unknown>;
+type FcmData = Readonly<Record<string, string | undefined>>;
 
 describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   const story = Story.make({ name: "agent-activity-and-push" });
@@ -333,6 +334,104 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
       expectAlerts("the registration replay is silent", []),
     );
   });
+
+  it.effect(
+    "alerts once for a result that finishes while five other threads fill the card, on Android and on a Live Activity",
+    () => {
+      const alice = Story.User.ref("user_full_card");
+      const box = Story.Host.ref("env-full-card");
+      const pixel = Story.Device.android("android-full-card", {
+        label: "Pixel",
+        pushToken: "fcm-full-card",
+      });
+      const phone = Story.Device.ios("ios-full-card", {
+        label: "iPhone",
+        pushToken: "push-full-card",
+      });
+      const threads = ["t1", "t2", "t3", "t4", "t5", "t6"];
+      const fcmData = (request: { readonly bodyText: string }) =>
+        (decodeJson(request.bodyText) as { readonly message: { readonly data: FcmData } }).message
+          .data;
+      const cardRows = (data: FcmData) =>
+        Object.entries(data)
+          .filter(([key]) => key.startsWith("activity_line_"))
+          .map(([, line]) => (line ?? "").split("\t").slice(0, 2).join(" "));
+      const expectAlerts = (
+        label: string,
+        expected: { readonly android: ReadonlyArray<string>; readonly ios: ReadonlyArray<string> },
+      ) =>
+        Story.expect(label, ({ ctx }) => {
+          expect(
+            ctx.http.fcmRequests.flatMap((request) => {
+              const title = fcmData(request).alert_title;
+              return title === undefined ? [] : [title];
+            }),
+          ).toEqual(expected.android);
+          expect(
+            ctx.http.apnsRequests.flatMap((request) => {
+              const { alert } = decodeJson(request.bodyText).aps as {
+                readonly alert?: { readonly title: string };
+              };
+              return alert === undefined ? [] : [alert.title];
+            }),
+          ).toEqual(expected.ios);
+        });
+      const drained = [Story.drainFcm(), Story.drainApns(), Story.advance("5 seconds")] as const;
+      const cleared = [
+        Story.External.clearRecorded("fcm"),
+        Story.External.clearRecorded("apns"),
+      ] as const;
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        ...threads.flatMap((thread) => [Story.Host.publishActivity(box, thread), Story.ok()]),
+        Story.User.registerDevice(alice, pixel),
+        Story.ok(),
+        Story.User.registerDevice(alice, phone),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, phone, "la-full-card"),
+        Story.ok(),
+        ...drained,
+        ...cleared,
+
+        // Five threads keep running, so the finished one never gets a row.
+        Story.Host.publishActivity(box, "t6", { phase: "completed", threadTitle: "Sixth" }),
+        Story.ok(),
+        ...drained,
+        expectAlerts("the hidden result alerts", { android: ["Sixth"], ios: ["Sixth"] }),
+        Story.expect("the card still shows the five running threads", ({ ctx }) => {
+          expect(cardRows(fcmData(ctx.http.fcmRequests.at(-1)!))).toEqual(
+            Array.from({ length: 5 }, () => "Working Ship feature"),
+          );
+        }),
+
+        // A rename republishes the result with a new time. It is not a new result.
+        ...cleared,
+        Story.Host.publishActivity(box, "t6", { phase: "completed", threadTitle: "Renamed" }),
+        Story.ok(),
+        ...drained,
+        expectAlerts("a rename stays silent", { android: [], ios: [] }),
+
+        // Two rows open up and the result appears on the card. Only the new result alerts.
+        Story.Host.publishActivity(box, "t2", { removed: true }),
+        Story.ok(),
+        ...drained,
+        Story.Host.publishActivity(box, "t1", { phase: "completed", threadTitle: "First" }),
+        Story.ok(),
+        ...drained,
+        expectAlerts("the shown result does not alert again", {
+          android: ["First"],
+          ios: ["First"],
+        }),
+        Story.expect("the card shows both results", ({ ctx }) => {
+          expect(cardRows(fcmData(ctx.http.fcmRequests.at(-1)!)).slice(3)).toEqual([
+            "Done First",
+            "Done Renamed",
+          ]);
+        }),
+      );
+    },
+  );
 
   it.effect(
     "applies each publish proof once whatever the host clock does, still delivers retried states, and keeps guarding through window changes, removal, and pruning",

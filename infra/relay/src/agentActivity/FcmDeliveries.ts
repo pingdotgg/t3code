@@ -1,8 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import {
   RelayAgentActivityState,
-  RelayAgentActivityAggregateState,
   RelayAgentAwarenessPreferences,
+  type RelayAgentActivityAggregateRow,
   type RelayDeliveryResult,
 } from "@t3tools/contracts/relay";
 import * as Digest from "effect/crypto/Digest";
@@ -23,12 +23,21 @@ import * as LiveActivities from "./LiveActivities.ts";
 import * as FcmDeliveryQueueSender from "./FcmDeliveryQueueSender.ts";
 import * as FcmClient from "./FcmClient.ts";
 import { androidActivityData, androidRecipientData, fitFcmData } from "./fcmPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
-import { isExpiredAgentActivityState, notificationForActivity } from "./agentActivityPayloads.ts";
 import {
+  aggregateRowForState,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
+import {
+  isExpiredAgentActivityState,
+  notificationForActivity,
+  sanitizeAgentActivityAggregateRow,
+} from "./agentActivityPayloads.ts";
+import {
+  alertedResultsAfter,
   alertForActivityRows,
-  attentionTransitionRows,
-  terminalTransitionRows,
+  alertRowsForTransition,
+  DeliveredAgentActivity,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
 
@@ -39,13 +48,15 @@ export const FcmDeliveryJob = Schema.Struct({
   state: Schema.NullOr(RelayAgentActivityState),
   queuedAt: Schema.Number,
   replay: Schema.optional(Schema.Boolean),
+  /** Set when the publish of `state` ended a run. */
+  finished: Schema.optional(Schema.Boolean),
 });
 export type FcmDeliveryJob = typeof FcmDeliveryJob.Type;
 const decodePreferences = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentAwarenessPreferences),
 );
 const decodePreviousActivity = Schema.decodeUnknownOption(
-  Schema.fromJsonString(RelayAgentActivityAggregateState),
+  Schema.fromJsonString(DeliveredAgentActivity),
 );
 
 export class FcmDeliveryError extends Schema.TaggedError<FcmDeliveryError>()("FcmDeliveryError", {
@@ -73,18 +84,7 @@ export function androidAlertForState(
   };
 }
 
-export function androidAlertForAggregate(input: {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities">;
-  readonly nextAggregate: RelayAgentActivityAggregateState;
-  readonly preferences: RelayAgentAwarenessPreferences;
-  readonly nowMs: number;
-}) {
-  if (!input.preferences.notificationsEnabled) return null;
-  const attention = attentionTransitionRows(input);
-  const activities =
-    attention.length > 0
-      ? attention
-      : terminalTransitionRows({ ...input, includeUnobserved: true });
+function androidAlertForRows(activities: ReadonlyArray<RelayAgentActivityAggregateRow>) {
   const first = activities[0];
   const alert = alertForActivityRows(activities);
   if (!first || !alert) return null;
@@ -137,6 +137,7 @@ export class FcmDeliveries extends Context.Service<
       readonly target: LiveActivities.TargetRow;
       readonly state: RelayAgentActivityState | null;
       readonly replay?: boolean;
+      readonly finished?: boolean;
     }) => Effect.Effect<RelayDeliveryResult | null, FcmDeliveryError>;
     readonly process: (
       job: FcmDeliveryJob,
@@ -187,6 +188,7 @@ const make = Effect.gen(function* () {
           token: input.target.push_token,
           state: input.state,
           ...(input.replay ? { replay: true } : {}),
+          ...(input.finished ? { finished: true } : {}),
           queuedAt: now.epochMilliseconds,
         })
         .pipe(Effect.mapError((cause) => new FcmDeliveryError({ operation: "enqueue", cause })));
@@ -225,12 +227,16 @@ const make = Effect.gen(function* () {
       });
       // A cleared card still has a delivery timestamp. Compare all queued threads against
       // an empty card so the first job cannot silently acknowledge another thread's alert.
-      const previousAggregate = target.last_aggregate_json
+      const previousAggregate: Pick<
+        DeliveredAgentActivity,
+        "activities" | "alertedResults"
+      > | null = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
         : target.last_live_activity_delivery_at && aggregate
           ? { activities: [] }
           : null;
-      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
+      let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForRows> = null;
+      let alertedResult: RelayAgentActivityAggregateRow | null = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
       if (job.state && preferences.value.notificationsEnabled) {
@@ -280,7 +286,15 @@ const make = Effect.gen(function* () {
               allowedEnvironments.add(environmentId);
             }
           }
-          alert = androidAlertForAggregate({
+          // The card has five rows, so a result can finish without ever getting one.
+          const finishedResult =
+            job.finished === true &&
+            deliveryUser.notificationsEnabled &&
+            state?.phase === job.state.phase &&
+            state.updatedAt === job.state.updatedAt
+              ? sanitizeAgentActivityAggregateRow(aggregateRowForState(state))
+              : null;
+          const alertRows = alertRowsForTransition({
             previousAggregate,
             nextAggregate: {
               ...aggregate,
@@ -290,7 +304,12 @@ const make = Effect.gen(function* () {
             },
             preferences: preferences.value,
             nowMs: now.epochMilliseconds,
+            finishedResult,
           });
+          alert = androidAlertForRows(alertRows);
+          if (finishedResult !== null && alertRows.includes(finishedResult)) {
+            alertedResult = finishedResult;
+          }
         } else if (
           deliveryUser?.notificationsEnabled &&
           state?.phase === job.state.phase &&
@@ -347,6 +366,11 @@ const make = Effect.gen(function* () {
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
           aggregate: preferences.value.liveActivitiesEnabled ? aggregate : null,
+          ...alertedResultsAfter({
+            previous: previousAggregate?.alertedResults,
+            alerted: alertedResult,
+            nowMs: now.epochMilliseconds,
+          }),
           deliveredAt: DateTime.formatIso(now),
         });
       }

@@ -22,6 +22,7 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
+import type { DeliveredAgentActivity } from "./agentActivityAlerts.ts";
 import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
@@ -175,6 +176,8 @@ export class LiveActivities extends Context.Service<
       readonly deviceId: string;
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
+      /** Kept with the aggregate; see `DeliveredAgentActivity`. */
+      readonly alertedResults?: DeliveredAgentActivity["alertedResults"];
       readonly deliveredAt: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
@@ -457,6 +460,11 @@ const make = Effect.gen(function* () {
             : yield* encodeRelayAgentActivityAggregateStateJson(input.aggregate).pipe(
                 Effect.flatMap(decodeJsonString),
                 Effect.map(Function.cast<unknown, RelayAgentActivityAggregateState>),
+                Effect.map((aggregate): DeliveredAgentActivity =>
+                  input.alertedResults === undefined
+                    ? aggregate
+                    : { ...aggregate, alertedResults: input.alertedResults },
+                ),
               );
 
         yield* db

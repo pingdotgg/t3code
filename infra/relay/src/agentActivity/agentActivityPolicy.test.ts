@@ -186,37 +186,49 @@ describe("shared agent activity policy", () => {
       status: "Approval",
     };
     expect(
-      AgentActivityAlerts.alertForAttentionTransition({
-        previousAggregate: base,
-        nextAggregate: { ...base, activeCount: 2, activities: [...base.activities, attentionRow] },
-        preferences,
-      }),
+      AgentActivityAlerts.alertForActivityRows(
+        attentionTransitionRows({
+          previousAggregate: base,
+          nextAggregate: {
+            ...base,
+            activeCount: 2,
+            activities: [...base.activities, attentionRow],
+          },
+          preferences,
+        }),
+      ),
     ).toEqual({ title: "Blocked thread", body: "Approval: Project" });
     expect(
-      AgentActivityAlerts.alertForAttentionTransition({
-        previousAggregate: null,
-        nextAggregate: { ...base, activities: [attentionRow] },
-        preferences,
-      }),
+      AgentActivityAlerts.alertForActivityRows(
+        attentionTransitionRows({
+          previousAggregate: null,
+          nextAggregate: { ...base, activities: [attentionRow] },
+          preferences,
+        }),
+      ),
     ).toBeNull();
 
     const doneRow = { ...base.activities[0]!, phase: "completed" as const, status: "Done" };
     const next = { ...base, activeCount: 0, activities: [attentionRow, doneRow] };
     expect(
-      AgentActivityAlerts.alertForNewlyTerminal({
-        previousAggregate: base,
-        nextAggregate: next,
-        preferences,
-        nowMs: 0,
-      }),
+      AgentActivityAlerts.alertForActivityRows(
+        terminalTransitionRows({
+          previousAggregate: base,
+          nextAggregate: next,
+          preferences,
+          nowMs: 0,
+        }),
+      ),
     ).toEqual({ title: "Thread", body: "Done: Project" });
     expect(
-      AgentActivityAlerts.alertForNewlyTerminal({
-        previousAggregate: base,
-        nextAggregate: next,
-        preferences: { ...preferences, notifyOnCompletion: false },
-        nowMs: 0,
-      }),
+      AgentActivityAlerts.alertForActivityRows(
+        terminalTransitionRows({
+          previousAggregate: base,
+          nextAggregate: next,
+          preferences: { ...preferences, notifyOnCompletion: false },
+          nowMs: 0,
+        }),
+      ),
     ).toBeNull();
   });
 

@@ -1,10 +1,32 @@
-import type {
-  RelayAgentActivityAggregateRow,
+import {
   RelayAgentActivityAggregateState,
-  RelayAgentAwarenessPreferences,
+  type RelayAgentActivityAggregateRow,
+  type RelayAgentAwarenessPreferences,
 } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
+import { TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS } from "./agentActivityAggregate.ts";
+
+/**
+ * What a device was last sent. `alertedResults` names results that alerted while the card had no
+ * row for them, so they stay quiet when a row opens up. It is absent unless that happened.
+ */
+export const DeliveredAgentActivity = Schema.Struct({
+  ...RelayAgentActivityAggregateState.fields,
+  alertedResults: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: Schema.String,
+        threadId: Schema.String,
+        updatedAt: Schema.String,
+      }),
+    ),
+  ),
+});
+export type DeliveredAgentActivity = typeof DeliveredAgentActivity.Type;
+type AlertedResults = NonNullable<DeliveredAgentActivity["alertedResults"]>;
 
 export interface AgentActivityAlert {
   readonly title: string;
@@ -21,7 +43,7 @@ function isFreshTerminalNotification(updatedAt: string, nowMs: number): boolean 
 }
 
 type TransitionInput = {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
+  readonly previousAggregate: Pick<DeliveredAgentActivity, "activities" | "alertedResults"> | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
@@ -78,34 +100,46 @@ export function attentionTransitionRows(input: TransitionInput) {
   );
 }
 
+type ThreadRef = { readonly environmentId: string; readonly threadId: string };
+
+function sameThread(a: ThreadRef, b: ThreadRef): boolean {
+  return a.environmentId === b.environmentId && a.threadId === b.threadId;
+}
+
+type TerminalTransitionInput = TransitionInput & {
+  readonly nowMs: number;
+  readonly includeUnobserved?: boolean;
+  /**
+   * The published row, when the publish ended a run. It alerts even without a row on the card,
+   * and is a new result whatever `alertedResults` says about the thread.
+   */
+  readonly finishedResult?: RelayAgentActivityAggregateRow | null;
+};
+
 function newlyTerminalRows(
-  previousAggregate: TransitionInput["previousAggregate"],
-  nextAggregate: RelayAgentActivityAggregateState,
-  includeUnobserved = false,
+  input: TerminalTransitionInput,
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
+  const { previousAggregate, finishedResult } = input;
   if (previousAggregate === null) return [];
   const previousPhases = new Map(
     previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
   );
-  return nextAggregate.activities.filter((row) => {
+  return input.nextAggregate.activities.filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
     const previousPhase = previousPhases.get(rowKey(row));
-    return (
-      (includeUnobserved || previousPhase !== undefined) &&
-      previousPhase !== "completed" &&
-      previousPhase !== "failed"
-    );
+    if (previousPhase === undefined) {
+      return (
+        input.includeUnobserved === true &&
+        ((finishedResult != null && sameThread(finishedResult, row)) ||
+          previousAggregate.alertedResults?.some((alerted) => sameThread(alerted, row)) !== true)
+      );
+    }
+    return previousPhase !== "completed" && previousPhase !== "failed";
   });
 }
 
-export function terminalTransitionRows(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
-) {
-  return newlyTerminalRows(
-    input.previousAggregate,
-    input.nextAggregate,
-    input.includeUnobserved,
-  ).filter((row) => {
+export function terminalTransitionRows(input: TerminalTransitionInput) {
+  return newlyTerminalRows(input).filter((row) => {
     return (
       alertAllowedForPhase(input.preferences, row.phase) &&
       isFreshTerminalNotification(row.updatedAt, input.nowMs)
@@ -127,14 +161,54 @@ export function alertForActivityRows(
   };
 }
 
-export function alertForAttentionTransition(input: TransitionInput): AgentActivityAlert | null {
-  return alertForActivityRows(attentionTransitionRows(input));
+/**
+ * The rows a delivery alerts for: threads that newly need attention, else newly finished ones.
+ * Holds `finishedResult` itself when that result has no row on the card.
+ */
+export function alertRowsForTransition(
+  input: TerminalTransitionInput,
+): ReadonlyArray<RelayAgentActivityAggregateRow> {
+  const attention = attentionTransitionRows(input);
+  if (attention.length > 0) return attention;
+  const terminal = terminalTransitionRows({ ...input, includeUnobserved: true });
+  const result = input.finishedResult;
+  return result != null &&
+    (result.phase === "completed" || result.phase === "failed") &&
+    !input.nextAggregate.activities.some((row) => sameThread(row, result)) &&
+    alertAllowedForPhase(input.preferences, result.phase) &&
+    isFreshTerminalNotification(result.updatedAt, input.nowMs)
+    ? [...terminal, result]
+    : terminal;
 }
 
-export function alertForNewlyTerminal(
-  input: TransitionInput & { readonly nowMs: number; readonly includeUnobserved?: boolean },
-): AgentActivityAlert | null {
-  return alertForActivityRows(terminalTransitionRows(input));
+/**
+ * `alertedResults` for the next delivered baseline. An entry lasts as long as a finished row
+ * stays on a card, and is left out once empty so the common baseline is unchanged.
+ */
+export function alertedResultsAfter(input: {
+  readonly previous: AlertedResults | undefined;
+  readonly alerted: RelayAgentActivityAggregateRow | null;
+  readonly nowMs: number;
+}): { readonly alertedResults?: AlertedResults } {
+  const { alerted } = input;
+  if (input.previous === undefined && alerted === null) return {};
+  const kept = (input.previous ?? []).filter(
+    (entry) =>
+      (alerted === null || !sameThread(entry, alerted)) &&
+      input.nowMs - Date.parse(entry.updatedAt) <= TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
+  );
+  const alertedResults =
+    alerted === null
+      ? kept
+      : [
+          ...kept,
+          {
+            environmentId: alerted.environmentId,
+            threadId: alerted.threadId,
+            updatedAt: alerted.updatedAt,
+          },
+        ];
+  return alertedResults.length > 0 ? { alertedResults } : {};
 }
 
 /**
@@ -147,16 +221,18 @@ export function alertForFirstResult(
     readonly isPublished: (row: RelayAgentActivityAggregateRow) => boolean;
   },
 ): AgentActivityAlert | null {
-  return alertForNewlyTerminal({
-    previousAggregate: { activities: [] },
-    nextAggregate: {
-      ...input.nextAggregate,
-      activities: input.nextAggregate.activities.filter(input.isPublished),
-    },
-    preferences: input.preferences,
-    nowMs: input.nowMs,
-    includeUnobserved: true,
-  });
+  return alertForActivityRows(
+    terminalTransitionRows({
+      previousAggregate: { activities: [] },
+      nextAggregate: {
+        ...input.nextAggregate,
+        activities: input.nextAggregate.activities.filter(input.isPublished),
+      },
+      preferences: input.preferences,
+      nowMs: input.nowMs,
+      includeUnobserved: true,
+    }),
+  );
 }
 
 export function alertForTerminalAggregate(input: {
