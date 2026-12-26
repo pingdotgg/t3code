@@ -5877,9 +5877,50 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         return entries;
       });
+      // After `git rm --cached`, read-tree and reset bring an ignored file back, and add -A then
+      // takes it from disk or refuses its ignored folder.
+      const readStoppedTracking = Effect.fnUntraced(function* () {
+        const operation = "GitVcsDriver.commit.stoppedTracking";
+        const options = { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY };
+        const stdout = yield* runGitStdoutWithOptions(
+          operation,
+          cwd,
+          [...diffCached, "--no-renames", "--diff-filter=D", "--raw", "--no-abbrev", "-z"],
+          options,
+        );
+        const selected = new Set(filePaths);
+        const removals = new Map<string, string>();
+        for (const [, objectId, file] of stdout.matchAll(/:\d+ 0+ (\w+) 0+ D\0([^\0]+)\0/g)) {
+          // Mode 0 removes the path; any full-length object id is accepted with it.
+          if (selected.has(file!)) removals.set(file!, `0 ${objectId}\t${file}\0`);
+        }
+        if (removals.size === 0) return removals;
+        const top = ":(top)";
+        // Without --no-index, git globs each path against the index and can miss an ignored one.
+        const args = ["check-ignore", "--no-index", "-z", "--stdin"];
+        const { stdout: ignored, exitCode } = yield* executeGit(operation, cwd, args, {
+          ...options,
+          stdin: [...removals.keys()].map((file) => `${top}${file}\0`).join(""),
+          allowNonZeroExit: true,
+        });
+        // Exit 1 means nothing is ignored; anything higher leaves later paths unchecked.
+        if (exitCode !== 0 && exitCode !== 1) {
+          return yield* new GitCommandError({
+            ...gitCommandContext({ operation, cwd, args }),
+            detail: "Could not check which files are ignored.",
+            exitCode,
+          });
+        }
+        const ignoredPaths = new Set(ignored.split("\0").map((file) => file.slice(top.length)));
+        return new Map([...removals].filter(([file]) => ignoredPaths.has(file)));
+      });
+      const readIgnored = Effect.all([readStagedIgnored(), readStoppedTracking()], {
+        concurrency: 2,
+      });
       let stagedIgnored: Map<string, string>;
+      let stoppedTracking: Map<string, string>;
       if (env) {
-        stagedIgnored = yield* readStagedIgnored();
+        [stagedIgnored, stoppedTracking] = yield* readIgnored;
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
           cwd,
@@ -5964,20 +6005,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
-        stagedIgnored = yield* readStagedIgnored();
+        [stagedIgnored, stoppedTracking] = yield* readIgnored;
         // A deletion already staged no longer matches git add unless we restore its index entry.
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
         });
       }
-      if (stagedIgnored.size > 0) {
-        // add -u refreshes the restored entries without tripping over ignored parent directories.
+      const ignoredEntries = new Map([...stagedIgnored, ...stoppedTracking]);
+      if (ignoredEntries.size > 0) {
         yield* runGit(
           "GitVcsDriver.commit.restoreStagedIgnored",
           cwd,
           [...config, "update-index", "-z", "--index-info"],
-          { ...(env ? { env } : {}), stdin: [...stagedIgnored.values()].join("") },
+          { ...(env ? { env } : {}), stdin: [...ignoredEntries.values()].join("") },
         );
+      }
+      if (stagedIgnored.size > 0) {
+        // add -u refreshes the restored entries without tripping over ignored parent directories.
         const ignoredSelection = commitPathspecs([...stagedIgnored.keys()], fromStdin);
         yield* runGit(
           "GitVcsDriver.commit.addSelectedIgnored",
@@ -5987,8 +6031,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }
       const remainingFilePaths =
-        stagedIgnored.size > 0
-          ? filePaths.filter((filePath) => !stagedIgnored.has(filePath))
+        ignoredEntries.size > 0
+          ? filePaths.filter((filePath) => !ignoredEntries.has(filePath))
           : filePaths;
       if (remainingFilePaths.length > 0) {
         const addSelection =
@@ -6002,7 +6046,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           { env, stdin: addSelection.stdin },
         );
       }
-      return { ...selection, filePaths, fromStdin };
+      return { ...selection, filePaths, fromStdin, stopsTracking: stoppedTracking.size > 0 };
     } else {
       // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
       const unmergedPaths = (yield* runGitStdoutWithOptions(
@@ -6341,6 +6385,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         () => releaseIndexLock(lockPath),
       ).pipe(Effect.ignore({ log: true }));
       return {
+        // Stages the selection on top of HEAD, away from what else is staged in the real index.
+        stageSelection: Effect.fnUntraced(function* (filePaths: readonly string[]) {
+          const env = { GIT_INDEX_FILE: path.join(directory, "selection") };
+          yield* copyIndexFile(backup, env.GIT_INDEX_FILE).pipe(
+            Effect.mapError(
+              (cause) =>
+                new GitCommandError({
+                  operation: "GitVcsDriver.commit.stageSelection",
+                  command: "git commit",
+                  cwd,
+                  detail: "Could not prepare the index for the selected files.",
+                  cause,
+                }),
+            ),
+          );
+          yield* stageCommitChanges(cwd, filePaths, env);
+          return env;
+        }),
         // Only a rollback compares entries, so save the index file instead of listing every path.
         recordStaged: copyIndexFile(indexPath, stagedCopy).pipe(
           Effect.andThen(unsplitIndex(stagedCopy)),
@@ -6464,7 +6526,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ? yield* stageCommitChanges(cwd, options.stage.filePaths)
               : undefined;
           if (snapshot) yield* snapshot.recordStaged;
-          const hasStagedChanges = selection
+          // --only reads every selected file from disk again, so it cannot stop tracking one.
+          const selectionEnv =
+            snapshot && selection?.stopsTracking
+              ? yield* snapshot.stageSelection(selection.filePaths)
+              : undefined;
+          const onlySelection = selectionEnv ? undefined : selection;
+          const hasStagedChanges = onlySelection
             ? yield* runGit(
                 "GitVcsDriver.commit.stagedChanges",
                 cwd,
@@ -6474,9 +6542,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   "--short",
                   "--untracked-files=no",
                   "--only",
-                  ...selection.args,
+                  ...onlySelection.args,
                 ],
-                { stdin: selection.stdin, appendTruncationMarker: true },
+                { stdin: onlySelection.stdin, appendTruncationMarker: true },
               ).pipe(
                 Effect.as(true),
                 Effect.catchIf(
@@ -6489,6 +6557,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 cwd,
                 [...diffCached, "--quiet"],
                 {
+                  env: selectionEnv,
                   allowNonZeroExit: true,
                 },
               )).exitCode !== 0;
@@ -6538,8 +6607,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
           }
-          if (selection) {
-            args.push("--only", ...selection.args);
+          if (onlySelection) {
+            args.push("--only", ...onlySelection.args);
           }
           const progress =
             options?.progress?.onOutputLine === undefined
@@ -6555,7 +6624,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 };
           const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
             maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            stdin: selection?.stdin,
+            env: selectionEnv,
+            stdin: onlySelection?.stdin,
             ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(progress ? { progress } : {}),
           });
