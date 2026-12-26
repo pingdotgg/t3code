@@ -3,9 +3,10 @@ import { useMessages, T, useGT } from "gt-react-native";
 
 import { Button } from "./ui/Button";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Dialog from "./ui/Dialog";
-import type { ComposerContextRecord, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { use, useEffect, useId, useRef, useState } from "react";

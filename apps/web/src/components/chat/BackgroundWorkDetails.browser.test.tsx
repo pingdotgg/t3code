@@ -1,16 +1,11 @@
 import "~/index.css";
-import {
-  EnvironmentId,
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import { EMPTY_TERMINAL_OUTPUT } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 vi.mock(import("./CommandOutputPanel"), () => ({

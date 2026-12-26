@@ -1,4 +1,4 @@
-import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";

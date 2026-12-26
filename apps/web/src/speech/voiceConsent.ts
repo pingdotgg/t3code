@@ -7,7 +7,7 @@ import {
   VOICE_AUDIO_GRANT_STORAGE_KEY as AUDIO_KEY,
   voiceAudioGrantSavedKey as savedKey,
 } from "@t3tools/client-runtime/voice-input";
-import type { VoiceTranscriptionDestination } from "@t3tools/contracts";
+import type { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";

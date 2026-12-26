@@ -1,4 +1,4 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import { p256 } from "@noble/curves/nist";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -95,7 +95,7 @@ function dpopThumbprintInput(jwk: DpopPublicJwkType): string {
 }
 
 export function computeDpopJwkThumbprint(jwk: DpopPublicJwkType): string {
-  return pipe(
+  return Function.pipe(
     dpopThumbprintInput(jwk),
     (input) => new TextEncoder().encode(input),
     sha256,

@@ -8,9 +8,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
-import { FetchHttpClient } from "effect/http";
-import { OtlpExporter } from "effect/observability";
-import { TestClock } from "effect/testing";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as OtlpExporter from "effect/observability/OtlpExporter";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import {

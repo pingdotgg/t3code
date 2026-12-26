@@ -6,18 +6,19 @@ import {
   CheckpointScopeId,
   EventId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Subagent,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -504,6 +505,102 @@ it.effect.each([
         assert.equal(yield* fs.exists(otherFile), !restoreFiles);
       }
     }).pipe(Effect.provide(layerTest));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "ends work an earlier rewind kept", kept: true, rollbacks: 1 },
+  { name: "leaves work no rewind kept running", kept: false, rollbacks: 0 },
+])("restoring files with no run to discard $name", ({ kept, rollbacks }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-restore-kept-" }),
+    );
+    const repoDir = path.join(parent, "repo");
+    const worktreesDir = path.join(parent, "worktrees");
+    const worktreePath = path.join(worktreesDir, "worktree");
+    const readme = path.join(worktreePath, "README.md");
+    const threadId = ThreadId.make("restore-kept");
+    const providerThreadId = ProviderThreadId.make("restore-provider");
+    const providerSessionId = ProviderSessionId.make("restore-session");
+    const instanceId = ProviderInstanceId.make("restore-instance");
+    const checkpointId = CheckpointId.make("restore-checkpoint");
+    const scopeId = CheckpointScopeId.make("restore-scope");
+    let providerRollbackCalls = 0;
+
+    yield* Effect.gen(function* () {
+      const git = yield* initGitRepo(repoDir, { "README.md": "start\n" });
+      yield* fs.makeDirectory(worktreesDir, { recursive: true });
+      yield* git("worktree", "add", "-b", "feature", worktreePath);
+      yield* seedRealGitRollbackThread({
+        prefix: "kept",
+        threadId,
+        projectId: ProjectId.make("restore-project"),
+        workspaceRoot: repoDir,
+        instanceId,
+        providerThreadId,
+        providerSessionId,
+        scopeId,
+        checkpointId,
+        worktreePath,
+        branch: "feature",
+      });
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          runEvent(
+            "seed:kept:run-discarded",
+            "run.updated",
+            makeRun(threadId, RunId.make("later-run"), NOW, {
+              ordinal: 1,
+              status: "rolled_back",
+              providerInstanceId: instanceId,
+              modelSelection: { instanceId, model: "test" },
+              providerThreadId,
+            }),
+          ),
+          providerThreadUpdatedEvent(
+            "seed:kept:provider-thread-working",
+            makeProviderThread(threadId, providerThreadId, NOW, {
+              driver: DRIVER,
+              providerInstanceId: instanceId,
+              providerSessionId,
+              nativeThreadRef: {
+                driver: DRIVER,
+                nativeId: "kept-native-thread",
+                strength: "strong",
+              },
+              pendingBackgroundTasks: [{ taskId: "review", kind: "subagent" }],
+              ...(kept ? { rollbackKeptBackgroundWork: true } : {}),
+            }),
+          ),
+        ],
+      });
+      yield* fs.writeFileString(readme, "dirty\n");
+
+      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+      yield* service.execute({
+        threadId,
+        providerThreadId,
+        checkpointId,
+        scopeId,
+        restoreFiles: true,
+      });
+      assert.equal(providerRollbackCalls, rollbacks);
+      assert.equal(yield* fs.readFileString(readme), "start\n");
+    }).pipe(
+      Effect.provide(
+        makeRealGitRollbackLayer({
+          worktreesDir,
+          instanceId,
+          onRollbackThread: () =>
+            Effect.sync(() => {
+              providerRollbackCalls += 1;
+            }),
+        }),
+      ),
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

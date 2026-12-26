@@ -1,5 +1,5 @@
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,

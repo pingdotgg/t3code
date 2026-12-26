@@ -1,4 +1,5 @@
-import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import {
   makeThreadPullRequests,

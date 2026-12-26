@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   htmlRenderFitHeight,
@@ -16,6 +16,8 @@ import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 
 export function HtmlRenderDialog(props: {
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
+  readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef?: ScopedThreadRef | undefined;
@@ -63,7 +65,7 @@ export function HtmlRenderDialog(props: {
           {/* Keep the measured width fixed when a page reflows just enough to toggle the scrollbar. */}
           <div className="max-h-[min(86vh,calc(100vh-160px))] scrollbar-gutter-stable overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-2xl ring-1 ring-border/70">
             <div ref={measureBox}>
-              <div style={{ zoom, height }}>
+              <div className="relative" style={{ zoom, height }}>
                 <HtmlRenderDocument
                   key={props.src}
                   frameRef={previewRef}
@@ -74,6 +76,9 @@ export function HtmlRenderDialog(props: {
                   awaitingHeight={contentHeight === undefined}
                   onContentHeight={(height) => setContentHeight(height)}
                   {...(props.onComplete ? { onComplete: props.onComplete } : {})}
+                  onCite={props.onCite}
+                  onAskInSideChat={props.onAskInSideChat}
+                  onSelectionHandled={props.onClose}
                   onUnhandledEscape={props.onClose}
                 />
               </div>

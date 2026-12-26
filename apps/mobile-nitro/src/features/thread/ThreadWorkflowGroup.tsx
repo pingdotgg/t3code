@@ -8,8 +8,9 @@ import {
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
-import { ThreadId, type EnvironmentId, type OrchestrationV2Subagent } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState, type ReactNode } from "react";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -92,7 +93,7 @@ export function ThreadWorkflowGroup(props: {
             <MetaText medium color={toneColor(theme, tone)}>
               {statusLabel}
             </MetaText>
-            <MetaElapsed timing={group.workflow} />
+            <MetaElapsed environmentId={props.environmentId} timing={group.workflow} />
           </>
         }
         onPress={
@@ -255,7 +256,7 @@ function WorkflowMemberRow(props: {
               <MetaText>{workflowMemberCachedLabel(m)}</MetaText>
             </>
           ) : (
-            <MetaElapsed timing={member} />
+            <MetaElapsed environmentId={props.environmentId} timing={member} />
           )}
           {providerName !== null || labels.length > 0 ? (
             <>

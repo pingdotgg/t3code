@@ -1,4 +1,4 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -198,6 +198,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       findStepRef.current?.(step);
     } else {
       if (!input.threadFindKey) return false;
+      // Unfiltered, so commands handled by other listeners also keep the key.
+      const boundCommand = resolveChatShortcutCommand(
+        event,
+        input.keybindings,
+        input.scriptKeybindings,
+        { context },
+      );
+      if (boundCommand !== null) return false;
       const query = selectedThreadFindQuery(doc, input.threadFindKey);
       if (!query) return false;
       setThreadFindSelection(input.threadFindKey, query);

@@ -14,7 +14,7 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
 import { createLegacyTextEncodingDetector } from "./legacyTextEncoding.ts";
 export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 import { parseUrl } from "./url.ts";
-import { videoMimeType } from "./video.ts";
+import { isAsxPlaylistName, isGoModuleFile, videoMimeType } from "./video.ts";
 
 const EPUB_PREVIEW_PATH = "/epub-preview.html";
 
@@ -76,7 +76,9 @@ export function filePreviewKind(
   const office = officePreviewKind(file);
   if (office) {
     if (richDocuments) return office;
-    return office === "ipynb" || mime.startsWith("text/") ? "text" : "unsupported";
+    return office === "ipynb" || mime.startsWith("text/") || mime === "application/msword"
+      ? "text"
+      : "unsupported";
   }
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
@@ -94,11 +96,11 @@ export function filePreviewKind(
   if (extension === ".otf" && mime === "application/vnd.oasis.opendocument.formula-template")
     return richDocuments ? "font" : "unsupported";
   if (mime.startsWith("image/")) return "image";
+  // PLS and ASX playlists are text that no browser plays; Chromium still labels them audio/* or video/*.
+  if (mime === "audio/x-scpls" || mime === "audio/x-ms-asx" || isAsxPlaylistName(name))
+    return "text";
+  if (isGoModuleFile(name, mime)) return "text";
   if (mime.startsWith("video/") && !generic) return "video";
-  // Linux also labels go.mod as a tracker-module song.
-  if (mime === "audio/x-mod" && /(?:^|[\\/])go\.mod$/.test(name)) return "text";
-  // PLS and ASX playlists are text that no browser plays; Chromium still labels them audio/*.
-  if (mime === "audio/x-scpls" || mime === "audio/x-ms-asx") return "text";
   if (mime.startsWith("audio/")) return "audio";
   if (generic) {
     if (extension === ".pdf") return "pdf";
@@ -184,6 +186,8 @@ export function officePreviewKind(file: {
         mime === "text/plain" ||
         ((kind === "docx" || kind === "xlsx" || kind === "pptx") &&
           (mime === "application/x-ole-storage" || mime === "application/cdfv2")) ||
+        // Windows labels .rtf files as Word documents when Word is installed.
+        (kind === "rtf" && mime === "application/msword") ||
         (kind === "ipynb" && mime === "application/json")) &&
       file.name.toLowerCase().endsWith(`.${kind}`)
     )

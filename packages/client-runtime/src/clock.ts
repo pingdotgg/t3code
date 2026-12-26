@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- Render clocks for React hooks, outside an Effect runtime.
 
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * A `useSyncExternalStore`-shaped clock. Snapshots stay cached between
@@ -69,14 +69,25 @@ export const secondTick: ClockStore<number> = makeTickStore(
   1000,
 );
 
-/** Live durations show tenths for the first ten seconds, then share the second tick. */
-export function durationClock(startedAtMs: number): ClockStore<number> {
-  if (!Number.isFinite(startedAtMs)) return secondTick;
+/**
+ * The environment's clock, for a duration whose start its host stamped. Live
+ * durations show tenths for the first ten seconds, then share the second tick.
+ */
+export function durationClock(
+  environmentId: EnvironmentId,
+  startedAtMs: number,
+): ClockStore<number> {
+  const readSecond = () => toServerClock(environmentId, secondTick.getSnapshot());
+  if (!Number.isFinite(startedAtMs)) {
+    return { subscribe: secondTick.subscribe, getSnapshot: readSecond };
+  }
   const switchAt = startedAtMs + 10_000;
   const getSnapshot = () => {
-    const second = secondTick.getSnapshot();
+    const second = readSecond();
     // Between the cutoff and the next whole second, never step back into tenths.
-    return second >= switchAt ? second : Math.min(tenthSecondTick.getSnapshot(), switchAt);
+    return second >= switchAt
+      ? second
+      : Math.min(toServerClock(environmentId, tenthSecondTick.getSnapshot()), switchAt);
   };
   return {
     getSnapshot,

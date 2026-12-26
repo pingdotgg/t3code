@@ -8,8 +8,12 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, type HttpClientRequest, HttpClientResponse } from "effect/http";
-import { OtlpExporter, OtlpSerialization, type OtlpTracer } from "effect/observability";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as OtlpExporter from "effect/observability/OtlpExporter";
+import * as OtlpSerialization from "effect/observability/OtlpSerialization";
+import type * as OtlpTracer from "effect/observability/OtlpTracer";
 import { makeBrowserTraceExporter } from "./browserTraceExporter";
 
 const memoryStorage = () => {

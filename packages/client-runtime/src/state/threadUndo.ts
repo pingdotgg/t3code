@@ -1,5 +1,5 @@
 import * as Cause from "effect/Cause";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
