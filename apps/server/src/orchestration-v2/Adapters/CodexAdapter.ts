@@ -2995,10 +2995,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               closedMcpStartupThreads.add(nativeThreadId);
               const load = mcpStartupLoads.get(nativeThreadId);
               if (load === undefined) return;
+              mcpStartupLoads.delete(nativeThreadId);
               yield* mcpSessions.endStartupLoad(load);
-              if (mcpStartupLoads.get(nativeThreadId) === load) {
-                mcpStartupLoads.delete(nativeThreadId);
-              }
             }),
           );
         });
@@ -3221,10 +3219,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               mcpSessionClosed = true;
               pendingMcpStartup.clear();
               const loads = [...mcpStartupLoads.values()];
+              mcpStartupLoads.clear();
               for (const load of loads) {
                 yield* mcpSessions.endStartupLoad(load);
               }
-              mcpStartupLoads.clear();
             }),
           ),
         );

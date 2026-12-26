@@ -7538,9 +7538,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const endMcpStartupLoad = Effect.fnUntraced(function* (load: object) {
           yield* Effect.uninterruptible(
             Effect.gen(function* () {
-              if (!activeMcpStartupLoads.has(load)) return;
+              if (!activeMcpStartupLoads.delete(load)) return;
               yield* mcpSessions.endStartupLoad(load);
-              activeMcpStartupLoads.delete(load);
             }),
           );
         });
@@ -18430,9 +18429,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.gen(function* () {
               sessionClosed = true;
               const remainingLoads = [...activeMcpStartupLoads];
+              activeMcpStartupLoads.clear();
               for (const load of remainingLoads) {
                 yield* mcpSessions.endStartupLoad(load);
-                activeMcpStartupLoads.delete(load);
               }
             }),
           );
