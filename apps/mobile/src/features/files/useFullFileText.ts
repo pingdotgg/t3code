@@ -44,14 +44,15 @@ const noFullFileTextAtom = Atom.make(AsyncResult.success(null));
 
 /**
  * Downloads a thread file's full text past the 1 MB RPC preview; null while loading, after a
- * failure, or when disabled. A new `revision` downloads it again.
+ * failure, or when disabled. A new `revision` downloads it again; until that settles, `previous` is the
+ * last revision's text, which is only good for keeping the reader's place.
  */
 export function useFullFileText(input: {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
   readonly absolutePath: string | null;
   readonly revision: string;
-}): string | null {
+}): { readonly text: string | null; readonly previous: string | null } {
   const { threadId, absolutePath } = input;
   // Workspace-file URLs serve only previewable types; an attachment download serves any file.
   const resource = useMemo<AssetResource | null>(
@@ -66,9 +67,16 @@ export function useFullFileText(input: {
   const result = useAtomValue(
     uri === null ? noFullFileTextAtom : fullFileTextAtom(JSON.stringify([uri, input.revision])),
   );
-  // The caller keeps showing the 1 MB preview and its partial-file notice.
-  return useShownValue(
+  const text = AsyncResult.isSuccess(result) ? result.value : null;
+  const shown = useShownValue(
     JSON.stringify([input.environmentId, resource, input.revision]),
-    AsyncResult.isSuccess(result) ? result.value : null,
+    text,
   );
+  const previous = useShownValue(JSON.stringify([input.environmentId, resource]), text);
+  const isLoading =
+    uri === null
+      ? assetUrl._tag !== "Failure" || assetUrl.reason === "disconnected"
+      : AsyncResult.isInitial(result);
+  // Without a text the caller shows the 1 MB preview and its partial-file notice.
+  return { text: shown, previous: shown === null && isLoading ? previous : null };
 }

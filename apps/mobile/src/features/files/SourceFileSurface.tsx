@@ -43,11 +43,14 @@ import {
   boundedSelectableSourceTokens,
   prepareSourceFileDocument,
   selectableSourceHtml,
+  withPreviousTail,
 } from "./source-file-document";
 import { sourceHighlightAtom } from "./sourceHighlightingState";
 
 interface SourceFileSurfaceProps {
   readonly contents: string;
+  /** The last revision's text while the rest of `contents` loads; fills the rows past its end. */
+  readonly previousContents?: string | null;
   readonly path: string;
   readonly embedded?: boolean;
   readonly initialLine?: number | null;
@@ -163,8 +166,13 @@ const HighlightedSourceLine = function HighlightedSourceLine(props: {
 
 function useSourceFileModel(props: SourceFileSurfaceProps) {
   const { themeAppearance: theme } = useAppearancePreferences();
-  const document = prepareSourceFileDocument(props.contents);
-  const { contents: normalizedContents, lines, rowsJson } = document;
+  const { contents: normalizedContents } = prepareSourceFileDocument(props.contents);
+  // Highlighting blocks the JS thread, so the previous rows stay plain.
+  const { lines, rowsJson } = prepareSourceFileDocument(
+    props.previousContents && !props.selectable
+      ? withPreviousTail(props.contents, props.previousContents)
+      : props.contents,
+  );
   const targetIndex =
     props.initialLine !== null && props.initialLine !== undefined && props.initialLine > 0
       ? Math.min(Math.floor(props.initialLine) - 1, Math.max(0, lines.length - 1))
