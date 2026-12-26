@@ -772,11 +772,21 @@ function SidebarRail({
   return <SharedTooltipTrigger render={rail} label={railTitle} side="right" />;
 }
 
-function SidebarInput({ className, ...props }: Omit<InputProps, "unstyled" | "variant">) {
+function SidebarInput({
+  className,
+  placeholderTone = "muted",
+  ...props
+}: Omit<InputProps, "unstyled" | "variant"> & {
+  /** `page` matches the page links of `SidebarMenuButton`. */
+  placeholderTone?: "muted" | "page";
+}) {
   return (
     <Input
       className={cn(
-        "[&_[data-slot=input]]:h-auto [&_[data-slot=input]]:p-0 [&_[data-slot=input]]:font-medium [&_[data-slot=input]]:text-sidebar-foreground [&_[data-slot=input]]:text-sm [&_[data-slot=input]]:leading-normal [&_[data-slot=input]]:placeholder:text-sidebar-muted-foreground",
+        "[&_[data-slot=input]]:h-auto [&_[data-slot=input]]:p-0 [&_[data-slot=input]]:font-medium [&_[data-slot=input]]:text-sidebar-foreground [&_[data-slot=input]]:text-sm [&_[data-slot=input]]:leading-normal",
+        placeholderTone === "page"
+          ? "[&_[data-slot=input]]:placeholder:text-sidebar-foreground/85"
+          : "[&_[data-slot=input]]:placeholder:text-sidebar-muted-foreground",
         className,
       )}
       unstyled

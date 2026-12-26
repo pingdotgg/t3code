@@ -160,11 +160,11 @@ function RetentionControl({
   const [draft, setDraft] = useState(value);
   const [savedValue, setSavedValue] = useState(value);
   // Saving an age can start a cleanup sweep, so turning a rule on only opens a draft, saved by
-  // Enter or by focus leaving the row. While its first save is in flight this holds that submission.
-  const [enabling, setEnabling] = useState<"draft" | "edited" | { days: number } | null>(null);
-  // Holds an age until Enter or focus leaves the row: one edited before focus moved to the
-  // switch, so switching off never saves it first, or one stepped toward a rule's first age,
-  // so raising it from 8 never saves a shorter age on the way.
+  // Apply or Enter and nothing else. While its first save is in flight this holds that submission.
+  const [enabling, setEnabling] = useState<"draft" | { days: number } | null>(null);
+  // NumberField keeps the last age while its text has no number in it, which must not be applied.
+  const [unreadable, setUnreadable] = useState(false);
+  // Holds an age edited before focus moved to the switch, so switching off never saves it first.
   const [held, setHeld] = useState(false);
   // Hides a saved rule's age once it is switched off, so no blur can save it after null.
   const [switchedOff, setSwitchedOff] = useState(false);
@@ -179,6 +179,8 @@ function RetentionControl({
     setSwitchedOff(false);
   }
   const pending = typeof enabling === "object" ? enabling : null;
+  const drafting = enabling === "draft";
+  const applicable = drafting && draft !== null && !unreadable;
   const on = (value !== null && !switchedOff) || enabling !== null;
   if (!on && edited) setEdited(false);
   const row = useRef<HTMLDivElement>(null);
@@ -198,6 +200,10 @@ function RetentionControl({
     onChange(days, () => setEnabling((current) => (current === submission ? null : current)));
   };
 
+  const apply = () => {
+    if (applicable) commit(draft);
+  };
+
   const switchOff = () => {
     setDraft(value);
     setHeld(false);
@@ -213,18 +219,14 @@ function RetentionControl({
       className="flex items-center gap-3"
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
-        const untouched = enabling === "draft";
-        // Another window taking focus leaves the field active, and is not a choice of the shown age.
-        if (untouched && event.target === event.target.ownerDocument.activeElement) return;
-        if ((held || untouched) && draft !== null) commit(draft);
-        else setEnabling((current) => (typeof current === "string" ? null : current));
+        if (held && draft !== null) commit(draft);
       }}
       onKeyDown={(event) => {
         if (
           event.key !== "Escape" ||
           event.nativeEvent.isComposing ||
           event.keyCode === 229 ||
-          (!held && !edited && typeof enabling !== "string")
+          (!held && !edited && !drafting)
         ) {
           return;
         }
@@ -234,8 +236,8 @@ function RetentionControl({
         setDraft(pending?.days ?? value);
         setHeld(false);
         setEdited(false);
-        setEnabling((current) => (typeof current === "string" ? null : current));
-        if (edited && typeof enabling !== "string") {
+        if (drafting) setEnabling(null);
+        else if (edited) {
           refocusInput.current = event.target instanceof HTMLInputElement;
           setResetKey((current) => current + 1);
         }
@@ -252,12 +254,13 @@ function RetentionControl({
           className="w-auto"
           onValueChange={(next, { reason }) => {
             setDraft(next);
+            setUnreadable(false);
             if (reason === "input-paste") setEdited(true);
-            setEnabling((current) => (current === "draft" ? "edited" : current));
           }}
           onValueCommitted={(next, { reason, event }) => {
             setEdited(false);
             if (next === null) setDraft(value);
+            else if (drafting) setDraft(next);
             else if (
               reason === "input-blur"
                 ? event instanceof FocusEvent &&
@@ -283,11 +286,11 @@ function RetentionControl({
               autoFocus={value === null}
               size={5}
               className="w-auto grow-0 text-right"
-              // Any typed or pasted edit replaces a held or untouched age: NumberField commits it on
-              // blur itself, and text it cannot parse yet must not leave that age to be saved.
-              onChange={() => {
+              // Any typed or pasted edit replaces a held age: NumberField commits it on blur itself,
+              // and text it cannot parse yet must not leave that age to be saved.
+              onChange={(event) => {
                 setHeld(false);
-                setEnabling((current) => (current === "draft" ? "edited" : current));
+                setUnreadable(!/\p{Nd}/u.test(event.target.value));
                 setEdited(true);
               }}
               onPaste={() => setHeld(false)}
@@ -298,9 +301,9 @@ function RetentionControl({
                   if (event.key === "Escape") event.stopPropagation();
                   return;
                 }
-                // Blurring lets NumberField parse the visible text and commit it once. It skips an
-                // unedited value, so the row's blur saves an untouched draft.
+                // Blurring lets NumberField parse the visible text and commit it once.
                 commitNumberFieldOnEnter(event);
+                if (event.key === "Enter") apply();
               }}
             />
             <span aria-hidden="true" className="self-center pr-2 text-xs">
@@ -310,6 +313,19 @@ function RetentionControl({
           </NumberFieldGroup>
         </NumberField>
       ) : null}
+      {drafting ? (
+        <Button
+          size="sm"
+          disabled={!applicable}
+          aria-label={gt`Apply ${{ label }}`}
+          onClick={() => {
+            row.current?.querySelector("input")?.focus();
+            apply();
+          }}
+        >
+          <T>Apply</T>
+        </Button>
+      ) : null}
       <Switch
         aria-label={label}
         checked={on}
@@ -318,6 +334,7 @@ function RetentionControl({
         onCheckedChange={(enabled) => {
           if (enabled) {
             setDraft(8);
+            setUnreadable(false);
             setEnabling("draft");
           } else switchOff();
         }}

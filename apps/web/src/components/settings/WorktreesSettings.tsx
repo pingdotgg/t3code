@@ -86,7 +86,7 @@ export function FastWorktreeCheckoutRow() {
       {...searchableSetting("worktree-fast-checkout")}
       badge={<BetaBadge />}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt`On a Mac, copies new worktrees from a cache, deleted when you turn this off. On Windows and Linux, prepares one while you type, deleted if you don’t send.`}
+      description={gt`On a Mac, copies new worktrees from a cache. Turning this off clears the cache. On Windows and Linux, prepares one while you type and deletes it if you don’t send.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}

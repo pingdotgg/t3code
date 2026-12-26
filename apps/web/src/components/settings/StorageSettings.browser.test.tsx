@@ -157,22 +157,21 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });
 
-it("saves an untouched first age when focus leaves the row, not when the window loses focus", async () => {
+it("saves an untouched first age only when it is applied", async () => {
   setup();
   await using screen = await render(panel());
   await userEvent.click(ruleSwitch(screen));
   await expect.element(daysInput(screen)).toHaveFocus();
 
-  // The browser sends this while the field stays the document's active element.
-  await act(() =>
-    daysInput(screen)
-      .element()
-      .dispatchEvent(new FocusEvent("focusout", { bubbles: true })),
-  );
+  await userEvent.click(screen.getByRole("heading", { name: rule }));
   await expect.element(ruleSwitch(screen)).toBeChecked();
   expect(state.update).not.toHaveBeenCalled();
 
-  await userEvent.click(screen.getByRole("heading", { name: rule }));
+  const apply = screen.getByRole("button", { name: `Apply ${rule}` });
+  await userEvent.fill(daysInput(screen), "+");
+  await expect.element(apply).toBeDisabled();
+  await userEvent.fill(daysInput(screen), "8");
+  await userEvent.click(apply);
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 8 }]);
   await expect.element(ruleSwitch(screen)).toBeChecked();
 });

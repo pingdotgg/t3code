@@ -122,7 +122,7 @@ export function SettingsSearch({
         "flex items-center text-sm",
         variant === "page"
           ? "h-11 gap-2 rounded-xl border border-border/60 bg-card/40 px-3.5 focus-within:border-ring/60"
-          : "h-8 gap-(--sidebar-control-gap) rounded-md px-(--sidebar-row-content-inset) font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover hover:text-sidebar-foreground",
+          : "h-8 gap-(--sidebar-control-gap) rounded-md px-(--sidebar-row-content-inset) font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover hover:text-sidebar-foreground",
       )}
     >
       <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
@@ -147,6 +147,7 @@ export function SettingsSearch({
             ? `${listId}-${results[activeResultIndex].id}`
             : undefined
         }
+        placeholderTone="page"
         className="min-w-0 flex-1"
       />
       {isSearching ? (

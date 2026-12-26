@@ -594,9 +594,9 @@ export function SettingsRow({
       <div
         className={cn(
           "flex flex-col gap-3",
-          // A lone switch stays beside its title at any width.
+          // A switch stays beside its title at any width, unless an amount next to it needs the room.
           !stacked &&
-            "has-[[data-slot=switch]]:flex-row has-[[data-slot=switch]]:items-center has-[[data-slot=switch]]:justify-between @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
+            "has-[[data-slot=switch]]:not-has-[[data-slot=number-field]]:flex-row has-[[data-slot=switch]]:not-has-[[data-slot=number-field]]:items-center has-[[data-slot=switch]]:not-has-[[data-slot=number-field]]:justify-between @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
         )}
       >
         <div className="min-w-0 flex-1 space-y-1">

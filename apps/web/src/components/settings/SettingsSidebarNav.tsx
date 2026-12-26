@@ -231,6 +231,7 @@ export function SettingsSidebarTakeover({ pathname }: { readonly pathname: strin
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
+                variant="page"
                 onClick={() => {
                   onNavigate();
                   void navigateToMainApp();

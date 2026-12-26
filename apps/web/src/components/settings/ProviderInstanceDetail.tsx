@@ -90,6 +90,7 @@ import type { SecretSource } from "./SecretSourceInput";
 import { SETTINGS_DETAIL_ICON_CLASS_NAME, SettingsDetailHead } from "./SettingsDetailHead";
 import { SettingsNote } from "./SettingsNote";
 import { SettingsStatusDot } from "./SettingsStatusDot";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { scrollToSettingsTarget, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const NO_PROJECTS: ReadonlyArray<{
@@ -267,6 +268,7 @@ export function ProviderInstanceDetail({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const scope = useOptionalSettingsScope();
   const { name, enabled, tone, summary, versionLabel, version, ...view } = providerInstanceView(
     { instance, provider, projectOverride, isUpdateDispatching },
     m,
@@ -385,12 +387,16 @@ export function ProviderInstanceDetail({
     ...(driverLabel && !name.includes(driverLabel) ? [driverLabel] : []),
     ...(driverOption?.badgeLabel ? [driverOption.badgeLabel] : []),
   ];
+  const projectName = projectOverride
+    ? scope?.groups.find((group) => group.projectKey === scope.search.project)?.displayName
+    : undefined;
   const appearanceTitle = readsUsage ? gt`Name and usage` : gt`Name and color`;
 
   return (
     <>
       <div className="flex flex-col gap-5">
         <SettingsDetailHead
+          wideActions={projectName !== undefined}
           icon={
             <span className={cn(SETTINGS_DETAIL_ICON_CLASS_NAME, !enabled && "opacity-50")}>
               <ProviderTitleIcon instance={instance} badgeText={badgeText} large />
@@ -510,6 +516,11 @@ export function ProviderInstanceDetail({
                   </Menu>
                 </ManagedControl>
               ) : null}
+              {projectName ? (
+                <span className="max-w-48 truncate text-xs text-muted-foreground">
+                  {gt`Use in ${{ project: projectName }}`}
+                </span>
+              ) : null}
               <ProviderEnableControl
                 environmentId={environmentId}
                 instance={instance}
@@ -520,7 +531,12 @@ export function ProviderInstanceDetail({
             </>
           }
         />
-        <SettingsSection title={appearanceTitle}>
+        <SettingsSection
+          title={appearanceTitle}
+          description={
+            projectOverride ? gt`This and everything below applies to every project.` : undefined
+          }
+        >
           <SettingsRow
             title={
               <>
@@ -592,32 +608,23 @@ export function ProviderInstanceDetail({
         </SettingsSection>
 
         <div className="flex flex-col gap-2 empty:hidden">
-          {projectOverride ? (
-            accountRows && !resolveProviderInstanceEnabled(instance) ? (
-              <SettingsNote
-                action={
-                  <ManagedControl reason={enableDenial}>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={readOnly}
-                      onClick={() => void onUpdate(withProviderEnabled(instance, true))}
-                    >
-                      {gt({ context: "verb, enables a provider" })`Turn on`}
-                    </Button>
-                  </ManagedControl>
-                }
-              >
-                {gt`${{ provider: name }} is off for this environment. Turn it on there to install it or sign in.`}
-              </SettingsNote>
-            ) : (
-              <SettingsNote>
-                <T>
-                  The switch applies to this project. Everything else applies to the whole
-                  environment.
-                </T>
-              </SettingsNote>
-            )
+          {projectOverride && accountRows && !resolveProviderInstanceEnabled(instance) ? (
+            <SettingsNote
+              action={
+                <ManagedControl reason={enableDenial}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={readOnly}
+                    onClick={() => void onUpdate(withProviderEnabled(instance, true))}
+                  >
+                    {gt({ context: "verb, enables a provider" })`Turn on`}
+                  </Button>
+                </ManagedControl>
+              }
+            >
+              {gt`${{ provider: name }} is off for this environment. Turn it on there to install it or sign in.`}
+            </SettingsNote>
           ) : null}
 
           {urlAuthAction && onAcceptUrlAuth ? (

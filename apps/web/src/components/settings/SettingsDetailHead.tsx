@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
+
 /** The head of an opened item. It takes the place of the page head, at the same size. */
 export function SettingsDetailHead({
   id,
@@ -7,6 +9,7 @@ export function SettingsDetailHead({
   name,
   detail,
   actions,
+  wideActions = false,
 }: {
   readonly id?: string;
   readonly icon: ReactNode;
@@ -14,13 +17,18 @@ export function SettingsDetailHead({
   /** One line under the name. */
   readonly detail?: ReactNode;
   readonly actions?: ReactNode;
+  /** Gives the actions a line of their own on a narrow page. */
+  readonly wideActions?: boolean;
 }) {
   return (
     <header
       id={id}
       data-workspace-focus-default=""
       tabIndex={-1}
-      className="flex min-h-8 items-start gap-4 outline-none"
+      className={cn(
+        "flex min-h-8 items-start gap-4 outline-none",
+        wideActions && "@max-lg/settings-page:flex-wrap",
+      )}
     >
       <div className="flex size-14 shrink-0 items-center justify-center [&>svg]:size-7">{icon}</div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -40,7 +48,16 @@ export function SettingsDetailHead({
           </div>
         ) : null}
       </div>
-      {actions ? <div className="flex min-h-8 shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        <div
+          className={cn(
+            "flex min-h-8 shrink-0 items-center gap-2",
+            wideActions && "@max-lg/settings-page:w-full @max-lg/settings-page:justify-end",
+          )}
+        >
+          {actions}
+        </div>
+      ) : null}
     </header>
   );
 }

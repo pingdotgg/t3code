@@ -369,7 +369,6 @@ export function ViewedImagesTimelineRow({
   row: Extract<TimelineRow, { kind: "viewed-images" }>;
 }) {
   const { threadRef, workspaceRoot, onImageExpand } = use(TimelineRowCtx);
-  const gt = useGT();
   if (!threadRef) return null;
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
@@ -399,9 +398,11 @@ export function ViewedImagesTimelineRow({
           ref={coverWhileWaiting}
           data-media-wait={generatedImageWaitKey(threadRef.threadId)}
           role="status"
-          aria-label={gt`Loading image`}
-          className="relative block aspect-square w-64 max-w-full overflow-hidden rounded-lg bg-muted/60"
-        />
+          className="relative flex aspect-square w-64 max-w-full items-center justify-center overflow-hidden rounded-lg bg-muted/60 text-xs text-muted-foreground"
+        >
+          {/* The animated cover hides this while it plays. */}
+          <T>Generating image</T>
+        </span>
       ))}
     </div>
   );
