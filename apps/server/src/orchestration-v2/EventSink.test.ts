@@ -1969,8 +1969,19 @@ describe("EventSinkV2 background roster of a starting run", () => {
         status: "starting",
       });
       const task = (taskId: string) => ({ taskId, kind: "command" as const, runId: run.id });
+      const nativeRef = (nativeId: string) => ({
+        driver: ProviderDriverKind.make("opencode"),
+        nativeId,
+        strength: "strong" as const,
+      });
+      const openCodeSessionGrants = {
+        nativeThreadId: "ses_roster",
+        grants: [{ action: "shell", resource: "echo *" }],
+      };
       const stored = makeProviderThread(threadId, providerThreadId, now, {
         pendingBackgroundTasks: [task("kept"), task("dropped"), task("reported-since")],
+        nativeThreadRef: nativeRef("ses_roster"),
+        nativeMetadata: { openCodeSessionGrants },
       });
       yield* eventSink.write({
         events: [
@@ -1990,6 +2001,7 @@ describe("EventSinkV2 background roster of a starting run", () => {
           providerThreadUpdatedEvent("event:roster-load:running", {
             ...stored,
             pendingBackgroundTasks: [task("kept"), task("ended-since"), task("found")],
+            nativeMetadata: null,
           }),
         ],
       });
@@ -1998,6 +2010,10 @@ describe("EventSinkV2 background roster of a starting run", () => {
       assert.deepEqual(
         providerThreads[0]?.pendingBackgroundTasks?.map((entry) => entry.taskId),
         ["kept", "reported-since", "found"],
+      );
+      assert.deepEqual(
+        providerThreads[0]?.nativeMetadata?.openCodeSessionGrants,
+        openCodeSessionGrants,
       );
 
       yield* eventSink.writeIfRunCurrent({
@@ -2010,14 +2026,14 @@ describe("EventSinkV2 background roster of a starting run", () => {
           providerThreadUpdatedEvent("event:roster-load:empty", {
             ...stored,
             pendingBackgroundTasks: [],
+            nativeThreadRef: nativeRef("ses_replacement"),
+            nativeMetadata: null,
           }),
         ],
       });
-      assert.lengthOf(
-        (yield* projectionStore.getThreadProjection(threadId)).providerThreads[0]
-          ?.pendingBackgroundTasks ?? [],
-        3,
-      );
+      const [replaced] = (yield* projectionStore.getThreadProjection(threadId)).providerThreads;
+      assert.lengthOf(replaced?.pendingBackgroundTasks ?? [], 3);
+      assert.isUndefined(replaced?.nativeMetadata?.openCodeSessionGrants);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 });

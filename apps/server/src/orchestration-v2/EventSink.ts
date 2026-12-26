@@ -684,8 +684,8 @@ const layerBase: Layer.Layer<
     });
 
     // Before a run's turn starts, an older run can still store the roster, so the snapshot that
-    // the starting run read earlier must not put ended work back.
-    const keepStoredBackgroundTasks = Effect.fnUntraced(function* (
+    // the starting run read earlier must not put ended work back or drop an approval given since.
+    const keepStoredAtTurnStart = Effect.fnUntraced(function* (
       event: OrchestrationV2DomainEvent,
       loadedFrom: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
     ): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
@@ -694,7 +694,14 @@ const layerBase: Layer.Layer<
       const stored = yield* readStoredProviderThread(event.payload.id);
       if (stored === undefined) return event;
       const storedTasks = stored.pendingBackgroundTasks ?? [];
-      if (loaded.length === 0 && storedTasks.length === 0) return event;
+      const storedGrants = stored.nativeMetadata?.openCodeSessionGrants;
+      const openCodeSessionGrants =
+        storedGrants?.nativeThreadId === event.payload.nativeThreadRef?.nativeId
+          ? storedGrants
+          : undefined;
+      if (loaded.length === 0 && storedTasks.length === 0 && openCodeSessionGrants === undefined) {
+        return event;
+      }
       const idsOf = (tasks: typeof loaded) => new Set(tasks.map((task) => task.taskId));
       const before = idsOf(loadedFrom ?? loaded);
       const loadedIds = idsOf(loaded);
@@ -707,6 +714,9 @@ const layerBase: Layer.Layer<
             ...storedTasks.filter((task) => !before.has(task.taskId) || loadedIds.has(task.taskId)),
             ...loaded.filter((task) => !before.has(task.taskId) && !storedIds.has(task.taskId)),
           ],
+          ...(openCodeSessionGrants === undefined
+            ? {}
+            : { nativeMetadata: { ...event.payload.nativeMetadata, openCodeSessionGrants } }),
         },
       };
     });
@@ -1117,7 +1127,7 @@ const layerBase: Layer.Layer<
             const events =
               input.expectedStatus === "starting"
                 ? yield* Effect.forEach(requested, (event) =>
-                    keepStoredBackgroundTasks(event, input.loadedFromBackgroundTasks),
+                    keepStoredAtTurnStart(event, input.loadedFromBackgroundTasks),
                   )
                 : requested;
             const normalized = yield* normalizeEvents(
