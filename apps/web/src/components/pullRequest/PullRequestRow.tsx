@@ -98,7 +98,7 @@ function PullRequestRowStatusWord({
 function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: MessageResolver) {
   if (entry.state !== "open") return null;
   const checks = (label: ReactNode) =>
-    entry.checksState === undefined ? null : (
+    entry.checksState == null ? null : (
       <PullRequestChecksPopover
         checksState={entry.checksState}
         environmentId={entry.environmentId}

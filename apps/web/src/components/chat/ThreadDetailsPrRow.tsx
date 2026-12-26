@@ -10,7 +10,8 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -92,6 +93,7 @@ const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown
 export function ThreadDetailsPrRow({
   environmentId,
   pr,
+  summary = null,
   number,
   reference: linkedReference,
   status,
@@ -104,6 +106,7 @@ export function ThreadDetailsPrRow({
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
+  summary?: PullRequestSummary | ThreadPullRequestSnapshot | null;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
   status: PrStatusIndicator | null;
@@ -130,7 +133,7 @@ export function ThreadDetailsPrRow({
           : null
       : null;
   const detailAtom =
-    reference === null
+    reference === null || (summary !== null && summary.state !== "open")
       ? null
       : pullRequestEnvironment.detail({
           environmentId,
@@ -150,6 +153,7 @@ export function ThreadDetailsPrRow({
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
   const detail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
+  const preview = detail ?? summary;
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;
@@ -204,9 +208,10 @@ export function ThreadDetailsPrRow({
   if (confirmingMerge && (rowAction !== "merge" || mergeBlockedReason !== null)) {
     setConfirmingMerge(false);
   }
-  const conflicting = isPullRequestConflicting(detail);
+  const conflicting = isPullRequestConflicting(preview);
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
-  const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
+  const checksRollup =
+    detail === null ? (summary?.checksState ?? null) : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     detail ? allowedPullRequestMergeMethods(detail) : [],
     null,
@@ -264,12 +269,12 @@ export function ThreadDetailsPrRow({
   };
 
   const statePresentation =
-    detail === null
+    preview === null
       ? null
       : resolvePullRequestState(
           {
-            state: detail.state,
-            isDraft: detail.isDraft,
+            state: preview.state,
+            isDraft: preview.isDraft === true,
           },
           m,
         );
@@ -330,7 +335,7 @@ export function ThreadDetailsPrRow({
             )} #${{ number }}`;
 
   const rowTooltip =
-    detail === null || statePresentation === null
+    preview === null || statePresentation === null
       ? {
           label:
             status?.tooltip ??
@@ -353,11 +358,11 @@ export function ThreadDetailsPrRow({
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
                 <span
                   className="min-w-0 truncate font-medium text-foreground"
-                  dir={textDirection(detail.title)}
+                  dir={textDirection(preview.title)}
                 >
-                  {detail.title}
+                  {preview.title}
                 </span>
-                <span className="shrink-0 text-muted-foreground">#{detail.number}</span>
+                <span className="shrink-0 text-muted-foreground">#{number}</span>
               </div>
               <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
                 <div className="flex min-w-0 items-center gap-2">
@@ -372,10 +377,10 @@ export function ThreadDetailsPrRow({
                 <div className="flex min-w-0 items-center gap-2">
                   <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
                   <div dir="ltr" className="min-w-0 truncate text-foreground/75">
-                    {detail.baseBranch} ← {detail.headBranch}
+                    {preview.baseBranch} ← {preview.headBranch}
                   </div>
                 </div>
-                {detail.state === "open" && checksState !== "none" ? (
+                {detail?.state === "open" && checksState !== "none" ? (
                   <div className="flex min-w-0 items-center gap-2">
                     <PullRequestCheckStatusIcon
                       status={
@@ -391,7 +396,7 @@ export function ThreadDetailsPrRow({
                     </div>
                   </div>
                 ) : null}
-                {detail.isDraft && conflicting ? (
+                {detail?.isDraft && conflicting ? (
                   <div className="flex min-w-0 items-start gap-2 text-destructive">
                     <TriangleAlertIcon
                       aria-hidden
@@ -404,24 +409,29 @@ export function ThreadDetailsPrRow({
                     </div>
                   </div>
                 ) : null}
-                <div className="flex min-w-0 items-center gap-2">
-                  <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
-                  <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
-                    {gt`${plural(
-                      { count: detail.changedFiles },
-                      {
-                        one: gtPart`${{ formatted: formatCount(detail.changedFiles) }} file`,
-                        other: gtPart`${{ formatted: formatCount(detail.changedFiles) }} files`,
-                      },
-                    )}`}
-                    <PullRequestDiffStat
-                      formatCount={formatCount}
-                      additions={detail.additions}
-                      deletions={detail.deletions}
-                    />
+                {preview.changedFiles !== undefined &&
+                preview.additions !== undefined &&
+                preview.deletions !== undefined ? (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
+                    <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
+                      {gt`${plural(
+                        { count: preview.changedFiles },
+                        {
+                          one: gtPart`${{ formatted: formatCount(preview.changedFiles) }} file`,
+                          other: gtPart`${{ formatted: formatCount(preview.changedFiles) }} files`,
+                        },
+                      )}`}
+                      <PullRequestDiffStat
+                        formatCount={formatCount}
+                        additions={preview.additions}
+                        deletions={preview.deletions}
+                      />
+                    </div>
                   </div>
-                </div>
-                {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
+                ) : null}
+                {reference !== null &&
+                ((preview.additions ?? 0) > 0 || (preview.deletions ?? 0) > 0) ? (
                   <PullRequestChangeBreakdownRows
                     formatCount={formatCount}
                     environmentId={environmentId}
@@ -587,21 +597,24 @@ export function ThreadDetailsPrRow({
     </SharedTooltipTrigger>
   );
 
-  const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
+  const showChecks =
+    checksRollup !== null && !conflicting && !preview?.isDraft && reference !== null;
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {preview !== null && (showChecks || trailingAction !== null || watching) ? (
         <div className="pb-1.5">
-          {openRow(detail.title, "row", true)}
+          {openRow(preview.title, "row", true)}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground pointer-coarse:h-8">
             <span aria-hidden className="me-1 shrink-0 tabular-nums">
               #{number}
             </span>
-            {showChecks && checksRollup !== null ? (
+            {showChecks ? (
               <PullRequestChecksPopover
                 checksState={checksRollup}
-                checks={detail.checks}
+                {...(detail === null
+                  ? { environmentId, reference: { ...reference, allowStale: false } }
+                  : { checks: detail.checks })}
                 variant="count"
                 render={
                   <ThreadDetailsControl

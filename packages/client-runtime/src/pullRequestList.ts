@@ -320,7 +320,8 @@ export function filterPullRequestList<
     if (filters.review && entry.reviewDecision && entry.reviewDecision !== filters.review)
       return false;
     if (filters.review === "none" && entry.reviewDecision) return false;
-    if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
+    if (filters.checks && entry.checksState !== undefined && entry.checksState !== filters.checks)
+      return false;
     if (hasLabelFilter) {
       const labels = new Set(entry.labels.map((label) => normalize(label.name)));
       if (included?.some((group) => !group.some((label) => labels.has(label)))) return false;
