@@ -8,6 +8,7 @@ import {
   type ThreadListGroupHeading,
 } from "@t3tools/client-runtime/state/thread-list";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
   threadGroupPinnable,
   type ThreadGroupDestination,
@@ -160,6 +161,8 @@ export function ThreadGroupHeader(props: {
   const titleColor = sidebarPane ? theme.drawerForeground : theme.foreground;
   const mutedColor = sidebarPane ? theme.drawerForegroundMuted : theme.muted;
   const inactiveNameColor = flattenThemeColor(themeColorWithAlpha(titleColor, 0.25), mutedColor);
+  const sharedWakeIndefinite =
+    heading.sharedWakeAt !== null && isIndefiniteSnooze(heading.sharedWakeAt);
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -385,7 +388,13 @@ export function ThreadGroupHeader(props: {
           {props.sharedWakeLabelText !== undefined ? (
             <View layout={GROUP_WAKE_LAYOUT}>
               <Icon name="clock" size={11} color={theme.working} />
-              <Text fontSize={12} color={theme.working} numberOfLines={1} iosRenderer="core-text">
+              <Text
+                fontSize={sharedWakeIndefinite ? 20 : 12}
+                lineHeight={sharedWakeIndefinite ? 16 : undefined}
+                color={theme.working}
+                numberOfLines={1}
+                iosRenderer="core-text"
+              >
                 {props.sharedWakeLabelText}
               </Text>
             </View>

@@ -47,7 +47,11 @@ import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
-import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  isIndefiniteSnooze,
+  type SnoozePreset,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -822,6 +826,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   );
   const countLabel = `${heading.count}${heading.partial ? "+" : ""}`;
   const pullRequestLabel = `${heading.pullRequestCount}${heading.partial ? "+" : ""}`;
+  const sharedWakeIndefinite =
+    heading.sharedWakeAt !== null && isIndefiniteSnooze(heading.sharedWakeAt);
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
@@ -1017,7 +1023,13 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
                 tintColorClassName="accent-adaptive-sky-600-400"
                 type="monochrome"
               />
-              <Text className="text-xs text-adaptive-sky-600-400" numberOfLines={1}>
+              <Text
+                className={cn(
+                  sharedWakeIndefinite ? "text-[22px] leading-[17px]" : "text-xs",
+                  "text-adaptive-sky-600-400",
+                )}
+                numberOfLines={1}
+              >
                 {props.sharedWakeLabelText}
               </Text>
             </View>
@@ -1664,6 +1676,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
   const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
   const { snoozeWakeLabelText } = props;
+  // The infinity glyph renders far shorter than digits at the same size, so enlarge it per platform.
+  const snoozeIndefinite = thread.snoozedUntil !== null && isIndefiniteSnooze(thread.snoozedUntil);
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
   const firstIssue = thread.issues?.[0];
@@ -2567,7 +2581,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       <View className="pl-2" style={{ marginLeft: metrics.projectIconSize }}>
         {dimmedCardContent}
         {snoozedRow && snoozeWakeLabelText ? (
-          <Text className={cn("text-xs", rowItemContent.tone.text)}>{snoozeWakeLabelText}</Text>
+          <Text
+            className={cn(
+              snoozeIndefinite ? "text-[22px] leading-[17px]" : "text-xs",
+              rowItemContent.tone.text,
+            )}
+          >
+            {snoozeWakeLabelText}
+          </Text>
         ) : null}
       </View>
     </View>
@@ -2831,7 +2852,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               />
               <Text
                 className={cn(
-                  "font-mono text-sm tabular-nums",
+                  "font-mono tabular-nums",
+                  snoozeIndefinite ? "text-[24px] leading-[19px]" : "text-sm",
                   selected
                     ? selectedThreadRowColors.mutedForegroundClassName
                     : "text-adaptive-sky-600-400",
