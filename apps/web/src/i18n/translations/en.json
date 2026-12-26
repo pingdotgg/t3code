@@ -12729,5 +12729,7 @@
   "26dd8ea75515ee06": "Card frame",
   "4bd649d50a5475c7": "Dark",
   "a9d328cedab978fc": "Light",
-  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " share card"]
+  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " share card"],
+  "d24ed5637f46e40e": "Couldn't sign out",
+  "b40217dc5989ea0e": "Manage account"
 }

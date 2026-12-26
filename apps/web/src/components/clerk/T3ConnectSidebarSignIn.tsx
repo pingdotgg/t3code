@@ -1,11 +1,23 @@
-import { UserButton, useAuth } from "@clerk/react";
-import { T, useMessages } from "gt-react";
-import { LogInIcon, RotateCwIcon } from "lucide-react";
+import { useAuth, useClerk, useUser } from "@clerk/react";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { T, useGT } from "gt-react";
+import { CircleUserRoundIcon, LogInIcon, LogOutIcon, RotateCwIcon } from "lucide-react";
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuTrigger,
+} from "../ui/menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
-import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
+import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
 import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
 
 export function T3ConnectSidebarSignIn() {
@@ -14,39 +26,65 @@ export function T3ConnectSidebarSignIn() {
   return <ConfiguredT3ConnectSidebarSignIn />;
 }
 
-export function T3ConnectSidebarAvatar() {
+export function T3ConnectSidebarAccount() {
   if (!hasCloudPublicConfig()) return null;
 
-  return <ConfiguredT3ConnectSidebarAvatar />;
+  return <ConfiguredT3ConnectSidebarAccount />;
 }
 
-function ConfiguredT3ConnectSidebarAvatar() {
-  const { isLoaded, isSignedIn } = useAuth();
-  const m = useMessages();
+function ConfiguredT3ConnectSidebarAccount() {
+  const { user } = useUser();
+  const clerk = useClerk();
+  const gt = useGT();
+  const accountPage = useT3ConnectAccountPage();
 
-  if (!isLoaded || !isSignedIn) return null;
+  if (!user) return null;
+
+  const email = user.primaryEmailAddress?.emailAddress ?? null;
+  const name = user.fullName ?? user.username ?? email ?? "T3 Connect";
+  const detail = [user.username, email].find((value) => value && value !== name);
+
+  const signOut = async () => {
+    const result = await settlePromise(() => clerk.signOut());
+    if (result._tag === "Success") return;
+    toastManager.add({ type: "error", title: gt`Couldn't sign out` });
+  };
 
   return (
-    <UserButton
-      appearance={{
-        elements: {
-          avatarBox: "size-7",
-          // Clerk's unlayered trigger reset (padding, radius, background) beats layered utilities.
-          userButtonTrigger: "mb-1! rounded-lg! p-1! hover:bg-sidebar-row-hover!",
-        },
-      }}
-    >
-      {T3_CONNECT_ACCOUNT_PAGES.map((page) => (
-        <UserButton.UserProfilePage
-          key={page.url}
-          label={m(page.label)}
-          labelIcon={page.icon}
-          url={page.url}
-        >
-          {page.content}
-        </UserButton.UserProfilePage>
-      ))}
-    </UserButton>
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <Menu>
+          <MenuTrigger
+            render={<SidebarMenuButton variant="page" className="pointer-coarse:min-h-11" />}
+          >
+            <PullRequestActorAvatar actor={{ login: name, name: null, avatarUrl: user.imageUrl }} />
+            <span>{name}</span>
+          </MenuTrigger>
+          <MenuPopup align="start" side="top" className="w-(--anchor-width) max-w-64">
+            {detail ? (
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <span className="block truncate">{detail}</span>
+                </MenuGroupLabel>
+              </MenuGroup>
+            ) : null}
+            <MenuItem onClick={() => accountPage.open?.("account")}>
+              <CircleUserRoundIcon />
+              <MenuItemLabel>
+                <T>Manage account</T>
+              </MenuItemLabel>
+            </MenuItem>
+            <MenuItem onClick={() => void signOut()}>
+              <LogOutIcon />
+              <MenuItemLabel>
+                <T>Sign out</T>
+              </MenuItemLabel>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+        {accountPage.portals}
+      </SidebarMenuItem>
+    </SidebarMenu>
   );
 }
 

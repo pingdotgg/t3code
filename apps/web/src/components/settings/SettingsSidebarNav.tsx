@@ -30,9 +30,9 @@ const T3ConnectSidebarSignIn = lazy(() =>
     default: module.T3ConnectSidebarSignIn,
   })),
 );
-const T3ConnectSidebarAvatar = lazy(() =>
+const T3ConnectSidebarAccount = lazy(() =>
   import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
-    default: module.T3ConnectSidebarAvatar,
+    default: module.T3ConnectSidebarAccount,
   })),
 );
 
@@ -41,7 +41,7 @@ export function SettingsAccount() {
   return (
     <Suspense fallback={null}>
       <T3ConnectSidebarSignIn />
-      <T3ConnectSidebarAvatar />
+      <T3ConnectSidebarAccount />
     </Suspense>
   );
 }
