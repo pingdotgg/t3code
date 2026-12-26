@@ -1508,6 +1508,9 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   usageLimitResume: Schema.optional(Schema.Boolean),
   /** Set when the text is a compaction command: false when it was sent with attachments. */
   compactionCommand: Schema.optional(Schema.Boolean),
+  /** What the user attached to the message, kept apart from `text` so it can be left out alone. */
+  attachedComments: Schema.optional(Schema.String),
+  attachedExcerpts: Schema.optional(Schema.String),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   itemId: TurnItemId,
