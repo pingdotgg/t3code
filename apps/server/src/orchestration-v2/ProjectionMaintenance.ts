@@ -447,9 +447,28 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     ) {
       return yield* sql.withTransaction(
         Effect.gen(function* () {
+          // Offline repair runs before pending migrations, so pre-189 databases still hold
+          // idx_orchestration_events_application_sequence rather than the partial V1 index.
+          const legacyIndexes = yield* sql<{ readonly name: string }>`
+            SELECT name FROM sqlite_master
+            WHERE type = 'index'
+              AND tbl_name = 'orchestration_events'
+              AND name IN (
+                'idx_orchestration_events_legacy_v1_sequence',
+                'idx_orchestration_events_application_sequence'
+              )
+          `;
+          const legacyIndexNames = new Set(legacyIndexes.map((row) => row.name));
+          const legacyIndexHint = legacyIndexNames.has(
+            "idx_orchestration_events_legacy_v1_sequence",
+          )
+            ? sql`INDEXED BY idx_orchestration_events_legacy_v1_sequence`
+            : legacyIndexNames.has("idx_orchestration_events_application_sequence")
+              ? sql`INDEXED BY idx_orchestration_events_application_sequence`
+              : sql``;
           yield* sql`
             DELETE FROM orchestration_events
-              INDEXED BY idx_orchestration_events_legacy_v1_sequence
+              ${legacyIndexHint}
             WHERE application_event_version = 1
               AND sequence <= ${throughSequence}
               AND aggregate_kind = 'thread'

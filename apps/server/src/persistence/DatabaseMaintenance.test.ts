@@ -279,6 +279,11 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
           // Offline repair does not migrate, so it must work on a database from before 159.
           yield* sql`DROP INDEX orchestration_v2_projection_threads_live_run_fork_idx`;
           yield* sql`DROP INDEX orchestration_v2_projection_threads_project_settled_idx`;
+          yield* sql`DROP INDEX idx_orchestration_events_legacy_v1_sequence`;
+          yield* sql`
+            CREATE INDEX idx_orchestration_events_application_sequence
+            ON orchestration_events(application_event_version, sequence)
+          `;
           yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 159`;
           yield* sql`PRAGMA auto_vacuum = NONE`;
           yield* sql`VACUUM`;
