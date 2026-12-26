@@ -467,9 +467,14 @@ describe("evaluatePullRequestWatch", () => {
           { kind: "checks-passed", count: 2, required: false },
         ]);
       }
-      const gated = detail({ checks: [required, { ...hold, required: true }] });
-      const blocked = evaluatePullRequestWatch(waiting.next, gated, noRemarks);
-      assert.deepEqual(blocked.changes, []);
+      // An optional check that shares a required hold's name does not excuse it.
+      const gated = [required, { ...hold, required: true }];
+      const twins = (["success", "pending"] as const).map((status) => ({ ...hold, status }));
+      for (const checks of [gated, ...twins.map((twin) => [...gated, twin])]) {
+        const blocked = evaluatePullRequestWatch(waiting.next, detail({ checks }), noRemarks);
+        assert.deepEqual(blocked.changes, []);
+        assert.isFalse(blocked.next.passed);
+      }
     }
   });
 

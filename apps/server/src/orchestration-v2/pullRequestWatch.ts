@@ -255,7 +255,7 @@ export function evaluatePullRequestWatch(
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
   const holdsApart = () => {
     const apart = new Set(
-      checks
+      unfinished
         .filter(
           (check) => required.length === 0 || (check.required !== true && !mayHideJobs(check)),
         )
@@ -265,7 +265,10 @@ export function evaluatePullRequestWatch(
   };
   const passedNow =
     gate.length > 0 &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check)) &&
+    gate.every(
+      (check) =>
+        check.status !== "pending" && check.status !== "action-required" && !isFailedCheck(check),
+    ) &&
     (awaitingApproval.length === 0 || holdsApart());
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
