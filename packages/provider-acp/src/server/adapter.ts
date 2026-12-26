@@ -56,6 +56,7 @@ import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeli
 import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { rawOutputTail } from "@t3tools/shared/terminalOutput";
 import {
   compactDynamicToolOutput,
   compactT3McpToolOutput,
@@ -6432,7 +6433,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const output = unknownRecord(toolCall.data.rawOutput);
           if (output?.type === "Text" && typeof output.text === "string") {
             return output.text.length > threshold
-              ? setToolOutputText(toolCall, output.text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS))
+              ? setToolOutputText(
+                  toolCall,
+                  rawOutputTail(output.text, MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                )
               : toolCall;
           }
           // Content chunks extend only the last text block. Keep terminal links and other blocks.
@@ -6449,7 +6453,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             return toolCall;
           const tail = {
             ...last,
-            content: { ...block, text: block.text.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS) },
+            content: { ...block, text: rawOutputTail(block.text, MAX_AGENT_TERMINAL_OUTPUT_CHARS) },
           };
           return {
             ...toolCall,
@@ -7232,7 +7236,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 driver,
                 threadId: turnItem.threadId,
                 itemId: turnItem.id,
-                chunk: (turnItem.output ?? "").slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                chunk: rawOutputTail(turnItem.output ?? "", MAX_AGENT_TERMINAL_OUTPUT_CHARS),
                 replace: true,
               });
             }
@@ -7265,11 +7269,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const row = context.liveCommandRows.get(toolCall.toolCallId);
           if (row === undefined) return false;
           const snapshot = () =>
-            (
+            rawOutputTail(
               textFromUnknown(toolCall.data.rawOutput) ||
-              textFromUnknown(toolCall.data.content) ||
-              ""
-            ).slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
+                textFromUnknown(toolCall.data.content) ||
+                "",
+              MAX_AGENT_TERMINAL_OUTPUT_CHARS,
+            );
           context.tools.set(toolCall.toolCallId, toolCall);
           context.liveCommandRows.set(toolCall.toolCallId, "streaming");
           yield* emitProviderEvent({
@@ -7946,7 +7951,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ) {
               context.tools.set(
                 toolCallId,
-                setToolOutputText(existing, next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS)),
+                setToolOutputText(
+                  existing,
+                  rawOutputTail(next.output, MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                ),
               );
               yield* rearmDeferredFinalize(context);
               continue;
@@ -7970,7 +7978,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: (linked ? existing?.status : undefined) ?? status,
                   ...(next.command === undefined ? {} : { command: next.command }),
                 },
-                next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS),
+                rawOutputTail(next.output, MAX_AGENT_TERMINAL_OUTPUT_CHARS),
               ),
               // A deferred finalize can have closed the row while the terminal still prints.
               context.finalized &&

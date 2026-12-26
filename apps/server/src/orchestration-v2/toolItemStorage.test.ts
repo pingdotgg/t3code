@@ -2,6 +2,7 @@ import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 
 import { makeDynamicToolItem } from "../../testkit/PersistenceFixtures.ts";
@@ -27,6 +28,25 @@ describe("capToolItemForStorage", () => {
     // Every later update of the item passes through here again.
     expect(capToolItemForStorage(capped)).toBe(capped);
     expect(JSON.stringify({ ...capped, output: null }).length).toBeLessThan(140_000);
+  });
+
+  it("keeps text concealed or shown when the sequence that set it is cut out", () => {
+    const x = "x".repeat(100_000);
+    const cap = (text: string) => {
+      const { toolName: _toolName, ...base } = tool("", null) as Extract<
+        OrchestrationV2TurnItem,
+        { type: "dynamic_tool" }
+      >;
+      const item = capToolItemForStorage({
+        ...base,
+        type: "command_execution",
+        input: "",
+        output: text,
+      });
+      return item.type === "command_execution" ? terminalOutputPlainText(item.output ?? "") : "";
+    };
+    expect(cap(`${x}\u001b[8m${x}SECRET\u001b[28mOK`)).toMatch(/ {6}OK$/u);
+    expect(cap(`\u001b[8m${x}\u001b[28m${x}OK`)).toMatch(/^ +\n\[\d+ characters removed\]\nx+OK$/u);
   });
 
   it("keeps a long thread read parseable, because its row shows that thread's title", () => {

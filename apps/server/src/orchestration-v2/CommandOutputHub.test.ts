@@ -233,6 +233,7 @@ layer("CommandOutputHub", (it) => {
     Effect.gen(function* () {
       const threadId = yield* seedThread;
       const huge = Array.from({ length: 400_000 }, (_, index) => `line ${index}`).join("\n");
+      const concealed = `\u001b[8m${"x".repeat(270_000)}SECRET\u001b[28mOK`;
       yield* writeCommandItem(threadId, { status: "failed", exitCode: 1, output: huge });
       const frames = yield* subscribeFrames(threadId);
       const final = yield* takeFrame(frames);
@@ -242,6 +243,11 @@ layer("CommandOutputHub", (it) => {
       assert.isAtMost(final.text.length, TERMINAL_OUTPUT_TAIL_CHARS);
       assert.isTrue(final.text.endsWith("line 399999"));
       assert.equal(yield* Queue.take(frames), "ended");
+
+      yield* writeCommandItem(threadId, { status: "completed", exitCode: 0, output: concealed });
+      const masked = yield* takeFrame(yield* subscribeFrames(threadId));
+      assert.isTrue(masked.truncated);
+      assert.match(masked.text, / {6}\u001b\[28mOK$/u);
     }),
   );
 

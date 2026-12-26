@@ -9,6 +9,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 import {
   makeAcpClientTerminals,
@@ -152,6 +153,43 @@ describe("AcpClientTerminals", () => {
           expect(output.output).toBe(text.slice(-limit));
         }),
       ),
+  );
+
+  it.live.each([
+    { text: "\u001b[8mxSECRET\u001b[28mOK", shown: /^ +OK$/u },
+    { text: "\u001b[8mSECRET\u001b[28m0123456789ABC", shown: /0123456789ABC$/u },
+  ])("embeds $text as concealed or shown wherever the byte limit cuts it", ({ text, shown }) =>
+    withTerminals((terminals) =>
+      Effect.gen(function* () {
+        const create = (writes: ReadonlyArray<string>) =>
+          terminals.create({
+            sessionId: "session",
+            command: process.execPath,
+            args: [
+              "-e",
+              `const t = ${JSON.stringify(writes)}; let i = 0; const w = () => { if (i < t.length) { process.stdout.write(t[i++]); setTimeout(w); } }; w();`,
+            ],
+            outputByteLimit: 16,
+          });
+        for (const writes of [[text], [...text]]) {
+          const { terminalId } = yield* create(writes);
+          yield* terminals.waitForExit({ sessionId: "session", terminalId });
+          const { update } = resolveEmbeddedTerminalContent(
+            {
+              sessionId: "session",
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "tool",
+                content: [{ type: "terminal", terminalId }],
+              },
+            },
+            terminals.readOutputSnapshot,
+          );
+          const embedded = JSON.parse(JSON.stringify(update)).content[0].content.text;
+          expect(terminalOutputPlainText(embedded)).toMatch(shown);
+        }
+      }),
+    ),
   );
 
   it.live("kills long-running commands and rejects released terminal handles", () =>

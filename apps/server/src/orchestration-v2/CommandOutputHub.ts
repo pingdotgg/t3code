@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   appendTerminalOutput,
+  concealPrefix,
   EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
   type TerminalOutputState,
@@ -84,19 +85,19 @@ function persistedCommandOutput(output: string | undefined): {
   readonly truncated: boolean;
 } {
   if (output === undefined) return { text: "", truncated: false };
-  let source = output;
+  let start = 0;
   if (output.length > MAX_FINAL_SOURCE_CHARS) {
     // Cut at a newline to avoid splitting escape sequences.
-    source = output.slice(output.length - MAX_FINAL_SOURCE_CHARS);
-    const newline = source.indexOf("\n");
-    if (newline !== -1 && source.length - (newline + 1) >= TERMINAL_OUTPUT_TAIL_CHARS) {
-      source = source.slice(newline + 1);
+    start = output.length - MAX_FINAL_SOURCE_CHARS;
+    const newline = output.indexOf("\n", start);
+    if (newline !== -1 && output.length - (newline + 1) >= TERMINAL_OUTPUT_TAIL_CHARS) {
+      start = newline + 1;
     }
   }
-  const normalized = normalizeTerminalOutput(source);
+  const normalized = normalizeTerminalOutput(concealPrefix(output, start) + output.slice(start));
   return {
     text: normalized.text,
-    truncated: normalized.truncated || source.length !== output.length,
+    truncated: normalized.truncated || start > 0,
   };
 }
 

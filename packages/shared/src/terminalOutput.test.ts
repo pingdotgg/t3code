@@ -3,7 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   appendTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
+  hideConcealedOutput,
   normalizeTerminalOutput,
+  rawOutputTail,
   TERMINAL_PALETTES,
   terminalOutputPlainText,
   terminalOutputSpans,
@@ -45,6 +47,16 @@ describe("appendTerminalOutput", () => {
     ["interrupted escape", "a\u001b[1;\u001b[32mb\u001b[0m", "a\u001b[32mb\u001b[0m"],
     ["redraw inside a cut-off escape", "50%\u001b[1\r\u001b]0;zsh\u0007\u001b[K100%\n", "100%\n"],
     ["cursor movement between rows", "a: 10%\n\u001b[1A\u001b[2Ka: 90%\n", "a: 10%\na: 90%\n"],
+    [
+      "concealed text until it is revealed",
+      "\u001b[31;8mSECRET\u001b[28m red \u001b[8ma\tb\u001b[0m done",
+      "\u001b[31;8m      \u001b[28m red \u001b[8m \t \u001b[0m done",
+    ],
+    [
+      "concealed text across lines and redraws",
+      "\u001b[8mSECRET\r\u001b[0mOK\n\u001b[8mABC\b\u001b[28mX\n\u001b[8mLINE1\nLINE2\u001b[0m\nvisible",
+      "OK\u001b[0;8m    \u001b[0m\n\u001b[0;8m  \u001b[0mX\n\u001b[8m     \n     \u001b[0m\nvisible",
+    ],
   ])("shows a %s the same however it is split into chunks", (_name, input, expected) => {
     expect(feed([input]).text).toBe(expected);
     expect(feed([...input]).text).toBe(expected);
@@ -91,6 +103,15 @@ describe("appendTerminalOutput", () => {
       ).toMatch(/^a*b*c+$/u);
     }
   });
+
+  it("keeps hidden text hidden and shown text shown when the tail is cut", () => {
+    const hidden = feed(["\u001b[8mfirst-secret\n", "second-secret\n", "third-secret"], 14);
+    expect(hidden.text).toBe("\u001b[0;8m            ");
+    expect(appendTerminalOutput(hidden, "\nmore\u001b[28m ok").text).toBe(
+      "\u001b[0;8m            \n    \u001b[28m ok",
+    );
+    expect(feed(["\u001b[8msecret\n\u001b[28mvisible", "!"], 7).text).toBe("isible!");
+  });
 });
 
 describe("terminalOutputPlainText", () => {
@@ -98,6 +119,21 @@ describe("terminalOutputPlainText", () => {
     const series = "0 Bo\u009eena\n1 Anna\n2 c\u009cur\n3 x";
     expect(terminalOutputPlainText(series)).toBe(series);
   });
+});
+
+it("hides concealed text in stored output and leaves the rest as it is", () => {
+  expect(hideConcealedOutput("1%\r\u001b[31;8mSECRET\nPIN\u001b[28m b \u001b[38;5;8mgray")).toBe(
+    "1%\r\u001b[31;8m      \n   \u001b[28m b \u001b[38;5;8mgray",
+  );
+});
+
+it("keeps raw output concealed wherever the cut falls, and shown text shown", () => {
+  const output = "\u001b[0;8mxxSECRET\u001b[28mOK";
+  for (let max = 1; max <= output.length; max += 1) {
+    const text = terminalOutputPlainText(rawOutputTail(output, max));
+    expect(text).not.toMatch(/[SECRT]/u);
+    if (max >= 2) expect(text.endsWith("OK")).toBe(true);
+  }
 });
 
 describe("terminalOutputSpans", () => {

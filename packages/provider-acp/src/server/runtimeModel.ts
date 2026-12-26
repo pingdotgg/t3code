@@ -4,6 +4,7 @@ import {
   mergeToolActivityData,
 } from "@t3tools/shared/toolActivity";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
+import { concealPrefix } from "@t3tools/shared/terminalOutput";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -137,7 +138,7 @@ function appendTerminalOutput(
   // Bytes equal code units only for ASCII, where every unit is one byte.
   if (combinedBytes === combined.length) {
     const start = excess + ACP_TERMINAL_OUTPUT_TRIM_BYTES;
-    return { output: combined.slice(start), outputBytes: combinedBytes - start };
+    return cutTerminalOutput(combined, start, combinedBytes - start);
   }
   let start = 0;
   let dropped = 0;
@@ -146,7 +147,12 @@ function appendTerminalOutput(
     dropped += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
     start += codePoint < 0x10000 ? 1 : 2;
   }
-  return { output: combined.slice(start), outputBytes: combinedBytes - dropped };
+  return cutTerminalOutput(combined, start, combinedBytes - dropped);
+}
+
+function cutTerminalOutput(output: string, start: number, keptBytes: number) {
+  const prefix = concealPrefix(output, start);
+  return { output: prefix + output.slice(start), outputBytes: keptBytes + prefix.length };
 }
 
 export function applyAcpAgentTerminalUpdate(
@@ -571,9 +577,13 @@ function retainedToolCallOutputTail(text: string): string | undefined {
   return text.slice(-TOOL_CALL_CONTENT_MAX_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
 }
 
+/** What goes in front of a kept tail of `text`. */
+const truncationMarker = (text: string, tail: string): string =>
+  TOOL_CALL_CONTENT_TRUNCATION_MARKER + concealPrefix(text, text.length - tail.length);
+
 function boundToolCallOutputText(text: string): string {
   const tail = retainedToolCallOutputTail(text);
-  return tail === undefined ? text : `${TOOL_CALL_CONTENT_TRUNCATION_MARKER}${tail}`;
+  return tail === undefined ? text : `${truncationMarker(text, tail)}${tail}`;
 }
 
 const RAW_OUTPUT_TEXT_FIELDS = ["content", "stdout", "stderr", "output"] as const;
@@ -650,15 +660,17 @@ function extractTextContentFromToolCallContent(
   if (tail === undefined) {
     return { text: joined, content: boundToolCallContentEntries(content) };
   }
+  const marker = truncationMarker(joined, tail);
   return {
-    text: `${TOOL_CALL_CONTENT_TRUNCATION_MARKER}${tail}`,
-    content: distributeRetainedTailAcrossContent(content, tail),
+    text: `${marker}${tail}`,
+    content: distributeRetainedTailAcrossContent(content, tail, marker),
   };
 }
 
 function distributeRetainedTailAcrossContent(
   content: ReadonlyArray<EffectAcpSchema.ToolCallContent>,
   tail: string,
+  marker: string,
 ): ReadonlyArray<EffectAcpSchema.ToolCallContent> {
   const textRanges: Array<
     | {
@@ -701,7 +713,7 @@ function distributeRetainedTailAcrossContent(
     }
     let piece = range.text.slice(overlapStart - range.start, overlapEnd - range.start);
     if (markerPending) {
-      piece = `${TOOL_CALL_CONTENT_TRUNCATION_MARKER}${piece}`;
+      piece = `${marker}${piece}`;
       markerPending = false;
     }
     return [{ type: "content", content: { type: "text", text: piece } } as const];

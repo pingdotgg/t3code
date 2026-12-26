@@ -23,6 +23,9 @@ export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
 
 const ESC = "\u001b";
 const SGR = new RegExp(`${ESC}\\[[\\d;:]*m`, "gu");
+const CONCEAL = `${ESC}[8m`;
+/** A cheap first check. Skips palette colour 8 but matches 8 as an RGB channel. */
+const MAY_CONCEAL = new RegExp(`${ESC}\\[(?:[\\d;:]*(?<![345]8[;:]5)[;:])?0*8[;:m]`, "u");
 
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and
 // any character outside its grammar ends an escape, so broken output cannot hide what follows.
@@ -53,12 +56,25 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
   return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
 }
 
+/** Blanks what prints while concealed and leaves everything else as it is. */
+function maskConcealed(text: string, startPen: Pen): string {
+  let pen = startPen;
+  return text.replace(LINE_TOKEN, (token, _param, final) => {
+    if (final === "m") pen = applySgr(pen, token);
+    return pen.conceal && final === undefined ? token.replace(/[^\t\n\r\b]/gu, " ") : token;
+  });
+}
+
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
 function foldLine(line: string, linePen: Pen) {
   let pen = linePen;
   if (!CURSOR_MOVE.test(line)) {
-    for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
-    return { text: line, cursor: "", pen };
+    let conceals = pen.conceal;
+    for (const [sequence] of line.matchAll(SGR)) {
+      pen = applySgr(pen, sequence);
+      conceals ||= pen.conceal;
+    }
+    return { text: conceals ? maskConcealed(line, linePen) : line, cursor: "", pen };
   }
   const plain = penSgr({});
   const characters: Array<string> = [];
@@ -89,7 +105,7 @@ function foldLine(line: string, linePen: Pen) {
         styles[blank] = plain;
       }
       for (const character of token) {
-        characters[column] = character;
+        characters[column] = pen.conceal && character !== "\t" ? " " : character;
         styles[column] = style;
         column += 1;
       }
@@ -165,7 +181,8 @@ export function appendTerminalOutput(
   return {
     text,
     pending: folded.pending,
-    linePen: folded.linePen,
+    // A cut inside the last line leaves text that conceals by itself.
+    linePen: folded.linePen.conceal && !text.includes("\n") ? {} : folded.linePen,
     truncated: state.truncated || text.length < full.length,
   };
 }
@@ -180,6 +197,29 @@ export function normalizeTerminalOutput(
 
 export function terminalOutputPlainText(text: string): string {
   return foldTerminalOutput(text, {}).text.replace(SGR, "");
+}
+
+/** For views that show output as stored. */
+export function hideConcealedOutput(text: string): string {
+  return text.includes(ESC) && MAY_CONCEAL.test(text) ? maskConcealed(text, {}) : text;
+}
+
+/** What raw output cut at `start` needs in front to keep concealing what it concealed. */
+export function concealPrefix(text: string, start: number): string {
+  if (start <= 0) return "";
+  // The cut can fall inside the sequence that conceals.
+  const crossing = /^\[?[\d;:]*m/u.exec(text.slice(start))?.[0] ?? "";
+  const dropped = text.slice(0, start) + crossing;
+  if (!dropped.includes(ESC) || !MAY_CONCEAL.test(dropped)) return "";
+  let pen: Pen = {};
+  for (const [sequence] of dropped.matchAll(SGR)) pen = applySgr(pen, sequence);
+  return pen.conceal ? CONCEAL : "";
+}
+
+/** The last `maxChars` of raw output, plus the sequence that conceals its start if one was cut. */
+export function rawOutputTail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return concealPrefix(text, text.length - maxChars) + text.slice(-maxChars);
 }
 
 export interface TerminalSpan {
@@ -284,6 +324,7 @@ interface Pen {
   underline?: boolean;
   strike?: boolean;
   inverse?: boolean;
+  conceal?: boolean;
   /** SGR parameters that select each colour as a foreground. */
   color?: string | undefined;
   backgroundColor?: string | undefined;
@@ -313,11 +354,13 @@ function applySgr(pen: Pen, sequence: string): Pen {
     else if (code === 3) next.italic = true;
     else if (code === 4) next.underline = true;
     else if (code === 7) next.inverse = true;
+    else if (code === 8) next.conceal = true;
     else if (code === 9) next.strike = true;
     else if (code === 22) next.bold = next.dim = false;
     else if (code === 23) next.italic = false;
     else if (code === 24) next.underline = false;
     else if (code === 27) next.inverse = false;
+    else if (code === 28) next.conceal = false;
     else if (code === 29) next.strike = false;
     else if (code >= 30 && code <= 37) next.color = `${code}`;
     else if (code >= 90 && code <= 97) next.color = `${code}`;
@@ -348,6 +391,7 @@ function penSgr(pen: Pen): string {
     pen.italic && "3",
     pen.underline && "4",
     pen.inverse && "7",
+    pen.conceal && "8",
     pen.strike && "9",
     pen.color,
     pen.backgroundColor?.replace(/^\d+/u, (code) => `${Number(code) + 10}`),

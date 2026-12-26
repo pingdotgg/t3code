@@ -14,6 +14,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { concealPrefix } from "@t3tools/shared/terminalOutput";
 
 const MAX_LIVE_TERMINALS = 16;
 const MAX_UNRELEASED_TERMINALS = 64;
@@ -31,12 +32,15 @@ const terminalRequestError = (message: string, cause?: unknown) =>
   );
 
 const EMPTY_CHUNK = new Uint8Array(0);
+const UNFINISHED_SGR = /\u001b(?:\[[\d;:]*)?$/u;
 
 interface OutputBufferState {
   chunks: Array<Uint8Array>;
   start: number;
   bytes: number;
   truncated: boolean;
+  /** What of the dropped output still acts on the kept output: a conceal, an escape cut in two. */
+  carried: string;
   readonly limit: number;
 }
 
@@ -44,6 +48,12 @@ function trimOutputStart(state: OutputBufferState, bytes: number): void {
   let remaining = Math.min(bytes, state.bytes);
   while (remaining > 0) {
     const head = state.chunks[state.start]!;
+    const dropped = head.subarray(0, remaining);
+    if (state.carried !== "" || dropped.includes(0x1b)) {
+      const text = state.carried + NodeBuffer.Buffer.from(dropped).toString("latin1");
+      state.carried =
+        concealPrefix(text, text.length) + (UNFINISHED_SGR.exec(text.slice(-64))?.[0] ?? "");
+    }
     if (head.byteLength <= remaining) {
       // Release the bytes immediately and let Buffer.concat skip the empty slots.
       state.chunks[state.start++] = EMPTY_CHUNK;
@@ -310,6 +320,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               start: 0,
               bytes: 0,
               truncated: false,
+              carried: "",
               limit: Math.min(
                 request.outputByteLimit ?? DEFAULT_OUTPUT_BYTE_LIMIT,
                 MAX_OUTPUT_BYTE_LIMIT,
@@ -406,8 +417,10 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
   const readOutputSnapshot: AcpClientTerminals["readOutputSnapshot"] = (sessionId, terminalId) => {
     const terminal = terminals.get(terminalId);
     if (terminal === undefined || terminal.sessionId !== sessionId) return undefined;
+    const { carried } = terminal.buffer;
+    const output = readOutput(terminal.buffer);
     return {
-      output: readOutput(terminal.buffer),
+      output: concealPrefix(carried + output, carried.length) + output,
       truncated: terminal.buffer.truncated,
       exitStatus: terminal.exitStatus,
     };

@@ -8,6 +8,7 @@ import type {
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { hideConcealedOutput } from "@t3tools/shared/terminalOutput";
 import {
   collectToolFilePaths,
   isJavaScriptReplTool,
@@ -655,13 +656,20 @@ export function fileSearchFailureText(
     : preview;
 }
 
+/** Open rows ask again on every render. */
+const shownCommandOutputs = new WeakMap<OrchestrationV2TurnItem, string>();
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "notification":
       return item.detail?.trim() || null;
     case "command_execution": {
-      const output = commandItemOutput(item);
-      return output?.trim() ? output : null;
+      let output = shownCommandOutputs.get(item);
+      if (output === undefined) {
+        output = hideConcealedOutput(commandItemOutput(item) ?? "");
+        shownCommandOutputs.set(item, output);
+      }
+      return output.trim() ? output : null;
     }
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);
