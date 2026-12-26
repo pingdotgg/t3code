@@ -231,6 +231,16 @@ function ProviderDetail(props: {
     canSetProjectEnabled,
     setProjectEnabled,
   } = useProviderInstanceEditor(environment, instanceId, projectIds);
+  const savePickedIcon = useRef<((value: string) => Promise<boolean>) | null>(null);
+  // The native picker can outlive a settings refresh or the entire editor.
+  useLayoutEffect(() => {
+    const target = row?.explicitInstance;
+    if (readOnly || projectIds !== null || pending || !target || !isLocalAcpCommand(target)) return;
+    savePickedIcon.current = (value) => saveNow(withLocalAcpIcon(target, value));
+    return () => {
+      savePickedIcon.current = null;
+    };
+  });
   if (!row) {
     return (
       <ProviderPage>
@@ -257,7 +267,10 @@ function ProviderDetail(props: {
     setPickingIcon(true);
     try {
       const value = await pickLocalAcpIcon();
-      if (value) await saveNow(withLocalAcpIcon(instance, value));
+      if (value) {
+        const commit = savePickedIcon.current;
+        if (commit) await commit(value);
+      }
     } catch {
       void showAlert(m(msg("Choose icon")), m(msg("This image could not be loaded.")));
     }

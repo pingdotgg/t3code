@@ -43,7 +43,7 @@ import { isLocalAcpCommand } from "@t3tools/shared/localAcpIcon";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, type ScrollViewInstance, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -257,6 +257,16 @@ function ProviderDetail(props: {
   const scroll = useRef<ScrollViewInstance | null>(null);
   const sectionTops = useRef(new Map<ProviderTextId, number>());
   const barOverlap = useBarOverlap();
+  const savePickedIcon = useRef<((value: string) => Promise<boolean>) | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the native picker can outlive a settings refresh or the entire editor
+  useLayoutEffect(() => {
+    const target = row?.explicitInstance;
+    if (readOnly || projectIds !== null || pending || !target || !isLocalAcpCommand(target)) return;
+    savePickedIcon.current = (value) => saveNow(withLocalAcpIcon(target, value));
+    return () => {
+      savePickedIcon.current = null;
+    };
+  });
   if (!row) {
     return (
       <ProviderPage title={gt`Provider`} guarded={hasProviderDraft(draft)}>
@@ -286,7 +296,10 @@ function ProviderDetail(props: {
     setPickingIcon(true);
     try {
       const value = await pickLocalAcpIcon();
-      if (value) await saveNow(withLocalAcpIcon(instance, value));
+      if (value) {
+        const commit = savePickedIcon.current;
+        if (commit) await commit(value);
+      }
     } catch {
       Dialog.alert(gt`Choose icon`, gt`This image could not be loaded.`);
     }
