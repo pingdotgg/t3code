@@ -9351,12 +9351,16 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
   it.effect("marks a running task awaited while the session is stuck on another message", () =>
     Effect.gen(function* () {
       const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
       const h = yield* makeClaudeHarness({
         query: {
           mcp: {
             mcpServerStatus: Effect.succeed([PROBE_SERVER_STATUS]),
             readMcpResource: () =>
-              Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never)),
+              Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(Effect.fail(claudeRunnerError("readMcpResource", "unavailable"))),
+              ),
           },
         },
       });
@@ -9386,7 +9390,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* TestClock.adjust("15 seconds");
       assert.deepStrictEqual(yield* Fiber.join(waiting), Option.some({ matched: [WAKE_TASK_ID] }));
 
-      yield* TestClock.adjust("10 seconds");
+      yield* Deferred.succeed(release, undefined);
       yield* h.harness.awaitMatchingEvent(() =>
         rosterEvents(h).some((event) =>
           event.providerThread.pendingBackgroundTasks?.some((task) => task.awaited === true),
