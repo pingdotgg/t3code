@@ -1,11 +1,17 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
+  OrchestrationV2Subagent,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
+import {
+  differingExecutedModel,
+  formatModelSlugName,
+  resolveSelectableModel,
+} from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { resolveModelShortName } from "../providerClients.ts";
@@ -80,10 +86,31 @@ export function formatSubagentDisplayTitle(title: string): string {
   return name.replace(/(^|\s)\S/gu, (letter) => letter.toUpperCase()) || displayTitle;
 }
 
+type SubagentModel = {
+  readonly model: string | null;
+  readonly executedModel?: string | undefined;
+  readonly driver?: ProviderDriverKind | undefined;
+  readonly modelSelection?: Pick<ModelSelection, "model"> | undefined;
+};
+
+function requestedModel(input: SubagentModel) {
+  return input.model?.trim() || input.modelSelection?.model.trim();
+}
+
+function executedModelLabel(model: string, driver: ProviderDriverKind | undefined) {
+  const name = driver === "pi" ? model.slice(model.lastIndexOf("/") + 1) : model;
+  return formatModelSlugName(name || model);
+}
+
+/** Compact rows have no provider catalog and only need a label when a different model ran. */
+export function subagentModelChangeLabel(agent: OrchestrationV2Subagent | null | undefined) {
+  if (!agent?.executedModel || !isTerminalSubagentStatus(agent.status)) return null;
+  const model = differingExecutedModel(requestedModel(agent), agent.executedModel);
+  return model ? executedModelLabel(model, agent.driver) : null;
+}
+
 export function resolveSubagentMetadata(
-  input: {
-    readonly model: string | null;
-    readonly modelSelection?: Pick<ModelSelection, "model"> | undefined;
+  input: SubagentModel & {
     readonly provider?: Pick<ServerProvider, "driver" | "models"> | null | undefined;
     readonly parentThread?:
       | Pick<OrchestrationV2ThreadShell, "projectId" | "worktreePath">
@@ -101,22 +128,28 @@ export function resolveSubagentMetadata(
   },
   resolve: M = mSource,
 ) {
-  const model = input.model?.trim() || input.modelSelection?.model.trim();
+  const requested = requestedModel(input);
+  const executed = differingExecutedModel(requested, input.executedModel);
+  const model = executed ?? requested;
   // A reported ID outside the catalog (e.g. one encoding the effort) can still have a catalog selection.
   const slug = input.provider
     ? (resolveSelectableModel(input.provider.driver, model, input.provider.models) ??
-      resolveSelectableModel(
-        input.provider.driver,
-        input.modelSelection?.model,
-        input.provider.models,
-      ))
+      (executed === undefined
+        ? resolveSelectableModel(
+            input.provider.driver,
+            input.modelSelection?.model,
+            input.provider.models,
+          )
+        : null))
     : model;
   const catalogModel = input.provider?.models.find((candidate) => candidate.slug === slug);
   const reportedLabel = catalogModel
     ? (resolveModelShortName(catalogModel, input.provider?.driver) ?? catalogModel.name)
-    : model
-      ? formatModelSlugName(model)
-      : resolve(msg("Not reported"));
+    : executed
+      ? executedModelLabel(executed, input.provider?.driver ?? input.driver)
+      : model
+        ? formatModelSlugName(model)
+        : resolve(msg("Not reported"));
   const qualifier = catalogModel?.subProvider?.trim();
   const modelLabel = qualifier
     ? reportedLabel
@@ -231,6 +264,13 @@ function markdownText(markdown: string): string {
               ),
       )
       .join("")
+  );
+}
+
+export function withoutSubagentModelNotice(result: string): string {
+  return result.replace(
+    /^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i,
+    "",
   );
 }
 

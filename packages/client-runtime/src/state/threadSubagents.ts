@@ -367,7 +367,7 @@ export function reconcileProjectedSubagentWithShell(
     childShell,
   );
   if (timing === null) return subagent;
-  const { progress: _progress, ...rest } = subagent;
+  const { progress: _progress, executedModel: _executedModel, ...rest } = subagent;
   return {
     ...rest,
     status: timing.status,
@@ -708,7 +708,7 @@ export function deriveThreadSubagentsOverview(input: {
     if (subagent.remoteChild !== undefined) {
       let candidate: Subagent = subagent;
       if (input.reopenedRemoteTaskIds?.has(subagent.id) === true) {
-        const { progress: _progress, ...rest } = subagent;
+        const { progress: _progress, executedModel: _executedModel, ...rest } = subagent;
         candidate = {
           ...rest,
           status: "running",

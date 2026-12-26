@@ -35,7 +35,13 @@ import type { SubagentRowTone } from "./threadAgentsPresentation.ts";
 
 type MetaSubagent = Pick<
   OrchestrationV2Subagent,
-  "threadId" | "childThreadId" | "model" | "modelSelection" | "providerInstanceId" | "remoteChild"
+  | "threadId"
+  | "childThreadId"
+  | "model"
+  | "executedModel"
+  | "modelSelection"
+  | "providerInstanceId"
+  | "remoteChild"
 > & {
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
 };
@@ -377,6 +383,8 @@ function ResolvedSubagentMetadataSegments(props: {
   const { modelLabel, modelSlug, workspace } = resolveSubagentMetadata(
     {
       model: subagent.model,
+      executedModel: subagent.executedModel,
+      driver: subagentProvider.driver,
       modelSelection: selection,
       provider,
       parentThread: parent,

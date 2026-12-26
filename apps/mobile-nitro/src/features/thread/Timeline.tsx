@@ -131,6 +131,7 @@ import {
   isMediaAttachment,
   UserMessageMedia,
 } from "./MessageAttachments.tsx";
+import { subagentModelChangeLabel } from "@t3tools/client-runtime/state/subagent-display";
 import { SubagentProviderMark, useSubagentProvider, SubagentStatusDot } from "./SubagentMeta.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -1961,6 +1962,10 @@ function Subagents({
   const agents = entry.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
+  const liveAgents = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(threadRef),
+    (thread) => thread?.projection.subagents,
+  );
   const reach = useLinkedThreadReach(threadRef.environmentId, agents);
   return (
     <View layout={ACTIVITY_GROUP_END}>
@@ -1972,6 +1977,9 @@ function Subagents({
           reach.isLinked,
         );
         const presentation = resolveSubagentRowPresentation(agent, target !== null, m);
+        const modelLabel = subagentModelChangeLabel(
+          liveAgents?.find((live) => live.id === agent.subagentId),
+        );
         return (
           <Pressable
             key={agent.id}
@@ -1993,6 +2001,17 @@ function Subagents({
             >
               {presentation.title}
             </Text>
+            {modelLabel ? (
+              <Text
+                fontSize={12}
+                color={theme.muted}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={FLEX_SHRINK}
+              >
+                {modelLabel}
+              </Text>
+            ) : null}
             <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
               {presentation.statusLabel}
             </Text>

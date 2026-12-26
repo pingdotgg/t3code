@@ -8,6 +8,7 @@ import {
   TurnItemId,
   ProjectId,
   ProviderThreadId,
+  ProviderTurnId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
@@ -438,12 +439,56 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
   assert.equal(result.messageId, report.message.id);
   assert.equal(result.turnItemId, report.turnItem.id);
   const reported = { runAttemptId: run.activeAttemptId, ordinal: 1, model: "gpt-5.4-mini" };
-  assert.equal(
+  assert.include(
     subagentResultForRun(
       { ...projection, messages: [report.message], providerTurns: [reported as never] },
       run,
-    ).text,
-    "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nAll steps passed.",
+    ),
+    {
+      text: "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nAll steps passed.",
+      executedModel: "gpt-5.4-mini",
+    },
+  );
+});
+
+it("uses the turn a steered attempt joined unless it started a turn of its own", () => {
+  const { projection, run } = taskFixture();
+  const attempt = {
+    id: run.activeAttemptId!,
+    runId: run.id,
+    attemptOrdinal: 1,
+    rootNodeId: run.rootNodeId!,
+    providerInstanceId: run.providerInstanceId,
+    providerThreadId: ProviderThreadId.make("child-provider"),
+    providerTurnId: ProviderTurnId.make("joined"),
+    reason: "initial" as const,
+    status: "completed" as const,
+    startedAt: run.startedAt,
+    completedAt: run.completedAt,
+  };
+  const joined = {
+    id: attempt.providerTurnId,
+    providerThreadId: attempt.providerThreadId,
+    nodeId: attempt.rootNodeId,
+    runAttemptId: RunAttemptId.make("original"),
+    nativeTurnRef: null,
+    ordinal: 1,
+    status: "completed" as const,
+    model: "gpt-5.4-mini",
+    startedAt: run.startedAt,
+    completedAt: run.completedAt,
+  };
+  const records = { ...projection, attempts: [attempt], providerTurns: [joined] };
+  assert.equal(subagentResultForRun(records, run).executedModel, joined.model);
+  const own = {
+    ...joined,
+    id: ProviderTurnId.make("own"),
+    runAttemptId: attempt.id,
+    model: "gpt-5.4",
+  };
+  assert.equal(
+    subagentResultForRun({ ...records, providerTurns: [joined, own] }, run).executedModel,
+    own.model,
   );
 });
 

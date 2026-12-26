@@ -286,6 +286,7 @@ import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
   makeSubagentChildThread,
+  providerTurnForRun,
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
   delegatedTaskProgress,
@@ -1737,25 +1738,6 @@ function providerThreadForRun(
   return run.providerThreadId === null
     ? undefined
     : projection.providerThreads.find((candidate) => candidate.id === run.providerThreadId);
-}
-
-function providerTurnForRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts">,
-  run: OrchestrationV2Run,
-): OrchestrationV2ProviderTurn | undefined {
-  if (run.activeAttemptId === null) {
-    return undefined;
-  }
-  const latest = latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId);
-  if (latest !== undefined) {
-    return latest;
-  }
-  const namedTurnId = projection.attempts.find(
-    (candidate) => candidate.id === run.activeAttemptId,
-  )?.providerTurnId;
-  return namedTurnId === undefined || namedTurnId === null
-    ? undefined
-    : projection.providerTurns.find((turn) => turn.id === namedTurnId);
 }
 
 function contextSourcePointForRun(
@@ -12508,6 +12490,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerThreadId: run.providerThreadId,
       model: run.modelSelection.model,
       modelSelection: run.modelSelection,
+      executedModel: undefined,
       prompt: command.text,
       title: child.title,
       completionWake: "always",
@@ -18618,6 +18601,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const resultRunIds = [childRun.id, ...reportRuns.map((run) => run.id)];
+      const resultAttemptIds = [childRun, ...reportRuns].flatMap(
+        (run) => run.activeAttemptId ?? [],
+      );
       const childResult = yield* projectionStore.getThreadRecords(
         childThreadId,
         ["messages", "turnItems", "providerTurns", "attempts"],
@@ -18626,20 +18612,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageRunIds: resultRunIds,
           turnItemRunIds: resultRunIds,
           turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
-          providerTurnAttemptIds: [childRun, ...reportRuns].flatMap(
-            (run) => run.activeAttemptId ?? [],
-          ),
-          attemptIds: childRun.activeAttemptId === null ? [] : [childRun.activeAttemptId],
+          providerTurnAttemptIds: resultAttemptIds,
+          attemptIds: resultAttemptIds,
         },
       );
       // A steered run's attempt can point at a provider turn that another attempt started.
-      const attemptTurnId = childResult.attempts[0]?.providerTurnId;
+      const steeredTurnIds = childResult.attempts.flatMap((attempt) =>
+        attempt.providerTurnId !== null &&
+        !childResult.providerTurns.some(
+          (turn) => turn.runAttemptId === attempt.id || turn.id === attempt.providerTurnId,
+        )
+          ? [attempt.providerTurnId]
+          : [],
+      );
       const steeredTurns =
-        attemptTurnId == null ||
-        childResult.providerTurns.some((turn) => turn.runAttemptId === childRun.activeAttemptId)
+        steeredTurnIds.length === 0
           ? []
           : (yield* projectionStore.getThreadRecords(childThreadId, ["providerTurns"], {
-              providerTurnIds: [attemptTurnId],
+              providerTurnIds: steeredTurnIds,
             })).providerTurns;
       const childProjection = {
         ...childControls,
@@ -18720,6 +18710,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
+        executedModel: result.executedModel,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.

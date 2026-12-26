@@ -31,6 +31,7 @@ type SubagentRowSubagent = Pick<
   | "threadId"
   | "childThreadId"
   | "model"
+  | "executedModel"
   | "modelSelection"
   | "providerInstanceId"
   | "title"
@@ -341,6 +342,8 @@ function ResolvedSubagentMetadataSegments(props: {
   const { modelLabel, modelSlug, workspace } = resolveSubagentMetadata(
     {
       model: subagent.model,
+      executedModel: subagent.executedModel,
+      driver: subagentProvider.driver,
       modelSelection: selection,
       provider,
       parentThread: parent,

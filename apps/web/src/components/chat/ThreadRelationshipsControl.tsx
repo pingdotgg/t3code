@@ -307,7 +307,10 @@ function LineageSubagentTooltip({
   );
   const child =
     props.childThread ?? family.data?.threads.find((thread) => thread.id === childRef.threadId);
-  const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
+  const selection =
+    props.origin === "app_owned" && !props.executedModel?.trim()
+      ? child?.modelSelection
+      : undefined;
   const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
   const provider = props.providers?.find((provider) => provider.instanceId === providerInstanceId);
   return (
@@ -654,6 +657,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           nativeTaskRef: subagent.nativeTaskRef,
           nativeStatus: subagent.status,
           parked: subagent.status === "idle" && subagent.parked === true,
+          executedModel: subagent.executedModel,
           driver: subagent.driver,
           providerInstanceId: subagent.providerInstanceId,
           origin: subagent.origin,
@@ -1031,11 +1035,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
         childRef={scopeThreadRef(props.environmentId, threadId)}
         title={threadTitle}
         model={agent.model}
+        executedModel={agent.executedModel}
         providerInstanceId={agent.providerInstanceId}
         origin={agent.origin}
         modelSelection={agent.modelSelection}
         providers={providers}
-        driver={providerDriver}
+        driver={agent.driver}
         elapsed={<AgentElapsed environmentId={props.environmentId} agent={agent} />}
         status={parked ? "waiting" : agent.status}
         result={agent.result}
