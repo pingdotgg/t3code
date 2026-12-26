@@ -56,6 +56,12 @@ const isFailedCheck = (check: PullRequestCheck) =>
 // A GitHub Actions job's URL extends its workflow run's URL; their names need not match.
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
+// A held run lists no jobs yet, and any of them may be required. A check without a URL could be
+// such a run. Another app's URL can name a run in its query, so only the path counts.
+const mayHideJobs = ({ url }: PullRequestCheck) => {
+  const path = url?.replace(/[?#].*/s, "") ?? null;
+  return path === null || (workflowRunOf(path) !== null && !/\/runs\/\d+\/job/.test(path));
+};
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
 // Older versions saved the bare run URL for both.
 const approvalKey = (check: PullRequestCheck) => {
@@ -246,15 +252,22 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   // Holds this read shows leave the other checks to pass alone. Required ones wait for a held
-  // workflow run, whose jobs may be required, but not for an optional job.
+  // workflow run, whose jobs may be required, but not for an optional job or another app's check.
+  // Checks can share a hold's key, so one that is required or may be a run keeps the wait.
   const gate = required.length > 0 ? required : checks.filter((check) => !held.includes(check));
-  const apart = checks
-    .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
-    .map(approvalKey);
+  const holdsApart = () => {
+    const waits = new Map<string, boolean>();
+    for (const check of checks) {
+      const key = approvalKey(check);
+      const wait = required.length > 0 && (check.required === true || mayHideJobs(check));
+      waits.set(key, wait || waits.get(key) === true);
+    }
+    return awaitingApproval.every((key) => waits.get(key) === false);
+  };
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every((key) => apart.includes(key)) &&
-    gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
+    gate.every((check) => check.status !== "pending" && !isFailedCheck(check)) &&
+    (awaitingApproval.length === 0 || holdsApart());
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
     // A pass told on this head stays told through reruns until a gate check fails.
