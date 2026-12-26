@@ -993,6 +993,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           ["orchestration:read"],
           requestMetadata,
           { proofKeyThumbprint: key.thumbprint },
+          "rpc",
         );
         const session = yield* sessions.verify(exchanged.access_token);
         const host = "192.168.1.50:3773";
@@ -1009,7 +1010,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             use,
           );
 
-        const rpc = yield* serverAuth.issueWebSocketTicket(session, { use: "rpc" });
+        // The RPC ticket rides along with the token exchange.
+        const rpc = exchanged.websocket_ticket!;
         const bare = yield* Effect.flip(upgrade(Redacted.value(rpc.ticket), "rpc"));
         expect(bare._tag).toBe("ServerAuthInvalidCredentialError");
         const signed = yield* upgrade(

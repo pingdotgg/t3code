@@ -198,6 +198,19 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expectSameTokenAs: "coalesced",
         }),
         Auth.expectCounts(relayBox, { relayConnectsDelta: 0 }),
+
+        // A fresh socket token brings one RPC ticket; the caller sharing its mint fetches its own.
+        Auth.setRelayDpop(relayBox, null),
+        Auth.setRelay(relayBox, { gate: "hold" }),
+        Auth.rememberCounts(relayBox),
+        Auth.startAttempt(relayBox, { as: "sockets", kind: "dpop", count: 2 }),
+        Auth.setRelay(relayBox, { gate: "release" }),
+        Auth.expectAttempt("sockets", { sharedToken: { count: 2 } }),
+        Auth.expectCounts(relayBox, {
+          relayConnectsDelta: 1,
+          tokenExchangesDelta: 1,
+          wsTicketFetchesDelta: 1,
+        }),
       );
     },
   );
@@ -382,6 +395,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         relayConnectsDelta: 1,
         descriptorFetchesDelta: 2,
         tokenExchangesDelta: 1,
+        wsTicketFetchesDelta: 0,
       }),
       Auth.setHostFault(lanBox, {
         wsTicket: { status: 401, credentialFailureReason: "session_expired", once: true },

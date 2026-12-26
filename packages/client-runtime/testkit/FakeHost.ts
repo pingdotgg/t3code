@@ -675,12 +675,23 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         const tokenType: "DPoP" | "Bearer" = dpopHeader !== null ? "DPoP" : "Bearer";
         const issuedToken = `access-${++tokenCounter}-${options.environmentId}`;
         issuedAccessTokens.set(issuedToken, { scopes, tokenType });
+        const now = yield* Clock.currentTimeMillis;
         return Response.json({
           access_token: issuedToken,
           issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
           token_type: tokenType,
           expires_in: 3_600,
           scope: scopes.join(" "),
+          // A story that scripts the ticket endpoint sees every ticket there.
+          ...(form.get("include_websocket_ticket") === "rpc" &&
+          !customHttpHandlers.has("/api/auth/websocket-ticket/rpc")
+            ? {
+                websocket_ticket: {
+                  ticket: `ws-ticket-${++ticketCounter}`,
+                  expiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 60_000)),
+                },
+              }
+            : {}),
         });
       }
 

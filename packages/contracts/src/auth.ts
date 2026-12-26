@@ -238,8 +238,16 @@ export const AuthTokenExchangeRequest = Schema.Struct({
   client_label: Schema.optionalKey(TrimmedNonEmptyString),
   client_device_type: Schema.optionalKey(AuthClientMetadataDeviceType),
   client_os: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Only RPC tickets ride along, so DPoP sessions never mint unbound media tickets here. */
+  include_websocket_ticket: Schema.optionalKey(Schema.Literal("rpc")),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type AuthTokenExchangeRequest = typeof AuthTokenExchangeRequest.Type;
+
+export const AuthWebSocketTicketResult = Schema.Struct({
+  ticket: Schema.RedactedFromValue(TrimmedNonEmptyString),
+  expiresAt: Schema.DateTimeUtc,
+});
+export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
 
 export const AuthAccessTokenResult = Schema.Struct({
   access_token: TrimmedNonEmptyString,
@@ -247,14 +255,9 @@ export const AuthAccessTokenResult = Schema.Struct({
   token_type: Schema.Literals(["Bearer", "DPoP"]),
   expires_in: Schema.Number,
   scope: TrimmedNonEmptyString,
+  websocket_ticket: Schema.optionalKey(AuthWebSocketTicketResult),
 });
 export type AuthAccessTokenResult = typeof AuthAccessTokenResult.Type;
-
-export const AuthWebSocketTicketResult = Schema.Struct({
-  ticket: Schema.RedactedFromValue(TrimmedNonEmptyString),
-  expiresAt: Schema.DateTimeUtc,
-});
-export type AuthWebSocketTicketResult = typeof AuthWebSocketTicketResult.Type;
 
 /**
  * Media routes share a ticket across requests; RPC uses a separate ticket.
