@@ -526,6 +526,15 @@ function knownCommand(known: ReadonlyArray<string>, name: string): string | unde
 
 const SUPPRESS_INIT = /^\s*\/init\s+suppress\s*$/iu;
 
+const initSuppressFailure = (operation: "sessions.save" | "commands.invoke") => (cause: unknown) =>
+  isCopilotSdkError(cause) && cause.reason !== "request_failed"
+    ? cause
+    : new CopilotSdkError({
+        operation,
+        reason: operation === "sessions.save" ? "init_suppress_save" : "init_suppress_unconfirmed",
+        cause,
+      });
+
 /**
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
  * T3 composers insert `$name`; `/name` is Copilot's own form and counts only at the start.
@@ -2675,19 +2684,14 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         if (suppressInit && state.needsSave) {
           yield* copilotCall("sessions.save", () => client.saveSession(state.nativeId)).pipe(
             Effect.timeout(OPEN_TIMEOUT),
-            Effect.mapError(
-              (cause) =>
-                new CopilotSdkError({
-                  operation: "sessions.save",
-                  reason: "init_suppress_save",
-                  cause,
-                }),
-            ),
+            Effect.mapError(initSuppressFailure("sessions.save")),
           );
           state.needsSave = false;
         }
         const reply = suppressInit
-          ? yield* copilotCall("commands.invoke", () => session.suppressInitSuggestion())
+          ? yield* copilotCall("commands.invoke", () => session.suppressInitSuggestion()).pipe(
+              Effect.mapError(initSuppressFailure("commands.invoke")),
+            )
           : undefined;
         state.turn = turn;
         if (prompt !== undefined) {
