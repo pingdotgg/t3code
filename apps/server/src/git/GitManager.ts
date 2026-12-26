@@ -1086,7 +1086,10 @@ export const make = Effect.gen(function* () {
     branch: string | null,
     expectedBranch?: string,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
+      expectedBranch,
+      confirmForkHead: (input) => confirmForkHead(cwd, input),
+    });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -2674,6 +2677,24 @@ export const make = Effect.gen(function* () {
 
     return null;
   });
+
+  // An alias or a stale checkout marker alone cannot authorize a push to a shared branch.
+  const confirmForkHead = Effect.fn("GitManager.confirmForkHead")(
+    function* (cwd: string, input: { branch: string; remoteName: string; upstreamRef: string }) {
+      const head = yield* resolveBranchHeadContext(cwd, input);
+      if (!head.isCrossRepository) return false;
+      const pr = yield* findOpenPr(cwd, head, head.preferredHeadSelector);
+      if (!pr?.isCrossRepository) return false;
+      const checkedOut = yield* gitCore.readConfigValue(
+        cwd,
+        checkedOutPullRequestKey(input.branch),
+      );
+      if (checkedOut) return checkedOut === pr.url;
+      const number = /^(?:t3code[/-])?pr-(\d+)[/-]/u.exec(input.branch)?.[1];
+      return number === undefined || Number(number) === pr.number;
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   // A host that targets another repository (gh's upstream) misses a pull request merged
   // inside the branch's own repository. Kept out of status so it cannot hide Create PR upstream.

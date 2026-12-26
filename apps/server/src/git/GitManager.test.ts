@@ -2039,6 +2039,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       // GitHub and GitCafe can check out the same fork head under different local names.
       for (const alias of ["pr-777/main", "contributor/main"]) {
         yield* runGit(repoDir, ["checkout", "--track", "-b", alias, "fork-seed/main"]);
+        if (alias === "pr-777/main") {
+          yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Update the fork PR"]);
+        }
         const result = yield* manager.createPullRequest({
           cwd: repoDir,
           projectId: ProjectId.make("project-1"),
@@ -2051,6 +2054,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           (yield* runGit(repoDir, ["ls-remote", "origin", `refs/heads/${alias}`])).stdout,
         ).toBe("");
         expect(result).toMatchObject({ status: "opened_existing", number: 777 });
+        expect(
+          (yield* runGit(repoDir, ["ls-remote", "fork-seed", "refs/heads/main"])).stdout.split(
+            "\t",
+          )[0],
+        ).toBe((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim());
       }
     }),
   );
@@ -4076,27 +4084,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect(created(ahead.providerCalls)).toHaveLength(1);
 
-      // The new branch tracks its base and has no commits ahead of it.
-      yield* runGit(repoDir, [
-        "checkout",
-        "--track",
-        "-b",
-        "release-fix",
-        "origin/feature/unpushed",
-      ]);
+      // Matching the repository owner doesn't make this new branch a fork PR checkout.
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "git@github.com:pingdotgg/codething-mvp.git",
+        remoteDir,
+      );
+      const selected = "pingdotgg/feature/unpushed";
+      yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "origin/feature/unpushed"]);
       const tracked = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
       yield* tracked.manager.createPullRequest({
         cwd: repoDir,
         projectId: ProjectId.make("project-1"),
-        headBranch: "release-fix",
+        headBranch: selected,
         baseBranch: "main",
         title: "Release fix",
         body: "Body",
       });
       expect(created(tracked.providerCalls)).toMatchObject([
-        { headSelector: "release-fix", baseRefName: "main" },
+        { headSelector: selected, baseRefName: "main" },
       ]);
-      expect(yield* remoteHead("release-fix")).toBe(yield* localHead());
+      expect(yield* remoteHead(selected)).toBe(yield* localHead());
+      yield* runGit(repoDir, ["remote", "set-url", "origin", remoteDir]);
       yield* runGit(repoDir, ["checkout", "feature/unpushed"]);
 
       // A rejected push fails with git's reason and opens nothing; it never forces.

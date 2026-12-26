@@ -6739,13 +6739,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // Older fork checkouts may lack the marker. GitCafe prefixes the PR number and
     // GitHub the fork owner, which need not be the local name of the remote.
-    if (!branch.endsWith(`/${upstream.branchName}`)) return false;
+    if (upstream.remoteName === "origin" || !branch.endsWith(`/${upstream.branchName}`)) {
+      return false;
+    }
     const prefix = branch.slice(0, -upstream.branchName.length - 1);
-    if (/^pr-\d+$/u.test(prefix) && upstream.remoteName !== "origin") return true;
+    if (/^pr-\d+$/u.test(prefix)) return true;
     const url = yield* readConfigValue(cwd, `remote.${upstream.remoteName}.url`);
-    return (
-      url !== null && parseGitRemoteRepository(url)?.path.split("/")[0] === prefix.toLowerCase()
-    );
+    if (!url || parseGitRemoteRepository(url)?.path.split("/")[0] !== prefix.toLowerCase()) {
+      return false;
+    }
+    // GitHub adds the owner only to avoid checking out the base repository's default branch.
+    const defaultBranch = yield* resolvePrimaryDefaultBranchName(cwd);
+    return defaultBranch === null
+      ? upstream.branchName === "main" || upstream.branchName === "master"
+      : upstream.branchName === defaultBranch;
   });
 
   // `publishes` is false only when HEAD goes to the head of its current `upstream`.
@@ -6836,6 +6843,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         pushRemote,
       };
     }
+    if (yield* isPullRequestAlias(cwd, branch, upstream)) {
+      const explicitRemote = yield* readConfigValue(cwd, `branch.${branch}.pushRemote`);
+      if (!explicitRemote || explicitRemote === upstream.remoteName) {
+        return {
+          remoteName: upstream.remoteName,
+          branchName: upstream.branchName,
+          publishes: false,
+          upstream,
+          pushRemote: null,
+          pullRequestAlias: true,
+        };
+      }
+    }
     const publishRemoteName = yield* resolvePushRemoteName(cwd, branch).pipe(
       Effect.orElseSucceed(() => null),
     );
@@ -6846,7 +6866,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       publishes: true,
       upstream,
       pushRemote: null,
-      pullRequestAlias: yield* isPullRequestAlias(cwd, branch, upstream),
     };
   });
 
@@ -6858,9 +6877,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? {
           remoteName: destination.remoteName,
           branchName: destination.branchName,
-          needsPushWhenCurrent:
-            destination.pushRemote !== null ||
-            (destination.publishes && !destination.pullRequestAlias),
+          needsPushWhenCurrent: destination.pushRemote !== null || destination.publishes,
         }
       : null;
   });
@@ -7037,11 +7054,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     if (destination?.upstream) {
+      if (
+        destination.pullRequestAlias &&
+        (!options?.confirmForkHead ||
+          !(yield* options.confirmForkHead({
+            branch,
+            remoteName: destination.remoteName,
+            upstreamRef: destination.upstream.upstreamRef,
+          })) ||
+          !(yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)))
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.pushCurrentBranch",
+            cwd,
+            args: ["push"],
+          }),
+          detail: `Could not verify ${destination.upstream.upstreamRef} as the fork PR head. Check the PR and its push URL, then retry. Nothing was pushed.`,
+        });
+      }
       yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushUpstream",
         cwd,
         ["push", "--", destination.remoteName, `${source}:refs/heads/${destination.branchName}`],
         { timeoutMs: null, pushes: true },
+      ).pipe(
+        Effect.mapError((error) =>
+          destination.pullRequestAlias && error.detail === gitFailureDetail(null)
+            ? new GitCommandError({
+                ...error,
+                detail: `Could not update ${destination.upstream.upstreamRef}. Check your write access to the fork and try again.`,
+              })
+            : error,
+        ),
       );
       return {
         status: "pushed" as const,
