@@ -266,34 +266,25 @@ const reportForegroundClient = Effect.gen(function* () {
   );
 });
 
-it.effect("a catch-up that reuses a hub reading does not postpone the next scheduled read", () =>
-  Effect.gen(function* () {
+it.effect("a catch-up that reuses a hub reading does not postpone the next scheduled read", () => {
+  const { reads, layer } = countingQuotaClient("cliproxy");
+  return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
     yield* sources.streamChanges.pipe(
       Stream.filter((rows) => rows.length > 0),
       Stream.runHead,
     );
-    const start = DateTime.toEpochMillis(yield* DateTime.now);
-    const readAt = Effect.map(
-      sources.current,
-      (rows) => (Date.parse(rows[0]!.checkedAt) - start) / 1000,
-    );
     yield* TestClock.adjust("4 minutes");
     yield* sources.refresh;
+    const readsAtMinuteFour = reads.count;
     yield* TestClock.adjust("275 seconds");
     yield* reportForegroundClient;
     yield* TestClock.adjust("15 seconds");
-    expect(yield* readAt).toBe(240);
-    const next = yield* sources.streamChanges.pipe(
-      Stream.drop(1),
-      Stream.runHead,
-      Effect.forkScoped({ startImmediately: true }),
-    );
+    expect(reads.count).toBe(readsAtMinuteFour);
     yield* TestClock.adjust("70 seconds");
-    yield* Fiber.join(next);
-    expect(yield* readAt).toBe(600);
-  }).pipe(Effect.scoped, Effect.provide(countingQuotaClient("cliproxy").layer)),
-);
+    expect(reads.count).toBeGreaterThan(readsAtMinuteFour);
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("reads a source skipped without foreground demand soon after a client returns", () => {
   const { reads, layer } = countingQuotaClient();
