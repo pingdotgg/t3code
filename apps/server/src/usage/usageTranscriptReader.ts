@@ -88,13 +88,14 @@ function fnv1a(buffer: Buffer): number {
 export async function listTranscriptFiles(
   roots: readonly string[],
   sinceMs: number,
-  options?: { readonly fileName?: string },
+  options?: { readonly fileName?: string; readonly signal?: AbortSignal },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
   readonly failedPaths: number;
 }> {
   const fileName = options?.fileName;
+  const signal = options?.signal;
   let failedPaths = 0;
   let reading = 0;
   const waiting: Array<() => void> = [];
@@ -113,6 +114,7 @@ export async function listTranscriptFiles(
     else await new Promise<void>((resume) => waiting.push(resume));
     let entries;
     try {
+      if (signal?.aborted) return { files: [], links: [] };
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
       failedPaths += 1;
@@ -123,6 +125,7 @@ export async function listTranscriptFiles(
       if (next === undefined) reading -= 1;
       else next();
     }
+    signal?.throwIfAborted();
     const found = await Promise.all(
       entries.map(async (entry) => {
         const child = NodePath.join(dir, entry.name);
@@ -154,6 +157,7 @@ export async function listTranscriptFiles(
   const candidates: string[] = [];
   const pending = [...roots];
   for (let index = 0; index < pending.length; index += 1) {
+    signal?.throwIfAborted();
     const dir = pending[index]!;
     let realDir: string;
     try {
@@ -172,6 +176,7 @@ export async function listTranscriptFiles(
   const queue = candidates.entries();
   const statQueued = async (): Promise<void> => {
     for (const [index, path] of queue) {
+      if (signal?.aborted) return;
       try {
         const stats = await statFile(path);
         // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
@@ -186,6 +191,7 @@ export async function listTranscriptFiles(
   await Promise.all(
     Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
   );
+  signal?.throwIfAborted();
   return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
 }
 
