@@ -297,15 +297,16 @@ function wrapCommandForCompletion(
 
 /**
  * One line, so a program that reads its input cannot take the sentinel. Null when the last line
- * is a comment, which would swallow it. cmd.exe keeps an old error level through some successful
+ * is a comment or ends in a caret, which would swallow it. cmd.exe keeps an old error level through some successful
  * built-ins, so this can miss a success; it is not exact enough to hold an agent on.
  */
 function wrapCmdCommand(command: string, sentinel: string): string | null {
   const body = command.trimEnd().replace(/\r?\n/g, "\r");
   const lastLine = body.slice(body.lastIndexOf("\r") + 1);
-  if (/(?:^|&)[\s@(]*(?:rem\b|:)/i.test(lastLine)) return null;
-  // The caret delays the expansion until `call` runs, after the command.
-  return `${body} & call echo ${sentinel}%^errorlevel%`;
+  if (/(?:^|&)[\s@(]*(?:rem\b|:)|\^$/i.test(lastLine)) return null;
+  // The caret delays the expansion until `call` runs, after the command. A space before `&` would
+  // end up in what a last `echo` prints.
+  return `${body}& call echo ${sentinel}%^errorlevel%`;
 }
 
 interface RunningSetup {
@@ -475,6 +476,13 @@ export const make = Effect.gen(function* () {
           // Bare CR redraws progress in place; split redraws instead of growing one line.
           const lines = lineBuffer.split(/\r\n|\r|\n/);
           lineBuffer = lines.pop() ?? "";
+          // The Windows console can draw the prompt with a cursor move instead of a line end.
+          const ended = input.sentinelPattern.exec(lineBuffer);
+          const end = ended ? ended.index + ended[0].length : lineBuffer.length;
+          if (end < lineBuffer.length) {
+            lines.push(lineBuffer.slice(0, end));
+            lineBuffer = lineBuffer.slice(end);
+          }
           // Bound newline-free output; the sentinel has its own line, so retaining the tail is safe.
           if (lineBuffer.length > PARTIAL_LINE_MAX_LENGTH) {
             const start = lineBuffer.length - PARTIAL_LINE_MAX_LENGTH;

@@ -588,7 +588,8 @@ describe("ProjectSetupScriptRunner", () => {
           const sentinel = (yield* Queue.take(harness.writes)).match(
             /__T3_SETUP_DONE___[a-f0-9]+:/,
           )?.[0];
-          yield* harness.emitOutput(`\r\n${sentinel}${exitCode}\r\n% `);
+          const prompt = shell.endsWith("cmd.exe") ? "\x1b[8;1HC:\\>" : "\r\n% ";
+          yield* harness.emitOutput(`\r\n${sentinel}${exitCode}${prompt}`);
         });
 
         // Such as an agent's worktree handoff, which does not wait for the script.
