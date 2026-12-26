@@ -1648,23 +1648,37 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
-    const { token, fingerprint } = yield* api.credential(host);
-    const key = `${fingerprint}\0${host}\0${input.operation}\0${input.path}`;
-    const previous = yield* Cache.get(validators, key);
-    const response = yield* api
-      .rest({
-        host,
-        operation: input.operation,
-        path: input.path,
-        ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
-      })
-      .pipe(
-        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+    const send = Effect.fnUntraced(function* (held: GitHubRequestPolicy.GitHubHeldCredential) {
+      const key = `${held.fingerprint}\0${host}\0${input.operation}\0${input.path}`;
+      const previous = yield* Cache.get(validators, key);
+      const response = yield* api
+        .rest({
           host,
-          token,
-          credentialFingerprint: fingerprint,
-        }),
-      );
+          operation: input.operation,
+          path: input.path,
+          ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
+        })
+        .pipe(
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+            host,
+            token: held.token,
+            credentialFingerprint: held.fingerprint,
+          }),
+        );
+      return { key, previous, response };
+    });
+    const held = yield* api.credential(host);
+    // The pin stops the policy handing an app refusal to the user's own credential, so do it here.
+    const { key, previous, response } = yield* send(held).pipe(
+      Effect.catchIf(
+        (error) => held.source === "app" && GitHubRequestPolicy.isAppRefusal(error),
+        (refused) =>
+          api.credential(host, { personal: true }).pipe(
+            Effect.mapError(() => refused),
+            Effect.flatMap(send),
+          ),
+      ),
+    );
     if (response.status === 304 && Option.isSome(previous)) {
       yield* Cache.set(validators, key, previous);
       // Each operation has one decoder, and the key includes the operation.
@@ -2281,7 +2295,8 @@ export const make = Effect.gen(function* () {
       const { owner, name } = parseRepositorySelector(input.repository);
       const runs: GitHubWorkflowRunApproval[] = [];
       for (let page = 1; runs.length <= workflowApprovalLimit; page++) {
-        const read: GitHubWorkflowRunPage = yield* restRead({
+        // Read with every open pull request detail, so revalidate it.
+        const read: GitHubWorkflowRunPage = yield* revalidatedRestRead({
           cwd: input.cwd,
           host: input.host,
           operation: "listWorkflowRunsRequiringApproval",
