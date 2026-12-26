@@ -1935,18 +1935,18 @@ export function createServerEnvironmentAtoms<R, E>(
             orElse: () => Effect.fail(new WrappedReadError({ cause: "Timed out." })),
           }),
         );
-        if (!refreshNames) return read;
-        return read.pipe(
-          // An older server may lack retired names. Spend indexes the original threads and models,
-          // so keep the whole year if rates are missing too.
+        if (old === null) return read;
+        const refreshed = read.pipe(
+          // Spend indexes the original threads and models. Keep the whole year when
+          // a retry still lacks rates or a name refresh drops retired names.
           Effect.map((next) =>
-            (old.namesRetired === 1 && next.namesRetired !== 1) ||
+            (refreshNames && old.namesRetired === 1 && next.namesRetired !== 1) ||
             (old.spend !== undefined && !hasCompleteWrappedSpend(next))
               ? old
               : next,
           ),
-          Effect.orElseSucceed(() => old),
         );
+        return refreshNames ? refreshed.pipe(Effect.orElseSucceed(() => old)) : refreshed;
       }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
