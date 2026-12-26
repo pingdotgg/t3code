@@ -7212,30 +7212,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: cancelled,
         });
       }
-      for (const run of runsToCancel) {
-        if (run.status !== "preparing") continue;
-        const preparationItem = archive.turnItems.find(
-          (item) =>
-            item.runId === run.id &&
-            item.type === "command_execution" &&
-            item.input === WORKSPACE_PREPARATION_INPUT &&
-            item.status === "running",
-        );
-        if (preparationItem === undefined) continue;
+      const originalRunsById = new Map(runsToCancel.map((run) => [run.id, run] as const));
+      for (const item of archive.turnItems) {
+        if (
+          item.type !== "command_execution" ||
+          item.runId === null ||
+          !["pending", "running", "waiting"].includes(item.status)
+        ) {
+          continue;
+        }
+        const run = cancelledRuns.get(item.runId);
+        if (run === undefined) continue;
+        const isPreparation =
+          originalRunsById.get(item.runId)?.status === "preparing" &&
+          item.input === WORKSPACE_PREPARATION_INPUT &&
+          item.status === "running";
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: command.threadId,
           runId: run.id,
-          nodeId: preparationItem.nodeId ?? undefined,
+          nodeId: item.nodeId ?? undefined,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: {
-            ...preparationItem,
-            status: "cancelled",
-            title: "Workspace preparation cancelled",
-            completedAt: now,
-            updatedAt: now,
-          },
+          payload: isPreparation
+            ? {
+                ...item,
+                status: "cancelled",
+                title: "Workspace preparation cancelled",
+                completedAt: now,
+                updatedAt: now,
+              }
+            : {
+                ...item,
+                status: "interrupted",
+                completedAt: now,
+                updatedAt: now,
+              },
         });
       }
       const cancelledRunByAttemptId = new Map<RunAttemptId, OrchestrationV2Run>();

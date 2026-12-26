@@ -522,6 +522,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       const t1 = Thread.ref("archive-running-turn");
       return story(
         Story.runningTurn(t1, "keep working"),
+        Story.emit(Provider.commandItem(t1, { id: "archive-cmd", command: "sleep 60" })),
         Story.when(Thread.archive(t1)),
         Story.call(Provider.interruptTurn, { threadId: t1 }),
         Story.succeed(Provider.interruptTurn),
@@ -533,6 +534,10 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           assert.equal(p.attempts[0]?.status, "cancelled");
           assert.equal(p.providerTurns[0]?.status, "cancelled");
           assert.equal(p.providerThreads[0]?.status, "idle");
+          assert.equal(
+            p.turnItems.find((item) => item.id === "archive-cmd")?.status,
+            "interrupted",
+          );
         }),
         Story.when(Thread.unarchive(t1)),
         Story.shell(t1, (shell) => {
