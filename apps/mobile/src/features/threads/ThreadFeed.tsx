@@ -385,6 +385,7 @@ import {
   pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
+  searchProjectsForFileLink,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -3984,7 +3985,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const basenameLookup = needsWorkspaceBasenameLookup(relativePath);
     const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
     const queryOptions = { signal, reportFailure: false, reportDefect: false };
-    const searchFiles = (root: string) =>
+    const searchFiles = (root: string, indexedOnly?: boolean) =>
       executeAtomQuery(
         appAtomRegistry,
         projectEnvironment.searchEntries({
@@ -3994,15 +3995,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
             kind: "file",
             limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
+            indexedOnly,
           },
         }),
         queryOptions,
-      ).then((result) => ({
-        root,
-        entries: result._tag === "Success" ? result.value.entries : [],
-      }));
+      ).then((result) =>
+        result._tag === "Success"
+          ? { root, entries: result.value.entries, unindexed: result.value.unindexed === true }
+          : { root, entries: [], unindexed: false },
+      );
     const searchRoot =
-      exactPath === linkPath ? searchFiles : async (root: string) => ({ root, entries: [] });
+      exactPath === linkPath
+        ? searchFiles
+        : async (root: string, _indexedOnly?: boolean) => ({
+            root,
+            entries: [],
+            unindexed: false,
+          });
     const metadataOf = (target: string) =>
       executeAtomQuery(
         appAtomRegistry,
@@ -4033,8 +4042,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : [],
           );
         if (otherRoots.length > 0) {
-          projectSearches = await Promise.all(otherRoots.map(searchRoot));
-          match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
+          // Other projects answer only from an index they already have, never a fresh scan.
+          const searches = await searchProjectsForFileLink(otherRoots, (root) =>
+            searchRoot(root, true),
+          );
+          if (searches !== null) {
+            projectSearches = searches;
+            match = pickProjectLinkMatch(relativePath, [own, ...searches]);
+          }
         }
       }
       const caseInsensitiveMatch = () =>

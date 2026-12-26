@@ -64,6 +64,7 @@ const searchWorkspaceEntries = (input: {
   query: string;
   limit: number;
   kind?: "file" | "directory";
+  indexedOnly?: boolean;
 }) =>
   Effect.gen(function* () {
     const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -286,6 +287,30 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(result.entries[0]?.kind).toBe("file");
         expect(["src/index.ts", "src/internal.ts"]).toContain(result.entries[0]?.path);
         expect(result.truncated).toBe(true);
+      }),
+    );
+
+    it.effect("answers an indexed-only search without indexing a workspace nobody searched", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-indexed-only-" });
+        yield* writeTextFile(cwd, "src/index.ts");
+
+        const cold = yield* searchWorkspaceEntries({
+          cwd,
+          query: "index",
+          limit: 10,
+          indexedOnly: true,
+        });
+        expect(cold).toEqual({ entries: [], truncated: false, unindexed: true });
+
+        yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
+        const warm = yield* searchWorkspaceEntries({
+          cwd,
+          query: "index",
+          limit: 10,
+          indexedOnly: true,
+        });
+        expect(warm.entries.map((entry) => entry.path)).toContain("src/index.ts");
       }),
     );
 
