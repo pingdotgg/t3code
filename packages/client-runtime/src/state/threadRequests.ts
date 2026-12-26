@@ -20,7 +20,10 @@ import {
   replaceProjectionArrayItem,
 } from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
+import {
+  formatUnsentPendingUserInputAnswer,
+  type PendingUserInputDraftAnswer,
+} from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
@@ -418,7 +421,7 @@ export function pruneResolvedUserInputDrafts<T>(
     : Object.fromEntries(retained);
 }
 
-/** Custom answers typed for `unansweredRequestIds`, which closed unsent. */
+/** Custom answers typed for `unansweredRequestIds`, which closed unsent, each under its question. */
 export function unsentCustomAnswers(
   draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
   environmentId: string,
@@ -427,8 +430,8 @@ export function unsentCustomAnswers(
 ): string[] {
   return unansweredRequestIds.flatMap((requestId) =>
     Object.values(draftsByRequestKey[userInputDraftKey(environmentId, threadId, requestId)] ?? {})
-      .map((draft) => draft.customAnswer?.trim() ?? "")
-      .filter((answer) => answer.length > 0),
+      .map(formatUnsentPendingUserInputAnswer)
+      .filter((answer): answer is string => answer !== null),
   );
 }
 

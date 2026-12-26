@@ -1,6 +1,7 @@
 /** The question fields answer handling reads. Web and mobile question types both fit it. */
 export interface PendingUserInputQuestion {
   readonly id: string;
+  readonly question?: string | undefined;
   readonly options: ReadonlyArray<{ readonly label: string; readonly value?: string | undefined }>;
   readonly multiSelect?: boolean | undefined;
   readonly minSelections?: number | undefined;
@@ -12,6 +13,8 @@ export interface PendingUserInputQuestion {
 export interface PendingUserInputDraftAnswer {
   readonly selectedOptionValues?: ReadonlyArray<string>;
   readonly customAnswer?: string;
+  /** Kept with the draft because the request is gone by the time an unsent answer is rescued. */
+  readonly questionText?: string;
   readonly attachmentCount?: number;
   readonly attachmentsBlocked?: boolean;
 }
@@ -98,6 +101,16 @@ export function resolvePendingUserInputAnswer(
   return selectedOptionValues[0] ?? fallback;
 }
 
+/** An unsent typed answer under its question, as the thread draft takes it; null without text. */
+export function formatUnsentPendingUserInputAnswer(
+  draft: PendingUserInputDraftAnswer | undefined,
+): string | null {
+  const answer = normalizeDraftAnswer(draft?.customAnswer);
+  if (answer === null) return null;
+  const questionText = draft?.questionText?.trim();
+  return questionText ? `${questionText}\n${answer}` : answer;
+}
+
 export function setPendingUserInputCustomAnswer(
   question: PendingUserInputQuestion,
   draft: PendingUserInputDraftAnswer | undefined,
@@ -113,6 +126,7 @@ export function setPendingUserInputCustomAnswer(
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   return {
     customAnswer,
+    ...(question.question !== undefined ? { questionText: question.question } : {}),
     ...(selectedOptionValues && selectedOptionValues.length > 0 ? { selectedOptionValues } : {}),
   };
 }
