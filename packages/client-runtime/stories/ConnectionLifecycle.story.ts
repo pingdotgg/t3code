@@ -950,6 +950,51 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("[#66199] backs off when health checks keep failing on fresh sessions", () => {
+    const box = Story.Host.define("env-probe-losses", {
+      label: "Struggling Box",
+      httpBaseUrl: "http://192.168.1.61:3773",
+    });
+    const loseSession = [
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Connection.sendPendingRpc(box),
+      Story.Host.setProbeBehavior(box, { mode: "fail", message: "probe died" }),
+    ];
+
+    return Story.make({ name: "repeated-probe-losses-back-off", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      ...loseSession,
+      Story.advance("4 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      ...loseSession,
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 60, phase: "backoff" }),
+      Connection.expectState(box, { phase: "backoff" }),
+    );
+  });
+
+  it.effect("[#66199] backs off when fresh sockets keep going silent", () => {
+    const box = Story.Host.define("env-silent-losses", {
+      label: "Stalling Box",
+      httpBaseUrl: "http://192.168.1.62:3773",
+    });
+    const loseSession = [
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Connection.sendPendingRpc(box),
+    ];
+
+    return Story.make({ name: "repeated-silent-sockets-back-off", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      ...loseSession,
+      Story.advance("4 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      ...loseSession,
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 60, phase: "backoff" }),
+      Connection.expectState(box, { phase: "backoff" }),
+    );
+  });
+
   it.effect("polls approval-pending at a fixed 4s cadence without advancing backoff", () => {
     const approvalBox = Story.Host.define("env-approval-poll", {
       label: "Approval Box",
