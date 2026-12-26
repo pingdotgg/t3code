@@ -317,6 +317,8 @@ type ThreadFeedEntryContent =
       readonly workingSince?: string;
       readonly agents?: { readonly active: number; readonly total: number };
       readonly agentsOnly?: boolean;
+      /** Every agent running in the thread, on the latest fold only. */
+      readonly threadActiveAgents?: number;
       readonly id: string;
       readonly createdAt: string;
       readonly runId: RunId;
@@ -2345,6 +2347,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 
 export interface ThreadFeedDisplay {
   readonly hasSubagents?: boolean;
+  /** Every agent running in the thread; without it the latest fold counts only its own turn's. */
+  readonly activeAgentCount?: number | undefined;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
@@ -2922,7 +2926,60 @@ export function deriveThreadFeedPresentation(
       failedRunIds,
     };
   }
-  return result;
+  return display.hasSubagents && display.activeAgentCount !== undefined
+    ? withThreadActiveAgents(result, display.activeAgentCount)
+    : result;
+}
+
+type ThreadFeedRunFoldRow = Extract<ThreadFeedEntry, { readonly type: "run-fold" }>;
+
+const threadActiveAgentRows = new WeakMap<ThreadFeedRunFoldRow, ThreadFeedRunFoldRow>();
+
+/** Leaves `rows` alone: the next build reuses them, and by then another fold can be the latest. */
+function withThreadActiveAgents(rows: ThreadFeedEntry[], count: number): ThreadFeedEntry[] {
+  const index = rows.findLastIndex((row) => row.type === "run-fold");
+  const fold = rows[index];
+  if (fold?.type !== "run-fold") return rows;
+  let counted = threadActiveAgentRows.get(fold);
+  if (counted?.threadActiveAgents !== count) {
+    counted = { ...fold, threadActiveAgents: count };
+    threadActiveAgentRows.set(fold, counted);
+  }
+  const next = rows.slice();
+  next[index] = counted;
+  return next;
+}
+
+/** A fold's agents link. An open fold lists its own agents, so it only counts ones running elsewhere. */
+export function runFoldAgentsLink(
+  fold: ThreadFeedRunFoldRow,
+  resolve: M,
+): { readonly label: string; readonly active: boolean } | null {
+  const own = fold.agents?.active ?? 0;
+  const running = fold.threadActiveAgents ?? own;
+  if (running > (fold.expanded ? own : 0)) {
+    return {
+      label: resolve(
+        msg`${plural(
+          { count: running },
+          {
+            one: part`${{ count: running }} active agent`,
+            other: part`${{ count: running }} active agents`,
+          },
+        )}`,
+      ),
+      active: true,
+    };
+  }
+  if (fold.agentsOnly) return { label: fold.label, active: false };
+  const count = fold.agents?.total ?? 0;
+  if (fold.expanded || count === 0) return null;
+  return {
+    label: resolve(
+      msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+    ),
+    active: false,
+  };
 }
 
 const continuedWorkLogRows = new WeakMap<ThreadFeedEntry, ThreadFeedEntry>();

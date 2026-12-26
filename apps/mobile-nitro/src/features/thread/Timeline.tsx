@@ -33,6 +33,7 @@ import {
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  runFoldAgentsLink,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
@@ -1084,19 +1085,7 @@ const RunFold = memo(function RunFold(props: {
   const m = useMessages();
   const { threadRef, toggleFold, openAgents } = useActions();
   const { entry } = props;
-  const active = !entry.expanded && entry.agents?.active;
-  const count = !entry.expanded && (active || entry.agents?.total);
-  const agentsLabel = entry.agentsOnly
-    ? entry.label
-    : !count
-      ? null
-      : active
-        ? m(
-            msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
-          )
-        : m(
-            msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
-          );
+  const agentsLink = runFoldAgentsLink(entry, m);
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
   const nowMs = useSecondClock(working);
@@ -1143,7 +1132,7 @@ const RunFold = memo(function RunFold(props: {
             )}
           </Pressable>
         )}
-        {agentsLabel ? (
+        {agentsLink ? (
           <>
             {!entry.agentsOnly ? <View layout={FLEX_GROW} /> : null}
             <Pressable
@@ -1156,15 +1145,16 @@ const RunFold = memo(function RunFold(props: {
                 gap: 4,
               }}
             >
+              {agentsLink.active ? <SubagentStatusDot tone="working" /> : null}
               <Text
                 fontSize={14}
                 fontWeight="medium"
-                color={theme.muted}
+                color={agentsLink.active ? theme.foreground : theme.muted}
                 numberOfLines={1}
                 iosRenderer="core-text"
                 layout={FLEX_SHRINK}
               >
-                {agentsLabel}
+                {agentsLink.label}
               </Text>
               <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
             </Pressable>

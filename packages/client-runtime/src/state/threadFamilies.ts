@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
@@ -18,10 +19,11 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { EnvironmentRpcUnavailableError, request } from "../rpc/client.ts";
-import { arrayElementsEqual } from "./entities.ts";
+import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { createEnvironmentQueryAtomFamily, selectEnvironmentQueryData } from "./runtime.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
+import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 
 const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads: [] };
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
@@ -45,6 +47,36 @@ export function threadFamilyRead(
   if (result.waiting) return "pending";
   if (AsyncResult.isFailure(result)) return "failed";
   return AsyncResult.isSuccess(result) ? "settled" : "pending";
+}
+
+/** How many agents run in a thread, whichever turn or agent started them, as the Agents sheet counts. */
+export function createThreadActiveAgentCountAtom(input: {
+  readonly subagentsSourceAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<Parameters<typeof deriveThreadSubagentsOverview>[0]["projection"]>;
+  readonly descendantSubagentsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
+  readonly familyAtom: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
+}) {
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make(
+      (get) =>
+        deriveThreadSubagentsOverview({
+          currentThreadId: ref.threadId,
+          projection: get(input.subagentsSourceAtom(ref)),
+          shells: get(input.descendantSubagentsAtom(ref)),
+          childShellsComplete:
+            threadFamilyRead(get(input.familyAtom(ref.environmentId, ref.threadId))) === "settled",
+        }).liveCount,
+    ).pipe(Atom.withLabel(`environment-thread-active-agents:${key}`));
+  });
+  const none = Atom.make(0);
+  return (ref: ScopedThreadRef | null) => (ref === null ? none : family(threadKey(ref)));
 }
 
 /**

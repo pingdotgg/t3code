@@ -41,6 +41,8 @@ export interface ThreadTurnSubagents {
 export interface SubagentPillSegment {
   readonly label: string;
   readonly accessibilityLabel: string;
+  /** Agents running now. The label counts finished ones when this is 0. */
+  readonly liveCount: number;
 }
 
 function orderKey(subagent: Subagent): number {
@@ -175,6 +177,7 @@ export function resolveSubagentPillSegment(
           },
         )}`,
       ),
+      liveCount: turn.liveCount,
     };
   }
   return {
@@ -188,7 +191,27 @@ export function resolveSubagentPillSegment(
         },
       )}`,
     ),
+    liveCount: 0,
   };
+}
+
+/** The pill counts every agent running in the thread; once none run it falls back to the turn's own. */
+export function resolveThreadSubagentsPillSegment(
+  liveCount: number,
+  turn: ThreadTurnSubagents | null,
+  resolve: M = mSource,
+): SubagentPillSegment | null {
+  if (liveCount === 0) return resolveSubagentPillSegment(turn, resolve);
+  const label = resolve(
+    msg`${plural(
+      { count: liveCount },
+      {
+        one: part`${{ count: liveCount }} active agent`,
+        other: part`${{ count: liveCount }} active agents`,
+      },
+    )}`,
+  );
+  return { label, accessibilityLabel: label, liveCount };
 }
 
 export interface SubagentThreadTarget {

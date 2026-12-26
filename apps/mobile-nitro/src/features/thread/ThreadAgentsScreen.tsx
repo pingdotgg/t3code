@@ -11,7 +11,7 @@ import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
   hasAnyThreadSubagents,
-  resolveSubagentPillSegment,
+  resolveThreadSubagentsPillSegment,
   type SubagentThreadTarget,
   subagentThreadTarget,
   type ThreadSubagentOverviewRow,
@@ -44,6 +44,7 @@ import {
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
+  threadActiveAgentCountAtom,
   threadFamilies,
 } from "../../state/threads.ts";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
@@ -668,8 +669,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 }
 
 /**
- * apps/mobile's floating status pills above the composer: this turn's agents ("2/3", opening the
- * agents screen) beside the queue.
+ * apps/mobile's floating status pills above the composer: the agents running in the thread, or this
+ * turn's finished ones, opening the agents screen, beside the queue.
  */
 export function ThreadStatusPills(props: {
   readonly threadRef: ScopedThreadRef;
@@ -681,8 +682,23 @@ export function ThreadStatusPills(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const turn = useThreadTurnSubagents(props.threadRef);
-  const agents = props.hasSubagents ? resolveSubagentPillSegment(turn, m) : null;
+  const activeCount = useAtomValue(threadActiveAgentCountAtom(props.threadRef));
+  const agents = props.hasSubagents
+    ? resolveThreadSubagentsPillSegment(activeCount, turn, m)
+    : null;
   if (agents === null) return <QueuedPill target={props.threadRef} count={props.queuedCount} />;
+  const label =
+    agents.liveCount > 0 && props.queuedCount > 0
+      ? m(
+          msg({ context: "number of agents working" })`${plural(
+            { count: agents.liveCount },
+            {
+              one: part`${{ count: agents.liveCount }} active`,
+              other: part`${{ count: agents.liveCount }} active`,
+            },
+          )}`,
+        )
+      : agents.label;
   return (
     <View layout={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
       <Pressable
@@ -704,9 +720,13 @@ export function ThreadStatusPills(props: {
             paddingRight: 12,
           }}
         >
-          <Icon name="person.2" size={13} color={theme.foreground} />
+          {agents.liveCount > 0 ? (
+            <SubagentStatusDot tone="working" />
+          ) : (
+            <Icon name="person.2" size={13} color={theme.foreground} />
+          )}
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-            {agents.label}
+            {label}
           </Text>
         </GlassSurface>
       </Pressable>
