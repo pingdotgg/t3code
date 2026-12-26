@@ -224,8 +224,10 @@ export function MarkdownCodeBlock({
       wrapped={canWrap && wrapped}
       headerProps={{
         ...THREAD_FIND_IGNORE_PROPS,
+        // Any non-visible overflow except clip makes a box the sticky container. Inside such a box
+        // the timeline's fade offset would push the header down over the code.
         className: canWrap
-          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
+          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height) [.messages-timeline-scroll_:is(.overflow-auto,.overflow-hidden,.overflow-x-hidden,.overflow-y-auto)_&]:top-0"
           : undefined,
       }}
       actions={
