@@ -38,7 +38,7 @@ export const USAGE_PROVIDER_BRAND_COLORS = {
   pi: "#4d9f8a",
   githubCopilot: "#be62bb",
   muse: "#0866ff",
-  acp: "#c0699a",
+  acp: "#a08a10",
 } satisfies Partial<Record<UsageProviderKind, string>>;
 
 /** Provider colors for charts drawn without a web theme's own neutrals. */

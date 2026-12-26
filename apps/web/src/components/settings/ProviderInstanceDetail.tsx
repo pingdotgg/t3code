@@ -1,5 +1,4 @@
 import { usageAccessReadsSentence } from "@t3tools/client-runtime/state/usage-access";
-import { usageProviderForDriver } from "@t3tools/client-runtime/state/usage-providers";
 import {
   readInstanceCustomModels,
   withCustomModels,
@@ -289,7 +288,7 @@ export function ProviderInstanceDetail({
     readInstanceCustomModels(instance),
     (next) => onUpdate(withCustomModels(instance, next)),
   );
-  const readsUsage = usageProviderForDriver(instance.driver) !== null;
+  const usageReads = usageAccessReadsSentence(instance.driver, m);
   const signInKey = driverOption?.signInKey && signInKeyText(driverOption.signInKey, m);
   const keyVariable =
     signInKey && readProviderEnvironmentVariable(instance.environment, signInKey.name);
@@ -602,7 +601,7 @@ export function ProviderInstanceDetail({
             />
           </div>
         ) : null}
-        {readsUsage ? (
+        {usageReads !== null ? (
           <SettingsRow
             title={
               <>
@@ -610,7 +609,7 @@ export function ProviderInstanceDetail({
                 <SaveMark status={usageSave.status} />
               </>
             }
-            description={usageAccessReadsSentence(instance.driver, m)}
+            description={usageReads}
             control={
               <Switch
                 checked={instance.usageAccess === "allowed"}

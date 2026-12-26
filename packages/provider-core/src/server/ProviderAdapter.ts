@@ -1156,6 +1156,24 @@ export interface ProviderAdapterSessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
 }
 
+/** For a rolled back thread, whose next turn starts a session without the old one's instructions or cost. */
+export function withoutNativeSession(
+  providerThread: OrchestrationV2ProviderThread,
+): OrchestrationV2ProviderThread {
+  const {
+    deliveredInstructions: _instructions,
+    sessionCostUsd: _cost,
+    ...nativeMetadata
+  } = providerThread.nativeMetadata ?? {};
+  return {
+    ...providerThread,
+    nativeThreadRef: null,
+    nativeConversationHeadRef: null,
+    nativeMetadata: providerThread.nativeMetadata === null ? null : nativeMetadata,
+    status: "not_loaded",
+  };
+}
+
 export interface ViewedIdlePolicy {
   readonly timeoutMs: number;
   /** Completes when keeping this session warm would reuse stale state. */

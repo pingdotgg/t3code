@@ -1313,6 +1313,22 @@ function nativeThreadId(
   return Effect.succeed(id);
 }
 
+function rolledBackThread(
+  rolledBack: OrchestrationV2ProviderThread,
+  now: DateTime.Utc,
+): ProviderAdapter.ProviderAdapterThreadSnapshot {
+  const providerThread = ProviderAdapter.withoutNativeSession(rolledBack);
+  return {
+    providerThread: {
+      ...providerThread,
+      nativeMetadata: { ...providerThread.nativeMetadata, itemIdentityVersion: 2 },
+      updatedAt: now,
+    },
+    messages: [],
+    runtimeRequests: [],
+  };
+}
+
 function makeProviderThread(input: {
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId: ProviderInstanceId;
@@ -1322,7 +1338,7 @@ function makeProviderThread(input: {
   readonly nativeThreadId: string;
   readonly ownerNodeId?: OrchestrationV2ProviderThread["ownerNodeId"];
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
-  readonly nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata;
+  readonly itemIdentityVersion?: 2;
   readonly now: DateTime.Utc;
 }): OrchestrationV2ProviderThread {
   return {
@@ -1348,7 +1364,10 @@ function makeProviderThread(input: {
     handoffIds: [],
     forkedFrom: input.forkedFrom ?? null,
     contextUsage: null,
-    nativeMetadata: input.nativeMetadata,
+    nativeMetadata:
+      input.itemIdentityVersion === undefined
+        ? null
+        : { itemIdentityVersion: input.itemIdentityVersion },
     createdAt: input.now,
     updatedAt: input.now,
   };
@@ -3087,10 +3106,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           new Map<string, ThreadTokenUsageSnapshot>(),
         );
         const sessionCosts = makeAcpSessionCosts();
-        const newThreadMetadata = (sessionId: string) => ({
-          ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
-          ...sessionCosts.savedMetadata(sessionId),
-        });
+        /** Overlays what the session had cost before the running or next turn, so a reopened one goes on from there. */
+        const withSessionCost = (
+          providerThread: OrchestrationV2ProviderThread,
+        ): OrchestrationV2ProviderThread => {
+          const sessionId = providerThread.nativeThreadRef?.nativeId;
+          const sessionCostUsd = sessionId == null ? undefined : sessionCosts.baseline(sessionId);
+          return sessionCostUsd === undefined
+            ? providerThread
+            : {
+                ...providerThread,
+                nativeMetadata: { ...providerThread.nativeMetadata, sessionCostUsd },
+              };
+        };
         const nativeMetadataBySessionId = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThreadNativeMetadata>(),
         );
@@ -3878,7 +3906,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               event.type === "provider_thread.updated"
                 ? {
                     ...event,
-                    providerThread: withDeliveredInstructions(event.providerThread),
+                    providerThread: withSessionCost(
+                      withDeliveredInstructions(event.providerThread),
+                    ),
                     // The settled run must keep reading until the goal's clear arrives.
                     ...(event.providerThread.goal != null ? { pendingBackgroundWork: true } : {}),
                   }
@@ -3904,10 +3934,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (yield* Ref.get(contextUsageBySessionId)).get(sessionId) ??
               knownProviderThread.contextUsage ??
               null,
-            nativeMetadata: {
-              ...knownProviderThread.nativeMetadata,
-              ...(yield* Ref.get(nativeMetadataBySessionId)).get(sessionId),
-            },
+            nativeMetadata:
+              (yield* Ref.get(nativeMetadataBySessionId)).get(sessionId) ??
+              knownProviderThread.nativeMetadata ??
+              null,
             // The server orders a late report against the turn's closing snapshot by this
             // stamp, and agents can send both within the same millisecond.
             updatedAt:
@@ -5745,7 +5775,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               appThreadId: childThreadId,
               providerSessionId: input.providerSessionId,
               nativeThreadId: childSessionId,
-              nativeMetadata: newThreadMetadata(childSessionId),
+              ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
               forkedFrom: {
                 providerThreadId: context.input.providerThread.id,
                 providerTurnId: context.providerTurnId,
@@ -8065,18 +8095,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
         });
 
-        const mergeNativeMetadata = Effect.fnUntraced(function* (
-          sessionId: string,
-          patch: OrchestrationV2ProviderThreadNativeMetadata,
-          context: ActiveAcpTurn | null,
-        ) {
-          const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
-            const merged = { ...current.get(sessionId), ...patch };
-            return [merged, new Map(current).set(sessionId, merged)] as const;
-          });
-          if (context?.nativeThreadId === sessionId) context.nativeMetadata = metadata;
-        });
-
         const handleSessionUpdate = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
         ) {
@@ -8150,13 +8168,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
               }
-              yield* mergeNativeMetadata(
-                notification.sessionId,
-                sessionCosts.savedMetadata(notification.sessionId),
-                context,
-              );
             } else {
-              yield* mergeNativeMetadata(notification.sessionId, stateEvent.metadata, context);
+              const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
+                const merged = {
+                  ...current.get(notification.sessionId),
+                  ...stateEvent.metadata,
+                };
+                return [merged, new Map(current).set(notification.sessionId, merged)] as const;
+              });
+              if (context?.nativeThreadId === notification.sessionId) {
+                context.nativeMetadata = metadata;
+              }
             }
             yield* publishProviderThreadState(notification.sessionId, context);
             return;
@@ -11137,11 +11159,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   },
                 }),
           };
-          yield* mergeNativeMetadata(
-            context.nativeThreadId,
-            sessionCosts.savedMetadata(context.nativeThreadId),
-            context,
-          );
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver,
@@ -13532,7 +13549,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     appThreadId: threadInput.threadId,
                     providerSessionId: input.providerSessionId,
                     nativeThreadId: sessionId,
-                    nativeMetadata: newThreadMetadata(sessionId),
+                    ...(itemIdentityVersion === undefined ? {} : { itemIdentityVersion }),
                     now,
                   });
                   const contextUsage =
@@ -14227,27 +14244,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     return next;
                   });
                 }
-                const now = yield* DateTime.now;
-                const {
-                  deliveredInstructions: _,
-                  sessionCostUsd: _cost,
-                  ...nativeMetadata
-                } = rollbackInput.providerThread.nativeMetadata ?? {};
-                return {
-                  providerThread: {
-                    ...rollbackInput.providerThread,
-                    nativeThreadRef: null,
-                    nativeConversationHeadRef: null,
-                    nativeMetadata: {
-                      ...nativeMetadata,
-                      itemIdentityVersion: 2 as const,
-                    },
-                    status: "not_loaded" as const,
-                    updatedAt: now,
-                  },
-                  messages: [],
-                  runtimeRequests: [],
-                };
+                return rolledBackThread(rollbackInput.providerThread, yield* DateTime.now);
               }
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
@@ -14296,27 +14293,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (rollbackThreadId !== null && !keepPrewarmed) {
                     yield* scheduleRollbackPrewarm(rollbackThreadId);
                   }
-                  const now = yield* DateTime.now;
-                  const {
-                    deliveredInstructions: _,
-                    sessionCostUsd: _cost,
-                    ...nativeMetadata
-                  } = rollbackInput.providerThread.nativeMetadata ?? {};
-                  return {
-                    providerThread: {
-                      ...rollbackInput.providerThread,
-                      nativeThreadRef: null,
-                      nativeConversationHeadRef: null,
-                      nativeMetadata: {
-                        ...nativeMetadata,
-                        itemIdentityVersion: 2 as const,
-                      },
-                      status: "not_loaded" as const,
-                      updatedAt: now,
-                    },
-                    messages: [],
-                    runtimeRequests: [],
-                  };
+                  return rolledBackThread(rollbackInput.providerThread, yield* DateTime.now);
                 }),
               );
             },
@@ -14393,7 +14370,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     appThreadId: forkInput.targetThreadId,
                     providerSessionId: input.providerSessionId,
                     nativeThreadId: forked.sessionId,
-                    nativeMetadata: newThreadMetadata(forked.sessionId),
+                    itemIdentityVersion: 2,
                     ...(forkInput.ownerNodeId === undefined
                       ? {}
                       : { ownerNodeId: forkInput.ownerNodeId }),

@@ -144,12 +144,11 @@ export function makeAcpSessionCosts() {
       session.lastTurnEstimated = hasTokens && turnCost === undefined;
       return turnCost;
     },
-    /** What to save with the provider thread, so that a reopened session goes on from there. */
-    savedMetadata: (sessionId: string) => {
-      const session = sessions.get(sessionId);
-      return session === undefined || session.inTurn || session.baseline === undefined
-        ? {}
-        : { sessionCostUsd: session.baseline };
+    /** What the session had cost before the running or next turn, once known. */
+    baseline: (sessionId: string) => {
+      const baseline = sessions.get(sessionId)?.baseline;
+      // It is negative while the agent has restarted its count.
+      return baseline === undefined ? undefined : Math.max(0, baseline);
     },
   };
 }
