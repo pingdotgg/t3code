@@ -194,11 +194,35 @@ async function executeAction(
   return succeeded;
 }
 
-async function runUndoPlan(
-  thread: Thread,
-  action: "Settled" | "Snoozed" | "Unpinned",
-  plan: ThreadUndo.ThreadUndoPlan,
+type UndoEntry = {
+  readonly thread: Thread;
+  readonly claim: ReturnType<typeof ThreadUndo.begin>;
+  readonly plan: ThreadUndo.ThreadUndoPlan;
+  /** Set when the notice can show before the server replies. */
+  readonly sent?: ThreadUndo.SentThreadAction;
+};
+
+/** Starts tracking a settle or snooze whose Undo shows as soon as the thread's row changes. */
+function trackSent(
+  entry: Omit<UndoEntry, "sent">,
+  sent: ThreadUndo.SentThreadAction,
+  isShown: (thread: Thread) => boolean,
 ) {
+  const { environmentId, id: threadId } = entry.thread;
+  const shell = environmentThreadShells.threadShellAtom({ environmentId, threadId });
+  const shown = ThreadUndo.onceShown<Thread>({
+    subscribe: (listener) => appAtomRegistry.subscribe(shell, listener, { immediate: true }),
+    isShown,
+    succeeded: sent.succeeded,
+  });
+  return { ...entry, sent, shown };
+}
+
+async function runUndoPlan(
+  { thread, plan, sent }: UndoEntry,
+  action: "Settled" | "Snoozed" | "Unpinned",
+) {
+  if (sent && !(await ThreadUndo.canUndoOnceSaved(sent))) return;
   let cancelledOnDevice = false;
   await ThreadUndo.executeThreadUndo(
     plan,
@@ -267,20 +291,14 @@ async function runUndoPlan(
   );
 }
 
-function offerUndo(
-  thread: Thread,
-  action: "Settled" | "Snoozed" | "Unpinned",
-  claim: ReturnType<typeof ThreadUndo.begin>,
-  plan: ThreadUndo.ThreadUndoPlan,
-  sequence: number,
-) {
+function offerUndo(entry: UndoEntry, action: "Settled" | "Snoozed" | "Unpinned", sequence: number) {
   showThreadUndoNotice({
     action,
     sequence,
-    claim,
+    claim: entry.claim,
     undo: async () => {
       try {
-        await runUndoPlan(thread, action, plan);
+        await runUndoPlan(entry, action);
       } catch (error) {
         alert(
           m(msg("Could not undo thread action")),
@@ -294,19 +312,14 @@ function offerUndo(
 }
 
 function offerBulkUndo(
-  entries: ReadonlyArray<{
-    readonly thread: Thread;
-    readonly claim: ReturnType<typeof ThreadUndo.begin>;
-    readonly plan: ThreadUndo.ThreadUndoPlan;
-  }>,
+  entries: ReadonlyArray<UndoEntry>,
   action: "Settled" | "Snoozed" | "Unpinned",
   sequence: number,
 ) {
   const currentEntries = entries.filter((entry) => entry.claim.isCurrent());
   if (currentEntries.length === 0) return;
   if (currentEntries.length === 1) {
-    const only = currentEntries[0]!;
-    offerUndo(only.thread, action, only.claim, only.plan, sequence);
+    offerUndo(currentEntries[0]!, action, sequence);
     return;
   }
   let activeEntries = currentEntries;
@@ -324,9 +337,7 @@ function offerBulkUndo(
     claim,
     undo: async () => {
       try {
-        await Promise.all(
-          activeEntries.map((entry) => runUndoPlan(entry.thread, action, entry.plan)),
-        );
+        await Promise.all(activeEntries.map((entry) => runUndoPlan(entry, action)));
       } catch (error) {
         alert(
           m(msg("Could not undo thread action")),
@@ -363,7 +374,7 @@ export async function settleThread(input: Thread) {
   const plan = ThreadUndo.planThreadUndo("settle", thread);
   const sequence = ThreadUndo.nextSequence();
   let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
-  const succeeded = await executeAction("settle", thread, {
+  const succeeded = executeAction("settle", thread, {
     onStarted: () => {
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("snooze", key);
@@ -371,8 +382,14 @@ export async function settleThread(input: Thread) {
     },
   });
   if (claim) {
-    if (succeeded) offerUndo(thread, "Settled", claim, plan, sequence);
-    else claim.finish();
+    const entry = trackSent(
+      { thread, claim, plan },
+      { kind: "settle", threadKey: key, succeeded },
+      ThreadUndo.showsSettle(thread),
+    );
+    await ThreadUndo.offerUndoOnceShown([entry], (entries) =>
+      offerBulkUndo(entries, "Settled", sequence),
+    );
   }
   return succeeded;
 }
@@ -439,55 +456,59 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
   if (!checkPermission(thread, title, true)) return false;
   const key = threadKey(thread);
   if (snoozesInFlight.has(key)) return false;
-  snoozesInFlight.add(key);
-  try {
-    if (!configLoaded(thread)) {
-      alert(
-        title,
-        m(
-          msg(
-            "This environment's server does not support snoozing yet. Update the server to use Snooze.",
-          ),
+  if (!configLoaded(thread)) {
+    alert(
+      title,
+      m(
+        msg(
+          "This environment's server does not support snoozing yet. Update the server to use Snooze.",
         ),
-      );
-      return false;
-    }
-    if (!canSnooze(thread, { now: new Date().toISOString() })) {
-      alert(
-        title,
-        thread.hasPendingApprovals || thread.pendingSubagentRequest != null
-          ? m(
-              msg(
-                "This thread is waiting on you. Respond to the pending request before snoozing it.",
-              ),
-            )
-          : m(msg("This thread is still starting a turn. Try again once it's running.")),
-      );
-      return false;
-    }
-    impactHaptic();
-    const sequence = ThreadUndo.nextSequence();
-    const plan = ThreadUndo.planThreadUndo("snooze", thread);
-    // Pinning clears snooze on the server, so older Unpinned/Settled undos must not re-pin over this snooze.
-    ThreadUndo.invalidate("pin", key);
-    ThreadUndo.invalidate("settle", key);
-    const claim = ThreadUndo.begin("snooze", key);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      threadEnvironment.snooze,
-      { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
-      { reportFailure: false },
+      ),
     );
-    if (result._tag === "Failure") {
-      claim.finish();
+    return false;
+  }
+  if (!canSnooze(thread, { now: new Date().toISOString() })) {
+    alert(
+      title,
+      thread.hasPendingApprovals || thread.pendingSubagentRequest != null
+        ? m(
+            msg(
+              "This thread is waiting on you. Respond to the pending request before snoozing it.",
+            ),
+          )
+        : m(msg("This thread is still starting a turn. Try again once it's running.")),
+    );
+    return false;
+  }
+  snoozesInFlight.add(key);
+  impactHaptic();
+  const sequence = ThreadUndo.nextSequence();
+  const plan = ThreadUndo.planThreadUndo("snooze", thread);
+  // Pinning clears snooze on the server, so older Unpinned/Settled undos must not re-pin over this snooze.
+  ThreadUndo.invalidate("pin", key);
+  ThreadUndo.invalidate("settle", key);
+  const claim = ThreadUndo.begin("snooze", key);
+  const succeeded = runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.snooze,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+    { reportFailure: false },
+  )
+    .finally(() => snoozesInFlight.delete(key))
+    .then((result) => {
+      if (result._tag !== "Failure") return true;
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
-    }
-    offerUndo(thread, "Snoozed", claim, plan, sequence);
-    return true;
-  } finally {
-    snoozesInFlight.delete(key);
-  }
+    });
+  const entry = trackSent(
+    { thread, claim, plan },
+    { kind: "snooze", threadKey: key, succeeded },
+    ThreadUndo.showsSnooze(snoozedUntil),
+  );
+  await ThreadUndo.offerUndoOnceShown([entry], (entries) =>
+    offerBulkUndo(entries, "Snoozed", sequence),
+  );
+  return succeeded;
 }
 
 export async function unsnoozeThread(input: Thread) {
@@ -601,7 +622,7 @@ export async function unpinThread(input: Thread) {
     alert(title, failureText(result.cause, m(msg("The thread could not be unpinned."))));
     return false;
   }
-  offerUndo(thread, "Unpinned", claim, plan, sequence);
+  offerUndo({ thread, claim, plan }, "Unpinned", sequence);
   return true;
 }
 
@@ -938,33 +959,31 @@ export async function settleThreads(inputThreads: ReadonlyArray<Thread>): Promis
   }
   if (eligible.length > 0) impactHaptic();
   const sequence = ThreadUndo.nextSequence();
-  const succeeded: {
-    readonly thread: Thread;
-    readonly claim: ReturnType<typeof ThreadUndo.begin>;
-    readonly plan: ThreadUndo.ThreadUndoPlan;
-  }[] = [];
-  await Promise.all(
-    eligible.map(async (thread) => {
-      const key = threadKey(thread);
-      const plan = ThreadUndo.planThreadUndo("settle", thread);
-      ThreadUndo.invalidate("pin", key);
-      ThreadUndo.invalidate("snooze", key);
-      const claim = ThreadUndo.begin("settle", key);
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.settle,
-        { environmentId: thread.environmentId, input: { threadId: thread.id } },
-        { reportFailure: false },
-      );
-      if (result._tag === "Failure") {
-        claim.finish();
-        failures.push(failureText(result.cause, m(ACTION_FAILURES.settle)));
-        return;
-      }
-      succeeded.push({ thread, claim, plan });
-    }),
+  const entries = eligible.map((thread) => {
+    const key = threadKey(thread);
+    const plan = ThreadUndo.planThreadUndo("settle", thread);
+    ThreadUndo.invalidate("pin", key);
+    ThreadUndo.invalidate("snooze", key);
+    const claim = ThreadUndo.begin("settle", key);
+    const succeeded = runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.settle,
+      { environmentId: thread.environmentId, input: { threadId: thread.id } },
+      { reportFailure: false },
+    ).then((result) => {
+      if (result._tag !== "Failure") return true;
+      failures.push(failureText(result.cause, m(ACTION_FAILURES.settle)));
+      return false;
+    });
+    return trackSent(
+      { thread, claim, plan },
+      { kind: "settle", threadKey: key, succeeded },
+      ThreadUndo.showsSettle(thread),
+    );
+  });
+  const succeeded = await ThreadUndo.offerUndoOnceShown(entries, (shown) =>
+    offerBulkUndo(shown, "Settled", sequence),
   );
-  if (succeeded.length > 0) offerBulkUndo(succeeded, "Settled", sequence);
   if (failures.length > 0) {
     const count = failures.length;
     alert(
@@ -1088,37 +1107,33 @@ export async function snoozeThreads(
   }
   if (eligible.length > 0) impactHaptic();
   const sequence = ThreadUndo.nextSequence();
-  const succeeded: {
-    readonly thread: Thread;
-    readonly claim: ReturnType<typeof ThreadUndo.begin>;
-    readonly plan: ThreadUndo.ThreadUndoPlan;
-  }[] = [];
-  await Promise.all(
-    eligible.map(async (thread) => {
-      const key = threadKey(thread);
-      const plan = ThreadUndo.planThreadUndo("snooze", thread);
-      ThreadUndo.invalidate("pin", key);
-      ThreadUndo.invalidate("settle", key);
-      const claim = ThreadUndo.begin("snooze", key);
-      try {
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.snooze,
-          { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
-          { reportFailure: false },
-        );
-        if (result._tag === "Failure") {
-          claim.finish();
-          failures.push(failureText(result.cause, m(msg("The thread could not be snoozed."))));
-          return;
-        }
-        succeeded.push({ thread, claim, plan });
-      } finally {
-        snoozesInFlight.delete(key);
-      }
-    }),
+  const entries = eligible.map((thread) => {
+    const key = threadKey(thread);
+    const plan = ThreadUndo.planThreadUndo("snooze", thread);
+    ThreadUndo.invalidate("pin", key);
+    ThreadUndo.invalidate("settle", key);
+    const claim = ThreadUndo.begin("snooze", key);
+    const succeeded = runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.snooze,
+      { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+      { reportFailure: false },
+    )
+      .finally(() => snoozesInFlight.delete(key))
+      .then((result) => {
+        if (result._tag !== "Failure") return true;
+        failures.push(failureText(result.cause, m(msg("The thread could not be snoozed."))));
+        return false;
+      });
+    return trackSent(
+      { thread, claim, plan },
+      { kind: "snooze", threadKey: key, succeeded },
+      ThreadUndo.showsSnooze(snoozedUntil),
+    );
+  });
+  const succeeded = await ThreadUndo.offerUndoOnceShown(entries, (shown) =>
+    offerBulkUndo(shown, "Snoozed", sequence),
   );
-  if (succeeded.length > 0) offerBulkUndo(succeeded, "Snoozed", sequence);
   if (failures.length > 0) {
     const count = failures.length;
     alert(

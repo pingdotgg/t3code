@@ -276,7 +276,8 @@ describe("settle and snooze Undo", () => {
       });
     });
     const settling = useThreadActions().settleThread(target);
-    const undone = currentUndo()();
+    const undo = await vi.waitFor(currentUndo);
+    const undone = undo();
     refuse();
     await Promise.all([settling, undone]);
     expect(commands.unsettle).not.toHaveBeenCalled();
