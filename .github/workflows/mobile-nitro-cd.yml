@@ -109,6 +109,8 @@ jobs:
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@t3tools/mobile-nitro...
+          # On a Mac a hit saves about 3s of install and each save takes about 17s.
+          save-pnpm-store: false
 
       - name: Cache T3Markdown vendor
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

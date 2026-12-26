@@ -30,6 +30,15 @@ export function AppText({ className, textRole, ...props }: AppTextProps) {
   );
 }
 
+/** An input without its box, for one inside a list row. */
+export const PLAIN_INPUT_CLASS_NAME = "min-h-0 rounded-none border-0 bg-transparent p-0";
+
+/**
+ * iOS sets a single-line input's text at the bottom of its line height, below a label beside it.
+ * Without one it centers.
+ */
+export const PLAIN_INPUT_LINE_STYLE = Platform.OS === "ios" ? { lineHeight: undefined } : undefined;
+
 export type AppTextInputProps = Omit<RNTextInputProps, "placeholderTextColor"> & {
   readonly className?: string;
   readonly ref?: React.Ref<TextInputInstance>;

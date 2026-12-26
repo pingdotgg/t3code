@@ -17,4 +17,9 @@ describe("formatBytes", () => {
   ])("formats %d bytes as %s", (value, label) => {
     expect(formatBytes(value)).toBe(label);
   });
+
+  it("uses locale digits below one kilobyte", () => {
+    runtime.formattingLocale = "ar-EG";
+    expect(formatBytes(512)).toBe("٥١٢ B");
+  });
 });

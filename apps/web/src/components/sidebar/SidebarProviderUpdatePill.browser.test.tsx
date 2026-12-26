@@ -1,4 +1,5 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -9,7 +10,10 @@ vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
   useAtomValue: () => state.providers,
 }));
-vi.mock("../../state/server", () => ({ primaryServerProvidersAtom: {} }));
+vi.mock("../../state/server", () => ({
+  primaryServerProvidersAtom: {},
+  primaryServerProvidersIgnoringCheckedAtAtom: {},
+}));
 
 const checkedAt = "2026-10-19T03:00:00.000Z";
 

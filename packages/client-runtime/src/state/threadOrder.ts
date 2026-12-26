@@ -1,7 +1,9 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mSource, msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./models.ts";
+import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import { sortInboxThreadsByReturn, sortWorkingThreadsBySend } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import {
   activeOrderKeyAt,
@@ -9,6 +11,8 @@ import {
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
   planPinnedReorder,
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
 } from "./threadSort.ts";
 
 export type ThreadMoveDestination =
@@ -230,7 +234,6 @@ export function computeThreadMoveAvailability(input: {
   keysById.forEach((key, id) => {
     if (key != null && !indexById.has(id)) reservedKeys.add(key);
   });
-  // Swaps affect at most two positions; precomputed totals allow constant-size availability checks.
   const midpoints = new Map<string, string | null>();
   const fastPathKey = (beforeKey: string | null, afterKey: string | null): string | null => {
     const memoKey = `${beforeKey ?? ""}\u0000${afterKey ?? ""}`;
@@ -253,31 +256,21 @@ export function computeThreadMoveAvailability(input: {
     baselineWrites += 1;
     if (!writableRow[position]) baselineUnwritableWrites += 1;
   }
-  const rewriteViable = (index: number): boolean => {
+  const rewriteViable = (from: number, to: number): boolean => {
     let writes = baselineWrites;
     let unwritableWrites = baselineUnwritableWrites;
-    for (const position of [index, index + 1]) {
-      const other = position === index ? index + 1 : index;
+    for (let position = Math.min(from, to); position <= Math.max(from, to); position += 1) {
+      const source = position === to ? from : position + (from < to ? 1 : -1);
       if (currentKeys[position] !== spreadKeys[position]) {
         writes -= 1;
         if (!writableRow[position]) unwritableWrites -= 1;
       }
-      if (currentKeys[other] !== spreadKeys[position]) {
+      if (currentKeys[source] !== spreadKeys[position]) {
         writes += 1;
-        if (!writableRow[other]) unwritableWrites += 1;
+        if (!writableRow[source]) unwritableWrites += 1;
       }
     }
     return writes > 0 && unwritableWrites === 0;
-  };
-  // Steps over a group write other rows, so they are planned in full; groups are few.
-  const grouped = rows.some((row) => row.group);
-  let planGroupStep: ReturnType<typeof createThreadMovePlanner> | undefined;
-  const groupStepAvailable = (movedId: string, index: number, direction: "up" | "down") => {
-    if (!grouped) return null;
-    const step = resolveStep(rows, movedId, direction, index);
-    if (step !== null && step.movedId === movedId && step.destination === direction) return null;
-    planGroupStep ??= createThreadMovePlanner(input);
-    return planGroupStep(movedId, direction) !== null;
   };
   for (const row of rows) {
     const movedId = rowId(row);
@@ -291,29 +284,120 @@ export function computeThreadMoveAvailability(input: {
       result.set(movedId, denied);
       continue;
     }
-    const adjacentAvailable = (towardUp: boolean): boolean => {
-      const viaGroup = groupStepAvailable(movedId, index, towardUp ? "up" : "down");
-      if (viaGroup !== null) return viaGroup;
-      const shifted = index + (towardUp ? -1 : 1);
-      if (shifted < 0 || shifted >= orderedIds.length) return false;
-      const beforeIndex = towardUp ? index - 2 : index + 1;
-      const afterIndex = towardUp ? index - 1 : index + 2;
-      const beforeId = beforeIndex < 0 ? null : (orderedIds[beforeIndex] ?? null);
-      const afterId = afterIndex >= orderedIds.length ? null : (orderedIds[afterIndex] ?? null);
-      const beforeKey = beforeId === null ? null : (keysById.get(beforeId) ?? null);
-      const afterKey = afterId === null ? null : (keysById.get(afterId) ?? null);
-      if ((beforeId === null || beforeKey != null) && (afterId === null || afterKey != null)) {
-        const key = fastPathKey(beforeKey, afterKey);
-        if (key !== null) return true;
+    const available = (direction: "up" | "down"): boolean => {
+      const step = resolveStep(rows, movedId, direction, index);
+      if (!step) return false;
+      const from = indexById.get(step.movedId)!;
+      const to =
+        typeof step.destination === "string"
+          ? from + (step.destination === "up" ? -1 : 1)
+          : indexById.get(step.destination.targetId!)!;
+      const before = to < from ? to - 1 : to;
+      const after = to < from ? to : to + 1;
+      const beforeKey = currentKeys[before] ?? null;
+      const afterKey = currentKeys[after] ?? null;
+      if (
+        (before < 0 || beforeKey !== null) &&
+        (after >= rows.length || afterKey !== null) &&
+        fastPathKey(beforeKey, afterKey) !== null
+      ) {
+        return writableRow[from]!;
       }
-      return rewriteViable(Math.min(index, shifted));
+      return rewriteViable(from, to);
     };
     result.set(movedId, {
-      canMoveUp: adjacentAvailable(true),
-      canMoveDown: adjacentAvailable(false),
+      canMoveUp: available("up"),
+      canMoveDown: available("down"),
     });
   }
   return result;
+}
+
+// Adjacent pins on screen can have another group's stored key between them.
+function orderPinsAfterMove<T extends OrderRow>(
+  pins: readonly T[],
+  keys: ReadonlyMap<string, string>,
+) {
+  return sortPinnedThreadsByOrderKey(
+    pins.map((thread) => {
+      const pinOrderKey = keys.get(rowId(thread));
+      return pinOrderKey === undefined ? thread : { ...thread, pinOrderKey };
+    }),
+  );
+}
+
+export function threadArrangementPreviewTops(input: {
+  readonly sections: {
+    readonly arrangeablePinned: readonly EnvironmentThreadShell[];
+    readonly followers: readonly EnvironmentThreadShell[];
+    readonly active: readonly EnvironmentThreadShell[];
+  };
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly source: EnvironmentThreadShell;
+  readonly section: "pinned" | "active" | "settled";
+  readonly keys: ReadonlyMap<string, string>;
+  readonly now: string;
+  readonly boringSidebarEnabled: boolean;
+  readonly workingShelfEnabled: boolean;
+  readonly returnedAt: (thread: EnvironmentThreadShell) => number | undefined;
+  readonly headerHeight: number;
+  readonly rowHeight: number;
+}) {
+  const { sections, source, section, keys, headerHeight, rowHeight } = input;
+  const groupId = source.group?.id;
+  if (
+    section !== "pinned" &&
+    !sections.arrangeablePinned.some(
+      (pin) =>
+        pin === source ||
+        (section === "active" && groupId !== undefined && pin.group?.id === groupId),
+    )
+  )
+    return undefined;
+
+  const pins = sections.arrangeablePinned.filter((thread) => thread !== source);
+  const reorderingPins = section === "pinned" && pins.length !== sections.arrangeablePinned.length;
+  const active = reorderingPins ? [] : sections.active.filter((thread) => thread !== source);
+  active.push(...sections.followers);
+  if (section === "pinned") pins.push({ ...source, pinnedAt: source.pinnedAt ?? input.now });
+  else if (section === "active") active.push({ ...source, pinnedAt: null, pinOrderKey: null });
+
+  const ordered =
+    section === "pinned" ? orderPinsAfterMove(pins, keys) : sortPinnedThreadsByOrderKey(pins);
+  const placed = [...ordered];
+  placePinnedGroups(placed, active);
+  const followers = sortPinnedThreadsByOrderKey(placed).filter((thread) => thread.pinnedAt == null);
+  const pinned = adjacentGroupMembers([...ordered, ...followers]);
+  const tops = new Map(pinned.map((thread, i) => [rowId(thread), headerHeight + i * rowHeight]));
+  if (reorderingPins) return tops;
+
+  const activeTop = headerHeight + pinned.length * rowHeight;
+  tops.set("active", activeTop);
+  let sorted: readonly EnvironmentThreadShell[] = active;
+  if (section !== "pinned") {
+    const remaining = active.map((thread) => {
+      const activeOrderKey = keys.get(rowId(thread));
+      return activeOrderKey === undefined
+        ? thread
+        : { ...thread, activeOrderKey, activeOrderAt: input.now };
+    });
+    // A settled origin still anchors its group, but settling clears its saved move and reopen time.
+    const context =
+      section === "settled" && source.activeOrderKey != null
+        ? input.threads.map((thread) =>
+            thread === source
+              ? { ...thread, activeOrderKey: null, activeOrderAt: null, unsettledAt: null }
+              : thread,
+          )
+        : input.threads;
+    sorted = input.boringSidebarEnabled
+      ? sortWorkingThreadsBySend(remaining)
+      : input.workingShelfEnabled
+        ? sortInboxThreadsByReturn(remaining, input.returnedAt, context)
+        : adjacentGroupMembers(sortActiveThreadsByOrderKey(remaining, undefined, context), true);
+  }
+  sorted.forEach((thread, i) => tops.set(rowId(thread), activeTop + headerHeight + i * rowHeight));
+  return tops;
 }
 
 export function createPendingThreadOrder(input: {
@@ -327,12 +411,16 @@ export function createPendingThreadOrder(input: {
   const orderedIds =
     step && threadOrderAfterMove(input.ordered.map(rowId), step.movedId, step.destination);
   if (!orderedIds) throw new Error("Cannot begin an invalid thread move");
+  const assignments = new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey]));
   return {
     section: input.section,
-    orderedIds,
+    orderedIds:
+      input.section === "pinned"
+        ? orderPinsAfterMove(input.ordered, assignments).map(rowId)
+        : orderedIds,
     // Grouped rows' sort keys move when another member saves, so the hold tracks saved keys.
     before: new Map(input.ordered.map((row) => [rowId(row), savedOrder(row, input.section)])),
-    assignments: new Map(input.assignments.map(({ id, orderKey }) => [id, orderKey])),
+    assignments,
     confirmed: new Set(),
     commandsComplete: false,
   };

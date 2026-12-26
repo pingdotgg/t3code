@@ -6,3 +6,8 @@ export function parseUrl(value: string, base?: string): URL | null {
     return null;
   }
 }
+
+export function isWebUrl(value: string): boolean {
+  const protocol = parseUrl(value)?.protocol;
+  return protocol === "http:" || protocol === "https:";
+}

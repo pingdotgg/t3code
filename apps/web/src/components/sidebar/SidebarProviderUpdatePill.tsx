@@ -1,12 +1,15 @@
 import { Spinner } from "~/components/ui/spinner";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
-import { primaryServerProvidersAtom } from "../../state/server";
+import {
+  primaryServerProvidersAtom,
+  primaryServerProvidersIgnoringCheckedAtAtom,
+} from "../../state/server";
 import {
   getProviderUpdateSidebarPillView,
   type ProviderUpdateSidebarPillView,
@@ -47,13 +50,18 @@ export function SidebarProviderUpdatePill() {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
-  const providers = useAtomValue(primaryServerProvidersAtom);
   const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [renderedView, setRenderedView] = useState<ProviderUpdateSidebarPillView | null>(null);
   const [pendingView, setPendingView] = useState<ProviderUpdateSidebarPillView | null>(null);
   const [exitingKey, setExitingKey] = useState<string | null>(null);
   const [dismissAfterExitKeys, setDismissAfterExitKeys] = useState<ReadonlyArray<string>>([]);
   const [visibleAfterIso, setVisibleAfterIso] = useState<string | undefined>();
+  // Read live check times once to seed the visibility cutoff, then ignore check-time-only pushes.
+  const providers = useAtomValue(
+    visibleAfterIso === undefined
+      ? primaryServerProvidersAtom
+      : primaryServerProvidersIgnoringCheckedAtAtom,
+  );
   const effectiveVisibleAfterIso = visibleAfterIso ?? latestProviderCheckedAt(providers);
   const view = getProviderUpdateSidebarPillView(
     providers,

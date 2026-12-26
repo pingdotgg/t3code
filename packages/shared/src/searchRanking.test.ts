@@ -31,6 +31,21 @@ describe("scoreQueryMatch", () => {
     expect(containsScore).not.toBeNull();
     expect(boundaryScore!).toBeLessThan(containsScore!);
   });
+
+  it("finds a boundary at a later occurrence of the query", () => {
+    const scoreAtBoundary = (value: string, query: string, boundaryMarkers: string[]) =>
+      scoreQueryMatch({
+        value,
+        query,
+        exactBase: 0,
+        boundaryBase: 20,
+        includesBase: 30,
+        boundaryMarkers,
+      });
+
+    expect(scoreAtBoundary("prefix-pre", "pre", ["-"])).toBe(20 + 7 * 2 + 7);
+    expect(scoreAtBoundary("foo--bar", "bar", ["--"])).toBe(20 + 5 * 2 + 5);
+  });
 });
 
 describe("scoreSubsequenceMatch", () => {

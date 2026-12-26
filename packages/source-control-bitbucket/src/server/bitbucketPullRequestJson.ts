@@ -1,14 +1,16 @@
 import {
+  isCommitSha,
   trimOptionalString as trimmed,
   toIsoUtc,
 } from "@t3tools/source-control-core/server/pullRequestUtils";
+import type { ProviderCheck } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActor,
-  PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestComment,
   PullRequestCommit,
@@ -16,8 +18,7 @@ import type {
   PullRequestReviewThread,
   PullRequestReviewerCandidate,
   PullRequestState,
-} from "@t3tools/contracts";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
@@ -125,12 +126,64 @@ const RawCommitSchema = Schema.Struct({
   ),
 });
 
+const RawCommitHashSchema = Schema.Struct({
+  hash: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 const RawStatusSchema = Schema.Struct({
   key: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
   url: Schema.optional(Schema.NullOr(Schema.String)),
+  commit: Schema.optional(Schema.NullOr(RawCommitHashSchema)),
+});
+
+const RawPipelineSchema = Schema.Struct({
+  uuid: TrimmedNonEmptyString,
+  state: Schema.optional(
+    Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+  ),
+  has_variables: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  target: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        type: Schema.optional(Schema.NullOr(Schema.String)),
+        ref_type: Schema.optional(Schema.NullOr(Schema.String)),
+        ref_name: Schema.optional(Schema.NullOr(Schema.String)),
+        source: Schema.optional(Schema.NullOr(Schema.String)),
+        destination: Schema.optional(Schema.NullOr(Schema.String)),
+        commit: Schema.optional(Schema.NullOr(RawCommitHashSchema)),
+        destination_commit: Schema.optional(Schema.NullOr(RawCommitHashSchema)),
+        pullrequest: Schema.optional(
+          Schema.NullOr(Schema.Struct({ id: Schema.optional(Schema.NullOr(Schema.Int)) })),
+        ),
+        selector: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              type: Schema.optional(Schema.NullOr(Schema.String)),
+              pattern: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+});
+
+const RawPipelineStepSchema = Schema.Struct({
+  uuid: TrimmedNonEmptyString,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  started_on: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        result: Schema.optional(
+          Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+        ),
+      }),
+    ),
+  ),
 });
 
 const RawDiffstatSchema = Schema.Struct({
@@ -277,6 +330,8 @@ const decodePullRequest = decodeJsonResult(RawPullRequestSchema);
 const decodeCommentEntry = Schema.decodeUnknownExit(RawCommentSchema);
 const decodeCommitEntry = Schema.decodeUnknownExit(RawCommitSchema);
 const decodeStatusEntry = Schema.decodeUnknownExit(RawStatusSchema);
+const decodePipeline = decodeJsonResult(RawPipelineSchema);
+const decodePipelineStepEntry = Schema.decodeUnknownExit(RawPipelineStepSchema);
 const decodeDiffstatEntry = Schema.decodeUnknownExit(RawDiffstatSchema);
 const decodeMemberEntry = Schema.decodeUnknownExit(RawMemberSchema);
 const decodeViewer = decodeJsonResult(RawViewerSchema);
@@ -497,13 +552,13 @@ export function decodeCommitsJson(
 
 export function decodeStatusesJson(
   raw: string,
-): Result.Result<BitbucketPage<PullRequestCheck>, DecodeFailure> {
+): Result.Result<BitbucketPage<ProviderCheck>, DecodeFailure> {
   const decoded = decodePage(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
   const checks: Array<{
-    readonly check: PullRequestCheck;
+    readonly check: ProviderCheck;
     readonly workflowName: string | null;
     readonly at: string | null;
   }> = [];
@@ -513,6 +568,7 @@ export function decodeStatusesJson(
     const status = decodedStatus.value;
     const name = trimmed(status.name) ?? trimmed(status.key);
     if (name === null) continue;
+    const commit = trimmed(status.commit?.hash);
     // Reruns reuse keys; later entries win. Keys distinguish same-named pipelines.
     checks.push({
       check: {
@@ -520,12 +576,131 @@ export function decodeStatusesJson(
         status: toBuildStatus(status.state),
         description: trimmed(status.description),
         url: trimmed(status.url),
+        // Anyone who can post a status chooses its url, but Bitbucket states the commit it is on.
+        ...(commit === null || !isCommitSha(commit) ? {} : { nativeId: commit }),
       },
       workflowName: trimmed(status.key),
       at: null,
     });
   }
   return Result.succeed({ items: dedupeChecks(checks), next: trimmed(decoded.success.next) });
+}
+
+export interface BitbucketPipeline {
+  readonly uuid: string;
+  /** The commit it built. */
+  readonly commit: string | null;
+  readonly completed: boolean;
+  /** The "Run a pipeline" body that starts it again; null when that would not repeat this run. */
+  readonly rerunBody: string | null;
+}
+
+/**
+ * The target "Run a pipeline" documents for each kind of pipeline, filled in from one that ran.
+ * Bitbucket picks a branch's or tag's pipeline from the ref, so only a custom one is named.
+ */
+function rerunTarget(
+  raw: (typeof RawPipelineSchema.Type)["target"],
+): Record<string, unknown> | null {
+  const commit = trimmed(raw?.commit?.hash);
+  if (raw == null || commit === null) return null;
+  const selectorType = trimmed(raw.selector?.type);
+  const pattern = trimmed(raw.selector?.pattern);
+  const custom = selectorType === "custom" && pattern !== null ? { type: "custom", pattern } : null;
+  switch (raw.type) {
+    case "pipeline_pullrequest_target": {
+      const source = trimmed(raw.source);
+      const destination = trimmed(raw.destination);
+      const destinationCommit = trimmed(raw.destination_commit?.hash);
+      const pullRequest = raw.pullrequest?.id;
+      if (
+        source === null ||
+        destination === null ||
+        destinationCommit === null ||
+        pullRequest == null ||
+        selectorType === null
+      ) {
+        return null;
+      }
+      return {
+        type: raw.type,
+        source,
+        destination,
+        destination_commit: { hash: destinationCommit },
+        commit: { hash: commit },
+        pullrequest: { id: String(pullRequest) },
+        selector: { type: selectorType, ...(pattern === null ? {} : { pattern }) },
+      };
+    }
+    case "pipeline_ref_target": {
+      const refType = trimmed(raw.ref_type);
+      const refName = trimmed(raw.ref_name);
+      if (refType === null || refName === null) return null;
+      return {
+        type: raw.type,
+        ref_type: refType,
+        ref_name: refName,
+        commit: { type: "commit", hash: commit },
+        ...(custom === null ? {} : { selector: custom }),
+      };
+    }
+    case "pipeline_commit_target":
+      return custom === null
+        ? null
+        : { type: raw.type, commit: { type: "commit", hash: commit }, selector: custom };
+    default:
+      return null;
+  }
+}
+
+export function decodePipelineJson(raw: string): Result.Result<BitbucketPipeline, DecodeFailure> {
+  const decoded = decodePipeline(raw);
+  if (!Result.isSuccess(decoded)) {
+    return Result.fail(decoded.failure);
+  }
+  const pipeline = decoded.success;
+  // A secured variable reads back empty, so a run that had variables cannot be repeated.
+  const target = pipeline.has_variables === true ? null : rerunTarget(pipeline.target);
+  return Result.succeed({
+    uuid: pipeline.uuid,
+    commit: trimmed(pipeline.target?.commit?.hash),
+    completed: pipeline.state?.name?.trim().toUpperCase() === "COMPLETED",
+    rerunBody: target === null ? null : JSON.stringify({ target }),
+  });
+}
+
+export interface BitbucketPipelineStep {
+  readonly uuid: string;
+  readonly name: string;
+  /** False for a step that is waiting, or that Bitbucket passed over. */
+  readonly ran: boolean;
+  readonly failed: boolean;
+}
+
+export function decodePipelineStepsJson(
+  raw: string,
+): Result.Result<BitbucketPage<BitbucketPipelineStep>, DecodeFailure> {
+  const decoded = decodePage(raw);
+  if (!Result.isSuccess(decoded)) {
+    return Result.fail(decoded.failure);
+  }
+  const steps: BitbucketPipelineStep[] = [];
+  for (const entry of decoded.success.values) {
+    const decodedStep = decodePipelineStepEntry(entry);
+    if (Exit.isFailure(decodedStep)) continue;
+    const step = decodedStep.value;
+    const result = trimmed(step.state?.result?.name)?.toUpperCase() ?? null;
+    // Bitbucket dates a step it passed over too: NOT_RUN after a failure, SKIPPED by its condition.
+    const ran = trimmed(step.started_on) !== null && result !== "NOT_RUN" && result !== "SKIPPED";
+    steps.push({
+      uuid: step.uuid,
+      name: trimmed(step.name) ?? "Unnamed step",
+      ran,
+      // Bitbucket sends results its API reference leaves out, so only its failures count as one.
+      failed: ran && (result === "FAILED" || result === "ERROR"),
+    });
+  }
+  return Result.succeed({ items: steps, next: trimmed(decoded.success.next) });
 }
 
 export interface BitbucketDiffStat {

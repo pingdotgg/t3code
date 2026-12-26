@@ -1,12 +1,12 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as Schema from "effect/Schema";
 
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
   IssueInvolvement,
   IssueListState,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 
 /**
  * What the issues page remembers between visits; the selection in the URL is not part of it.
@@ -37,18 +37,9 @@ const STORAGE_KEY = "t3.issues.preferences";
 const TEXT_MAX = 200;
 const LABELS_MAX = 20;
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
-const filterTextGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-export function boundIssueFilterText(value: string): string {
-  if (value.length <= TEXT_MAX) return value;
-  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
-  let end = 0;
-  for (const { index, segment } of filterTextGraphemes.segment(value)) {
-    if (index + segment.length > TEXT_MAX) break;
-    end = index + segment.length;
-  }
-  return value.slice(0, end);
-}
+export const boundIssueFilterText = (value: string) => graphemePrefix(value, TEXT_MAX);
+
 export const IssueListPreferencesSchema = Schema.Struct({
   who: IssueInvolvement,
   status: IssueListState,

@@ -4,8 +4,10 @@ import type { PreviewMiniPlayerPosition, PreviewMiniPlayerSize } from "~/preview
 import {
   clampPreviewMiniPlayerPosition,
   type PreviewMiniPlayerFrame,
+  type PreviewMiniPlayerSourceSize,
   resizePreviewMiniPlayer,
 } from "./previewMiniPlayerLayout";
+import { isPressMove } from "~/lib/pressPointer";
 
 const HANDLE_TAP_SLOP_PX = 6;
 
@@ -18,12 +20,14 @@ export interface PreviewMiniPlayerGesture {
   /** Null drags the player; a direction resizes it from that handle. */
   readonly direction: BrowserViewportResizeDirection | null;
   /** The source size a resize keeps the frame's shape to until it ends. */
-  readonly source: PreviewMiniPlayerSize;
+  readonly source: PreviewMiniPlayerSourceSize;
   readonly moved: boolean;
 }
 
 interface GesturePointer {
   readonly pointerId: number;
+  readonly pointerType: string;
+  readonly currentTarget?: EventTarget | null;
   readonly buttons: number;
   readonly clientX: number;
   readonly clientY: number;
@@ -41,7 +45,7 @@ export function stepPreviewMiniPlayerGesture(
   pointer: GesturePointer,
   container: PreviewMiniPlayerSize,
 ): PreviewMiniPlayerGestureStep {
-  if (pointer.pointerId !== gesture.pointerId) return { kind: "ignore" };
+  if (!isPressMove(gesture, pointer)) return { kind: "ignore" };
   // A release the handle never saw (over a native view, another window) leaves only this trace.
   if ((pointer.buttons & 1) === 0) return { kind: "end" };
   const delta = { x: pointer.clientX - gesture.pointerX, y: pointer.clientY - gesture.pointerY };
@@ -77,12 +81,17 @@ export function stepPreviewMiniPlayerGesture(
 export function settlePreviewMiniPlayerResize(input: {
   readonly frame: PreviewMiniPlayerFrame;
   readonly direction: BrowserViewportResizeDirection;
-  readonly held: PreviewMiniPlayerSize;
-  readonly source: PreviewMiniPlayerSize;
+  readonly held: PreviewMiniPlayerSourceSize;
+  readonly source: PreviewMiniPlayerSourceSize;
   readonly container: PreviewMiniPlayerSize;
 }): PreviewMiniPlayerFrame | null {
   const { frame, direction, held, source, container } = input;
-  if (held.width * source.height === source.width * held.height) return null;
+  if (
+    held.width * source.height === source.width * held.height &&
+    (held.barHeight ?? 0) === (source.barHeight ?? 0)
+  ) {
+    return null;
+  }
   return resizePreviewMiniPlayer({
     start: frame,
     direction,

@@ -3,7 +3,7 @@ import {
   type NewProjectPublishTarget,
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { FolderGit2Icon, LinkIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT } from "gt-react";
@@ -15,6 +15,7 @@ import { Kbd, KbdGroup } from "./ui/kbd";
 import { PickerRowContent } from "./ui/picker-row-content";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 
 export function remoteProjectSourceIcon(
   source: AddProjectRemoteSource,
@@ -137,7 +138,9 @@ export function NewProjectSummary(props: {
           variant="palette"
           icon={<FolderGit2Icon className={ITEM_ICON_CLASS} />}
           title={
-            <span className="truncate">{props.name.length > 0 ? props.name : gt`New project`}</span>
+            <span className="truncate" dir={textDirection(props.name)}>
+              {props.name.length > 0 ? props.name : gt`New project`}
+            </span>
           }
           description={
             <span className="truncate text-muted-foreground/85 text-xs">
@@ -170,7 +173,11 @@ export function RemoteRepositorySummary(props: {
         <PickerRowContent
           variant="palette"
           icon={remoteProjectSourceIcon(props.source, ITEM_ICON_CLASS)}
-          title={<span className="truncate">{props.title}</span>}
+          title={
+            <span dir="auto" className="truncate">
+              {props.title}
+            </span>
+          }
           description={
             <span className="truncate text-muted-foreground/85 text-xs">{props.description}</span>
           }

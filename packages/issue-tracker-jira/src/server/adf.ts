@@ -246,6 +246,11 @@ export function hasUnwritableContent(document: unknown): boolean {
   return (
     UNWRITABLE.has(document.type) ||
     merged(document) ||
+    // Markdown tables always write the first row as headers and all later rows as data.
+    (document.type === "table" &&
+      children(document).some((row, index) =>
+        children(row).some((cell) => cell.type !== (index === 0 ? "tableHeader" : "tableCell")),
+      )) ||
     // A table cell is written back as one paragraph.
     ((document.type === "tableCell" || document.type === "tableHeader") &&
       (children(document).length > 1 ||

@@ -1,4 +1,4 @@
-import type { TurnTokenUsage } from "@t3tools/contracts";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import type * as EffectCodexSchema from "effect-codex-app-server/schema";
 
 type CodexCumulativeTokenUsage = {
@@ -26,7 +26,7 @@ export interface CodexTurnTokenUsageState {
 }
 
 function codexTokenUsageBreakdown(
-  usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification__TokenUsageBreakdown,
+  usage: EffectCodexSchema.V2TokenUsageBreakdown,
 ): CodexCumulativeTokenUsage {
   return {
     inputTokens: usage.inputTokens,

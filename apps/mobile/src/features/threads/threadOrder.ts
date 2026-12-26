@@ -3,7 +3,6 @@ import * as ThreadOrder from "@t3tools/client-runtime/state/thread-order";
 import { mSource } from "gt-react-native";
 
 export {
-  applyPendingThreadOrder,
   computeThreadMoveAvailability,
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -13,7 +12,6 @@ export {
   type OrderRow,
   type PendingThreadOrder,
   type ThreadDragSection,
-  type ThreadMoveAvailability,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 

@@ -485,7 +485,14 @@ describe("inspector visibility state machine", () => {
       inspectorColumnSupported: true,
     });
     expect(promotedToColumn.showsColumn).toBe(true);
-    expect(promotedToColumn.sheetRouteKey).toBeNull();
+
+    // Rotate back to Portrait (or refold) -> the sheet is open again.
+    const backToPortrait = reconcileInspectorVisibility(promotedToColumn, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: false,
+    });
+    expect(backToPortrait.sheetRouteKey).toBe("Thread-1");
 
     // Explicit close clears both column preference and sheet route.
     const closed = closeInspectorVisibility(portraitSheet);

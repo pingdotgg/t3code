@@ -43,7 +43,6 @@ vi.mock(import("./office/WordDocument"), async () => {
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { type OfficeWorkerResult } from "./officePreviewProtocol";
 import { WORD_LIMITS } from "./officeArchive";
-import { previewFailureText } from "./previewFailureMessages";
 
 it.each([false])(
   "rejects excessive archive entries before JSZip (directories: %s)",
@@ -90,29 +89,16 @@ it("rejects oversized embedded images before decoding pixels and retains ordinar
   }
 });
 
-it.each(["paragraphs"])("bounds excessive Word %s before rendering DOM", async (scenario) => {
+it("bounds excessive Word paragraphs before rendering DOM", async () => {
   const { default: JSZip } = await import("jszip");
   const archive = new JSZip();
-  const body = ["paragraphs", "section after prefix", "oversized section"].includes(scenario)
-    ? "<w:p><w:r><w:t>x</w:t></w:r></w:p>".repeat(200_000)
-    : scenario === "runs"
-      ? `<w:p>${"<w:r><w:t>x</w:t></w:r>".repeat(50_001)}</w:p>`
-      : scenario === "tables"
-        ? "<w:tbl/>".repeat(2 * WORD_LIMITS.bodyElements)
-        : scenario === "XML bytes"
-          ? `<w:p><w:r><w:t>${"x".repeat(2 * 1024 * 1024)}</w:t></w:r></w:p>`
-          : "<w:p/>";
+  const body = "<w:p><w:r><w:t>x</w:t></w:r></w:p>".repeat(200_000);
   const section =
     '<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1440" w:left="1440" w:bottom="1440" w:right="1440"/></w:sectPr>';
   archive.file(
     "word/document.xml",
-    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}${scenario === "section after prefix" ? '<w:p xmlns:s="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:pPr><s:sectPr><s:pgSz s:w="11906" s:h="16838"/></s:sectPr></w:pPr></w:p>' : ""}${scenario === "oversized section" ? `<w:sectPr>${"<w:cols/>".repeat(2_001)}</w:sectPr>` : section}</w:body></w:document>`,
+    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}${section}</w:body></w:document>`,
   );
-  if (scenario === "auxiliary XML" || scenario === "renamed XML")
-    archive.file(
-      scenario === "renamed XML" ? "word/footnotes.dat" : "word/footnotes.xml",
-      `<w:footnotes>${"<w:p/>".repeat(WORD_LIMITS.auxiliaryMarkup + 1)}</w:footnotes>`,
-    );
   const file = await archive.generateAsync({ type: "blob", compression: "DEFLATE" });
   const src = URL.createObjectURL(file);
   try {
@@ -130,41 +116,23 @@ it.each(["paragraphs"])("bounds excessive Word %s before rendering DOM", async (
           .arrayBuffer()
           .then((bytes) => worker.postMessage({ type: "open", kind: "docx", bytes }, [bytes]));
       });
-      if (
-        scenario === "auxiliary XML" ||
-        scenario === "renamed XML" ||
-        scenario === "oversized section"
-      ) {
-        expect(result).toMatchObject({
-          type: "error",
-          code: expect.stringMatching(/^word-limited-/),
-        });
-      } else {
-        expect(result.type).toBe("docx");
-        if (result.type !== "docx") throw new Error("Expected a Word prefix");
-        expect(result.truncated).toBe(true);
-        const bounded = await JSZip.loadAsync(result.bytes);
-        const markup = await bounded.file("word/document.xml")!.async("string");
-        {
-          const xml = markup;
-          const document = new DOMParser().parseFromString(xml, "application/xml");
-          expect(document.querySelector("parsererror")).toBeNull();
-          const bodies = document.getElementsByTagNameNS("*", "body");
-          expect(bodies).toHaveLength(1);
-          const section = bodies[0]!.lastElementChild!;
-          expect(section.localName).toBe("sectPr");
-          const size = section.getElementsByTagNameNS("*", "pgSz")[0]!;
-          expect(size.getAttributeNS(section.namespaceURI, "w")).toBe(
-            scenario === "section after prefix" ? "11906" : "16838",
-          );
-          expect(size.getAttributeNS(section.namespaceURI, "orient")).toBe(
-            scenario === "section after prefix" ? null : "landscape",
-          );
-        }
-        expect(markup.length).toBeLessThan(body.length);
-        expect(markup.length).toBeLessThanOrEqual(WORD_LIMITS.bodyBytes);
-        expect(markup.match(/<(?![!?/])/g)!.length).toBeLessThanOrEqual(WORD_LIMITS.bodyTags);
-      }
+      expect(result.type).toBe("docx");
+      if (result.type !== "docx") throw new Error("Expected a Word prefix");
+      expect(result.truncated).toBe(true);
+      const bounded = await JSZip.loadAsync(result.bytes);
+      const markup = await bounded.file("word/document.xml")!.async("string");
+      const document = new DOMParser().parseFromString(markup, "application/xml");
+      expect(document.querySelector("parsererror")).toBeNull();
+      const bodies = document.getElementsByTagNameNS("*", "body");
+      expect(bodies).toHaveLength(1);
+      const kept = bodies[0]!.lastElementChild!;
+      expect(kept.localName).toBe("sectPr");
+      const size = kept.getElementsByTagNameNS("*", "pgSz")[0]!;
+      expect(size.getAttributeNS(kept.namespaceURI, "w")).toBe("16838");
+      expect(size.getAttributeNS(kept.namespaceURI, "orient")).toBe("landscape");
+      expect(markup.length).toBeLessThan(body.length);
+      expect(markup.length).toBeLessThanOrEqual(WORD_LIMITS.bodyBytes);
+      expect(markup.match(/<(?![!?/])/g)!.length).toBeLessThanOrEqual(WORD_LIMITS.bodyTags);
     } finally {
       worker.terminate();
     }
@@ -313,7 +281,7 @@ it.each(["ordinary parts", "python-docx package", "default template styles"])(
   },
 );
 
-it.each(["XFD200"])("bounds spreadsheet cells at %s before padding", async (ref) => {
+it("bounds spreadsheet cells at XFD200 before padding", async () => {
   const { default: JSZip } = await import("jszip");
   const archive = new JSZip();
   archive.file(
@@ -327,7 +295,7 @@ it.each(["XFD200"])("bounds spreadsheet cells at %s before padding", async (ref)
   );
   archive.file(
     "xl/custom.xml",
-    `<worksheet><dimension ref="A1:${ref}"/><sheetData><row r="1"><c r="A1"><v>7</v></c></row><row r="${ref.replace(/\D/g, "")}">${ref === "XFD300" ? `<c r="${ref}" s="1"/>` : `<c r="${ref}"><v>9</v></c>`}</row></sheetData></worksheet>`,
+    '<worksheet><dimension ref="A1:XFD200"/><sheetData><row r="1"><c r="A1"><v>7</v></c></row><row r="200"><c r="XFD200"><v>9</v></c></row></sheetData></worksheet>',
   );
   const bytes = await archive.generateAsync({ type: "arraybuffer" });
   const worker = new Worker(new URL("./officePreview.worker.ts", import.meta.url), {
@@ -342,24 +310,17 @@ it.each(["XFD200"])("bounds spreadsheet cells at %s before padding", async (ref)
       );
       worker.postMessage({ type: "open", kind: "xlsx", bytes }, [bytes]);
     });
-    if (ref === "AZ9999999" || ref === "XFD1048576") {
-      expect(result.type === "error" ? previewFailureText(result) : result.type).toContain(
-        ref === "AZ9999999" ? "invalid" : "preview limit",
-      );
-    } else {
-      expect(result.type).toBe("xlsx");
-      if (result.type !== "xlsx") throw new Error("Expected workbook values");
-      const bounded = await JSZip.loadAsync(result.bytes);
-      const sheet = new DOMParser().parseFromString(
-        await bounded.file("xl/custom.xml")!.async("string"),
-        "application/xml",
-      );
-      expect(sheet.querySelector('c[r="A1"] v')?.textContent).toBe("7");
-      expect(sheet.querySelectorAll("row").length).toBeLessThanOrEqual(500);
-      expect(result.truncated).toBe(ref === "XFD200" || ref === "XFD300");
-      if (ref === "AX500") expect(sheet.querySelector('c[r="AX500"] v')?.textContent).toBe("9");
-      else expect(sheet.querySelector('c[r="' + ref + '"]')).toBeNull();
-    }
+    expect(result.type).toBe("xlsx");
+    if (result.type !== "xlsx") throw new Error("Expected workbook values");
+    const bounded = await JSZip.loadAsync(result.bytes);
+    const sheet = new DOMParser().parseFromString(
+      await bounded.file("xl/custom.xml")!.async("string"),
+      "application/xml",
+    );
+    expect(sheet.querySelector('c[r="A1"] v')?.textContent).toBe("7");
+    expect(sheet.querySelectorAll("row").length).toBeLessThanOrEqual(500);
+    expect(result.truncated).toBe(true);
+    expect(sheet.querySelector('c[r="XFD200"]')).toBeNull();
   } finally {
     worker.terminate();
   }

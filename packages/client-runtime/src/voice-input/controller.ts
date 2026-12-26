@@ -110,11 +110,12 @@ export interface VoiceRecorder {
 
 export type VoiceRecordingHandler = (
   uri: string,
-  options: { readonly signal: AbortSignal },
+  options: { readonly signal: AbortSignal; readonly durationMillis?: number },
 ) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
@@ -203,17 +204,26 @@ export function resolveTranscriptCommit(
     return { kind: "empty" };
   }
 
-  const { text, selection } = current;
+  const { text } = current;
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
+  // A select-all is usually left over from copying the draft, not a request to replace it.
+  const coversDraft = ({ start, end }: VoiceDraftSnapshot["selection"]) =>
+    text.length > 0 && start === 0 && end === text.length;
+  const keepsDraft = unchanged && coversDraft(captured.selection);
+  // Leave the transcript with the caret after it, unless a native paste still targets the selection.
+  const selection =
+    keepsDraft && !edit && coversDraft(current.selection)
+      ? { start: text.length, end: text.length }
+      : current.selection;
   const end = unchanged
     ? captured.selection.end
     : Math.max(
         mapPosition(captured.text, text, captured.selection.end, false),
         mapPosition(captured.text, text, captured.selection.end, true),
       );
-  const start = unchanged ? captured.selection.start : end;
+  const start = unchanged && !keepsDraft ? captured.selection.start : end;
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
@@ -647,9 +657,18 @@ export class VoiceInputController {
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
+    let pendingRelease: Promise<void> | undefined;
     try {
+      let durationMillis: number | undefined;
+      if (this.recordingHandler && !alreadyStopped) {
+        // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
+        try {
+          durationMillis = this.dependencies.recordingDurationMillis?.();
+        } catch {}
+      }
       if (!alreadyStopped) await this.dependencies.recorder.stop();
-      await this.releaseAudioSession();
+      if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
+      else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -661,6 +680,7 @@ export class VoiceInputController {
           return;
         }
         const result = await this.recordingHandler(recordingUri, {
+          ...(durationMillis === undefined ? {} : { durationMillis }),
           signal: this.transcriptionAbortController.signal,
         });
         if (!this.isCurrent(operationToken)) return;
@@ -681,9 +701,12 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
+      // A live start that resolved without text leaves the recorded file as the only source.
+      let fromFile = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
+        fromFile = live?.text == null && !transcription.streaming;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
@@ -696,8 +719,7 @@ export class VoiceInputController {
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
-            !this.liveTranscription &&
-            !transcription.streaming &&
+            fromFile &&
             recordingUri
           ) {
             this.retryRecording = {
@@ -786,7 +808,7 @@ export class VoiceInputController {
       }
     } finally {
       this.finishing = false;
-      await this.releaseResources();
+      await this.releaseResources(pendingRelease);
     }
   }
 
@@ -797,8 +819,9 @@ export class VoiceInputController {
     await this.releaseResources();
   }
 
-  private async releaseResources(): Promise<void> {
+  private async releaseResources(pendingRelease?: Promise<void>): Promise<void> {
     if (this.sessionToken) this.sessionToken.abandoned = true;
+    if (pendingRelease) await pendingRelease;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);

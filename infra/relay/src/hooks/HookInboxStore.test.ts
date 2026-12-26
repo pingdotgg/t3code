@@ -3,6 +3,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as HookInboxStore from "./HookInboxStore.ts";
 
@@ -102,6 +103,28 @@ describe("HookInboxStore", () => {
         expect(yield* HookInboxStore.hold(yield* hook("one-too-many"), BASE_URL)).toBeNull();
         const other = yield* hook("other", { rawHookId: "hook-2", hookKey: "hook-2" });
         expect(yield* HookInboxStore.hold(other, BASE_URL)).not.toBeNull();
+      }),
+    ),
+  );
+
+  it.effect("caps total bytes, counting requests held before the running totals existed", () =>
+    withInbox(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const half = new Uint8Array(HookInboxStore.HOOK_INBOX_MAX_BYTES / 2);
+        const big = (id: string) => hook(id, { rawHookId: id, hookKey: id, body: half });
+        expect(yield* HookInboxStore.hold(yield* big("a"), BASE_URL)).not.toBeNull();
+        yield* sql`DROP TRIGGER held_hooks_totals_insert`;
+        yield* sql`DROP TRIGGER held_hooks_totals_delete`;
+        yield* sql`DROP TABLE held_hooks_totals`;
+        yield* HookInboxStore.migrate;
+
+        expect(yield* HookInboxStore.hold(yield* big("b"), BASE_URL)).not.toBeNull();
+        expect(
+          yield* HookInboxStore.hold(yield* hook("c", { rawHookId: "c", hookKey: "c" }), BASE_URL),
+        ).toBeNull();
+        expect(yield* HookInboxStore.deliverDue(deliverer(() => "delivered").send)).toBeNull();
+        expect(yield* HookInboxStore.hold(yield* big("d"), BASE_URL)).not.toBeNull();
       }),
     ),
   );

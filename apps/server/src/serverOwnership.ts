@@ -3,9 +3,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
+import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +34,7 @@ import {
   legacyOwnerStartTimeCommand,
 } from "./legacyServerOwner.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import { lockOwnerMachine } from "./serverOwnerMachine.ts";
 import {
   clearPersistedServerRuntimeState,
   isProcessAlive,
@@ -272,6 +274,16 @@ export const isServerOwnershipHeld = (statePath: string): boolean => {
   }
 };
 
+/** Whether a server other than the one on `stateDir` runs on `baseDir`; mirrors the state directories `deriveServerPaths` picks. */
+export const isOtherServerOnBaseDir = (baseDir: string, stateDir: string): boolean =>
+  ["userdata", "dev"].some((name) => {
+    const candidate = NodePath.resolve(baseDir, name);
+    return (
+      candidate !== NodePath.resolve(stateDir) &&
+      isServerOwnershipHeld(NodePath.join(candidate, "server-runtime.json"))
+    );
+  });
+
 /** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,
@@ -280,6 +292,22 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
     Effect.sync(() => db.close()),
   );
 });
+
+/** Name this machine as the owner's until the scope closes. Only a server does: a command holds the home briefly. */
+export const claimServerOwnerMachine = Effect.fn("claimServerOwnerMachine")(function* (
+  statePath: string,
+) {
+  const hostname = yield* HostProcess.Hostname;
+  yield* Effect.acquireRelease(
+    Effect.sync(() => lockOwnerMachine(NodePath.dirname(statePath), hostname)),
+    (lock) => Effect.sync(() => lock?.close()),
+  );
+});
+
+export class ServerOwnership extends Context.Service<
+  ServerOwnership,
+  Effect.Success<ReturnType<typeof acquireServerOwnership>>
+>()("t3/serverOwnership") {}
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (

@@ -4,14 +4,18 @@ import {
   RelayConnectionTarget,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingRule } from "@t3tools/contracts/keybindings";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_KEYBINDINGS,
   DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -330,6 +334,27 @@ it("clears relay tracing permission when the primary session ends", () => {
   registry.set(sessionConfig, config([], false));
 
   expect(answers).toEqual([true, null, false]);
+});
+
+it("resumes relay tracing when the session's server goes from Off to Minimal", () => {
+  const off = config([], false);
+  using _session = vi
+    .spyOn(environmentSession, "initialConfigValueAtom")
+    .mockReturnValue(Atom.make<ServerConfig | null>(off));
+  const liveConfig = Atom.make<ServerConfig | null>(off);
+  using _live = vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(liveConfig);
+  const registry = AtomRegistry.make({ initialValues: [[primaryEnvironmentIdAtom, PRIMARY]] });
+  registries.push(registry);
+  const answers: Array<boolean | null> = [];
+  registry.subscribe(primaryRelayTracingAllowedAtom, (answer) => answers.push(answer), {
+    immediate: true,
+  });
+
+  // The server's status push allows tracing, and a later opt-out withdraws it again.
+  registry.set(liveConfig, config([], true));
+  registry.set(liveConfig, config([], false));
+
+  expect(answers).toEqual([false, true, false]);
 });
 
 describe("web server config subscription options", () => {

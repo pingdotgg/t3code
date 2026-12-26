@@ -66,6 +66,9 @@ export async function httpByteSource(
       headers: { Range: range },
       cache: "no-store",
       signal: requestSignal ?? null,
+    }).catch(() => {
+      requestSignal?.throwIfAborted();
+      throw new PreviewError({ code: "document-unavailable" });
     });
     if (response.status === 413) throw new PreviewError({ code: "document-too-large" });
     if (!response.ok) throw new PreviewError({ code: "document-unavailable" });
@@ -331,9 +334,7 @@ class PartitionReader {
     if (offset < 0 || length < 0 || offset + length > this.size) throw damaged();
     const output = new Uint8Array(length);
     const end = offset + length;
-    const chunks = this.partition.chunks.filter(
-      (chunk) => chunk.start < end && chunk.start + chunk.length > offset,
-    );
+    const chunks = this.overlappingChunks(offset, end);
     // Hold this read's chunks: loading the rest may evict cached ones before the copy.
     const held = new Map<Chunk, Uint8Array<ArrayBuffer>>();
     for (const chunk of chunks) {
@@ -353,6 +354,22 @@ class PartitionReader {
       if (bytes) output.set(bytes.subarray(from - chunk.start, to - chunk.start), from - offset);
     }
     return output;
+  }
+
+  private overlappingChunks(offset: number, end: number): Chunk[] {
+    // parseBlockTable sorts chunks by start and rejects overlaps and zero-length runs.
+    const allChunks = this.partition.chunks;
+    let low = 0;
+    let high = allChunks.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const chunk = allChunks[mid]!;
+      if (chunk.start + chunk.length <= offset) low = mid + 1;
+      else high = mid;
+    }
+    let stop = low;
+    while (stop < allChunks.length && allChunks[stop]!.start < end) stop++;
+    return allChunks.slice(low, stop);
   }
 
   private async load(

@@ -8,18 +8,20 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-  type ThreadGroup,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2Run,
+  type ThreadGroup,
   withMessageSenderNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { OrchestratorMcpThreadListResult } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeSubagentChildThread } from "@t3tools/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
@@ -30,7 +32,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -238,12 +241,13 @@ const call = (
     Effect.provideService(McpSchema.McpServerClient, mcpClient),
   );
 
-const failureCode = (result: McpSchema.CallToolResult) => {
+const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text"
-    ? (JSON.parse(text.text) as { code: string }).code
+    ? (JSON.parse(text.text) as { code: string; message: string })
     : undefined;
 };
+const failureCode = (result: McpSchema.CallToolResult) => failureOf(result)?.code;
 
 const launch = (
   scope: McpInvocationContext.McpInvocationScope,
@@ -284,6 +288,48 @@ const usersOwnThread = Effect.gen(function* () {
 });
 
 it.layer(makeTestLayer())("work a link starts", (it) => {
+  it.effect("finds only the caller's accepted launch without starting or replaying work", () =>
+    Effect.gen(function* () {
+      const events = yield* EventStore.EventStoreV2;
+      const clientRequestId = "lost-reply";
+      const lookup = (scope: McpInvocationContext.McpInvocationScope) =>
+        call(scope, "t3_thread_list", { projectId, clientRequestId }).pipe(
+          Effect.map((result) => {
+            assert.isFalse(result.isError, JSON.stringify(result.content));
+            return (result.structuredContent as OrchestratorMcpThreadListResult).threads.map(
+              (thread) => thread.threadId,
+            );
+          }),
+        );
+      const before = yield* events.latestApplicationSequence;
+      assert.deepEqual(yield* lookup(laptop), []);
+      assert.equal(yield* events.latestApplicationSequence, before);
+
+      const id = yield* launch(laptop, "Lost reply", { clientRequestId });
+      yield* launch(laptop, "Lost reply", { clientRequestId: "another" });
+      const accepted = yield* events.latestApplicationSequence;
+      assert.deepEqual(yield* lookup(desk), []);
+      assert.deepEqual(yield* lookup(laptop), [id]);
+      assert.equal(yield* events.latestApplicationSequence, accepted);
+
+      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete:lost-reply"),
+        threadId: id,
+      });
+      assert.deepEqual(yield* lookup(laptop), []);
+
+      const missing = (threadId: string) =>
+        call(laptop, "t3_thread_read", { threadId }).pipe(
+          Effect.map((result) => failureOf(result)?.message),
+        );
+      assert.equal(yield* missing(id), `Thread ${id} was not found.`);
+      // Handoff sources of every version match this exact text to release a move that never landed.
+      const imported = "thread:import:0123456789abcdef0123456789abcdef";
+      assert.equal(yield* missing(imported), `Thread ${imported} is no longer available.`);
+    }),
+  );
+
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -371,7 +417,11 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         message: "Do the work.",
       });
       const threads = yield* ThreadManagement.ThreadManagementService;
-      const [first] = (yield* threads.getThreadProjection(task)).messages;
+      const delegated = yield* threads.getThreadProjection(task);
+      assert.isUndefined(delegated.thread.launchedFrom);
+      const launched = yield* launch(delegating, "Launched on its own");
+      assert.deepEqual((yield* threads.getThreadProjection(launched)).thread.launchedFrom, sender);
+      const [first] = delegated.messages;
       assert.isDefined(first);
       assert.equal(
         withMessageSenderNote(first!, first!.text),
@@ -815,7 +865,13 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         },
       });
 
-      const answered = yield* call(trusted, "t3_pending_request", {
+      const sender = {
+        environmentId: EnvironmentId.make("environment-laptop"),
+        threadId: ThreadId.make("thread:laptop-asker"),
+        title: "Laptop asker",
+      };
+      const answering = { ...trusted, client: { ...trusted.client!, senderThread: sender } };
+      const answered = yield* call(answering, "t3_pending_request", {
         action: "respond",
         threadId,
         requestId,
@@ -823,9 +879,10 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       });
       assert.equal(answered.isError, false, JSON.stringify(answered.content));
 
-      const reply = (yield* projections.getThreadProjection(threadId)).messages.find(
-        (message) => message.role === "user",
-      );
+      const { messages, turnItems } = yield* projections.getThreadProjection(threadId);
+      const question = turnItems.find((item) => item.type === "user_input_request");
+      assert.deepEqual(question?.answeredBy, sender);
+      const reply = messages.find((message) => message.role === "user");
       assert.equal(reply?.text, "Which colour?\nGreen");
       assert.equal(reply?.createdBy, "agent");
       assert.equal(reply?.creationSource, "mcp");

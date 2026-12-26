@@ -1,7 +1,7 @@
 import {
   PULL_REQUEST_CHANGE_BATCH_LIMIT,
   type PullRequestLabelCandidate,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 
 /** Picks that differ from the host, keyed by candidate. Nothing is sent until the picker closes. */

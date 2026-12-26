@@ -255,6 +255,13 @@ private struct AgentActivityMediumBanner: View {
   let monochrome: Bool
   let isLuminanceReduced: Bool
 
+  private var backgroundTint: Color? {
+    if #available(iOS 26.0, iOSApplicationExtension 26.0, *) {
+      return .clear
+    }
+    return nil
+  }
+
   var body: some View {
     let headerColor = model.headerTint(
       for: colorScheme,
@@ -295,6 +302,7 @@ private struct AgentActivityMediumBanner: View {
       }
     }
     .padding(14)
+    .activityBackgroundTint(backgroundTint)
     .widgetURL(model.deepLinkURL)
   }
 }
@@ -346,6 +354,21 @@ private struct AgentActivitySmallBanner: View {
   }
 }
 
+/// widgetURL covers the whole card, so each row links to its own thread.
+struct AgentActivityRowLink<Content: View>: View {
+  let row: AgentActivityRow
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    if let url = WidgetAppGroup.deepLinkURL(from: row.deepLink) {
+      Link(destination: url) { content }
+        .buttonStyle(.plain)
+    } else {
+      content
+    }
+  }
+}
+
 private struct AgentActivityCompactRow: View {
   let row: AgentActivityRow
   let colorScheme: ColorScheme
@@ -353,27 +376,29 @@ private struct AgentActivityCompactRow: View {
   let isLuminanceReduced: Bool
 
   var body: some View {
-    HStack(spacing: 7) {
-      Text(row.threadTitle)
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(.primary)
-        .lineLimit(1)
-      Text(row.projectTitle)
-        .font(.system(size: 11))
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-      Spacer(minLength: 8)
-      Text(row.status)
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(
-          AgentPhaseStyle.color(
-            row.phase,
-            colorScheme: colorScheme,
-            monochrome: monochrome,
-            isLuminanceReduced: isLuminanceReduced
+    AgentActivityRowLink(row: row) {
+      HStack(spacing: 7) {
+        Text(row.threadTitle)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+        Text(row.projectTitle)
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+        Spacer(minLength: 8)
+        Text(row.status)
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(
+            AgentPhaseStyle.color(
+              row.phase,
+              colorScheme: colorScheme,
+              monochrome: monochrome,
+              isLuminanceReduced: isLuminanceReduced
+            )
           )
-        )
-        .layoutPriority(1)
+          .layoutPriority(1)
+      }
     }
   }
 }

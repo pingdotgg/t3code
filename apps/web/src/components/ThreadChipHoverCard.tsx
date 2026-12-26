@@ -1,11 +1,13 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import * as Atom from "effect/reactivity/Atom";
 import { CircleAlertIcon, GitBranchIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useQuietThreadShell, type useProject } from "~/state/entities";
-import { useEnvironmentProviders } from "~/state/environments";
+import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom } from "~/state/server";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -16,6 +18,10 @@ import { MiddleTruncate } from "./ui/middle-truncate";
 
 type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 
+const EMPTY_PROVIDERS_ATOM = Atom.make(EMPTY_SERVER_PROVIDERS).pipe(
+  Atom.withLabel("web-thread-chip-hover-card-empty-providers"),
+);
+
 export function ThreadChipHoverCard(props: {
   threadRef: ScopedThreadRef;
   title: string;
@@ -25,18 +31,19 @@ export function ThreadChipHoverCard(props: {
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(props.threadRef);
-  const providers = useEnvironmentProviders();
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,
   );
   const instanceId = shell
     ? (shell.runtime?.providerInstanceId ?? shell.modelSelection.instanceId)
     : null;
-  const provider =
+  const provider = useAtomValue(
     shell && instanceId
-      ? (providers.get(shell.environmentId)?.find((entry) => entry.instanceId === instanceId) ??
-        null)
-      : null;
+      ? providersIgnoringCheckedAtAtom(shell.environmentId)
+      : EMPTY_PROVIDERS_ATOM,
+    (providers) =>
+      instanceId ? (providers.find((entry) => entry.instanceId === instanceId) ?? null) : null,
+  );
   const model = shell
     ? provider?.models.find((entry) => entry.slug === shell.modelSelection.model)
     : undefined;
@@ -47,7 +54,9 @@ export function ThreadChipHoverCard(props: {
     <ThreadHoverCard
       title={props.title}
       footer={
-        supportsMultiplePullRequests && shell && shell.pullRequests.length > 0 ? (
+        supportsMultiplePullRequests &&
+        shell &&
+        shell.pullRequests.some((link) => link.source !== "stack-dismissed") ? (
           <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
             <ThreadPullRequestsMiniList
               environmentId={shell.environmentId}

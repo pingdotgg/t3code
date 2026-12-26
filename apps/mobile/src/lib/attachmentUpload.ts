@@ -8,16 +8,14 @@ import {
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg } from "gt-react-native";
 import { translatableDetail, translatableError } from "@t3tools/client-runtime/errors";
-import type {
-  ChatFileAttachment,
-  ChatImageAttachment,
-  EnvironmentId,
-  UploadChatImageAttachment,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
+  type UploadChatImageAttachment,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -432,17 +430,20 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     try: () => requireUploadAccess(environmentId),
     catch: attachmentUploadError,
   });
-  const uploadedAttachments: UploadedMobileAttachment[] = [];
-  const pendingAttachmentIds: string[] = [];
-  for (const attachment of input.attachments) {
-    if (attachment.type === "image" && !input.supportsImageUploads) {
-      uploadedAttachments.push(...(yield* inlineImages([attachment])));
-      continue;
-    }
-    const uploadedId = yield* input.uploadAttachment(attachment);
-    pendingAttachmentIds.push(uploadedId);
-    uploadedAttachments.push(uploadedReference(attachment, uploadedId));
-  }
+  const upload = (
+    attachment: DraftComposerAttachment,
+  ): Effect.Effect<ReadonlyArray<UploadedMobileAttachment>, AttachmentUploadError> =>
+    attachment.type === "image" && !input.supportsImageUploads
+      ? inlineImages([attachment])
+      : Effect.map(input.uploadAttachment(attachment), (id) => [uploadedReference(attachment, id)]);
+  // Joined all at once: an upload that ends while the send waits for another one is let go, and
+  // a send that joined it only then would send its bytes again.
+  const uploadedAttachments = (yield* Effect.forEach(input.attachments, upload, {
+    concurrency: "unbounded",
+  })).flat();
+  const pendingAttachmentIds = uploadedAttachments.flatMap((uploaded) =>
+    "dataUrl" in uploaded ? [] : [uploaded.id],
+  );
 
   const draftAttachments = withUploadedMobileAttachmentReferences({
     environmentId,

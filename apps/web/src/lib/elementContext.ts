@@ -3,10 +3,12 @@ import {
   COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
   COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
-  type PickedElementPayload,
-  type PickedElementStackFrame,
-  type PreviewAnnotationPayload,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/composerContext";
+import type {
+  PickedElementPayload,
+  PickedElementStackFrame,
+  PreviewAnnotationPayload,
+} from "@t3tools/contracts/ipc";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
 const ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT = 4000;

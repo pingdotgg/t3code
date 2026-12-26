@@ -2,6 +2,11 @@ import * as Schema from "effect/Schema";
 
 const decodeString = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 
+const HORIZONTAL_WHITESPACE_RE = /[\t \r\uFEFF\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+/y;
+const LINE_CONTINUATION_RE = /\\[\t \r\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]*\n/y;
+const RAW_STRING_PREFIX_RE = /r(#{0,32})"/y;
+const BARE_TOKEN_RE = /(?:[^\s{};="()/]|\/(?![/*-]))+/y;
+
 type Token = { value: string; start: number; end: number; quoted: boolean };
 export type KdlNode = {
   name: string;
@@ -17,62 +22,95 @@ export function readKdlNodes(source: string): KdlNode[] {
   const tokens: Token[] = [];
   const comments: Token[] = [];
   let offset = 0;
+  const length = source.length;
   const invalid = () =>
     new Error("Couldn't read this Niri config. Use Advanced to configure it manually.");
-  while (offset < source.length) {
+  while (offset < length) {
     const start = offset;
-    const rest = source.slice(offset);
-    if (/^[\t \r\uFEFF\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/.test(rest)) {
+    const ch = source.charCodeAt(offset);
+    if (ch === 32 || ch === 9 || ch === 13) {
       offset++;
-      continue;
-    }
-    if (rest.startsWith("//")) {
-      const end = source.indexOf("\n", offset);
-      offset = end < 0 ? source.length : end;
-      continue;
-    }
-    if (rest.startsWith("/*")) {
-      offset += 2;
-      let depth = 1;
-      while (depth && offset < source.length) {
-        if (source.startsWith("/*", offset)) {
-          depth++;
-          offset += 2;
-        } else if (source.startsWith("*/", offset)) {
-          depth--;
-          offset += 2;
-        } else offset++;
+      while (offset < length) {
+        const next = source.charCodeAt(offset);
+        if (next === 32 || next === 9 || next === 13) offset++;
+        else break;
       }
-      if (depth) throw invalid();
-      comments.push({ value: source.slice(start, offset), start, end: offset, quoted: false });
       continue;
     }
-    const continuation = /^\\[\t \r\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]*\n/.exec(rest);
-    if (continuation) {
-      offset += continuation[0].length;
-      continue;
+    if (ch >= 128) {
+      HORIZONTAL_WHITESPACE_RE.lastIndex = offset;
+      if (HORIZONTAL_WHITESPACE_RE.test(source)) {
+        offset = HORIZONTAL_WHITESPACE_RE.lastIndex;
+        continue;
+      }
     }
-    const raw = /^r(#{0,32})"/.exec(rest);
-    if (raw) {
-      const terminator = `"${raw[1]}`;
-      const end = source.indexOf(terminator, offset + raw[0].length);
-      if (end < 0) throw invalid();
-      offset = end + terminator.length;
-      tokens.push({
-        value: source.slice(start + raw[0].length, end),
-        start,
-        end: offset,
-        quoted: true,
-      });
-      continue;
+    if (ch === 47) {
+      const next = source.charCodeAt(offset + 1);
+      if (next === 47) {
+        const end = source.indexOf("\n", offset);
+        offset = end < 0 ? length : end;
+        continue;
+      }
+      if (next === 42) {
+        offset += 2;
+        let depth = 1;
+        while (depth && offset < length) {
+          const code = source.charCodeAt(offset);
+          if (code === 47 && source.charCodeAt(offset + 1) === 42) {
+            depth++;
+            offset += 2;
+          } else if (code === 42 && source.charCodeAt(offset + 1) === 47) {
+            depth--;
+            offset += 2;
+          } else offset++;
+        }
+        if (depth) throw invalid();
+        comments.push({ value: source.slice(start, offset), start, end: offset, quoted: false });
+        continue;
+      }
+      if (next === 45) {
+        offset += 2;
+        tokens.push({ value: "/-", start, end: offset, quoted: false });
+        continue;
+      }
     }
-    if (rest[0] === '"') {
+    if (ch === 92) {
+      LINE_CONTINUATION_RE.lastIndex = offset;
+      if (LINE_CONTINUATION_RE.test(source)) {
+        offset = LINE_CONTINUATION_RE.lastIndex;
+        continue;
+      }
+    }
+    if (ch === 114) {
+      const next = source.charCodeAt(offset + 1);
+      if (next === 34 || next === 35) {
+        RAW_STRING_PREFIX_RE.lastIndex = offset;
+        const raw = RAW_STRING_PREFIX_RE.exec(source);
+        if (raw) {
+          const contentStart = RAW_STRING_PREFIX_RE.lastIndex;
+          const terminator = `"${raw[1]}`;
+          const end = source.indexOf(terminator, contentStart);
+          if (end < 0) throw invalid();
+          offset = end + terminator.length;
+          tokens.push({
+            value: source.slice(contentStart, end),
+            start,
+            end: offset,
+            quoted: true,
+          });
+          continue;
+        }
+      }
+    }
+    if (ch === 34) {
       offset++;
-      while (offset < source.length && source[offset] !== '"') {
-        if (source[offset] === "\\") offset++;
+      while (offset < length) {
+        const code = source.charCodeAt(offset);
+        if (code === 34) break;
+        if (code === 92) offset++;
         offset++;
       }
-      if (offset === source.length) throw invalid();
+      if (offset >= length) throw invalid();
       offset++;
       // KDL's unicode escapes differ from JSON; names needing those stay on the manual path.
       let value: string;
@@ -84,15 +122,14 @@ export function readKdlNodes(source: string): KdlNode[] {
       tokens.push({ value, start, end: offset, quoted: true });
       continue;
     }
-    if (rest.startsWith("/-")) offset += 2;
-    else if ("{};\n=()".includes(rest[0]!)) offset++;
-    else {
-      while (offset < source.length && !/[\s{};="()]/.test(source[offset]!)) {
-        if (["//", "/*", "/-"].some((prefix) => source.startsWith(prefix, offset))) break;
-        offset++;
-      }
+    if (ch === 123 || ch === 125 || ch === 59 || ch === 10 || ch === 61 || ch === 40 || ch === 41) {
+      offset++;
+      tokens.push({ value: source[start]!, start, end: offset, quoted: false });
+      continue;
     }
-    if (offset === start) throw invalid();
+    BARE_TOKEN_RE.lastIndex = offset;
+    if (!BARE_TOKEN_RE.test(source)) throw invalid();
+    offset = BARE_TOKEN_RE.lastIndex;
     tokens.push({ value: source.slice(start, offset), start, end: offset, quoted: false });
   }
   let cursor = 0;

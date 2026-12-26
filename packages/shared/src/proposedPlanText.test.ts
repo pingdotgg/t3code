@@ -21,6 +21,11 @@ it("strips the displayed plan title and summary after leading blank lines", () =
   const markdown = "\r\n# My Plan\r\n\r\n## Summary\r\n\r\nBody text";
   expect(proposedPlanTitle(markdown)).toBe("My Plan");
   expect(stripDisplayedPlanMarkdown(markdown)).toBe("Body text");
+  expect(stripDisplayedPlanMarkdown("\n# Plan\n\nSummary\n---\n\nBody")).toBe("Body");
+  expect(proposedPlanTitle("# [web][&amp;] Fix\n\nBody")).toBe("[web][&] Fix");
+  const bracketedRef = "# [web][&amp;] Fix\n\n[&amp;]: https://example.com";
+  expect(proposedPlanTitle(bracketedRef)).toBe("[web][&amp;] Fix");
+  expect(stripDisplayedPlanMarkdown(bracketedRef)).toBe("[&amp;]: https://example.com");
 });
 
 it("decodes Markdown escapes and character references in the title", () => {
@@ -28,4 +33,15 @@ it("decodes Markdown escapes and character references in the title", () => {
     "Fix *.ts & `a\\*b` in **R&D**",
   );
   expect(proposedPlanTitle("# &#32;")).toBeNull();
+});
+
+it("strips every complete HTML comment on a leading line before the title", () => {
+  for (const [plan, displayed] of [
+    ["<!-- a --> <!-- b -->\n# Title\nBody", "Body"],
+    ["<!-- a\nb --><!-- c -->\n# Title\nBody", "Body"],
+    ["<!-- a --> <!-- b --> note\n# Title\nBody", "<!-- a --> <!-- b --> note\n\nBody"],
+    ["<!-- a --> <!-- b\n# Title\nBody\nA-->B", "<!-- a --> <!-- b\n\nBody\nA-->B"],
+  ] as const) {
+    expect(stripDisplayedPlanMarkdown(plan)).toBe(displayed);
+  }
 });

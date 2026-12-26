@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type RepositoryIdentity,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -176,6 +173,15 @@ describe("parseNewThreadLink", () => {
     }
   });
 
+  it("gives the address Git can clone for a Bitbucket Data Center pull request", () => {
+    const link = parse({
+      pr: "https://bitbucket.example.test/projects/WEB/repos/shop/pull-requests/42",
+    });
+    expect(
+      link.ok && link.value.kind === "pull-request" && link.value.pullRequest.repository.url,
+    ).toBe("https://bitbucket.example.test/scm/WEB/shop.git");
+  });
+
   it("refuses repositories and pull requests it cannot read", () => {
     for (const repo of ["../etc", "https://example.test/a/b", "file:///etc/passwd", "a"]) {
       expect(parse({ prompt: "x", repo }).ok).toBe(false);
@@ -184,11 +190,13 @@ describe("parseNewThreadLink", () => {
     for (const repo of [
       "https://github.com/a/b/issues/9",
       "https://gitlab.com/group/project/-/issues/9",
+      "https://gitlab.com/groups/gitlab-org",
       "https://github.com/a/b/c",
       "https://bitbucket.org/ws/web/downloads",
       "https://source.tanstack.com/@TanStack/router/settings",
       "https://git.cafe/owner/repo/settings",
       "https://git.cafe/owner/repo/commit/0123456",
+      "https://git.cafe/owner/repo/commit/0123456/files",
       "https://source.tanstack.com/@TanStack/router.private",
       "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
       "https://bitbucket.example.test/scm/proj/web.git",

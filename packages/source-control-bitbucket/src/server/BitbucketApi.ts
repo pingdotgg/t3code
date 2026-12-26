@@ -7,23 +7,29 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import type { Scope } from "effect/Scope";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import {
   GitRefName,
   NonNegativeInt,
-  requireSettingsSecretLiteral,
-  SettingsSecretUnresolvedError,
-  SourceControlProviderKind,
   TrimmedNonEmptyString,
   trimAsciiWhitespace,
-  type ServerSettings,
+} from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  requireSettingsSecretLiteral,
+  SettingsSecretUnresolvedError,
+} from "@t3tools/contracts/settingsSecretValue";
+import {
+  SourceControlProviderKind,
   type SourceControlProviderAuth,
   type SourceControlProviderInfo,
   type SourceControlRepositoryCloneUrls,
   type SourceControlRepositoryVisibility,
-} from "@t3tools/contracts";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+} from "@t3tools/contracts/sourceControl";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { sanitizeBranchFragment } from "@t3tools/shared/git";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
@@ -157,6 +163,7 @@ export class BitbucketResponseError extends Schema.TaggedError<BitbucketResponse
     responseBodyLength: NonNegativeInt,
     retryAt: Schema.optional(Schema.Number),
     userFacingDetail: Schema.optional(Schema.String),
+    credentialed: Schema.optional(Schema.Boolean),
   },
 ) {
   get detail(): string {
@@ -536,12 +543,11 @@ function defaultChangeRequestTargetBranch(input: {
     return repositoryMainBranch;
   }
 
-  const developmentBranch = trimAsciiWhitespace(development.branch?.name ?? development.name ?? "");
-  if (developmentBranch.length === 0 || developmentBranch === "null") {
-    return repositoryMainBranch;
-  }
+  const concreteBranch = trimAsciiWhitespace(development.branch?.name ?? "");
+  if (concreteBranch.length > 0) return concreteBranch;
 
-  return developmentBranch;
+  const fallbackName = trimAsciiWhitespace(development.name ?? "");
+  return fallbackName.length === 0 || fallbackName === "null" ? repositoryMainBranch : fallbackName;
 }
 
 function shouldPreferSshRemote(originRemoteUrl: string | null): boolean {
@@ -691,6 +697,7 @@ const responseError = Effect.fn("BitbucketApi.responseError")(function* (
     status: response.status,
     responseBodyLength: collected.text.length,
     retryAt,
+    credentialed,
   });
 });
 
@@ -1025,7 +1032,7 @@ export const make = Effect.gen(function* () {
       readonly redirects: number;
     },
     credential: BitbucketCredential | null,
-  ): Effect.Effect<HttpClientResponse.HttpClientResponse, BitbucketApiError, Scope> => {
+  ): Effect.Effect<HttpClientResponse.HttpClientResponse, BitbucketApiError, Scope.Scope> => {
     const url = trustedUrl(input.url);
     if (url === null) {
       return Effect.fail(

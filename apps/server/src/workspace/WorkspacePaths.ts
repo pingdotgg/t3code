@@ -1,13 +1,25 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as CliError from "effect/cli/CliError";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
+
+/**
+ * A `stat` failure that leaves nothing to work in: the folder is gone, or its drive is. Windows
+ * reports a disconnected mapped drive as UNKNOWN or a socket error, which Effect tags `Unknown`.
+ */
+export const isUnreachableFolder = (error: PlatformError.PlatformError) =>
+  error.reason._tag === "NotFound" || error.reason._tag === "Unknown";
 
 export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRootNotExistsError>()(
   "WorkspaceRootNotExistsError",
@@ -18,6 +30,10 @@ export class WorkspaceRootNotExistsError extends Schema.TaggedError<WorkspaceRoo
 ) {
   override get message(): string {
     return `Workspace root does not exist: ${this.normalizedWorkspaceRoot}`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -57,6 +73,10 @@ export class WorkspaceRootNotDirectoryError extends Schema.TaggedError<Workspace
 ) {
   override get message(): string {
     return `Workspace root is not a directory: ${this.normalizedWorkspaceRoot}`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -103,6 +123,48 @@ export class WorkspacePaths extends Context.Service<
     >;
   }
 >()("t3/workspace/WorkspacePaths") {}
+
+const PROJECT_FILE_TIMEOUT_MS = 10_000;
+// A started file call can't be cancelled: in a folder macOS blocks it holds one of libuv's 4 threads.
+// So one runs at a time and keeps the permit until it returns, also after its caller gave up. The
+// limit counts from when a call gets the permit: slow calls queue, all fail while one is overdue.
+// WorkspaceFolders limits its scans apart from this, because turns wait for those.
+const projectFilePermit = Semaphore.makeUnsafe(1);
+let projectFileCallStartedAt: number | undefined;
+export const projectFileProbe = Effect.fnUntraced(function* <A, E, R>(
+  call: Effect.Effect<A, E, R>,
+) {
+  const timedOut = PlatformError.systemError({
+    _tag: "TimedOut",
+    module: "FileSystem",
+    method: "projectFileProbe",
+  });
+  const overdue = Effect.gen(function* () {
+    while (true) {
+      const now = yield* Clock.currentTimeMillis;
+      const remaining = (projectFileCallStartedAt ?? now) + PROJECT_FILE_TIMEOUT_MS - now;
+      if (remaining <= 0) return yield* timedOut;
+      yield* Effect.sleep(remaining);
+    }
+  });
+  const held = Effect.gen(function* () {
+    projectFileCallStartedAt = yield* Clock.currentTimeMillis;
+    return yield* call;
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        projectFileCallStartedAt = undefined;
+      }),
+    ),
+    Effect.uninterruptible,
+    projectFilePermit.withPermit,
+  );
+  return yield* Effect.acquireUseRelease(
+    Effect.forkDetach(held),
+    (fiber) => Effect.raceFirst(Fiber.join(fiber), overdue),
+    (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
+  );
+});
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;

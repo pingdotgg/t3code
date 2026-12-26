@@ -138,30 +138,31 @@ private constructor(
         }
         val count = renderer.pageCount
         val targetWidth = max(AndroidHost.context.resources.displayMetrics.widthPixels, 720)
-        val pages = ArrayList<Bitmap>(min(count, 80))
         val limit = min(count, 80)
+        val firstPage = if (startPage in 1..limit) startPage else 1
+        val gap = (8 * scrollView.resources.displayMetrics.density).toInt()
+        var shown = false
+        val show = {
+          shown = true
+          onLoadEndListener?.callAndForget(count.toDouble())
+        }
+        if (limit == 0) mainHandler.post { if (loadGeneration == gen) show() }
         for (i in 0 until limit) {
-          if (loadGeneration != gen) {
-            pages.forEach { it.recycle() }
-            return@execute
-          }
-          renderer.openPage(i).use { page ->
+          if (loadGeneration != gen) return@execute
+          val bitmap = renderer.openPage(i).use { page ->
             val scale = targetWidth.toFloat() / max(page.width, 1).toFloat()
             val height = max((page.height * scale).toInt(), 1)
             val bitmap = Bitmap.createBitmap(targetWidth, height, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(Color.WHITE)
             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            pages.add(bitmap)
+            bitmap
           }
-        }
-        mainHandler.post {
-          if (loadGeneration != gen) {
-            pages.forEach { it.recycle() }
-            return@post
-          }
-          container.removeAllViews()
-          val gap = (8 * scrollView.resources.displayMetrics.density).toInt()
-          pages.forEachIndexed { idx, bitmap ->
+          mainHandler.post {
+            if (loadGeneration != gen) {
+              bitmap.recycle()
+              return@post
+            }
+            if (i == 0) container.removeAllViews()
             val imageView = ImageView(scrollView.context).apply {
               setImageBitmap(bitmap)
               adjustViewBounds = true
@@ -171,18 +172,23 @@ private constructor(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
               ).apply {
-                if (idx > 0) topMargin = gap
+                if (i > 0) topMargin = gap
               }
             }
             container.addView(imageView)
-          }
-          if (startPage > 1 && startPage <= container.childCount) {
+            if (shown || i + 1 < firstPage) return@post
+            if (firstPage == 1) {
+              show()
+              return@post
+            }
             scrollView.post {
-              val target = container.getChildAt(startPage - 1)
-              if (target != null) scrollView.scrollTo(0, target.top)
+              if (shown || loadGeneration != gen) return@post
+              // The jump falls short until enough pages follow the target page.
+              val top = container.getChildAt(firstPage - 1).top
+              scrollView.scrollTo(0, top)
+              if (scrollView.scrollY == top || i == limit - 1) show()
             }
           }
-          onLoadEndListener?.callAndForget(count.toDouble())
         }
       } catch (_: SecurityException) {
         mainHandler.post {
@@ -193,6 +199,9 @@ private constructor(
       } catch (error: Throwable) {
         mainHandler.post {
           if (loadGeneration == gen) {
+            // Stops a queued jump: its page is gone and the load did not finish.
+            loadGeneration++
+            container.removeAllViews()
             onErrorListener?.callAndForget(error.message ?: "The PDF could not be rendered.")
           }
         }

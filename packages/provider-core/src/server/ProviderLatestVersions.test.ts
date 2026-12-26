@@ -56,16 +56,25 @@ describe("ProviderLatestVersions", () => {
     Effect.gen(function* () {
       const latestVersions = yield* ProviderLatestVersions.make();
       const responses: Array<string | null> = ["2.0.0", null, "2.1.0"];
+      const release = yield* Deferred.make<void>();
       let lookups = 0;
-      const lookup = Effect.sync(() => responses[lookups++] ?? null);
+      const lookup = Effect.suspend(() => {
+        const next = responses[lookups++] ?? null;
+        // The null lookup is slow, so its retry wait must start when it finishes.
+        return next === null ? Deferred.await(release).pipe(Effect.as(next)) : Effect.succeed(next);
+      });
 
       expect(yield* latestVersions.cached("@example/cli", lookup)).toBe("2.0.0");
       yield* latestVersions.invalidate("@example/cli");
 
       // A failed lookup after invalidation still caches null for MISSING_TTL, while stale fallback and lastKnown retain 2.0.0.
-      expect(yield* latestVersions.cached("@example/cli", lookup, { fallbackToStale: true })).toBe(
-        "2.0.0",
+      const slowNull = yield* Effect.forkChild(
+        latestVersions.cached("@example/cli", lookup, { fallbackToStale: true }),
+        { startImmediately: true },
       );
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(slowNull)).toBe("2.0.0");
       expect(yield* latestVersions.lastKnown("@example/cli")).toBe("2.0.0");
       expect(yield* latestVersions.cached("@example/cli", lookup)).toBeNull();
       expect(lookups).toBe(2);

@@ -28,10 +28,75 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect:
+    name: Detect native fingerprint inputs
+    if: github.event.action != 'edited' || github.event.changes.base
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      relevant: ${{ steps.changes.outputs.relevant }}
+      base_sha: ${{ steps.changes.outputs.base_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The merge ref can advance after the event is queued. Pin its commit
+          # and compare against its first parent, rather than the event's base.
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: .github/workflows/mobile-fingerprint-check.yml
+          sparse-checkout-cone-mode: false
+
+      - id: changes
+        name: Detect native fingerprint inputs
+        run: |
+          base_sha=$(git rev-parse HEAD^1)
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          # Only what @expo/fingerprint hashes. The test and Markdown exclusions mirror
+          # apps/mobile/.fingerprintignore: other such files in native modules are hashed.
+          # App source is not, not even widget layouts (only their configured path is).
+          paths=$(git diff --no-renames --name-only "$base_sha" HEAD -- \
+            apps/mobile/ ':(exclude)apps/mobile/src/' \
+            ':(glob,exclude)apps/mobile/**/*.test.ts' ':(glob,exclude)apps/mobile/**/*.test.tsx' \
+            ':(glob,exclude)apps/mobile/*.md' \
+            native/apple-speech/AppleSpeechEngine.swift \
+            scripts/lib/brand-assets.ts scripts/lib/public-config.ts \
+            assets/ patches/ package.json pnpm-lock.yaml pnpm-workspace.yaml \
+            .github/workflows/mobile-fingerprint-check.yml)
+          if [[ -n "$paths" ]]; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+            echo "No native fingerprint inputs changed; clearing any stale native change label." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # mobile-fingerprint-label.yml reads this from main with a write token
+      # and syncs the label; when no native inputs changed, emit the empty
+      # result here so the 8-vCPU runner never boots.
+      - name: Record unchanged platforms
+        if: steps.changes.outputs.relevant == 'false'
+        run: |
+          mkdir -p "$RUNNER_TEMP/fingerprint-result"
+          printf '\n' > "$RUNNER_TEMP/fingerprint-result/changed-platforms"
+
+      - name: Upload unchanged platforms
+        if: steps.changes.outputs.relevant == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fingerprint-result
+          path: ${{ runner.temp }}/fingerprint-result
+          if-no-files-found: error
+          retention-days: 1
+
   fingerprint:
     name: Native fingerprint diff
-    if: github.event.action != 'edited' || github.event.changes.base
+    needs: detect
+    if: needs.detect.outputs.relevant == 'true'
     runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 15
     permissions:
       contents: read
     env:
@@ -45,35 +110,40 @@ jobs:
           # and compare against its first parent, rather than the event's base.
           ref: ${{ github.sha }}
           fetch-depth: 2
-
-      - id: changes
-        name: Detect native fingerprint inputs
-        run: |
-          base_sha=$(git rev-parse HEAD^1)
-          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
-          paths=$(git diff --no-renames --name-only "$base_sha" HEAD -- \
-            apps/mobile/ packages/client-runtime/ packages/contracts/ packages/shared/ \
-            assets/ scripts/ patches/ package.json pnpm-lock.yaml pnpm-workspace.yaml \
-            .github/workflows/mobile-fingerprint-check.yml)
-          if [[ -n "$paths" ]]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "No native fingerprint inputs changed; clearing any stale native change label." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/web/*
+            /apps/web/package.json
+            /apps/web/deps/
+            !/apps/server/*
+            /apps/server/package.json
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/docs/*
+            !/evals/*
+            /evals/package.json
+            !/infra/*/*
+            /infra/*/package.json
+            !/native/*
+            /native/apple-speech/
+          sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
-        if: steps.changes.outputs.relevant == 'true'
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        uses: ./.github/actions/setup-ci-deps
         with:
-          node-version-file: package.json
-          cache: true
-          run-install: |
-            args:
-              - --filter=@t3tools/mobile...
+          install-args: --filter=@t3tools/mobile...
 
       - name: Expose pnpm
-        if: steps.changes.outputs.relevant == 'true'
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
           vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
@@ -81,32 +151,45 @@ jobs:
           "$vp_pnpm_bin/pnpm" --version
 
       - name: Fingerprint merge result
-        if: steps.changes.outputs.relevant == 'true'
         working-directory: apps/mobile
         run: |
           mkdir -p "$RUNNER_TEMP/fp/head" "$RUNNER_TEMP/fp/base"
-          for platform in ios android; do
-            npx expo-updates fingerprint:generate --platform "$platform" > "$RUNNER_TEMP/fp/head/$platform.json"
-          done
+          npx expo-updates fingerprint:generate --platform ios > "$RUNNER_TEMP/fp/head/ios.json" &
+          pid_ios=$!
+          npx expo-updates fingerprint:generate --platform android > "$RUNNER_TEMP/fp/head/android.json" &
+          pid_android=$!
+          wait "$pid_ios"
+          wait "$pid_android"
 
       - name: Fingerprint base
-        if: steps.changes.outputs.relevant == 'true'
         env:
-          BASE_SHA: ${{ steps.changes.outputs.base_sha }}
+          BASE_SHA: ${{ needs.detect.outputs.base_sha }}
         run: |
+          needs_install=false
+          if ! git diff --quiet "$BASE_SHA" HEAD -- \
+            pnpm-lock.yaml pnpm-workspace.yaml .npmrc .pnpmfile.cjs patches/ apps/mobile/deps/ \
+            ':(glob)**/package.json'; then
+            needs_install=true
+          fi
           git checkout --quiet "$BASE_SHA"
-          # Re-sync node_modules to the base commit's lockfile before
-          # fingerprinting — a dep-changing PR must not fingerprint the base
-          # against head's installed packages.
-          pnpm install --filter=@t3tools/mobile...
+          if [ "$needs_install" = "true" ]; then
+            # Re-sync node_modules to the base commit's lockfile before
+            # fingerprinting — a dep-changing PR must not fingerprint the base
+            # against head's installed packages.
+            pnpm install --filter=@t3tools/mobile... --prefer-offline
+          else
+            echo "Install inputs unchanged; reusing node_modules for the base fingerprint."
+          fi
           cd apps/mobile
-          for platform in ios android; do
-            npx expo-updates fingerprint:generate --platform "$platform" > "$RUNNER_TEMP/fp/base/$platform.json"
-          done
+          npx expo-updates fingerprint:generate --platform ios > "$RUNNER_TEMP/fp/base/ios.json" &
+          pid_ios=$!
+          npx expo-updates fingerprint:generate --platform android > "$RUNNER_TEMP/fp/base/android.json" &
+          pid_android=$!
+          wait "$pid_ios"
+          wait "$pid_android"
 
       - id: compare
         name: Compare fingerprints
-        if: steps.changes.outputs.relevant == 'true'
         run: |
           changed=""
           {

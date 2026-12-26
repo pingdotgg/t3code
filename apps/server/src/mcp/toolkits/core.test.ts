@@ -1,38 +1,46 @@
 import { expect, it } from "@effect/vitest";
 import {
-  ChatImageAttachment,
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  EventId,
   GitRefName,
   MessageId,
   NodeId,
-  OrchestratorMcpThreadReadResult,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadShell,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpThreadReadResult } from "@t3tools/contracts/orchestratorMcp";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { formatAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import {
+  makeRun,
+  makeTurnItem,
+  runEvent,
+  threadCreatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -43,6 +51,7 @@ import {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
+  OrchestratorThreadMovedError,
 } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -127,39 +136,19 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
       if (shells.length === 0) return;
       const eventSink = yield* EventSink.EventSinkV2;
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = shells.flatMap((shell, index) => {
-        const threadEvent: OrchestrationV2DomainEvent = {
-          id: EventId.make(`seed:core:thread:${index}`),
-          type: "thread.created",
-          threadId: shell.id,
-          occurredAt: shell.createdAt,
-          payload: McpToolAccessTestkit.idleThreadProjection(shell).thread,
-        };
+        const threadEvent = threadCreatedEvent(
+          `seed:core:thread:${index}`,
+          McpToolAccessTestkit.idleThreadProjection(shell).thread,
+        );
         if (shell.activeRunId === null) return [threadEvent];
-        const runEvent: OrchestrationV2DomainEvent = {
-          id: EventId.make(`seed:core:run:${index}`),
-          type: "run.created",
-          threadId: shell.id,
-          runId: shell.activeRunId,
-          occurredAt: shell.createdAt,
-          payload: {
-            id: shell.activeRunId,
-            threadId: shell.id,
-            ordinal: 1,
-            providerInstanceId: shell.providerInstanceId,
-            modelSelection: shell.modelSelection,
-            providerThreadId: null,
-            userMessageId: MessageId.make(`msg:core:${index}`),
-            rootNodeId: null,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: shell.createdAt,
-            startedAt: null,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        };
-        return [threadEvent, runEvent];
+        const run = makeRun(shell.id, shell.activeRunId, shell.createdAt, {
+          providerInstanceId: shell.providerInstanceId,
+          modelSelection: shell.modelSelection,
+          userMessageId: MessageId.make(`msg:core:${index}`),
+          status: "running",
+          startedAt: null,
+        });
+        return [threadEvent, runEvent(`seed:core:run:${index}`, "run.created", run)];
       });
       yield* eventSink.write({ events });
     }),
@@ -266,6 +255,18 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     threadId,
   });
   expect(dispatchFailure(busy)).toMatchObject({ code: "invalid_request", message: busy.message });
+  for (const state of ["departed", "departing"] as const) {
+    const moved = new OrchestratorThreadMovedError({
+      commandId: command.commandId,
+      threadId,
+      label: "MacBook Pro",
+      state,
+    });
+    expect(dispatchFailure(moved)).toMatchObject({
+      code: "thread_not_sendable",
+      message: moved.message,
+    });
+  }
   for (const cause of [
     undefined,
     "",
@@ -312,12 +313,13 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       htmlRenderFromToolItem({ toolName: "mcp__t3-code__html_render", output: result.content }),
     ).toEqual(reference);
     // Only a full-access thread may have the server read a file for it.
-    const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope) =>
+    const byPath = (name: string, caller: McpInvocationContext.McpInvocationScope, html?: string) =>
       server
         .callTool({
           name,
           arguments: {
             path: "/t3-missing-dir/revenue.html",
+            ...(html === undefined ? {} : { html }),
             ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}),
           },
         })
@@ -331,6 +333,9 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     for (const name of ["html_preview", "html_render"]) {
       expect(yield* byPath(name, scope), name).toContain("only full-access threads");
       expect(yield* byPath(name, fullAccess), name).toContain("does not exist");
+      // A blank html beside a path is not a second page.
+      expect(yield* byPath(name, fullAccess, " "), name).toContain("does not exist");
+      expect(yield* byPath(name, fullAccess, "<p>Hi</p>"), name).toContain("exactly one of");
     }
     // Inlining a local image is a read the server does for the caller as well, however the
     // reference is spelled.
@@ -996,22 +1001,14 @@ it.effect("discovers workflow stop targets and requires orchestration capability
     visibility: "local",
     sourceThreadId: workflowThreadId,
     sourceItemId: itemId,
-    item: {
-      id: itemId,
-      threadId: workflowThreadId,
+    item: makeTurnItem(workflowThreadId, itemId, shell.updatedAt, {
+      type: "subagent",
       runId: shell.activeRunId,
       nodeId: subagentId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
       ordinal: 0,
       status: "running",
       title: "Workflow: checkout review",
       startedAt: shell.createdAt,
-      completedAt: null,
-      updatedAt: shell.updatedAt,
-      type: "subagent",
       subagentId,
       origin: "provider_native",
       driver: ProviderDriverKind.make("claudeAgent"),
@@ -1019,7 +1016,7 @@ it.effect("discovers workflow stop targets and requires orchestration capability
       childThreadId: ThreadId.make("workflow-child"),
       prompt: "Review checkout",
       result: null,
-    },
+    }),
   };
   const stopped: Array<{ readonly threadId: ThreadId; readonly subagentId: string }> = [];
   return Effect.gen(function* () {
@@ -1226,6 +1223,37 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     expect((yield* send(fresh)).isError).toBe(false);
     const after = yield* threads.getThreadRecords(threadId, ["messages"]);
     expect(after.messages.filter((message) => message.createdBy === "agent")).toHaveLength(5);
+
+    // A send dispatch rejected replays that rejection on a retry with the same key.
+    const quote = `[Assistant quote](${formatAssistantCitationHref({
+      version: 1,
+      environmentId,
+      threadId,
+      messageId: MessageId.make("mcp-core-quoted"),
+      text: "quoted",
+      start: 0,
+      end: 6,
+      prefix: "",
+      suffix: "",
+    })})`;
+    const tooLongPrepared = yield* call("t3_attachment_prepare_upload", { upload });
+    const tooLongId = (tooLongPrepared.structuredContent as { readonly attachmentId: string })
+      .attachmentId;
+    yield* fs.writeFile(path.join(config.attachmentsDir, `${tooLongId}.png`), new Uint8Array(4));
+    const tooLong = {
+      threadId,
+      clientRequestId: "too-long",
+      message: quote + "x".repeat(120_000 - quote.length),
+      attachments: [{ ...upload, id: tooLongId }],
+    };
+    const rejected = declaredFailure(yield* send(tooLong));
+    expect(rejected).toMatchObject({
+      code: "orchestration_error",
+      message: expect.stringContaining("after expanding quotes"),
+    });
+    expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
+    expect((yield* call("t3_attachment_discard", { attachmentId: tooLongId })).isError).toBe(false);
+    expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(

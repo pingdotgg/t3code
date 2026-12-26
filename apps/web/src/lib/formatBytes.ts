@@ -26,7 +26,7 @@ function roundScaled(value: number): { readonly rounded: number; readonly digits
 }
 
 export function formatBytes(value: number): string {
-  if (Math.round(value) < 1_024) return `${Math.round(value)} B`;
+  if (Math.round(value) < 1_024) return `${formatFixed(Math.round(value), 0)} B`;
   const units = ["KB", "MB", "GB", "TB"] as const;
   let next = value / 1_024;
   let unitIndex = 0;

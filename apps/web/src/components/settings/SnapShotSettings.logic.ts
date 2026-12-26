@@ -1,4 +1,5 @@
-import type { ClientSettingsPatch, DesktopSnapShotState, SnapShotSound } from "@t3tools/contracts";
+import type { DesktopSnapShotState } from "@t3tools/contracts/ipc";
+import type { ClientSettingsPatch, SnapShotSound } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -157,6 +158,9 @@ export function createRecordingRequestTracker() {
       if (currentRequest) return null;
       currentRequest = Symbol();
       return currentRequest;
+    },
+    isActive() {
+      return currentRequest !== null;
     },
     clear() {
       currentRequest = null;

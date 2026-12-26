@@ -1,9 +1,9 @@
-import {
-  isModifierPairShortcut,
-  type DesktopCaptureConfigApplied,
-  type DesktopCaptureConfigPreview,
-  type DesktopSnapShotState,
-} from "@t3tools/contracts";
+import type {
+  DesktopCaptureConfigApplied,
+  DesktopCaptureConfigPreview,
+  DesktopSnapShotState,
+} from "@t3tools/contracts/ipc";
+import { isModifierPairShortcut } from "@t3tools/contracts/settings";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";
 import { T, useGT, Var } from "gt-react";
@@ -151,11 +151,9 @@ export function CaptureShortcutConfig({
           {recorder.input}
         </div>
       ) : null}
-      {recorder.recording ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          <T>Press your shortcut. Esc cancels.</T>
-        </p>
-      ) : null}
+      <p role="status" className={recorder.recording ? "text-xs text-muted-foreground" : "sr-only"}>
+        {recorder.recording ? (recorder.hint ?? <T>Press your shortcut. Esc cancels.</T>) : null}
+      </p>
       {result ? (
         <p role="status">
           {result.warning

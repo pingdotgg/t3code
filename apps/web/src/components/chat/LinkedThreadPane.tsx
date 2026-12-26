@@ -1,5 +1,5 @@
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
@@ -7,7 +7,7 @@ import { SubagentPaneHeader } from "./SideThreadPane";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironmentLabel } from "../../state/environments";
 import {
   linkedThreadItemSource,
   useConnectLinkedEnvironment,
@@ -94,7 +94,7 @@ export function LinkedThread(props: {
   const { surface, panelRef } = props;
   const gt = useGT();
   const m = useMessages();
-  const via = useEnvironment(surface.viaEnvironmentId)?.label ?? gt`this environment`;
+  const via = useEnvironmentLabel(surface.viaEnvironmentId) ?? gt`this environment`;
   const { view, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
   const [turnItemSource] = useState(() => linkedThreadItemSource(surface));
   const label = surface.label;

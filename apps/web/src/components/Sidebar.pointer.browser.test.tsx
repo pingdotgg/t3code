@@ -10,6 +10,7 @@ function pointer(type: string, values: PointerEventInit = {}) {
     bubbles: true,
     cancelable: true,
     pointerId: 1,
+    pointerType: "mouse",
     clientX: 10,
     clientY: 10,
     buttons: 1,
@@ -69,6 +70,30 @@ describe("sidebar pointer lifecycle", () => {
     expect(drag.onCancel).toHaveBeenCalledOnce();
     expect(drag.onEnd).not.toHaveBeenCalled();
     expect(drag.onFinish).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  // regression: #59336 WSLg's X11 reports the press as mouse id 1 but each move as pen id 2
+  it("drags when moves arrive under another pointer id than the press", () => {
+    using _environment = setup();
+    const drag = gesture({ commitReleasePosition: true });
+    const pen = { pointerId: 2, pointerType: "pen" };
+    document.dispatchEvent(pointer("pointermove", { ...pen, clientY: 20 }));
+    document.dispatchEvent(pointer("pointermove", { ...pen, clientY: 40 }));
+    document.dispatchEvent(pointer("pointerup", { buttons: 0, clientY: 40 }));
+
+    expect(drag.onStart).toHaveBeenCalledOnce();
+    expect(drag.onEnd).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a pen that pressed on its own while the mouse is held", () => {
+    using _environment = setup();
+    const drag = gesture();
+    const pen = { pointerId: 2, pointerType: "pen" };
+    document.dispatchEvent(pointer("pointerdown", { ...pen, clientY: 40 }));
+    document.dispatchEvent(pointer("pointermove", { ...pen, clientY: 80 }));
+    document.dispatchEvent(pointer("pointerup", { ...pen, buttons: 0, clientY: 80 }));
+
+    expect(drag.onStart).not.toHaveBeenCalled();
   });
 
   // regression: #22058 a press that never became a drag must keep its click

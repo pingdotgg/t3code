@@ -1,18 +1,19 @@
+import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_ATTACHMENT_ROUTE,
   GUEST_MEDIA_ROUTE,
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   GUEST_SHARE_PARAM,
-  GuestStreamEvent,
-  type GuestMessageId,
-  type GuestShareView,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2TurnItem,
   type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/guestShare";
+import { GuestStreamEvent, type GuestShareView } from "@t3tools/contracts/guestStream";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { imageMimeType } from "@t3tools/shared/image";
 import { mSource, msg } from "gt-react";
 
@@ -159,6 +160,8 @@ export function applyGuestStreamEvent(
   }
 }
 
+const EMPTY_GUEST_MESSAGES: ReadonlyArray<ThreadGuestMessage> = [];
+
 /**
  * The guest's messages to show after the transcript, oldest first. Pending ones always show. A
  * sent or dismissed one shows only while it awaits a row (see `awaitingRowIds`): a queued send, or
@@ -170,13 +173,19 @@ export function unplacedGuestMessages(
   items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   awaitingRowIds: ReadonlySet<GuestMessageId>,
 ): ReadonlyArray<ThreadGuestMessage> {
-  const placed = new Set(items.flatMap((row) => guestMessageIdOf(row.item) ?? []));
-  return messages
-    .filter(
-      (message) =>
-        !placed.has(message.id) && (message.status === "pending" || awaitingRowIds.has(message.id)),
-    )
-    .toSorted((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+  if (messages.length === 0) return EMPTY_GUEST_MESSAGES;
+  const candidates = messages.filter(
+    (message) => message.status === "pending" || awaitingRowIds.has(message.id),
+  );
+  if (candidates.length === 0) return EMPTY_GUEST_MESSAGES;
+  const placed = new Set<GuestMessageId>();
+  for (const row of items) {
+    const id = guestMessageIdOf(row.item);
+    if (id !== undefined) placed.add(id);
+  }
+  const unplaced = candidates.filter((message) => !placed.has(message.id));
+  if (unplaced.length === 0) return EMPTY_GUEST_MESSAGES;
+  return unplaced.toSorted((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 }
 
 /** "23h left" or "5m left", rounded down but never below "1m left" before expiry. */
@@ -247,15 +256,24 @@ export function createGuestAttachmentUrls(shareId: string) {
   return (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>): ReadonlyMap<string, string> => {
     if (items === previousItems) return previous;
     previousItems = items;
-    previous = new Map(
-      items.flatMap(({ item }) =>
-        item.type === "user_message"
-          ? item.attachments.map(
-              (attachment) => [attachment.id, guestAttachmentUrl(shareId, attachment.id)] as const,
-            )
-          : [],
-      ),
-    );
+    let count = 0;
+    let same = true;
+    for (const { item } of items) {
+      if (item.type !== "user_message") continue;
+      for (const attachment of item.attachments) {
+        count += 1;
+        if (same && !previous.has(attachment.id)) same = false;
+      }
+    }
+    if (same && count === previous.size) return previous;
+    const next = new Map<string, string>();
+    for (const { item } of items) {
+      if (item.type !== "user_message") continue;
+      for (const attachment of item.attachments) {
+        next.set(attachment.id, guestAttachmentUrl(shareId, attachment.id));
+      }
+    }
+    previous = next;
     return previous;
   };
 }

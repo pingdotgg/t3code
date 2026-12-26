@@ -64,17 +64,28 @@ private constructor(
   // A hinted placeholder is an offer the user can take: it shows whole, and an empty draft reports
   // its size, so the composer grows to fit it.
   private fun applyPlaceholder() {
-    editor.hint =
-      if (placeholderHint.isEmpty()) {
-        placeholder
-      } else {
-        SpannableStringBuilder(placeholder).append("\u2002").append(
-          placeholderHint,
-          HintPillSpan,
-          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-        )
-      }
+    editor.hint = if (placeholderHint.isEmpty()) placeholder else hintedPlaceholder(placeholder, placeholderHint)
     reportContentSize()
+  }
+
+  private fun hintedPlaceholder(placeholder: String, hint: String): CharSequence =
+    SpannableStringBuilder(placeholder).append("\u2002").append(hint, HintPillSpan, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+  private fun hintLayout(hint: CharSequence, availableWidth: Int): StaticLayout =
+    StaticLayout.Builder.obtain(hint, 0, hint.length, editor.paint, availableWidth)
+      .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
+      .setIncludePad(editor.includeFontPadding)
+      .build()
+
+  // What reportContentSize would send for an empty draft showing this hinted placeholder at `width`.
+  override fun measurePlaceholder(placeholder: String, hint: String, width: Double): ComposerContentSize {
+    val density = editor.resources.displayMetrics.density
+    val availableWidth =
+      (width * density).toInt() - editor.compoundPaddingLeft - editor.compoundPaddingRight
+    if (availableWidth <= 0) return ComposerContentSize(0.0, 0.0)
+    val layout = hintLayout(hintedPlaceholder(placeholder, hint), availableWidth)
+    val singleLineWidth = if (layout.lineCount <= 1) layout.getLineWidth(0) / density.toDouble() else 0.0
+    return ComposerContentSize(singleLineWidth, layout.height / density.toDouble())
   }
 
   /** The hinted placeholder's layout while it shows; TextView keeps its own hint layout private. */
@@ -84,10 +95,7 @@ private constructor(
     if (placeholderHint.isEmpty() || !editor.text.isNullOrEmpty() || hint == null || availableWidth <= 0) {
       return null
     }
-    return StaticLayout.Builder.obtain(hint, 0, hint.length, editor.paint, availableWidth)
-      .setLineSpacing(editor.lineSpacingExtra, editor.lineSpacingMultiplier)
-      .setIncludePad(editor.includeFontPadding)
-      .build()
+    return hintLayout(hint, availableWidth)
   }
 
   override var textColor: String = ""
@@ -477,6 +485,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   private var activeChips: Array<ComposerChip> = emptyArray()
   private var downX = 0f
   private var downY = 0f
+  private var touchDragged = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
   init {
@@ -510,14 +519,34 @@ class ComposerEditText(context: Context) : EditText(context) {
         private var pendingAtomicDelete: Pair<Int, Int>? = null
 
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-          if (applying || s !is Spanned || count <= 0 || after != 0) return
-          // Atomic backspace across a chip deletes the entire chip span at once.
-          val spans = s.getSpans(start, start + count, ComposerChipSpan::class.java)
-          val hit = spans.firstOrNull() ?: return
-          val spanStart = s.getSpanStart(hit)
-          val spanEnd = s.getSpanEnd(hit)
-          if (spanStart in 0 until spanEnd && (start > spanStart || start + count < spanEnd)) {
-            pendingAtomicDelete = spanStart to spanEnd
+          if (applying) return
+          pendingAtomicDelete = null
+          if (s !is Spanned || count <= 0 || after != 0) return
+          // Atomic deletion across a chip removes only the remaining chip fragment(s).
+          val deleteEnd = start + count
+          val spans = s.getSpans(start, deleteEnd, ComposerChipSpan::class.java)
+          var remainingStart = start
+          var remainingEnd = deleteEnd
+          var hasPartialChip = false
+          for (span in spans) {
+            val spanStart = s.getSpanStart(span)
+            val spanEnd = s.getSpanEnd(span)
+            if (
+              spanStart in 0 until spanEnd &&
+              spanStart < deleteEnd &&
+              spanEnd > start &&
+              (start > spanStart || deleteEnd < spanEnd)
+            ) {
+              hasPartialChip = true
+              if (spanStart < remainingStart) remainingStart = spanStart
+              if (spanEnd > remainingEnd) remainingEnd = spanEnd
+            }
+          }
+          if (hasPartialChip) {
+            val postDeleteEnd = remainingEnd - count
+            if (remainingStart < postDeleteEnd) {
+              pendingAtomicDelete = remainingStart to postDeleteEnd
+            }
           }
         }
 
@@ -529,11 +558,14 @@ class ComposerEditText(context: Context) : EditText(context) {
           pendingAtomicDelete = null
           if (deleteRange != null && s != null) {
             val (a, b) = deleteRange
-            val adjustedEnd = (b - 1).coerceAtMost(s.length)
+            val adjustedEnd = b.coerceAtMost(s.length)
             if (a in 0 until adjustedEnd) {
               applying = true
-              s.delete(a, adjustedEnd)
-              applying = false
+              try {
+                s.delete(a, adjustedEnd)
+              } finally {
+                applying = false
+              }
             }
           }
           onTextChanged?.invoke()
@@ -600,8 +632,17 @@ class ComposerEditText(context: Context) : EditText(context) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
         downY = event.y
+        touchDragged = false
       }
+      // Latched until the touch ends, so sliding back within slop does not re-arm the long press.
+      MotionEvent.ACTION_MOVE ->
+        touchDragged = touchDragged || (
+          event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+            (abs(event.x - downX) >= touchSlop || abs(event.y - downY) >= touchSlop)
+          )
+      MotionEvent.ACTION_CANCEL -> touchDragged = false
       MotionEvent.ACTION_UP -> {
+        touchDragged = false
         if (abs(event.x - downX) < touchSlop && abs(event.y - downY) < touchSlop) {
           val hit = findChipAt(event.x, event.y)
           if (hit != null) {
@@ -613,6 +654,9 @@ class ComposerEditText(context: Context) : EditText(context) {
     }
     return super.onTouchEvent(event)
   }
+
+  // Touch drops a pending long press only if a drag scrolls, so at a scroll limit it would select.
+  override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
 
   override fun onTextContextMenuItem(id: Int): Boolean {
     if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {

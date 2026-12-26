@@ -1,12 +1,13 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   linkableMachines,
+  linkedEnvironmentName,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -33,9 +34,13 @@ const offersLinkedEnvironmentsAtom = Atom.family((environmentId: EnvironmentId) 
 const OFFERS_NO_LINKS_ATOM = Atom.make(false).pipe(
   Atom.withLabel("mobile-peer-links:offered:none"),
 );
-const EMPTY_IDENTITIES_ATOM = Atom.make<
-  ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly label: string }>
->([]).pipe(Atom.withLabel("mobile-peer-links:identities:empty"));
+type EnvironmentIdentities = ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}>;
+const EMPTY_IDENTITIES_ATOM = Atom.make<EnvironmentIdentities>([]).pipe(
+  Atom.withLabel("mobile-peer-links:identities:empty"),
+);
 const EMPTY_CONNECTED_IDS_ATOM = Atom.make<ReadonlyArray<EnvironmentId>>([]).pipe(
   Atom.withLabel("mobile-peer-links:connected:empty"),
 );
@@ -45,6 +50,7 @@ const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
  * Its agents can read threads there, and so can a client allowed to read threads on it.
  * A `wanted` machine this app is not connected to and the names lack makes them reread.
+ * Given `wanted`, only those machines carry this app's own names; the rest keep the link's.
  */
 export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
@@ -54,7 +60,6 @@ export function useLinkedEnvironments(
     environmentId === null ? OFFERS_NO_LINKS_ATOM : offersLinkedEnvironmentsAtom(environmentId),
   );
   const queried = offered ? environmentId : null;
-  const identities = useAtomValue(offered ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM);
   const links = useEnvironmentQuery(
     queried === null ? null : peerLinkEnvironment.names({ environmentId: queried, input: {} }),
   );
@@ -80,14 +85,57 @@ export function useLinkedEnvironments(
   useEffect(() => {
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
-  const linkRows = links.data?.links;
+  const linkRows = offered ? links.data?.links : undefined;
+  // Select only the named machines' local names, as a primitive, so other catalog changes do not re-render callers.
+  const localNames = useAtomValue(
+    linkRows && linkRows.length > 0 ? environmentIdentitiesAtom : EMPTY_IDENTITIES_ATOM,
+    (identities) =>
+      JSON.stringify(
+        identities.filter(
+          (identity) =>
+            (wanted.length === 0 || wanted.includes(identity.environmentId)) &&
+            linkRows?.some((link) => link.environmentId === identity.environmentId),
+        ),
+      ),
+  );
   return useMemo(
     () =>
-      offered && linkRows && linkRows.length > 0
-        ? linkedEnvironmentNames({ links: linkRows, environments: identities })
+      linkRows && linkRows.length > 0
+        ? linkedEnvironmentNames({
+            links: linkRows,
+            environments: JSON.parse(localNames) as EnvironmentIdentities,
+          })
         : EMPTY_LINKED_ENVIRONMENTS,
-    [identities, linkRows, offered],
+    [linkRows, localNames],
   );
+}
+
+/**
+ * Reads, when called, the name `environmentId` links `target` by, or `undefined`. Keeps the
+ * names loaded without re-rendering on any machine's local name, for press handlers.
+ */
+export function useLinkedEnvironmentNameReader(environmentId: EnvironmentId | null) {
+  const offered = useAtomValue(
+    environmentId === null ? OFFERS_NO_LINKS_ATOM : offersLinkedEnvironmentsAtom(environmentId),
+  );
+  const links = useEnvironmentQuery(
+    offered && environmentId !== null
+      ? peerLinkEnvironment.names({ environmentId, input: {} })
+      : null,
+  );
+  const registry = useContext(RegistryContext);
+  const linkRows = offered ? links.data?.links : undefined;
+  return (target: EnvironmentId): string | undefined =>
+    linkRows === undefined
+      ? undefined
+      : linkedEnvironmentName({
+          links: linkRows,
+          environmentId: target,
+          localLabel:
+            registry
+              .get(environmentIdentitiesAtom)
+              .find((identity) => identity.environmentId === target)?.label ?? null,
+        });
 }
 
 /**

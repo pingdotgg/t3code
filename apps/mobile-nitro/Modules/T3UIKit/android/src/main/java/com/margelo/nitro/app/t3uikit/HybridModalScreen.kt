@@ -15,6 +15,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnNextLayout
 import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -23,6 +24,7 @@ import com.google.android.material.bottomsheet.BottomSheetDragHandleView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.navigation.AndroidNavigationChrome
+import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.Frame
 import com.margelo.nitro.renderer.HybridViewController
@@ -38,7 +40,7 @@ import com.margelo.nitro.renderer.ViewState
 class HybridModalScreen
 private constructor(
   override val nativeState: ViewState,
-) : HybridModalScreenSpec(), NativeView, ViewOperations by nativeState {
+) : HybridModalScreenSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
   internal val contentController = HybridViewController()
   override val viewController: HybridViewControllerSpec = contentController
   override var presentation: String = "formSheet"
@@ -47,7 +49,6 @@ private constructor(
   private var onDismiss: Callback<() -> Unit>? = null
   private var dialogFragment: DialogFragment? = null
   private var wantsPresented = false
-  private var dismissingProgrammatically = false
 
   override fun setOnDismiss(listener: Callback<() -> Unit>?) {
     onDismiss = listener
@@ -57,10 +58,8 @@ private constructor(
     wantsPresented = false
     mainHandler.post {
       val current = dialogFragment ?: return@post
-      dismissingProgrammatically = true
       dialogFragment = null
       if (current.isAdded) current.dismissAllowingStateLoss()
-      dismissingProgrammatically = false
     }
   }
 
@@ -96,15 +95,24 @@ private constructor(
   }
 
   internal fun handleUserDismissed(closed: DialogFragment) {
-    if (dialogFragment === closed) dialogFragment = null
+    if (dialogFragment !== closed) return
+    dialogFragment = null
+    // A theme switch, rotation or fold recreates the Activity and tears the dialog down with it.
+    // The route is still open, so the placeholder presents it again in the new Activity.
+    if (closed.activity?.isChangingConfigurations == true) return
     wantsPresented = false
-    if (!dismissingProgrammatically) {
-      onDismiss?.callAndForget()
-    }
+    onDismiss?.callAndForget()
   }
+
+  override fun onActivityAttached(activity: FragmentActivity) {
+    mainHandler.post { presentIfNeeded() }
+  }
+
+  override fun onActivityDetached() {}
 
   init {
     nativeState.bind(this)
+    AndroidHost.register(this)
     nativeState.view.visibility = View.GONE
     nativeState.view.addOnAttachStateChangeListener(
       object : View.OnAttachStateChangeListener {
@@ -133,6 +141,20 @@ private constructor(
 class SheetModalFragment : BottomSheetDialogFragment() {
   var owner: HybridModalScreen? = null
   private lateinit var contentContainer: FragmentContainerView
+
+  // The app's palette arrives from JS after the sheet is up again in a new Activity, and when the
+  // theme changes under an open sheet; the surface and handle strip follow it.
+  private val paletteListener: () -> Unit = { applyPalette() }
+
+  private fun applyPalette() {
+    val root = view ?: return
+    val palette = AndroidNavigationChrome.paletteFor(root.context)
+    root.setBackgroundColor(palette.screenBg)
+    contentContainer.setBackgroundColor(palette.screenBg)
+    dialog
+      ?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+      ?.let(AndroidNavigationChrome::styleSheetSurface)
+  }
 
   override fun onCreateView(
     inflater: LayoutInflater,
@@ -182,8 +204,15 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     }
   }
 
+  override fun onStop() {
+    AndroidNavigationChrome.removeListener(paletteListener)
+    super.onStop()
+  }
+
   override fun onStart() {
     super.onStart()
+    AndroidNavigationChrome.removeListener(paletteListener)
+    AndroidNavigationChrome.addListener(paletteListener)
     val modal = owner ?: return
     val sheetDialog = dialog as? BottomSheetDialog ?: return
     val sheet = sheetDialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return

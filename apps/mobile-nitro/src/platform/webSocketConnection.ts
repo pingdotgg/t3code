@@ -26,6 +26,7 @@ const OPEN = 1;
 const CLOSING = 2;
 const CLOSED = 3;
 const DEFAULT_SEND_TIMEOUT_MS = 15_000;
+const OUTBOX_COMPACT_THRESHOLD = 1024;
 
 export interface ConnectionOptions {
   /** Max time a single native `send()` may stay pending before the socket is treated as dead. */
@@ -41,7 +42,8 @@ export class Connection implements Socket.WebSocketLike {
   readonly #listeners = new Map<EventType, Array<Listener>>();
   readonly #subscriptions: ReadonlyArray<Subscription>;
   // Nitro only keeps order between sends that were awaited, and Effect writes synchronously.
-  readonly #outbox: Array<string | ArrayBuffer> = [];
+  #outbox: Array<string | ArrayBuffer | undefined> = [];
+  #outboxHead = 0;
   // Native receive loops can deliver a frame before `didOpen` runs on JS; hold until OPEN.
   readonly #pendingMessages: Array<string | ArrayBuffer> = [];
   #draining = false;
@@ -100,6 +102,7 @@ export class Connection implements Socket.WebSocketLike {
     this.readyState = CLOSING;
     this.#localCloseCode = code;
     this.#outbox.length = 0;
+    this.#outboxHead = 0;
     this.#pendingMessages.length = 0;
     try {
       this.#native.close();
@@ -139,8 +142,20 @@ export class Connection implements Socket.WebSocketLike {
   async #drain(): Promise<void> {
     this.#draining = true;
     try {
-      while (this.#outbox.length > 0 && this.readyState === OPEN) {
-        const next = this.#outbox.shift()!;
+      while (this.#outboxHead < this.#outbox.length && this.readyState === OPEN) {
+        const head = this.#outboxHead;
+        const next = this.#outbox[head]!;
+        const nextHead = head + 1;
+        if (nextHead >= this.#outbox.length) {
+          this.#outbox.length = 0;
+          this.#outboxHead = 0;
+        } else if (nextHead >= OUTBOX_COMPACT_THRESHOLD && nextHead * 2 >= this.#outbox.length) {
+          this.#outbox = this.#outbox.slice(nextHead);
+          this.#outboxHead = 0;
+        } else {
+          this.#outbox[head] = undefined;
+          this.#outboxHead = nextHead;
+        }
         try {
           await this.#sendWithTimeout(next);
         } catch (cause) {
@@ -199,6 +214,8 @@ export class Connection implements Socket.WebSocketLike {
       return;
     }
     this.readyState = CLOSED;
+    this.#outbox.length = 0;
+    this.#outboxHead = 0;
     for (const subscription of this.#subscriptions) subscription.remove();
     // Nitro reports no close code: 1005 is the spec's "no status received".
     const code = this.#localCloseCode ?? (this.#failed ? 1006 : 1005);

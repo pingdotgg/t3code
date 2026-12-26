@@ -1,4 +1,4 @@
-import type { PreviewViewportSetting } from "@t3tools/contracts";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -68,4 +68,15 @@ it("keeps another client's resize when an untouched field loses focus", async ()
   (screen.getByRole("button", { name: "Leave toolbar" }).element() as HTMLButtonElement).focus();
   await expect.element(input).toHaveValue(1024);
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it("applies a typed size when Enter is pressed", async () => {
+  await using screen = await render(<Viewport width={1280} height={720} />);
+  const input = screen.getByRole("spinbutton", { name: "Viewport width" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "1024{Enter}");
+  await expect.element(input).toHaveFocus();
+  await expect
+    .element(screen.getByRole("status", { name: "Saved viewport" }))
+    .toHaveTextContent("1024 × 576");
 });

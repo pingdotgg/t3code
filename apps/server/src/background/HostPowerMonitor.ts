@@ -1,4 +1,4 @@
-import type { HostPowerSnapshot } from "@t3tools/contracts";
+import type { HostPowerSnapshot } from "@t3tools/contracts/background";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,7 @@ export class HostPowerMonitor extends Context.Service<
   HostPowerMonitor,
   {
     readonly snapshot: Effect.Effect<HostPowerSnapshot>;
-    readonly report: (snapshot: HostPowerSnapshot) => Effect.Effect<void>;
+    readonly report: (snapshot: HostPowerSnapshot, sequence?: number) => Effect.Effect<void>;
     readonly streamChanges: Stream.Stream<HostPowerSnapshot>;
   }
 >()("t3/background/HostPowerMonitor") {}
@@ -50,19 +50,32 @@ function samePowerState(left: HostPowerSnapshot, right: HostPowerSnapshot): bool
 
 export const make = Effect.fn("background.hostPower.make")(function* (
   initialSnapshot?: HostPowerSnapshot,
+  initialSequence?: number,
 ) {
   const initial = initialSnapshot ?? makeUnknownSnapshot("unknown", yield* DateTime.now);
-  const latestRef = yield* Ref.make(initial);
+  const latestRef = yield* Ref.make({ power: initial, sequence: initialSequence });
   const changes = yield* PubSub.sliding<HostPowerSnapshot>(1);
 
-  const report: HostPowerMonitor["Service"]["report"] = (snapshot) =>
+  const report: HostPowerMonitor["Service"]["report"] = (snapshot, sequence) =>
     Ref.modify(latestRef, (current) => {
-      if (DateTime.isLessThan(snapshot.updatedAt, current.updatedAt)) {
-        return [Option.none<HostPowerSnapshot>(), current] as const;
+      if (sequence === undefined) {
+        if (DateTime.isLessThan(snapshot.updatedAt, current.power.updatedAt)) {
+          return [Option.none<HostPowerSnapshot>(), current] as const;
+        }
+      } else if (current.sequence !== undefined) {
+        // Desktop samples are ordered independently of wall time. The receiver
+        // reuses the last sequence and timestamp when it marks a sample stale.
+        if (
+          sequence < current.sequence ||
+          (sequence === current.sequence &&
+            (!snapshot.stale || !DateTime.Equivalence(snapshot.updatedAt, current.power.updatedAt)))
+        ) {
+          return [Option.none<HostPowerSnapshot>(), current] as const;
+        }
       }
       return [
-        samePowerState(current, snapshot) ? Option.none() : Option.some(snapshot),
-        snapshot,
+        samePowerState(current.power, snapshot) ? Option.none() : Option.some(snapshot),
+        { power: snapshot, sequence: sequence ?? current.sequence },
       ] as const;
     }).pipe(
       Effect.flatMap(
@@ -75,7 +88,7 @@ export const make = Effect.fn("background.hostPower.make")(function* (
     );
 
   return HostPowerMonitor.of({
-    snapshot: Ref.get(latestRef),
+    snapshot: Ref.get(latestRef).pipe(Effect.map(({ power }) => power)),
     report,
     streamChanges: Stream.fromPubSub(changes),
   });
@@ -89,11 +102,10 @@ export const layer = Layer.effect(
     const initial = desktopSubscription.latest;
     const monitor = yield* Option.match(initial, {
       onNone: () => make(),
-      onSome: (snapshot) => make(snapshot.power),
+      onSome: (snapshot) => make(snapshot.power, snapshot.sequence),
     });
     yield* desktopSubscription.changes.pipe(
-      Stream.map((snapshot) => snapshot.power),
-      Stream.runForEach(monitor.report),
+      Stream.runForEach(({ power, sequence }) => monitor.report(power, sequence)),
       Effect.forkScoped,
     );
     return monitor;

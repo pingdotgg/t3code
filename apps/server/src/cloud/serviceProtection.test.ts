@@ -100,6 +100,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
       for (const { path } of undo(1001).system) expect(NodeFS.existsSync(path)).toBe(false);
       expect(NodeFS.existsSync(NodePath.join(systemUnitDir, "user.slice.d"))).toBe(false);
       expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("[Service]\nNice=1\n");
+
+      // Undo only sees drop-ins that still exist, so the shared ones can already be gone.
+      const userOnly = {
+        ...theo,
+        system: theo.system.filter((dropIn) => dropIn.shared !== true),
+      };
+      runScript(userOnly, "apply");
+      const callsBefore = NodeFS.readFileSync(calls, "utf8").length;
+      runScript(userOnly, "undo");
+      expect(["user-1000.slice", "user@1000.service"].some(exists)).toBe(false);
+      expect(NodeFS.readFileSync(calls, "utf8").slice(callsBefore).split("\n")[0]).toBe(
+        "daemon-reload",
+      );
     } finally {
       target.kill();
       NodeFS.rmSync(root, { recursive: true, force: true });
@@ -210,6 +223,43 @@ it.effect("lowers no score before the manager default is in place, and undoes in
   }).pipe(
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(home, { recursive: true, force: true }))),
     Effect.provideService(ProcessRunner.ProcessRunner, runner("")),
+    Effect.provide(NodeServices.layer),
+  );
+});
+
+it.effect("does not offer to undo another user's shared drop-ins", () => {
+  const root = temporaryDirectory();
+  const write = ({ path, contents }: { path: string; contents: string }) => {
+    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+    NodeFS.writeFileSync(path, contents);
+  };
+  return Effect.gen(function* () {
+    const planFor = (uid: number, user: string) =>
+      ServiceProtection.protectionPlan({
+        uid,
+        userUnitDir: NodePath.join(root, user, ".config", "systemd", "user"),
+        remoteAccessUnits: ServiceProtection.REMOTE_ACCESS_UNITS,
+        systemUnitDir: NodePath.join(root, "system"),
+      });
+    const alice = planFor(1000, "alice");
+    const bob = planFor(1001, "bob");
+    for (const dropIn of [...alice.system, ...alice.user, alice.managerDefaults]) write(dropIn);
+
+    expect(yield* ServiceProtection.installedProtection(bob)).toBeUndefined();
+
+    write(bob.managerDefaults);
+    expect((yield* ServiceProtection.installedProtection(bob))?.user).toEqual([]);
+    NodeFS.rmSync(bob.managerDefaults.path);
+
+    for (const dropIn of [...alice.system, ...alice.user, alice.managerDefaults]) {
+      if (dropIn.shared !== true) NodeFS.rmSync(dropIn.path);
+    }
+    const orphaned = yield* ServiceProtection.installedProtection(bob);
+    expect(orphaned?.system.map((dropIn) => dropIn.unit)).toEqual(
+      alice.system.filter((dropIn) => dropIn.shared === true).map((dropIn) => dropIn.unit),
+    );
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
     Effect.provide(NodeServices.layer),
   );
 });

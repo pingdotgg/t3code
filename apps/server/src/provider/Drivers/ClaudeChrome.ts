@@ -1,8 +1,10 @@
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 // The Chrome Web Store id of Claude in Chrome, the extension Claude Code connects to.
 const CLAUDE_IN_CHROME_EXTENSION_ID = "fcoeoabgfenejglbffodgkkbkcdhcgfn";
@@ -67,6 +69,17 @@ const browserDataRoots = (
 
 const isProfileFolder = (name: string) => name === "Default" || /^Profile \d+$/.test(name);
 
+// A macOS privacy prompt can stall a native read even after the turn stops waiting.
+// Keep its permit until the OS responds so repeated starts can pin at most one libuv worker.
+const chromeReads = Semaphore.makeUnsafe(1);
+const probeRead = <A, E>(read: Effect.Effect<A, E>) =>
+  Effect.acquireUseRelease(
+    Effect.forkDetach(chromeReads.withPermit(Effect.uninterruptible(read))),
+    Fiber.join,
+    // Cancel queued reads without waiting for a native read that already started.
+    (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
+  );
+
 /**
  * Whether a browser profile on the machine that runs Claude has the Claude in Chrome
  * extension. Claude Code itself picks which browser it connects to.
@@ -79,29 +92,21 @@ export const hasClaudeInChromeExtension = Effect.fn("hasClaudeInChromeExtension"
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const roots = browserDataRoots(host.platform, host.home, host.environment, path);
-  const profiles = yield* Effect.forEach(
-    roots,
-    (root) =>
-      fileSystem.readDirectoryEntries(root).pipe(
-        Effect.map(directoryCandidateNames),
-        // Opera keeps its one profile in the data folder itself.
-        Effect.map((names) => [
-          root,
-          ...names.filter(isProfileFolder).map((name) => path.join(root, name)),
-        ]),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      ),
-    { concurrency: "unbounded" },
-  );
-  const installed = yield* Effect.forEach(
-    profiles.flat(),
-    (profile) =>
-      fileSystem
-        .exists(path.join(profile, "Extensions", CLAUDE_IN_CHROME_EXTENSION_ID))
-        .pipe(Effect.orElseSucceed(() => false)),
-    { concurrency: "unbounded" },
-  );
-  return installed.includes(true);
+  for (const root of roots) {
+    const entries = yield* probeRead(fileSystem.readDirectoryEntries(root)).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (!entries) continue;
+    // Opera keeps its one profile in the data folder itself.
+    const profiles = directoryCandidateNames(entries).filter(isProfileFolder);
+    for (const profile of ["", ...profiles]) {
+      const extension = path.join(root, profile, "Extensions", CLAUDE_IN_CHROME_EXTENSION_ID);
+      if (yield* probeRead(fileSystem.exists(extension)).pipe(Effect.orElseSucceed(() => false))) {
+        return true;
+      }
+    }
+  }
+  return false;
 });
 
 const decodeChromeDefault = Schema.decodeUnknownEffect(
@@ -119,7 +124,7 @@ const decodeChromeDefault = Schema.decodeUnknownEffect(
 export const readClaudeInChromeDefaultEnabled = Effect.fn("readClaudeInChromeDefaultEnabled")(
   function* (accountConfigPath: string) {
     const fileSystem = yield* FileSystem.FileSystem;
-    return yield* fileSystem.readFileString(accountConfigPath).pipe(
+    return yield* probeRead(fileSystem.readFileString(accountConfigPath)).pipe(
       Effect.flatMap(decodeChromeDefault),
       Effect.map(({ claudeInChromeDefaultEnabled }) =>
         typeof claudeInChromeDefaultEnabled === "boolean"

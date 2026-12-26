@@ -1,10 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import * as HomeWidgets from "./homeWidgets.ts";
@@ -66,6 +67,27 @@ it.layer(layer)("HomeWidgetService", (it) => {
     }),
   );
 
+  it.effect("saves a widget while another stored widget is unreadable", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const sql = yield* SqlClient.SqlClient;
+      const content = { title: "Notes", elements: [{ type: "text", text: "hello" }] } as const;
+      const unreadable = yield* widgets.set({ content });
+      yield* sql`UPDATE home_widgets SET elements_json = '[{"type":"from-a-newer-version"}]' WHERE widget_id = ${unreadable.id}`;
+
+      const created = yield* widgets.set({ content });
+      assert.deepStrictEqual(created.elements, content.elements);
+      const edited = yield* widgets.set({
+        id: created.id,
+        content: { ...content, title: "Updated" },
+      });
+      assert.strictEqual(edited.title, "Updated");
+
+      yield* widgets.delete(unreadable.id);
+      yield* widgets.delete(created.id);
+    }),
+  );
+
   it.effect("bakes in phone edits only on the elements they were made on", () =>
     Effect.gen(function* () {
       const widgets = yield* HomeWidgets.HomeWidgetService;
@@ -117,6 +139,29 @@ it.layer(layer)("HomeWidgetService", (it) => {
         counters: [{ element: 0, label: "Away", value: 9 }],
       });
       assert.deepStrictEqual(skipped, { applied: 0 });
+    }),
+  );
+
+  it.effect("lists widgets with element types it cannot read, but keeps edits strict", () =>
+    Effect.gen(function* () {
+      const widgets = yield* HomeWidgets.HomeWidgetService;
+      const sql = yield* SqlClient.SqlClient;
+      const widget = yield* widgets.set({
+        content: { title: "Future", elements: [{ type: "text", text: "kept" }] },
+      });
+      yield* sql`UPDATE home_widgets SET elements_json = '[{"type":"text","text":"kept"},{"type":"from-a-newer-version"}]' WHERE widget_id = ${widget.id}`;
+
+      const listed = (yield* widgets.list()).widgets.find(({ id }) => id === widget.id);
+      assert.deepStrictEqual(listed?.elements, [{ type: "text", text: "kept" }]);
+      const editError = yield* widgets
+        .applyEdits({ id: widget.id, items: [], counters: [] })
+        .pipe(Effect.flip);
+      assert.strictEqual(editError.message, "Could not save the widget's changes.");
+
+      yield* sql`UPDATE home_widgets SET elements_json = '{not-json' WHERE widget_id = ${widget.id}`;
+      const corruptError = yield* widgets.list().pipe(Effect.flip);
+      assert.strictEqual(corruptError.message, "Stored Home Screen widgets are unreadable.");
+      yield* widgets.delete(widget.id);
     }),
   );
 });

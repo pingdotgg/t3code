@@ -5,7 +5,7 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { textDirection } from "~/textDirection";
@@ -27,8 +27,8 @@ import {
 } from "./fileSurfaceChrome";
 import {
   BINARY_PREVIEW_MAX_BYTES,
-  compareArchiveRows,
   createArchiveModifiedDateFormatter,
+  listArchiveFolderRows,
   SQLITE_PAGE_SIZE,
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
@@ -60,6 +60,8 @@ const columnsLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.
       other: part`${{ formatted: format.format(count) }} columns`,
     },
   )}`;
+const blobLabel = (count: number, gt: ReturnType<typeof useGT>) =>
+  gt`${plural({ count }, { one: part`[blob: ${{ count }} byte]`, other: part`[blob: ${{ count }} bytes]` })}`;
 const entriesLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.NumberFormat) =>
   gt`${plural(
     { count },
@@ -117,12 +119,14 @@ export default function BinaryViewer(props: {
   readonly name: string;
   readonly kind: "archive" | "sqlite";
   readonly onRetry?: () => void;
+  readonly onLoad?: () => void;
   readonly allowLargeFile?: boolean;
   readonly onLoadAnyway?: () => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const resolve = useStableCallback(messages);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const locale = useFormattingLocale();
   const [sizeBytes, setSizeBytes] = useState<number | null>(null);
   const [archive, setArchive] = useState<Archive | null>(null);
@@ -193,6 +197,7 @@ export default function BinaryViewer(props: {
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       setBusy(false);
+      if (result.type !== "error") handleLoad();
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") {
         setDownloadTooLarge(result.code === "document-too-large" ? result : null);
@@ -257,48 +262,7 @@ export default function BinaryViewer(props: {
     send({ type: "rows", table: name, page: next });
   };
   const formatArchiveModifiedDate = createArchiveModifiedDateFormatter(locale);
-  const children = new Map<
-    string,
-    {
-      path: string;
-      entryPath: string;
-      directory: boolean;
-      size: number;
-      modified: string | null;
-      link?: string | undefined;
-    }
-  >();
-  for (const item of archive?.entries ?? []) {
-    // Give directories a trailing slash so the root marker "." normalizes like "./".
-    const memberPath = item.directory ? `${item.path}/` : item.path;
-    const name = memberPath
-      .split("/")
-      .filter(
-        (segment, index, segments) => segment && (segment !== "." || index === segments.length - 1),
-      )
-      .join("/");
-    if (!name.startsWith(folder)) continue;
-    const rest = name.slice(folder.length);
-    if (!rest) continue;
-    const slash = rest.indexOf("/");
-    const path = slash < 0 ? name : `${folder}${rest.slice(0, slash)}`;
-    const directory = slash >= 0 || item.directory;
-    // Files stay keyed by their raw name so `/a.txt` and `a.txt` remain two openable rows.
-    const key = directory ? `d:${path}` : `f:${item.path}`;
-    const previous = children.get(key);
-    if (previous && directory) {
-      previous.size += item.size;
-      if (slash < 0 && item.directory) previous.modified = item.modified;
-    } else
-      children.set(key, {
-        path,
-        entryPath: item.path,
-        directory,
-        size: item.size,
-        modified: slash < 0 ? item.modified : null,
-        link: directory ? undefined : item.link,
-      });
-  }
+  const archiveRows = archive ? listArchiveFolderRows(archive.entries, folder) : [];
   const heading = selectedPath ?? (folder || archive?.volume || gt`Archive contents`);
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -326,9 +290,10 @@ export default function BinaryViewer(props: {
                 if (selectedPath) setSelectedPath(null);
                 else setFolder(nextFolder);
               });
-              // The list unmounts while a member is open, so restore where the user left it.
+              // The list unmounts while a member is open, so restore where the user left it;
+              // a parent folder is a new listing and starts at the top.
               const list = archiveListRef.current;
-              if (selectedPath && list) list.scrollTop = archiveMemberScrollTopRef.current;
+              if (list) list.scrollTop = selectedPath ? archiveMemberScrollTopRef.current : 0;
               if (reachesRoot) list?.focus({ preventScroll: true });
             }}
           >
@@ -456,7 +421,7 @@ export default function BinaryViewer(props: {
               </tr>
             </thead>
             <tbody>
-              {[...children.values()].sort(compareArchiveRows).map((item) => (
+              {archiveRows.map((item) => (
                 <tr
                   key={item.directory ? `d:${item.path}` : `f:${item.entryPath}`}
                   className="hover:bg-muted/40"
@@ -478,6 +443,9 @@ export default function BinaryViewer(props: {
                             send({ type: "entry", id, path: item.entryPath });
                           }
                         });
+                        if (item.directory && archiveListRef.current) {
+                          archiveListRef.current.scrollTop = 0;
+                        }
                         archiveHeaderRef.current
                           ?.querySelector<HTMLElement>("button:not(:disabled)")
                           ?.focus({ preventScroll: true });
@@ -495,7 +463,10 @@ export default function BinaryViewer(props: {
                         {item.path.slice(folder.length)}
                       </span>
                       {item.link ? (
-                        <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
+                        <span
+                          dir="ltr"
+                          className="min-w-0 shrink-[4] truncate text-muted-foreground"
+                        >
                           → {item.link}
                         </span>
                       ) : null}
@@ -511,7 +482,7 @@ export default function BinaryViewer(props: {
               ))}
             </tbody>
           </table>
-          {children.size === 0 ? (
+          {archiveRows.length === 0 ? (
             <p className="p-6 text-xs text-muted-foreground">
               <T>This folder is empty.</T>
             </p>
@@ -549,7 +520,7 @@ export default function BinaryViewer(props: {
                       key={column}
                       className="max-w-80 min-w-32 border-r border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
                     >
-                      {cell}
+                      {typeof cell === "string" ? cell : blobLabel(cell.blob, gt)}
                     </td>
                   ))}
                 </tr>

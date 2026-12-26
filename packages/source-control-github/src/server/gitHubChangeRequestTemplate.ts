@@ -1,4 +1,4 @@
-import type { GitCommandError } from "@t3tools/contracts";
+import type { GitCommandError } from "@t3tools/contracts/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -23,12 +23,9 @@ const TEMPLATE_PATHS = [
   "docs/PULL_REQUEST_TEMPLATE.txt",
 ] as const;
 
-const TEMPLATE_DIRECTORIES = [
-  ".github/PULL_REQUEST_TEMPLATE",
+const CANONICAL_TEMPLATE_DIRECTORIES = [
   ".github/pull_request_template",
-  "PULL_REQUEST_TEMPLATE",
   "pull_request_template",
-  "docs/PULL_REQUEST_TEMPLATE",
   "docs/pull_request_template",
 ] as const;
 
@@ -108,7 +105,7 @@ const readTemplateDirectory = Effect.fn("gitHubChangeRequestTemplate.readTemplat
   }): Effect.fn.Return<DirectoryTemplateResult, GitCommandError> {
     const prefix = `${input.directory}/`;
     const candidates = input.entries.filter((entry) => {
-      if (!entry.path.startsWith(prefix)) {
+      if (!entry.path.toLowerCase().startsWith(prefix)) {
         return false;
       }
       const relativePath = entry.path.slice(prefix.length);
@@ -156,6 +153,10 @@ export const detect = Effect.fn("gitHubChangeRequestTemplate.detect")(function* 
         treeish,
         "--",
         ...TEMPLATE_PATHS.map((path) => `:(top,icase,literal)${path}`),
+        ...CANONICAL_TEMPLATE_DIRECTORIES.flatMap((directory) => [
+          `:(top,icase,glob)${directory}/*.md`,
+          `:(top,icase,glob)${directory}/*.txt`,
+        ]),
       ],
       maxOutputBytes: TREE_LIST_MAX_BYTES,
     }).pipe(
@@ -181,7 +182,6 @@ export const detect = Effect.fn("gitHubChangeRequestTemplate.detect")(function* 
         treeish,
         "--",
         ...new Set([...TEMPLATE_PATHS, ...paths]),
-        ...TEMPLATE_DIRECTORIES,
       ],
       maxOutputBytes: TREE_LIST_MAX_BYTES,
       appendTruncationMarker: true,
@@ -211,7 +211,7 @@ export const detect = Effect.fn("gitHubChangeRequestTemplate.detect")(function* 
       }
     }
 
-    for (const directory of TEMPLATE_DIRECTORIES) {
+    for (const directory of CANONICAL_TEMPLATE_DIRECTORIES) {
       const directoryTemplate = yield* readTemplateDirectory({
         cwd,
         executeGit,

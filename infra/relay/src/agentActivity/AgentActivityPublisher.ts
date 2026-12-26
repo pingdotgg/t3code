@@ -26,7 +26,7 @@ import * as FcmDeliveries from "./FcmDeliveries.ts";
 export type AgentActivityPublishError =
   | FcmDeliveries.FcmDeliveryError
   | AgentActivityRows.AgentActivityRowUpsertPersistenceError
-  | AgentActivityRows.AgentActivityRowDeletePersistenceError
+  | AgentActivityPublishReplayed
   | AgentActivityRows.AgentActivityRowListPersistenceError
   | LiveActivities.LiveActivityEnvironmentTargetListPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
@@ -50,6 +50,16 @@ export class AgentActivityPublishRateLimited extends Schema.TaggedError<AgentAct
   }
 }
 
+/** The proof was already applied to the thread. */
+export class AgentActivityPublishReplayed extends Schema.TaggedError<AgentActivityPublishReplayed>()(
+  "AgentActivityPublishReplayed",
+  { environmentId: Schema.String, threadId: Schema.String },
+) {
+  override get message(): string {
+    return `Environment '${this.environmentId}' replayed a publish for thread '${this.threadId}'`;
+  }
+}
+
 export class AgentActivityPublisher extends Context.Service<
   AgentActivityPublisher,
   {
@@ -58,6 +68,7 @@ export class AgentActivityPublisher extends Context.Service<
       readonly environmentPublicKey: string;
       readonly threadId: string;
       readonly state: RelayAgentActivityState | null;
+      readonly proofJti: string;
     }) => Effect.Effect<RelayPublishResponse, AgentActivityPublishError>;
     readonly replayForLiveActivityRegistration: (input: {
       readonly userId: string;
@@ -205,16 +216,11 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
-      if (input.state) {
-        // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-        yield* rows.upsert({
-          environmentPublicKey: input.environmentPublicKey,
-          state: input.state,
-        });
-      } else {
-        yield* rows.remove({
+      // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
+      const applied = yield* rows.write(input);
+      if (!applied) {
+        return yield* new AgentActivityPublishReplayed({
           environmentId: input.environmentId,
-          environmentPublicKey: input.environmentPublicKey,
           threadId: input.threadId,
         });
       }

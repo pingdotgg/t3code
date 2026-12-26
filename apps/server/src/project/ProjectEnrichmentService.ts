@@ -1,4 +1,4 @@
-import type { RepositoryIdentity } from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -22,7 +22,8 @@ const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_SUCCESS_TTL = Duration.minutes(1);
 // Frequent shell reads scan ~20 files per project; icons change rarely, so cache longer than identities.
 const DEFAULT_FAVICON_TTL = Duration.minutes(15);
-const DEFAULT_FAILURE_TTL = Duration.seconds(5);
+const FAILURE_BASE_TTL = Duration.seconds(5);
+const FAILURE_MAX_TTL = Duration.minutes(15);
 
 export interface ProjectEnrichment {
   readonly repositoryIdentity: RepositoryIdentity | null;
@@ -80,6 +81,24 @@ function isSuccessfullyResolved<A, E>(cached: Option.Option<Exit.Exit<A, E>>): b
   });
 }
 
+// A folder on a dead or disconnected drive fails every lookup, so each failure in a row doubles
+// the wait before the next one.
+const makeLookupTtl = (successTtl: Duration.Duration) => {
+  const failureStreaks = new Map<string, number>();
+  return {
+    timeToLive: <A, E>(exit: Exit.Exit<Exit.Exit<A, E>>, workspaceRoot: string) => {
+      if (Exit.isSuccess(exit) && Exit.isSuccess(exit.value)) {
+        failureStreaks.delete(workspaceRoot);
+        return successTtl;
+      }
+      const streak = failureStreaks.get(workspaceRoot) ?? 0;
+      failureStreaks.set(workspaceRoot, streak + 1);
+      return Duration.min(Duration.times(FAILURE_BASE_TTL, 2 ** streak), FAILURE_MAX_TTL);
+    },
+    reset: (workspaceRoot: string) => failureStreaks.delete(workspaceRoot),
+  };
+};
+
 interface EnrichmentWorkLane {
   readonly pendingRoots: Ref.Ref<ReadonlySet<string>>;
   readonly queue: Queue.Queue<string>;
@@ -111,6 +130,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     lastRepositoryIdentities.set(workspaceRoot, repositoryIdentity);
   };
 
+  const repositoryIdentityTtl = makeLookupTtl(DEFAULT_SUCCESS_TTL);
   const repositoryIdentityCache = yield* Cache.makeWith(
     (workspaceRoot: string) =>
       Effect.suspend(() => {
@@ -134,20 +154,24 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       }),
     {
       capacity: cacheCapacity,
-      timeToLive: Exit.match({
-        onFailure: () => DEFAULT_FAILURE_TTL,
-        onSuccess: (result) => (Exit.isSuccess(result) ? DEFAULT_SUCCESS_TTL : DEFAULT_FAILURE_TTL),
-      }),
+      timeToLive: repositoryIdentityTtl.timeToLive,
     },
   );
+  const faviconTtl = makeLookupTtl(DEFAULT_FAVICON_TTL);
   const faviconCache = yield* Cache.makeWith(
     (workspaceRoot: string) => Effect.exit(faviconResolver.resolvePath(workspaceRoot)),
     {
       capacity: cacheCapacity,
-      timeToLive: Exit.match({
-        onFailure: () => DEFAULT_FAILURE_TTL,
-        onSuccess: (result) => (Exit.isSuccess(result) ? DEFAULT_FAVICON_TTL : DEFAULT_FAILURE_TTL),
-      }),
+      // A missing folder answers at once, so it needs no backoff and shows its icon soon after
+      // its drive is back.
+      timeToLive: (exit, workspaceRoot) =>
+        Exit.isSuccess(exit) &&
+        Option.exists(
+          Exit.findErrorOption(exit.value),
+          ProjectFaviconResolver.isMissingWorkspaceRoot,
+        )
+          ? FAILURE_BASE_TTL
+          : faviconTtl.timeToLive(exit, workspaceRoot),
     },
   );
   const makeWorkLane = Effect.gen(function* () {
@@ -333,6 +357,8 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
             Effect.sync(() => {
               lookupsInFlight.delete(workspaceRoot);
               lastRepositoryIdentities.delete(workspaceRoot);
+              repositoryIdentityTtl.reset(workspaceRoot);
+              faviconTtl.reset(workspaceRoot);
             }),
             Cache.invalidate(faviconCache, workspaceRoot),
             // The resolver keeps its own misses, which would outlive a clone filling the folder.

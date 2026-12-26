@@ -203,6 +203,152 @@ describe("AcpMcpStdioBridge", () => {
     }),
   );
 
+  it.effect("drops the prior session id and protocol version when the client re-initializes", () =>
+    Effect.gen(function* () {
+      const replies = new Map([1, 2, 3, 4].map((id) => [id, Promise.withResolvers<void>()]));
+      const input = new NodeStream.PassThrough();
+      const headers = new Map<number, Headers>();
+      const fiber = yield* Effect.forkChild(
+        runAcpMcpStdioBridge({
+          endpoint: "http://127.0.0.1:1/mcp",
+          authorization: "Bearer bridge-test",
+          input,
+          output: { write: (chunk) => replies.get(JSON.parse(chunk).id)?.resolve() },
+          fetchImplementation: async (_url, init) => {
+            const { id } = JSON.parse(String(init?.body)) as { id: number };
+            headers.set(id, new Request("http://127.0.0.1:1/mcp", init).headers);
+            const [session, version] =
+              id < 3 ? ["session-1", "2025-06-18"] : ["session-2", "2025-03-26"];
+            return Response.json(
+              { jsonrpc: "2.0", id, result: { protocolVersion: version } },
+              { headers: { "mcp-session-id": session } },
+            );
+          },
+        }),
+      );
+      for (const [id, method] of [
+        [1, "initialize"],
+        [2, "tools/list"],
+        [3, "initialize"],
+        [4, "tools/list"],
+      ] as const) {
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", id, method })}\n`);
+        yield* Effect.promise(() => replies.get(id)!.promise);
+      }
+      input.end();
+      yield* Fiber.join(fiber);
+
+      // MCP rejects an initialize that carries a session id.
+      expect(headers.get(3)?.has("mcp-session-id")).toBe(false);
+      expect(headers.get(3)?.has("mcp-protocol-version")).toBe(false);
+      expect(headers.get(4)?.get("mcp-session-id")).toBe("session-2");
+      expect(headers.get(4)?.get("mcp-protocol-version")).toBe("2025-03-26");
+    }),
+  );
+
+  it.effect(
+    "sends a 2026-07-28 client's protocol version and method headers from its first request",
+    () =>
+      Effect.gen(function* () {
+        const { input, requests, bridge } = makeHarness((request) => {
+          const body = JSON.parse(String(requests.at(-1)?.body ?? "{}")) as { id?: number };
+          void request;
+          return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id ?? null, result: {} }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        });
+        const fiber = yield* Effect.forkChild(bridge);
+        const _meta = {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+        };
+
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } })}\n`,
+        );
+        input.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta } })}\n`,
+        );
+        input.end();
+        yield* Fiber.join(fiber);
+
+        expect(
+          requests.map(({ headers }) => [
+            headers.get("mcp-protocol-version"),
+            headers.get("mcp-method"),
+          ]),
+        ).toEqual([
+          ["2026-07-28", "server/discover"],
+          ["2026-07-28", "tools/list"],
+        ]);
+      }),
+  );
+
+  it.effect("keeps a failed 2026-07-28 discovery's version off a legacy initialize", () =>
+    Effect.gen(function* () {
+      const { input, requests, bridge } = makeHarness(() => new Response(null, { status: 400 }));
+      const fiber = yield* Effect.forkChild(bridge);
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+      };
+
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } })}\n`,
+      );
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent", version: "1.0.0" } } })}\n`,
+      );
+      input.end();
+      yield* Fiber.join(fiber);
+
+      expect(requests.map(({ headers }) => headers.get("mcp-protocol-version"))).toEqual([
+        "2026-07-28",
+        null,
+      ]);
+    }),
+  );
+
+  it.effect("cancels a 2026-07-28 request by closing its HTTP request", () =>
+    Effect.gen(function* () {
+      const aborted: Array<string> = [];
+      const sent = Promise.withResolvers<void>();
+      const { input, written, requests, bridge } = makeHarness(
+        (request) =>
+          new Promise<Response>((_resolve, reject) => {
+            sent.resolve();
+            request.signal.addEventListener("abort", () => {
+              aborted.push(request.headers.get("mcp-method") ?? "");
+              reject(request.signal.reason);
+            });
+          }),
+      );
+      const fiber = yield* Effect.forkChild(bridge);
+      const _meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { name: "agent", version: "1.0.0" },
+      };
+
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "slow", arguments: {}, _meta } })}\n`,
+      );
+      yield* Effect.promise(() => sent.promise);
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } })}\n`,
+      );
+      input.end();
+      yield* Fiber.join(fiber);
+
+      expect(requests.map(({ headers }) => headers.get("mcp-name"))).toEqual(["slow"]);
+      expect(aborted).toEqual(["tools/call"]);
+      expect(written).toEqual([]);
+    }),
+  );
+
   it.effect("acknowledges notifications silently and synthesizes errors for failed requests", () =>
     Effect.gen(function* () {
       let call = 0;

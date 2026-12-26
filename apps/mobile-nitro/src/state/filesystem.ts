@@ -3,8 +3,8 @@ import {
   createFilesystemEnvironmentAtoms,
   resolveFilesystemReadAccess,
 } from "@t3tools/client-runtime/state/filesystem";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
@@ -21,13 +21,13 @@ export function useFilesystemReadAccess(environmentId: EnvironmentId) {
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.isReady,
   );
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const connection = useAtomValue(environmentPresentations.connectionAtom(environmentId));
   const session = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const m = useMessages();
   return resolveFilesystemReadAccess(
     {
       isCatalogReady,
-      connection: presentation?.connection ?? null,
+      connection,
       session: AsyncResult.getOrElse(session, () => null),
       sessionError: session._tag === "Failure" ? formatQueryError(session.cause, m) : null,
     },

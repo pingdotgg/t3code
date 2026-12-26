@@ -1,21 +1,81 @@
-import { parseGoalCommand } from "@t3tools/contracts";
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaRepresentation from "effect/SchemaRepresentation";
 
 type OutputSchema = Readonly<Record<string, Schema.Json>>;
 
+// Effect accepts unguarded `$ref` cycles (direct, mutual, or via unions) as lazy `Suspend`
+// thunks and later overflows the stack when decoding. Stepping into an object property or
+// array element consumes input, so only paths that loop without one are rejected.
+const hasUnguardedCycle = (root: SchemaAST.AST): boolean => {
+  const checked = new Set<SchemaAST.AST>();
+  const queued = new Set<SchemaAST.AST>([root]);
+  const roots: Array<SchemaAST.AST> = [root];
+  const active = new Set<SchemaAST.AST>();
+  const enqueue = (node: SchemaAST.AST) => {
+    if (!checked.has(node) && !queued.has(node)) {
+      queued.add(node);
+      roots.push(node);
+    }
+  };
+  for (let start = roots.pop(); start !== undefined; start = roots.pop()) {
+    if (checked.has(start)) continue;
+    const stack: Array<{ readonly node: SchemaAST.AST; readonly exit: boolean }> = [
+      { node: start, exit: false },
+    ];
+    for (let frame = stack.pop(); frame !== undefined; frame = stack.pop()) {
+      const { node } = frame;
+      if (frame.exit) {
+        if (node._tag === "Suspend") active.delete(node);
+        checked.add(node);
+        continue;
+      }
+      if (node._tag === "Suspend") {
+        if (active.has(node)) return true;
+        if (checked.has(node)) continue;
+        active.add(node);
+        stack.push({ node, exit: true }, { node: node.thunk(), exit: false });
+      } else if (node._tag === "Union") {
+        if (checked.has(node)) continue;
+        stack.push({ node, exit: true });
+        for (const member of node.types) {
+          stack.push({ node: member, exit: false });
+        }
+      } else if (node._tag === "Objects") {
+        if (checked.has(node)) continue;
+        checked.add(node);
+        for (const prop of node.propertySignatures) enqueue(prop.type);
+        for (const index of node.indexSignatures) {
+          enqueue(index.parameter);
+          enqueue(index.type);
+        }
+      } else if (node._tag === "Arrays") {
+        if (checked.has(node)) continue;
+        checked.add(node);
+        for (const element of node.elements) enqueue(element);
+        for (const rest of node.rest) enqueue(rest);
+      }
+    }
+  }
+  return false;
+};
+
 // A schema built from JSON Schema needs no services, which its `Schema.Top` type cannot say.
 const compile = (schema: OutputSchema) =>
-  Result.try(
-    () =>
-      SchemaRepresentation.fromJsonSchemaDocument(
-        JsonSchema.fromSchemaDraft2020_12(schema),
-      ) as Schema.Codec<unknown>,
-  );
+  Result.try(() => {
+    const compiled = SchemaRepresentation.fromJsonSchemaDocument(
+      JsonSchema.fromSchemaDraft2020_12(schema),
+    ) as Schema.Codec<unknown>;
+    if (hasUnguardedCycle(compiled.ast)) {
+      throw new Error("The output schema has an unguarded recursive reference.");
+    }
+    return compiled;
+  });
 
 // The schema travels with the run to every client, and into the prompt of every turn that owes it.
 const MAX_SCHEMA_CHARS = 32_000;
@@ -32,10 +92,14 @@ const outputSchemaProblem = (schema: OutputSchema): string | null =>
 export const isProviderCommand = (message: {
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
-}): boolean =>
-  (message.attachments?.length ?? 0) === 0 &&
-  (["/compact", "/logout"].includes(message.text.trim().toLowerCase()) ||
-    parseGoalCommand(message) !== null);
+}): boolean => {
+  if ((message.attachments?.length ?? 0) !== 0) return false;
+  const text = message.text.trim();
+  return (
+    text.startsWith("/") &&
+    (["/compact", "/logout"].includes(text.toLowerCase()) || parseGoalCommand(message) !== null)
+  );
+};
 
 /** Why a message cannot be asked for a result under this schema, or null when it can. */
 export const outputRequestProblem = (

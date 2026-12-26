@@ -1,8 +1,9 @@
 const TARGET_RATE = 16_000;
 const FIR_TAPS = 63;
-// Power-of-2 ring buffer lets the 63-tap inner loop mask with `& 63` instead of integer `%`.
+// Power-of-2 ring buffer lets the FIR inner loop mask with `& 63` instead of integer `%`.
 const HISTORY_SIZE = 64;
 const HISTORY_MASK = HISTORY_SIZE - 1;
+const PHASES = 64;
 
 // Browsers can deliver microphone samples slightly past ±1; the server rejects those.
 const clamp = (sample: number) => (sample < -1 ? -1 : sample > 1 ? 1 : sample);
@@ -12,7 +13,7 @@ const clamp = (sample: number) => (sample < -1 ? -1 : sample > 1 ? 1 : sample);
  * rates, such as a Bluetooth headset on its 8 kHz call profile, are interpolated up instead.
  */
 export class PcmResampler {
-  private readonly coefficients: Float64Array;
+  private readonly phases: Float32Array;
   private readonly history: Float32Array;
   private scratch = new Float32Array(256);
   private position = 0;
@@ -27,20 +28,28 @@ export class PcmResampler {
     this.passthrough = sampleRate === TARGET_RATE;
     // The first interpolated sample lands on the first input sample.
     if (this.ratio < 1) this.phase = 1;
-    const tapCount = sampleRate <= TARGET_RATE ? 1 : FIR_TAPS;
-    this.coefficients = new Float64Array(tapCount);
-    this.history = new Float32Array(tapCount === 1 ? 1 : HISTORY_SIZE);
-    const middle = (tapCount - 1) / 2;
+    const downsampling = sampleRate > TARGET_RATE;
+    this.history = new Float32Array(downsampling ? HISTORY_SIZE : 1);
+    // Windowed-sinc low-pass sampled at PHASES fractional delays, so each output is filtered at
+    // its exact position between input samples. Every row spans all 64 history slots: shifting
+    // the 63-tap kernel by a fraction of a sample moves its support one slot later.
+    this.phases = new Float32Array(downsampling ? (PHASES + 1) * HISTORY_SIZE : 0);
+    if (!downsampling) return;
+    const middle = (FIR_TAPS - 1) / 2;
     const cutoff = 7_200 / sampleRate;
-    let sum = 0;
-    for (let i = 0; i < tapCount; i++) {
-      const x = i - middle;
-      const sinc = x === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x);
-      const window = middle === 0 ? 1 : 0.54 - 0.46 * Math.cos((Math.PI * i) / middle);
-      this.coefficients[i] = sinc * window;
-      sum += this.coefficients[i]!;
+    for (let phase = 0; phase <= PHASES; phase++) {
+      const row = phase * HISTORY_SIZE;
+      let sum = 0;
+      for (let tap = 0; tap < HISTORY_SIZE; tap++) {
+        const x = tap - middle - phase / PHASES;
+        if (Math.abs(x) > middle) continue;
+        const sinc = x === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x);
+        const window = 0.54 + 0.46 * Math.cos((Math.PI * x) / middle);
+        this.phases[row + tap] = sinc * window;
+        sum += sinc * window;
+      }
+      for (let tap = 0; tap < HISTORY_SIZE; tap++) this.phases[row + tap]! /= sum;
     }
-    for (let i = 0; i < tapCount; i++) this.coefficients[i]! /= sum;
   }
 
   /**
@@ -74,17 +83,23 @@ export class PcmResampler {
       return;
     }
 
-    const coeffs = this.coefficients;
-    const tapCount = coeffs.length;
+    const phases = this.phases;
     const history = this.history;
     for (let i = 0; i < sampleCount; i++) {
       history[this.position] = samples[i]!;
       this.phase += 1;
       if (this.phase >= this.ratio) {
         this.phase -= this.ratio;
+        // The output instant lies `this.phase` input samples before the newest one.
+        const offset = this.phase * PHASES;
+        const lower = Math.floor(offset);
+        const blend = offset - lower;
+        const row = lower * HISTORY_SIZE;
         let value = 0;
-        for (let tap = 0; tap < tapCount; tap++) {
-          value += history[(this.position - tap) & HISTORY_MASK]! * coeffs[tap]!;
+        for (let tap = 0; tap < HISTORY_SIZE; tap++) {
+          const low = phases[row + tap]!;
+          const coefficient = low + (phases[row + HISTORY_SIZE + tap]! - low) * blend;
+          value += history[(this.position - tap) & HISTORY_MASK]! * coefficient;
         }
         out[written++] = clamp(value);
       }
@@ -102,8 +117,8 @@ export class PcmResampler {
   }
 
   flush(): Float32Array {
-    return this.coefficients.length === 1
+    return this.phases.length === 0
       ? new Float32Array(0)
-      : this.push(new Float32Array(this.coefficients.length - 1));
+      : this.push(new Float32Array(HISTORY_SIZE - 1));
   }
 }

@@ -10,6 +10,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
+  isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
@@ -62,6 +63,9 @@ describe("inlineCodeFilePathCandidate", () => {
     ["$HOME/.zshrc", null],
     ["$XDG_CONFIG_HOME/app/config.toml", null],
     ["routes/$threadId.tsx", "routes/$threadId.tsx"],
+    ["config/.caf\u00e9", "config/.caf\u00e9"],
+    ["config/.cafe\u0301", "config/.cafe\u0301"],
+    ["./src/**/*.ts", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -314,6 +318,11 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
   });
 
+  it("leaves wildcard paths as inline code", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("/tmp/*.log")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("./src/**/*.ts")).toBe(false);
+  });
+
   it.each([
     "src/routes/[id=integer]/+page.svelte",
     "src/routes/[id=integer]/+page.ts:3:5",
@@ -348,13 +357,43 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(parseMarkdownFileLink(text)).toBeNull();
   });
 
+  it.each(["127.0.0.1:4176", "10.0.0.5:22", "example.com:8080", "api.example.dev:443"])(
+    "leaves the host and port %s as inline code",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    },
+  );
+
   it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
     expect(
-      ["apps/web/.env", "config/.gitignore", ".gitignore:3", "Makefile:3", "Pipfile:3"].filter(
-        (span) => !INLINE_CODE_FILE_LINK_REGEX.test(span),
-      ),
+      [
+        "apps/web/.env",
+        "config/.gitignore",
+        "config/.cafe\u0301",
+        ".gitignore:3",
+        ".cafe\u0301:3",
+        "Makefile:3",
+        "Pipfile:3",
+      ].filter((span) => !INLINE_CODE_FILE_LINK_REGEX.test(span)),
     ).toEqual([]);
   });
+
+  it.each(["anthropic/claude-3.5-sonnet", "v1.2.3:10"])(
+    "leaves version-like inline code %s unlinked",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    },
+  );
+
+  it.each(["src/v1.2.ts", "./release/1.2.0", "/usr/bin/python3.12", "docker/3.12/Dockerfile#L4"])(
+    "keeps explicit real path %s linkable",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(true);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(true);
+    },
+  );
 });
 
 describe("absoluteFilePathMatches", () => {
@@ -376,10 +415,31 @@ describe("absoluteFilePathMatches", () => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
 
+  it.each([":42", "#L42"])("links an extensionless script at %s in prose", (position) => {
+    const path = `/repo/me/project/scripts/deploy${position}`;
+    expect(absoluteFilePathMatches(`See ${path} now`).map((match) => match.path)).toEqual([path]);
+  });
+
+  it.each([
+    ["see /repo/src/http.ts#L42 now", ["/repo/src/http.ts#L42"]],
+    ["see /repo/src/http.ts#L42C7-L64 now", ["/repo/src/http.ts#L42C7-L64"]],
+    ["see /repo/src/http.ts now", []],
+  ])("takes a line anchor as a file position outside known roots in %s", (text, paths) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
+  });
+
   it("skips drive paths on a host that cannot open them", () => {
     expect(
-      absoluteFilePathMatches("see C:\\a\\b.md and /tmp/c.md", false).map((match) => match.path),
+      absoluteFilePathMatches("see C:\\a\\b.md, file:///C:/a/b.md and /tmp/c.md", false).map(
+        (match) => match.path,
+      ),
     ).toEqual(["/tmp/c.md"]);
+  });
+
+  it("keeps a file URL's escapes and quotes a plain path's percent signs", () => {
+    expect(
+      absoluteFilePathMatches("see file:///tmp/a%20b.md and /tmp/a%20b.md").map(({ href }) => href),
+    ).toEqual(["file:///tmp/a%20b.md", "/tmp/a%2520b.md"]);
   });
 
   it("ends a path at an ellipsis", () => {
@@ -409,8 +469,17 @@ describe("absoluteFilePathMatches", () => {
   it.each([
     ["see /home/u/issue#12/log.txt now", []],
     ["see /Users/me/What?.md now", []],
+    ["see /tmp/*.log now", []],
+    ["see /tmp/a.md—*.log now", []],
+    ["see /tmp/a.md—*b.md* now", ["/tmp/a.md"]],
     ["Did you read /home/u/a.ts?", ["/home/u/a.ts"]],
-  ])("skips a path with `#` or `?` in a name in %s", (text, paths) => {
+    ["see file:///srv/x/a.md, or /api/a.json", ["file:///srv/x/a.md"]],
+    [
+      "file:///home/u/a.md,file:///home/u/b.md:3.",
+      ["file:///home/u/a.md", "file:///home/u/b.md:3"],
+    ],
+    ["see file:////host/share/a.md now", []],
+  ])("skips a path with `#`, `?` or `*` in a name in %s", (text, paths) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 });

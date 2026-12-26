@@ -12,14 +12,14 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-  HttpClientResponse,
-} from "effect/http";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 export type DiscordReleaseTarget = "prerelease" | "latest";
 
@@ -138,7 +138,12 @@ const escapeLinkLabel = (text: string) => text.replace(/[\\[\]]/g, "\\$&");
 /** GitHub links `(#123)` on the release page; Discord needs the link written out. */
 function linkPullRequestNumbers(notes: string, releaseUrl: URL) {
   const repositoryUrl = releaseUrl.href.split("/releases/")[0];
-  return notes.replace(/#(\d+)\b/g, `[#$1](${repositoryUrl}/pull/$1)`);
+  // Existing inline links match whole and stay as written; only bare references get linked.
+  return notes.replace(
+    /\[[^\]]*\]\([^)]*\)|(^|[\s(])#(\d+)\b/g,
+    (match, prefix: string, number: string | undefined) =>
+      number === undefined ? match : `${prefix}[#${number}](${repositoryUrl}/pull/${number})`,
+  );
 }
 
 function formatReleaseNotes(notes: string) {

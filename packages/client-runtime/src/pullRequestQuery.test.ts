@@ -44,6 +44,14 @@ describe("reading qualifiers out of a typed query", () => {
     });
     expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
     expect(
+      ["author:@octocat", "author:@me", "author:@@octocat"].map(
+        (query) => parsePullRequestQuery(query).filters.author,
+      ),
+    ).toEqual(["octocat", "@me", "@@octocat"]);
+    expect(parsePullRequestQuery("author:@octocat author:OctoCat").filters).toEqual({
+      author: "octocat",
+    });
+    expect(
       ["is:pr is:open is:draft", "-IS:DRAFT", "draft:false is:draft"].map((query) =>
         parsePullRequestQuery(query),
       ),

@@ -164,21 +164,10 @@ final class KeyboardInsetHostView: UIView {
   /// UIKit floats a bottom bar, like apps/mobile's useDuoBottomBarInset. Zero with the keyboard up
   /// or without the rail.
   private func railDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
-    guard let composer, overlap == 0 else { return 0 }
-    #if canImport(UIKit, _version: 9127.0.85)
-    if #available(iOS 27.1, *) {
-      switch traitCollection.verticalBarEdge {
-      case .leading, .trailing:
-        let barBottom = edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom
-        // The composer's resting gap to the bottom edge, from its untransformed frame.
-        let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
-        return max(0, gap - barBottom)
-      default:
-        break
-      }
-    }
-    #endif
-    return 0
+    guard let composer, overlap == 0, let rail = BottomChrome.railLine(in: self) else { return 0 }
+    // The composer's resting gap to the bottom edge, from its untransformed frame.
+    let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
+    return max(0, gap - rail)
   }
 
   /// A growing draft or safe-area change resizes/moves the composer without laying this view out.

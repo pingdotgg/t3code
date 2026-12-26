@@ -1,0 +1,81 @@
+---
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { fitLines } from "../../lib/fitLines";
+import DownloadButtons from "./DownloadButtons.astro";
+import { HARNESSES } from "./harnesses";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+---
+
+<section class="cta">
+  <h2 style={`--fit: ${fitLines(t.ctaTitle, messagesFor("en").home.ctaTitle, 1)}`}>
+    {t.ctaTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
+  </h2>
+  <DownloadButtons locale={locale} />
+  <div class="pile" aria-hidden="true">
+    {HARNESSES.map((harness) => (
+      <span data-harness={harness.id}><img src={harness.icon} alt="" loading="lazy" /></span>
+    ))}
+  </div>
+</section>
+
+<style>
+  .cta {
+    margin-top: 100px;
+    /* No bottom padding: the logos have landed on the footer line. */
+    padding-bottom: 190px;
+  }
+
+  .cta h2 { margin-bottom: 40px; font-size: calc(clamp(38px, 7.2vw, 106px) * var(--fit)); }
+  .cta h2 span { display: block; }
+  .cta h2 span + span { margin-left: 0.9em; }
+  .cta :global(.dl) { margin-left: 4px; }
+
+  .pile {
+    position: absolute;
+    right: max(24px, calc(var(--gutter) - 20px));
+    bottom: 0;
+    width: 520px;
+    height: 230px;
+    pointer-events: none;
+  }
+
+  .pile span {
+    position: absolute;
+    left: var(--x);
+    bottom: var(--y);
+    display: grid;
+    place-items: center;
+    width: var(--s);
+    height: var(--s);
+    border: 1px solid var(--border-strong);
+    border-radius: 25%;
+    background: #111;
+    rotate: var(--r);
+  }
+
+  .pile img { width: 56%; height: 56%; object-fit: contain; }
+
+  .pile [data-harness="claude"]      { --s: 122px; --x: 0px;   --y: 6px;   --r: -12deg; }
+  .pile [data-harness="codex"]       { --s: 104px; --x: 130px; --y: 3px;   --r: 8deg; }
+  .pile [data-harness="grok"]        { --s: 112px; --x: 246px; --y: 9px;   --r: 68deg; }
+  .pile [data-harness="muse"]        { --s: 98px;  --x: 384px; --y: 7px;   --r: -20deg; }
+  .pile [data-harness="opencode"]    { --s: 82px;  --x: 84px;  --y: 120px; --r: -21deg; }
+  .pile [data-harness="antigravity"] { --s: 104px; --x: 316px; --y: 118px; --r: 19deg; }
+
+  @media (max-width: 1080px) {
+    .cta { margin-top: 80px; padding-bottom: 280px; }
+  }
+
+  @media (max-width: 560px) {
+    .cta :global(.dl) { margin-left: 0; }
+    .pile { right: auto; left: 50%; margin-left: -260px; scale: 0.68; transform-origin: bottom; }
+    .cta { padding-bottom: 210px; }
+  }
+</style>

@@ -1221,6 +1221,40 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
   });
 
+  it("skips a launch envelope whose long prompt the runtime truncated in the middle", () => {
+    const prompt = Array.from(
+      { length: 9 },
+      (_, index) => `Paragraph ${index + 1}: ${"Check the build output carefully. ".repeat(15)}`,
+    ).join("\n\n");
+    const envelope = `The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-19T10:00:00Z sender=${ROOT} priority=MESSAGE_PRIORITY_HIGH content=${prompt}\n</SYSTEM_MESSAGE>`;
+    // agy keeps about 4 KB of a long step's content and marks the cut middle.
+    const head = envelope.slice(0, 2_000);
+    const tail = envelope.slice(-2_000);
+    const truncatedContent = `${head}\n<truncated ${envelope.length - 4_000} bytes>\n${tail}`;
+    const transcript = [
+      {
+        step_index: 0,
+        source: "SYSTEM",
+        type: "SYSTEM_MESSAGE",
+        status: "DONE",
+        content: truncatedContent,
+        truncated_fields: ["content"],
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        content: "Done.",
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+
+    const entries = transcriptToSubagentEntries(transcript, { prompt, finalize: true });
+    expect(entries.map((entry) => entry.kind)).toEqual(["assistant_message"]);
+  });
+
   it.effect(
     "reads detached agy 1.5 and direct childSessionId transcripts via readAntigravitySubagentTranscript",
     () =>

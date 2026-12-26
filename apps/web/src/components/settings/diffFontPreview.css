@@ -1,0 +1,13 @@
+/* Unlayered shadow-root rules override Pierre surfaces with app code tokens. */
+:host {
+  color: var(--code-foreground);
+  background-color: var(--code-background);
+  --diffs-fg: var(--code-foreground);
+  --diffs-bg: var(--code-background);
+  --diffs-light-bg: var(--code-background);
+  --diffs-dark-bg: var(--code-background);
+}
+[data-diffs-header] {
+  background-color: var(--code-background);
+  color: var(--code-foreground);
+}

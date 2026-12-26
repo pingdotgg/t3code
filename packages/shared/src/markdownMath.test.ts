@@ -46,6 +46,14 @@ describe("chat math parsing", () => {
     expect(formulas("\\[\nx\n  \\]")).toEqual([["display", "x"]]);
   });
 
+  it("reads bracket math past a line Markdown would take for block syntax", () => {
+    const source = "\\[ x_a\n=\ny_b \\]\n\n\\[ x\n-\nb \\]";
+    expect(markdownMathRanges(source).map((range) => range.source)).toEqual([
+      "\\[ x_a\n=\ny_b \\]",
+      "\\[ x\n-\nb \\]",
+    ]);
+  });
+
   it.each(["\\[\n  ", "\\[\n1]"])("keeps unclosed bracket math as text in %j", (markdown) => {
     expect(formulas(markdown)).toEqual([]);
   });
@@ -163,6 +171,47 @@ describe("chat math parsing", () => {
     });
     expect(markdownMathRanges(source, tree)).toMatchObject([
       { source: "$y$", start: source.indexOf("$y$") },
+    ]);
+  });
+
+  it.each([
+    ["full", "Edit [$a/$b.ts][r] then $y$.\n\n[r]: /r/$a/$b.ts", "$a/$b.ts", "r"],
+    ["shortcut", "Edit [$a/$b.ts] then $y$.\n\n[$a/$b.ts]: /r/$a/$b.ts", "$a/$b.ts", "$a/$b.ts"],
+    [
+      "duplicate definition (first wins)",
+      "Edit [$a/$b.ts][r] then $y$.\n\n[r]: /r/$a/$b.ts\n[r]: /r/other.ts",
+      "$a/$b.ts",
+      "r",
+    ],
+    ["nested definition", "Edit [$a/$b.ts][r] then $y$.\n\n> [r]: /r/$a/$b.ts", "$a/$b.ts", "r"],
+  ])(
+    "keeps %s reference file link labels literal and preserves later math",
+    (_, source, value, identifier) => {
+      const tree = parse(source);
+      const start = source.indexOf(value);
+      expect(collect(tree).find((node) => node.type === "linkReference")).toMatchObject({
+        identifier,
+        children: [
+          {
+            type: "text",
+            value,
+            position: { start: { offset: start }, end: { offset: start + value.length } },
+          },
+        ],
+      });
+      expect(markdownMathRanges(source, tree)).toMatchObject([
+        { source: "$y$", start: source.indexOf("$y$") },
+      ]);
+    },
+  );
+
+  it("keeps real math, a non-file first definition, and unresolved references as math", () => {
+    expect(formulas("Edit [$x^2$][r]\n\n[r]: /r/$id.ts")).toEqual([["inline", "x^2"]]);
+    expect(formulas("Edit [$a/$b.ts][r]\n\n[r]: /r/other.ts\n[r]: /r/$a/$b.ts")).toEqual([
+      ["inline", "a/"],
+    ]);
+    expect(formulas("Edit [$a/$b.ts][missing]\n\n[other]: /r/$a/$b.ts")).toEqual([
+      ["inline", "a/"],
     ]);
   });
 

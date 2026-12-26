@@ -1,4 +1,5 @@
-import { MessageId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import { assert, it } from "vite-plus/test";
@@ -7,7 +8,7 @@ import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 type Step =
   // A snapshot at `at` ms, and the text it delivers at once (null when held back).
   | { readonly at: number; readonly text: string; readonly shows: string | null }
-  | { readonly at: number; readonly final: string }
+  | { readonly at: number; readonly final: string; readonly hidden?: true }
   | { readonly id: string; readonly at: number; readonly text: string; readonly shows: string }
   // Held snapshots due by `idle` ms, delivered whole.
   | { readonly idle: number; readonly shows: ReadonlyArray<string> }
@@ -33,12 +34,41 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       updatedAt: createdAt,
     },
   }) satisfies ProviderAdapter.ProviderAdapterEvent;
+const reasoning = (id: string, text: string, streaming: boolean) =>
+  ({
+    type: "turn_item.updated",
+    driver: ProviderDriverKind.make("codex"),
+    turnItem: {
+      id: TurnItemId.make(id),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: streaming ? "running" : "completed",
+      title: null,
+      startedAt: createdAt,
+      completedAt: null,
+      updatedAt: createdAt,
+      type: "reasoning",
+      text,
+      streaming,
+    },
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
 const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
-  event?.type === "message.updated" ? event.message.text : null;
+  event?.type === "message.updated"
+    ? event.message.text
+    : event?.type === "turn_item.updated" && event.turnItem.type === "reasoning"
+      ? event.turnItem.text
+      : null;
 
 const paragraphCases: ReadonlyArray<{
   readonly name: string;
   readonly mode?: "turn";
+  readonly reasoning?: true;
   readonly steps: ReadonlyArray<Step>;
 }> = [
   {
@@ -180,23 +210,53 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
+    name: "reasoning that keeps growing without a boundary",
+    reasoning: true,
+    steps: [
+      { at: 0, text: "Checking", shows: null },
+      { at: 500, text: "Checking the diff", shows: null },
+      { idle: 800, shows: ["Checking the diff"] },
+      { at: 900, text: "Checking the diff again", shows: null },
+      { dueAt: 1_700 },
+    ],
+  },
+  {
+    name: "nothing of a browser-complete marker",
+    steps: [
+      { at: 0, text: "::browser-", shows: null },
+      { at: 100, text: '::browser-complete{title="Checked {a} and', shows: null },
+      { idle: 900, shows: [] },
+      { at: 1_000, final: '::browser-complete{title="Checked {a} and {b}"}\n', hidden: true },
+      { at: 1_300, text: '::browser-complete{title="A"} is', shows: null },
+      { idle: 2_100, shows: ['::browser-complete{title="A"} is'] },
+      { at: 2_200, final: '::browser-complete{title="A"} is like ::browser-complete{title="B"}' },
+    ],
+  },
+  {
     name: "turn mode",
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
 ];
-it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
-  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
-  for (const step of steps) {
-    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
-    else if ("idle" in step)
-      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
-    else if ("final" in step)
-      assert.equal(shown(filter.filter(snapshot("m", step.final, false), step.at)), step.final);
-    else
-      assert.equal(
-        shown(filter.filter(snapshot("id" in step ? step.id : "m", step.text, true), step.at)),
-        step.shows,
-      );
-  }
-});
+it.each(paragraphCases)(
+  "paragraph streaming holds and idle-delivers $name",
+  ({ mode, reasoning: isReasoning, steps }) => {
+    const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+    const item = isReasoning ? reasoning : snapshot;
+    for (const step of steps) {
+      if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
+      else if ("idle" in step)
+        assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+      else if ("final" in step)
+        assert.equal(
+          shown(filter.filter(item("m", step.final, false), step.at)),
+          step.hidden ? null : step.final,
+        );
+      else
+        assert.equal(
+          shown(filter.filter(item("id" in step ? step.id : "m", step.text, true), step.at)),
+          step.shows,
+        );
+    }
+  },
+);

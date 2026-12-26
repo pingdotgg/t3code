@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   defineSourceControl,
   isChangeRequestInProjectRepository,
@@ -14,7 +14,7 @@ export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
 const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
-const REPOSITORY_PAGE_PATH =
+export const CURSOR_ORIGIN_REPOSITORY_PAGE_PATH =
   /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
 
 const KIND = SourceControlProviderKind.make("cursor-origin");
@@ -62,7 +62,7 @@ export const definition = defineSourceControl({
     const hostname = url.hostname.toLowerCase();
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
     if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;
-    const repository = REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
+    const repository = CURSOR_ORIGIN_REPOSITORY_PAGE_PATH.exec(url.pathname)?.[1];
     if (!repository || repository.split("/").some((segment) => /^\.+$/u.test(segment))) {
       return null;
     }

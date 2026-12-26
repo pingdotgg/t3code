@@ -61,6 +61,10 @@ it("keeps the commit scope of a PR diff permalink", () => {
   const upperSha = sha.toUpperCase();
   expect(pullRequestLinkCommit(`${url}/commits/${sha}#diff-abcR5`)).toBe(sha);
   expect(pullRequestLinkCommit(`${url}/commits/${upperSha}#diff-abcR5`)).toBe(sha);
+  expect(pullRequestLinkCommit(`${url}/changes/${sha}`)).toBe(sha);
+  expect(pullRequestLinkCommit(`${url}/changes/${upperSha}#diff-abcR5`)).toBe(sha);
+  expect(pullRequestLinkCommit(`${url}/changes/${sha}..${"b".repeat(40)}`)).toBeNull();
+  expect(pullRequestLinkCommit(`${url}/files/${sha}`)).toBeNull();
   expect(pullRequestLinkCommit(`${forgejo}/commits/${sha}#diff-abcR5`)).toBe(sha);
   expect(pullRequestLinkCommit(`${bitbucket}/commits/${sha}`)).toBe(sha);
   expect(pullRequestLinkCommit(`${url}/files#diff-abcR5`)).toBeNull();
@@ -109,6 +113,7 @@ it.each([
   [`${url}/files`, "code"],
   [`${url}/commits`, "commits"],
   [`${url}/checks?check_run_id=1`, "checks"],
+  [`${url}/artifacts`, "artifacts"],
   [`${bitbucket}/diff`, "code"],
   [`${azure}?_a=files`, "code"],
   [`${gitlab}/diffs`, "code"],

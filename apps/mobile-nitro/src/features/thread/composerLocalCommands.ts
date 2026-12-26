@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -10,33 +12,43 @@ import {
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   type CodexFeedbackSubmission,
+  resolveLatestForkTarget,
   submitCodexFeedback,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  FORGET_SIDE_CHAT_ATTEMPT,
+  FORGET_SIDE_CHAT_WARNING,
+  SIDE_CHAT_UNCONFIRMED,
   makeUnconfirmedSideChatForks,
   sideChatHasStarted,
+  sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import {
-  type ChatAttachment,
-  CommandId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type RuntimeMode,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 
+import { confirm, showAlert } from "../../ui/uikit.ts";
+import { useForkFromRun } from "./ForkButton.tsx";
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useQueuedRunEdit } from "../../state/threadRun.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import {
+  armLiveActivityForThread,
+  isCurrentQueuedRunEdit,
+  useQueuedRunEdit,
+} from "../../state/threadRun.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -48,7 +60,7 @@ const SHELL_WAIT_MS = 2_000;
 
 /**
  * The composer's own commands for a thread, as apps/mobile's composer state offers them: `/side`,
- * `/clear`, `/usage`, Codex's `/feedback` and whether `/compact` has anything to compact.
+ * `/fork`, `/clear`, `/usage`, Codex's `/feedback` and whether `/compact` has anything to compact.
  */
 export function useComposerLocalCommands(
   threadRef: ScopedThreadRef,
@@ -71,6 +83,34 @@ export function useComposerLocalCommands(
   );
   // Saving a queued message's edit keeps `/clear` and `/usage-limits` as its text.
   const editingQueuedMessage = useQueuedRunEdit(hasThread ? threadRef : null) !== null;
+  const pendingAtom = hasThread
+    ? environmentThreadDetails.pendingRequestsAtom(threadRef)
+    : NO_SHELL;
+  const pending = useAtomValue(pendingAtom);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const handlesFork =
+    canOperate &&
+    !editingQueuedMessage &&
+    !pending?.approvals.length &&
+    !pending?.userInputs.length;
+  const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
+    hasThread && handlesFork ? threadRef : null,
+  );
+  const forkTarget = useAtomValue(forkTargetAtom);
+  const navigation = useNavigation();
+  const { fork, busy } = useForkFromRun(threadRef);
+  const forkLatest = async (consumeCommand: () => boolean) => {
+    const target = await resolveLatestForkTarget(
+      appAtomRegistry,
+      forkTargetAtom,
+      threadEnvironment.loadEarlierHistory,
+    );
+    if (!navigation.isFocused() || !isCurrentQueuedRunEdit(threadRef, null)) return;
+    const current = appAtomRegistry.get(pendingAtom);
+    if (current?.approvals.length || current?.userInputs.length) return;
+    if (!target) void showAlert(m(FORK_UNAVAILABLE), "");
+    else if (consumeCommand()) await fork(target);
+  };
   const config = picks.config;
   const provider =
     config?.providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ??
@@ -94,6 +134,8 @@ export function useComposerLocalCommands(
     modelSelection: picks.selection,
     runtimeMode: picks.runtimeMode,
     sideChatUnavailableReason,
+    handlesFork,
+    forkLatest: forkTarget && !busy ? forkLatest : undefined,
     offersFreshSession:
       hasThread &&
       !editingQueuedMessage &&
@@ -153,6 +195,7 @@ export async function startSideChat(
     readonly source: ScopedThreadRef;
     readonly prompt: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
+    readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
     readonly context: OrchestrationMessageContext | undefined;
     readonly modelSelection: ModelSelection | null;
     readonly runtimeMode: RuntimeMode;
@@ -165,11 +208,46 @@ export async function startSideChat(
   const { environmentId } = input.source;
   const readShell = (threadId: ThreadId) =>
     appAtomRegistry.get(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
-  const reused = reuseUnconfirmed ? unconfirmedForks.readReusable(input.source, readShell) : null;
+  const turnKey = sideChatTurnKey({ ...input, text: input.prompt });
+  const reused = reuseUnconfirmed
+    ? unconfirmedForks.readReusable(input.source, readShell, turnKey)
+    : null;
   const { targetThreadId, commandId } = reused ?? {
     targetThreadId: ThreadId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
   };
+  const targetRef = { environmentId, threadId: targetThreadId };
+  if (reused?.messageId !== undefined) {
+    const confirmed = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.confirmSideChatTurn,
+      {
+        environmentId,
+        input: { threadId: targetThreadId, messageId: reused.messageId },
+      },
+      { reportFailure: false },
+    );
+    if (isAtomCommandInterrupted(confirmed)) return { _tag: "Failed", message: null };
+    if (confirmed._tag === "Failure" || !confirmed.value) {
+      const message = mNow(SIDE_CHAT_UNCONFIRMED);
+      void confirm({
+        title: mNow(FORGET_SIDE_CHAT_ATTEMPT),
+        message: `${message}\n\n${mNow(FORGET_SIDE_CHAT_WARNING)}`,
+        confirmText: mNow(msg("Confirm")),
+        destructive: true,
+      }).then((forget) => {
+        if (forget) unconfirmedForks.clear(input.source, commandId, turnKey);
+      });
+      return {
+        _tag: "Failed",
+        message: confirmed._tag === "Failure" ? failureMessage(confirmed, message) : message,
+      };
+    }
+    unconfirmedForks.clear(input.source, commandId, turnKey);
+    if (threadRuntimeIsActive(readShell(targetThreadId)?.runtime))
+      armLiveActivityForThread(targetRef);
+    return { _tag: "Started", ref: targetRef };
+  }
   // Stored before sending so an app restart while the fork is in flight still resends it.
   unconfirmedForks.write(input.source, { targetThreadId, commandId });
   const fork = await runAtomCommand(
@@ -187,11 +265,8 @@ export async function startSideChat(
     },
     { reportFailure: false },
   );
-  const outcomeUnknown =
-    fork._tag === "Failure" &&
-    (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-  if (!outcomeUnknown) unconfirmedForks.write(input.source, null);
   if (fork._tag === "Failure") {
+    if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(input.source, commandId);
     return {
       _tag: "Failed",
       message: isAtomCommandInterrupted(fork)
@@ -199,34 +274,34 @@ export async function startSideChat(
         : failureMessage(fork, mNow(msg("Could not start a side chat."))),
     };
   }
-  const targetRef = { environmentId, threadId: targetThreadId };
-  // Drops the empty side chat a failed start leaves behind; one that got its message stays.
-  const discard = () =>
+  if (!(await waitForThreadShell(targetRef))) {
+    if (reused !== null) unconfirmedForks.clear(input.source, commandId);
+    return {
+      _tag: "Failed",
+      message: mNow(msg("The side chat was created, but it did not reach this device.")),
+    };
+  }
+  unconfirmedForks.clear(input.source, commandId);
+  const sideChat = readShell(targetThreadId);
+  if (sideChat === null || sideChat.archivedAt !== null) {
+    return { _tag: "Failed", message: mNow(msg("The side chat is no longer available.")) };
+  }
+  // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
+  if (reused !== null && sideChatHasStarted(sideChat)) {
+    return startSideChat(input, false);
+  }
+  // A recovered fork may belong to another client even if it still has no messages.
+  const discard = () => {
+    if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
     void runAtomCommand(
       appAtomRegistry,
       threadEnvironment.delete,
       { environmentId, input: { threadId: targetThreadId, onlyIfUnused: true } },
       { reportFailure: false },
     );
-  if (!(await waitForThreadShell(targetRef))) {
-    discard();
-    // The resent fork's side chat was deleted since; start a new one instead.
-    if (reused !== null) return startSideChat(input, false);
-    return {
-      _tag: "Failed",
-      message: mNow(msg("The side chat was created, but it did not reach this device.")),
-    };
-  }
-  const sideChat = readShell(targetThreadId);
-  if (sideChat === null) {
-    discard();
-    return { _tag: "Failed", message: mNow(msg("The side chat is no longer available.")) };
-  }
-  // A reused side chat not yet loaded at the retry may turn out to have its own run.
-  if (reused !== null && sideChatHasStarted(sideChat)) {
-    return startSideChat(input, false);
-  }
-  if (input.runtimeMode !== sideChat.runtimeMode) {
+  };
+  const { runtimeMode } = input;
+  if (runtimeMode !== sideChat.runtimeMode) {
     const mode = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.setRuntimeMode,
@@ -234,7 +309,7 @@ export async function startSideChat(
         environmentId,
         input: {
           threadId: targetThreadId,
-          runtimeMode: input.runtimeMode,
+          runtimeMode,
           createdAt: new Date().toISOString(),
         },
       },
@@ -248,15 +323,20 @@ export async function startSideChat(
       };
     }
   }
+  const turnId = CommandId.make(randomUUID());
+  const messageId = MessageId.make(randomUUID());
+
+  unconfirmedForks.write(input.source, { targetThreadId, commandId: turnId, messageId }, turnKey);
   const turn = await runAtomCommand(
     appAtomRegistry,
     threadEnvironment.startTurn,
     {
       environmentId,
       input: {
+        commandId: turnId,
         threadId: targetThreadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId,
           role: "user",
           text: input.prompt,
           attachments: input.attachments,
@@ -270,21 +350,26 @@ export async function startSideChat(
           },
           mNow,
         ),
-        runtimeMode: input.runtimeMode,
+        runtimeMode,
         interactionMode: "default",
         createdAt: new Date().toISOString(),
-        resendUntilAnswered: true,
+        resendAfterSocketLoss: false,
       },
     },
     { reportFailure: false },
   );
   if (turn._tag === "Failure") {
-    discard();
+    if (!isAtomCommandOutcomeUnknown(turn)) {
+      unconfirmedForks.clear(input.source, turnId, turnKey);
+      discard();
+    }
     return {
       _tag: "Failed",
       message: failureMessage(turn, mNow(msg("Could not send the side chat message."))),
     };
   }
+  unconfirmedForks.clear(input.source, turnId, turnKey);
+  armLiveActivityForThread(targetRef);
   return { _tag: "Started", ref: targetRef };
 }
 

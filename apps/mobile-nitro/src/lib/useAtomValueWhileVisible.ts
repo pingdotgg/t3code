@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 import { useCallback, useContext, useRef, useSyncExternalStore } from "react";
 
 const unsubscribed = () => undefined;

@@ -1,16 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DeviceId,
-  SecretProviderId,
-  ThreadId,
-  type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DeviceId, type SimlockDeviceHostConfig } from "@t3tools/contracts/device";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -19,7 +15,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
@@ -61,12 +58,6 @@ const fakePool = (
   options: {
     /** What the agent-device CLI prints before exiting 1 from `open`. */
     readonly failOpen?: unknown;
-    readonly holdOpen?: {
-      readonly entered: Deferred.Deferred<void>;
-      readonly proceed: Deferred.Deferred<void>;
-    };
-    /** The gateway's `lease.maxTtlMs`: leases expire one TTL after their last renewal. */
-    readonly maxTtlMs?: number;
     /** What `GET /v1/status` answers; no enrolled phones by default. */
     readonly status?: unknown;
   } = {},
@@ -79,30 +70,16 @@ const fakePool = (
     let leases = 0;
     let renewStatus = 200;
     let statusCode = 200;
-    let catalog: unknown = CATALOG;
-    let leaseDeadline = Infinity;
     const http = HttpClient.make((request) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
+      Effect.sync(() => {
         const url = new URL(request.url);
         requests.push(`${request.method} ${url.pathname}`);
         const json = (body: unknown, status = 200) =>
           HttpClientResponse.fromWeb(request, Response.json(body, { status }));
         if (request.headers.authorization !== "Bearer agent-token")
           return json({ error: { code: "UNAUTHENTICATED", message: "Unknown bearer token" } }, 401);
-        if (url.pathname === "/v1/catalog") return json(catalog);
+        if (url.pathname === "/v1/catalog") return json(CATALOG);
         if (url.pathname === "/v1/status") return json(options.status ?? {}, statusCode);
-        if (url.pathname.endsWith("/renew") && options.maxTtlMs !== undefined) {
-          if (now >= leaseDeadline) return json({}, 404);
-          const body =
-            request.body._tag === "Uint8Array"
-              ? (JSON.parse(new TextDecoder().decode(request.body.body)) as { ttlMs?: number })
-              : {};
-          if ((body.ttlMs ?? 0) > options.maxTtlMs)
-            return json({ error: { code: "BAD_REQUEST", message: "ttlMs exceeds maxTtlMs" } }, 400);
-          leaseDeadline = now + (body.ttlMs ?? options.maxTtlMs);
-          return json({});
-        }
         if (url.pathname.endsWith("/renew")) return json({}, renewStatus);
         if (request.method === "DELETE") return json({}, 202);
         return json({}, 404);
@@ -139,18 +116,12 @@ const fakePool = (
                 stderrInvalidUtf8: false,
               };
             }
-            if (options.holdOpen) {
-              yield* Deferred.succeed(options.holdOpen.entered, undefined);
-              yield* Deferred.await(options.holdOpen.proceed);
-            }
             const dir = path.join(stateDir, "remote-connections");
             yield* fs.makeDirectory(dir, { recursive: true });
             yield* fs.writeFileString(
               path.join(dir, `${session}.json`),
               JSON.stringify({ leaseId: `lease-${++leases}` }),
             );
-            if (options.maxTtlMs !== undefined)
-              leaseDeadline = (yield* Clock.currentTimeMillis) + options.maxTtlMs;
           }
           if (command === "screenshot") yield* fs.writeFile(args[1]!, new Uint8Array([1, 2, 3]));
           return {
@@ -173,9 +144,6 @@ const fakePool = (
       ran,
       endLeases: () => {
         renewStatus = 404;
-      },
-      setCatalog: (next: unknown) => {
-        catalog = next;
       },
       setStatusCode: (next: number) => {
         statusCode = next;
@@ -553,7 +521,10 @@ describe("Simlock device host", () => {
       expect((yield* service.open(open)).deviceId).toBe("lease-2");
 
       expect(Option.isNone(yield* service.locateSession({ threadId, deviceId }))).toBe(true);
-      yield* service.close({ threadId, deviceId, shutdown: true });
+      const ambiguous = yield* service
+        .close({ threadId, deviceId, shutdown: true })
+        .pipe(Effect.flip);
+      expect(ambiguous.message).toContain("no shutdown was attempted");
       expect((yield* service.state).sessions).toHaveLength(2);
 
       yield* service.close({ threadId, deviceId: DeviceId.make("lease-2"), shutdown: true });

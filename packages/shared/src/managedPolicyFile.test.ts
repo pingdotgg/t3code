@@ -1,21 +1,32 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import type { ManagedPolicyDocument, ManagedPolicyRemote } from "@t3tools/contracts/managedPolicy";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Jwk from "effect/jose/Jwk";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "./HostProcess.ts";
 
 import {
   MACOS_MANAGED_PREFERENCES_PATH,
+  ManagedPolicyFileError,
   managedPolicyPath,
   readManagedPolicy,
   type RegistryKey,
   WINDOWS_POLICY_KEY,
   layerWindowsRegistry,
+  resolveRemotePolicy,
+  signRemotePolicy,
   WindowsRegistry,
   WindowsRegistryError,
 } from "./managedPolicyFile.ts";
@@ -75,6 +86,12 @@ const machine = (
           }),
         );
       }),
+    ),
+    NodeCrypto.layer,
+    Path.layer,
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("no remote policy here")),
     ),
   );
 
@@ -354,5 +371,123 @@ describe("readManagedPolicy", () => {
         const parent = yield* registry.readMachineKey("SOFTWARE\\Microsoft\\Windows NT");
         assert.isTrue(parent?.subkeys.includes("CurrentVersion"));
       }).pipe(Effect.provide(layerWindowsRegistry(() => import("ffi-rs")))),
+  );
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePolicy", (it) => {
+  const url = "https://it.example/t3.jwt";
+  const strict: ManagedPolicyDocument = {
+    schemaVersion: 1,
+    organization: "Example Corp",
+    limits: { telemetry: false },
+  };
+  const unenforceable: ManagedPolicyDocument = { ...strict, supportUrl: "newer" };
+
+  it.effect("applies only a policy signed for its URL, and blocks without one by default", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-policy-" });
+      const keyPair = Effect.gen(function* () {
+        const pair = yield* Jwk.generateKeyPair({ algorithm: "EdDSA" });
+        return {
+          publicKey: yield* Jwk.importPublic(pair.publicKey, "EdDSA").pipe(
+            Effect.flatMap((key) => Jwk.exportSpki(key, { format: "pem" })),
+          ),
+          privateKey: yield* Jwk.importPrivate(pair.privateKey, "EdDSA").pipe(
+            Effect.flatMap((key) => Jwk.exportPkcs8(key, { format: "pem" })),
+          ),
+        };
+      });
+      const admin = yield* keyPair;
+      const next = yield* keyPair;
+      const user = yield* keyPair;
+      const sign = ({ privateKey }: typeof admin, document = strict, signedUrl = url) =>
+        signRemotePolicy({ document, url: signedUrl, privateKey }).pipe(Effect.map(Redacted.value));
+      /** What applies when `url` serves `body`, or cannot be reached. */
+      const resolve = (
+        body: string | undefined,
+        required = false,
+        asServer = true,
+        installed = true,
+        publicKeys: ManagedPolicyRemote["publicKeys"] = [admin.publicKey, next.publicKey],
+      ) => {
+        const pointer: ManagedPolicyDocument = {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          remote: { url, publicKeys, ...(required ? {} : { required }) },
+        };
+        return resolveRemotePolicy(
+          { source: "profile", document: pointer },
+          asServer
+            ? (document) =>
+                document.supportUrl === undefined
+                  ? Effect.void
+                  : Effect.fail(new ManagedPolicyFileError({ path: url, reason: "unknown" }))
+            : undefined,
+          installed,
+        ).pipe(
+          Effect.map((found) => (found.document === pointer ? "unrestricted" : found.document)),
+          Effect.catchTags({ ManagedPolicyFileError: () => Effect.succeed("refused") }),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  new Response(body ?? "", { status: body === undefined ? 503 : 200 }),
+                ),
+              ),
+            ),
+          ),
+        );
+      };
+      const unusable = [
+        undefined,
+        "<html>Sign in to the network</html>",
+        yield* sign(user),
+        yield* sign(admin, strict, "https://it.example/laxer.jwt"),
+        yield* sign(admin, unenforceable),
+        (yield* sign(admin)) + " ".repeat(1024 * 1024),
+      ];
+
+      for (const body of unusable) {
+        assert.equal(yield* resolve(body), "unrestricted");
+        assert.equal(yield* resolve(body, true), "refused");
+      }
+
+      assert.deepEqual(yield* resolve(yield* sign(admin)), strict);
+      // The desktop app cannot check settings, so its copy stays apart from the server's.
+      assert.deepEqual(
+        yield* resolve(yield* sign(admin, unenforceable), false, false),
+        unenforceable,
+      );
+      assert.deepEqual(yield* resolve(undefined, true, false), unenforceable);
+      // `t3 policy check` on a draft leaves the installed policy's copy alone.
+      const draft: ManagedPolicyDocument = { ...strict, limits: { telemetry: true } };
+      assert.deepEqual(yield* resolve(yield* sign(admin, draft), false, true, false), draft);
+      for (const body of unusable) {
+        assert.deepEqual(yield* resolve(body), strict);
+        assert.deepEqual(yield* resolve(body, true), strict);
+        assert.equal(yield* resolve(body, false, true, false), "refused");
+      }
+      assert.deepEqual(yield* resolve(yield* sign(next, draft), true), draft);
+
+      const t3Home = path.join(home, ".t3");
+      for (const name of yield* fs.readDirectory(t3Home)) {
+        yield* fs.writeFileString(path.join(t3Home, name), yield* sign(user));
+      }
+      assert.equal(yield* resolve(undefined), "unrestricted");
+      assert.equal(yield* resolve(undefined, true), "refused");
+
+      // A mistyped key leaves the others working, and with none left startup stops unless told not to.
+      const signed = yield* sign(admin);
+      const resolveWith = (required: boolean, ...keys: ManagedPolicyRemote["publicKeys"]) =>
+        resolve(signed, required, true, true, keys);
+      assert.deepEqual(yield* resolveWith(true, "not a key", admin.publicKey), strict);
+      assert.equal(yield* resolveWith(false, "not a key"), "unrestricted");
+      assert.equal(yield* resolveWith(true, "not a key"), "refused");
+    }).pipe(Effect.scoped),
   );
 });

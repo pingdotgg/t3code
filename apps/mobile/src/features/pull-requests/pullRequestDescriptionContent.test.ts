@@ -27,4 +27,21 @@ describe("PR attachments", () => {
       },
     ]);
   });
+
+  it("lists uploads a forge links root-relative, with a video written as an image as a video", () => {
+    const document = {
+      type: "root",
+      children: [
+        { type: "image", url: "/uploads/shot.png", alt: "Screenshot" },
+        { type: "image", url: "/uploads/demo.mp4", alt: "Demo" },
+      ],
+    } as MarkdownNode;
+    expect(
+      pullRequestDescriptionContent(document, [], undefined, (url) => `https://forge.dev${url}`)
+        .attachments,
+    ).toEqual([
+      { uri: "https://forge.dev/uploads/shot.png", caption: "Screenshot", kind: "image" },
+      { uri: "https://forge.dev/uploads/demo.mp4", caption: "Demo", kind: "video" },
+    ]);
+  });
 });

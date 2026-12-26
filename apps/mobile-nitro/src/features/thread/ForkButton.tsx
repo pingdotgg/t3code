@@ -2,16 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  type OrchestrationV2ProjectedTurnItem,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import { msg } from "gt-i18n";
 import { memo, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
-import { m as mNow } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -98,17 +96,39 @@ function ForkButtonAction(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const theme = useTheme();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const m = useMessages();
   const { projectedItem } = props;
-  const [busy, setBusy] = useState(false);
+  const { fork, busy } = useForkFromRun(props.threadRef);
   const runId = projectedItem.item.runId;
   if (runId === null) return null;
 
-  const fork = async () => {
-    const { environmentId } = props.threadRef;
+  return (
+    <Pressable
+      onPress={() => {
+        void fork({ sourceThreadId: projectedItem.sourceThreadId, runId });
+      }}
+      disabled={busy}
+      accessibilityTitle={m(msg("Fork from this response"))}
+      layout={FORK_BUTTON_LAYOUT}
+    >
+      {busy ? (
+        <ActivityIndicator layout={SPINNER_LAYOUT} />
+      ) : (
+        <Icon name="arrow.triangle.branch" size={13} color={theme.iconSubtle} />
+      )}
+    </Pressable>
+  );
+}
+
+export function useForkFromRun(threadRef: ScopedThreadRef) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const [busy, setBusy] = useState(false);
+  const fork = async ({ sourceThreadId, runId }: { sourceThreadId: ThreadId; runId: RunId }) => {
+    if (busy) return;
+    const { environmentId } = threadRef;
     const targetThreadId = ThreadId.make(randomUUID());
     const sourceTitle =
-      appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef))?.title ??
+      appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.title ??
       mNow(msg("Thread"));
     const title = mNow(msg`${{ title: sourceTitle }} fork`);
     setBusy(true);
@@ -116,7 +136,7 @@ function ForkButtonAction(props: {
     const result = await runAtomCommand(appAtomRegistry, threadEnvironment.forkFromRun, {
       environmentId,
       input: {
-        sourceThreadId: projectedItem.sourceThreadId,
+        sourceThreadId,
         targetThreadId,
         runId,
         title,
@@ -153,13 +173,5 @@ function ForkButtonAction(props: {
     navigation.push("Thread", { environmentId, threadId: targetThreadId, title, subtitle: "" });
   };
 
-  return (
-    <Pressable onPress={() => void fork()} disabled={busy} layout={FORK_BUTTON_LAYOUT}>
-      {busy ? (
-        <ActivityIndicator layout={SPINNER_LAYOUT} />
-      ) : (
-        <Icon name="arrow.triangle.branch" size={13} color={theme.iconSubtle} />
-      )}
-    </Pressable>
-  );
+  return { fork, busy };
 }
