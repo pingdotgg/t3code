@@ -31,6 +31,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
@@ -169,6 +170,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const syncRequests = yield* Ref.make<ReadonlyArray<number>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -184,6 +186,14 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
+    Layer.succeed(
+      PullRequestSyncReactor.PullRequestSyncReactor,
+      PullRequestSyncReactor.PullRequestSyncReactor.of({
+        start: () => Effect.die("unused"),
+        drain: Effect.void,
+        requestSync: (key) => Ref.update(syncRequests, (recorded) => [...recorded, key.number]),
+      }),
+    ),
     Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
@@ -269,7 +279,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, syncRequests, call };
 });
 
 describe("pull request toolkit handlers", () => {
@@ -464,7 +474,7 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it.effect("treats a duplicate link as alreadyLinked rather than an error", () =>
+  it.effect("treats a duplicate link as alreadyLinked and refreshes its state", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         thread: makeThread([makeLink(123)]),
@@ -475,6 +485,8 @@ describe("pull request toolkit handlers", () => {
         url: "https://github.com/t3tools/t3code/pull/123",
       });
       expect(result.alreadyLinked).toBe(true);
+      // regression: #58810 a settled thread's link kept the state it had at settle time
+      expect(yield* Ref.get(harness.syncRequests)).toEqual([123]);
     }),
   );
 
@@ -540,6 +552,7 @@ describe("pull request toolkit handlers", () => {
         { type: "thread.pull-request.link", number: 2, source: "agent" },
         { type: "thread.pull-request.link", number: 3, source: "agent" },
       ]);
+      expect(yield* Ref.get(harness.syncRequests)).toEqual([1]);
     }),
   );
 

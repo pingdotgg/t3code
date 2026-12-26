@@ -1101,3 +1101,29 @@ it("keeps task list checkboxes in EPUB text", async () => {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
 });
+
+it("keeps styled superscripts and drops hidden spans in Calc attachments", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ods-scripts-"));
+  try {
+    const path = NodePath.join(folder, "cargo.ods");
+    await NodeFSP.writeFile(
+      path,
+      storedZip({
+        "content.xml":
+          '<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
+          '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="T2" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles>' +
+          '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/>' +
+          '<table:table-cell><text:p>10<text:span text:style-name="T1">6</text:span><text:span text:style-name="T2">Draft</text:span> m</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
+          '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
+          "</office:document>",
+      }),
+    );
+    const extracted = await extractDocumentText(path, ".ods");
+    expect(extracted).toContain("## Sheet: Cargo East\nViolet\t19\t10⁶ m");
+    expect(extracted).toContain("## Sheet: Second\nSouth");
+    expect(extracted).not.toContain("Draft");
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
