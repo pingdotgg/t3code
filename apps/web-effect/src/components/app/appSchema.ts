@@ -133,28 +133,38 @@ export const AppModel = Schema.Struct({
     "add-project",
     "workspace-folder",
     "change-theme",
+    "move-thread",
   ]),
   /** The thread and folder kind the palette's "workspace-folder" mode picks for. */
   commandPaletteWorkspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
+  /** apps/web's ThreadProjectPicker: the thread the palette's "move-thread" mode moves. */
+  commandPaletteMoveThread: Schema.NullOr(
+    Schema.Struct({ thread: ScopedThreadRef, droppedOn: Schema.optional(ProjectId) }),
+  ),
   /** The group of the draft whose project picker opened Add project; its new thread keeps it. */
   commandPaletteAddProjectGroup: Schema.NullOr(ThreadGroup),
   /** The link the Pull Requests or Issues page's right panel copies, once it has loaded. */
   pageCopy: Schema.NullOr(
     Schema.Struct({ page: Schema.Literals(["PullRequests", "Issues"]), url: Schema.String }),
   ),
-  /** apps/web's ThreadWorkspaceDialog: Move to project… or Continue without project. */
-  threadWorkspaceDialog: Schema.NullOr(
-    Schema.Struct({
-      thread: ScopedThreadRef,
-      mode: Schema.Literals(["project", "scratch"]),
-      projectId: Schema.optional(ProjectId),
-    }),
-  ),
+  /** apps/web's ContinueWithoutProjectDialog: the thread it moves to an empty folder. */
+  threadWorkspaceDialog: Schema.NullOr(ScopedThreadRef),
   /** apps/web's ThreadHandoffDialog: the thread "Continue on another machine" is open for. */
   threadHandoffDialog: Schema.NullOr(ScopedThreadRef),
   /** Asks the sidebar to open its group dialog for `threads`, once per `seq`. */
   groupRequest: Schema.optional(
     Schema.NullOr(Schema.Struct({ seq: Schema.Number, threads: Schema.Array(ScopedThreadRef) })),
+  ),
+  /** Asks the sidebar to open `thread`'s menu at x/y, once per `seq`. */
+  threadMenuRequest: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        seq: Schema.Number,
+        thread: ScopedThreadRef,
+        x: Schema.Number,
+        y: Schema.Number,
+      }),
+    ),
   ),
   commandPaletteQuery: Schema.NullOr(
     Schema.Struct({
@@ -283,7 +293,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedThreadWorkspace: {
     thread: ScopedThreadRef,
     mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
-    /** Chosen in the dialog already, as a thread dropped on a project folder. */
+    /** Listed first in the picker, as a thread dropped on a project folder. */
     projectId: Schema.optional(ProjectId),
   },
   ClosedThreadWorkspaceDialog: {},
@@ -307,6 +317,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   /** The palette's "New group…": the sidebar's group dialog opens for the thread. */
   RequestedAddThreadToGroup: { thread: ScopedThreadRef },
+  /** apps/web ChatHeader's parent link: that thread's menu, from the sidebar's. */
+  RequestedThreadMenu: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
   ClosedThreadHandoffDialog: {},
   /** The dialog's Move: it closes, and the move outlasts it. */
   RequestedThreadHandoffMove: {

@@ -547,6 +547,20 @@ export async function readRefExists<E>(
   return false;
 }
 
+/** The worktree to prepare while a new worktree draft is edited; null when the server won't. */
+export function worktreeAheadTarget(
+  config: Pick<ServerConfig, "environment" | "settings"> | null | undefined,
+  project: { environmentId: EnvironmentId; workspaceRoot: string } | null | undefined,
+  refName: string | null | undefined,
+  startFromOrigin: boolean,
+) {
+  const on =
+    config?.settings.fastWorktreeCheckout && config.environment.capabilities.createWorktreeAhead;
+  if (!on || !project || !refName) return null;
+  const input = { cwd: project.workspaceRoot, refName, startFromOrigin, path: null, ahead: true };
+  return { environmentId: project.environmentId, input };
+}
+
 /** Call on each edit of a draft that will start in a new worktree, so it is ready on send. */
 export function createWorktreeWhileTyping(
   registry: AtomRegistry.AtomRegistry,
@@ -556,10 +570,7 @@ export function createWorktreeWhileTyping(
   refName: string | null | undefined,
   startFromOrigin: boolean,
 ): void {
-  const on =
-    config?.settings.fastWorktreeCheckout && config.environment.capabilities.createWorktreeAhead;
-  if (!on || !project || !refName) return;
-  const input = { cwd: project.workspaceRoot, refName, startFromOrigin, path: null, ahead: true };
-  const target = { environmentId: project.environmentId, input };
+  const target = worktreeAheadTarget(config, project, refName, startFromOrigin);
+  if (target === null) return;
   void runAtomCommand(registry, vcs.createWorktreeAhead, target, { reportFailure: false });
 }

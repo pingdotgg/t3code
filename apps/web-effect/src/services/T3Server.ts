@@ -1,3 +1,4 @@
+import type { VcsCreateWorktreeInput } from "@t3tools/contracts/git";
 import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import * as Operations from "@t3tools/client-runtime/operations";
 import {
@@ -105,6 +106,7 @@ const T3_SERVER_FAILURES = {
   listBranches: "List branches failed",
   switchBranch: "Switch branch failed",
   createBranch: "Create branch failed",
+  createWorktree: "Create worktree failed",
   diffPreview: "Diff preview failed",
   terminalWrite: "Terminal write failed",
   fileSearch: "File search failed",
@@ -148,6 +150,7 @@ export class T3ServerRequestError extends Schema.TaggedError<T3ServerRequestErro
       "listBranches",
       "switchBranch",
       "createBranch",
+      "createWorktree",
       "diffPreview",
       "terminalWrite",
       "fileSearch",
@@ -294,6 +297,10 @@ export class T3Server extends Context.Service<
       readonly cwd: string;
       readonly refName: string;
     }) => Effect.Effect<void, T3ServerError>;
+    /** apps/web's createWorktreeAhead: a worktree held for the next new thread from `refName`. */
+    readonly createVcsWorktreeAhead: (
+      input: VcsCreateWorktreeInput,
+    ) => Effect.Effect<void, T3ServerError>;
     readonly terminalWrite: (input: {
       readonly threadId: ThreadId;
       readonly terminalId: string;
@@ -827,6 +834,16 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const createVcsWorktreeAhead = Effect.fn("T3Server.createVcsWorktreeAhead")(function* (
+    input: VcsCreateWorktreeInput,
+  ) {
+    const client = yield* getClient;
+    yield* client[WS_METHODS.vcsCreateWorktree]({ ...input, path: null }).pipe(
+      Effect.mapError((cause) => new T3ServerRequestError({ operation: "createWorktree", cause })),
+      Effect.asVoid,
+    );
+  });
+
   const createVcsRef = Effect.fn("T3Server.createVcsRef")(function* (input: {
     readonly cwd: string;
     readonly refName: string;
@@ -932,6 +949,7 @@ const make = Effect.gen(function* () {
     listVcsRefs,
     switchVcsRef,
     createVcsRef,
+    createVcsWorktreeAhead,
     terminalWrite,
     searchProjectEntries,
     createNewProject,

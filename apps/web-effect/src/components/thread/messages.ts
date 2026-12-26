@@ -93,6 +93,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedTitleMenu: { open: Schema.Boolean },
   /** The desktop app's title press: the OS menu at the pointer. */
   PressedTitleMenuAt: { x: Schema.Number, y: Schema.Number },
+  /** A right-click on the breadcrumb's parent thread, which opens that thread's menu. */
+  PressedParentMenuAt: { threadId: ThreadId, x: Schema.Number, y: Schema.Number },
   PickedThreadAction: { value: Schema.String },
   OpenedTitleSubmenu: { menuItemId: Schema.NullOr(Schema.String) },
   ConfirmedDeleteThread: {},

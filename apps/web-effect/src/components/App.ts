@@ -738,6 +738,7 @@ export const AppNoDeps = Html.component({
         paletteOpened: false,
         commandPaletteMode: "command",
         commandPaletteWorkspaceFolder: null,
+        commandPaletteMoveThread: null,
         commandPaletteAddProjectGroup: null,
         pageCopy: null,
         threadWorkspaceDialog: null,
@@ -836,9 +837,11 @@ export const AppNoDeps = Html.component({
         );
         const workspaceDialog = $.model.threadWorkspaceDialog;
         const handoffDialog = $.model.threadHandoffDialog;
-        const folderPicker = $.model.commandPaletteOpen
-          ? $.model.commandPaletteWorkspaceFolder
-          : null;
+        const folderPicker = !$.model.commandPaletteOpen
+          ? null
+          : $.model.commandPaletteMode === "move-thread"
+            ? $.model.commandPaletteMoveThread
+            : $.model.commandPaletteWorkspaceFolder;
         // A Settings route without a machine keeps the scope picked inside Settings, as apps/web's
         // retainSettingsScope; arriving from elsewhere it spans every environment.
         const settingsEnvironmentId = isSettingsRoute(route)
@@ -853,7 +856,7 @@ export const AppNoDeps = Html.component({
             heldPromptLinkOf({ ...$.model, route, promptLinkContinued: false }) !== null,
           // The move dialogs and folder picker belong to their thread; leaving its route drops them.
           ...(workspaceDialog !== null &&
-          (active === null || !sameThreadRef(active, workspaceDialog.thread))
+          (active === null || !sameThreadRef(active, workspaceDialog))
             ? { threadWorkspaceDialog: null }
             : {}),
           ...(folderPicker !== null &&
@@ -862,6 +865,7 @@ export const AppNoDeps = Html.component({
                 commandPaletteOpen: false,
                 commandPaletteMode: "command",
                 commandPaletteWorkspaceFolder: null,
+                commandPaletteMoveThread: null,
                 commandPaletteQuery: null,
               }
             : {}),
@@ -1257,10 +1261,16 @@ export const AppNoDeps = Html.component({
               commandPaletteWorkspaceFolder: { thread, mode },
               commandPaletteQuery: null,
             })
-          : $.evolve({
-              threadWorkspaceDialog:
-                projectId === undefined ? { thread, mode } : { thread, mode, projectId },
-            }),
+          : mode === "project"
+            ? $.evolve({
+                commandPaletteOpen: true,
+                paletteOpened: true,
+                commandPaletteMode: "move-thread",
+                commandPaletteMoveThread:
+                  projectId === undefined ? { thread } : { thread, droppedOn: projectId },
+                commandPaletteQuery: null,
+              })
+            : $.evolve({ threadWorkspaceDialog: thread }),
       ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
       RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
       RequestedThreadPopout: ($, { thread, open }) => {
@@ -1312,6 +1322,10 @@ export const AppNoDeps = Html.component({
               ),
             );
       },
+      RequestedThreadMenu: ($, { thread, x, y }) =>
+        $.evolve({
+          threadMenuRequest: { seq: ($.model.threadMenuRequest?.seq ?? 0) + 1, thread, x, y },
+        }),
       RequestedAddThreadToGroup: ($, { thread }) =>
         $.evolve({
           groupRequest: { seq: ($.model.groupRequest?.seq ?? 0) + 1, threads: [thread] },
@@ -1596,6 +1610,7 @@ export const AppNoDeps = Html.component({
           commandPaletteOpen: false,
           commandPaletteMode: "command",
           commandPaletteWorkspaceFolder: null,
+          commandPaletteMoveThread: null,
           commandPaletteQuery: null,
         }),
       RequestedOpenCommandPaletteWithQuery: ($, { query, linkedThreads }) =>

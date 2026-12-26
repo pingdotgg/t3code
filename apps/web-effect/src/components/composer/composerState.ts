@@ -1599,6 +1599,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   ChangedFreshSession: { armed: Schema.Boolean },
   /** apps/web's composerHasAttachments: the draft came to hold attachments, or no longer does. */
   ChangedAttachments: { present: Schema.Boolean },
+  /** apps/web onPromptEdit: the user edited the message, not an answer to a question. */
+  EditedPrompt: {},
   /** The draft came to name saved API keys, whose files keep it on this machine, or no longer does. */
   ChangedSavedKeys: { present: Schema.Boolean },
   SubmittedPrompt: {

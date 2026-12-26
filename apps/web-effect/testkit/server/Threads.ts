@@ -226,6 +226,15 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       );
     },
   );
+  // Titles of threads the live shell no longer lists, such as an archived parent's.
+  answer(ctx.host, ORCHESTRATION_V2_WS_METHODS.getThreadTitles, ({ threadIds }) =>
+    Object.fromEntries(
+      threadIds.flatMap((threadId) => {
+        const title = shell.thread(threadId)?.title;
+        return title === undefined ? [] : [[threadId, title]];
+      }),
+    ),
+  );
   // One record, read whole, as a clipped or withheld item asks for it; null where the thread has none.
   answer(ctx.host, ORCHESTRATION_V2_WS_METHODS.getTurnItem, ({ threadId, itemId }) => ({
     item: projectionOf(threadId)?.turnItems.find((item) => item.id === itemId) ?? null,

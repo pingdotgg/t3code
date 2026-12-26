@@ -34,7 +34,8 @@ const appWith = (primary: NonNullable<PlayAppOptions["primary"]> = {}) =>
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
 const moveItem = HtmlLocator.role("menuitem", { name: "Move to project…" });
-const dialogTitle = Locator.text("Move thread to project", { exact: false });
+const picker = HtmlLocator.label("Command palette search");
+const option = (name: string) => HtmlLocator.role("option", { name: new RegExp(`^${name}`) });
 
 const openThreadMenu = Effect.fn("openThreadMenu")(function* (title: string) {
   const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -44,37 +45,35 @@ const openThreadMenu = Effect.fn("openThreadMenu")(function* (title: string) {
 });
 
 it.effect(
-  "a thread moves to another project from the sidebar's dialog, which searches by name or folder however accented, and closes when its thread leaves the screen",
+  "a thread moves to another project from the sidebar's picker, which searches only its projects however accented, and closes when its thread leaves the screen",
   () =>
     Effect.gen(function* () {
       const server = (yield* PlayServers).primary;
       const play = yield* openThreadMenu("Port the sidebar");
       yield* play.click(moveItem);
-      yield* play.expect(dialogTitle).toExist();
+      yield* play.expect(picker).toHaveAttribute("placeholder", "Move to project…");
+      yield* play.expect(Locator.text("Files don't move", { exact: false })).toExist();
       yield* play.expect(Locator.text(HEBREW, { exact: false })).toHaveAttribute("dir", "rtl");
+      yield* play.expect(option("No project")).toExist();
+      // Its own project is no destination while the thread works in the project's folder.
+      yield* play.expect(option("codething-mvp")).toBeAbsent();
 
-      const search = HtmlLocator.role("searchbox", { name: "Search projects" });
-      yield* play.expect(HtmlLocator.role("radio", { name: "No project" })).toExist();
-      yield* play.type(search, "/DOCS");
-      yield* play.expect(HtmlLocator.role("radio", { name: "docs-site" })).toExist();
-      yield* play.expect(HtmlLocator.role("radio", { name: "No project" })).toBeAbsent();
-      yield* play.expect(HtmlLocator.role("radio", { name: "café" })).toBeAbsent();
-      yield* play.type(search, "café");
-      yield* play.expect(HtmlLocator.role("radio", { name: "café" })).toExist();
+      // The folder matches by its name, as apps/web.
+      yield* play.type(picker, "DOCS");
+      yield* play.expect(option("docs-site")).toExist();
+      yield* play.expect(option("No project")).toBeAbsent();
+      yield* play.expect(option("café")).toBeAbsent();
       // Typed without its accent, as apps/web.
-      yield* play.type(search, "cafe");
-      yield* play.expect(HtmlLocator.role("radio", { name: "café" })).toExist();
-      yield* play.type(search, "nothing here");
+      yield* play.type(picker, "cafe");
+      yield* play.expect(option("café")).toExist();
+      // No match lists nothing else: the picker never falls back to the palette's search.
+      yield* play.type(picker, "nothing here");
       yield* play.expect(Locator.text("No matching projects.", { exact: false })).toExist();
-      yield* play.expect(HtmlLocator.role("button", { name: "Move thread" })).toBeDisabled();
-      // Escape clears the search before it closes the dialog, as apps/web.
-      yield* play.keydown(search, "Escape");
-      yield* play.expect(HtmlLocator.role("radio", { name: "No project" })).toExist();
+      yield* play.type(picker, "");
 
-      yield* play.click(HtmlLocator.role("radio", { name: "docs-site" }));
-      yield* play.click(HtmlLocator.role("button", { name: "Move thread" }));
-      yield* play.expect(Locator.text("Thread workspace updated", { exact: false })).toExist();
-      yield* play.expect(dialogTitle).toBeAbsent();
+      yield* play.click(option("docs-site"));
+      yield* play.expect(picker).toBeAbsent();
+      yield* play.expect(Locator.text("Thread moved", { exact: false })).toExist();
       assert.deepStrictEqual(server.commands.workspaceMoves, [
         {
           threadId: ThreadId.make("thread-2"),
@@ -83,14 +82,34 @@ it.effect(
       ]);
       assert.strictEqual(server.shell.thread("thread-2")?.projectId, "proj-2");
 
-      // The dialog belongs to the thread on screen: leaving that thread's route closes it.
+      // The picker belongs to the thread on screen: leaving that thread's route closes it.
       yield* play.fire(row("Try Effect UI"), "contextmenu", pointer);
       yield* play.click(moveItem);
-      yield* play.expect(dialogTitle).toExist();
+      yield* play.expect(picker).toHaveAttribute("placeholder", "Move to project…");
       const router = yield* Router.Router;
       yield* router.navigate("/local/thread-2");
-      yield* play.expect(dialogTitle).toBeAbsent();
+      yield* play.expect(picker).toBeAbsent();
     }).pipe(Effect.provide(appWith())),
+);
+
+it.effect("Enter in the picker moves the thread to its first row, Escape closes it", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* openThreadMenu("Port the sidebar");
+    yield* play.click(moveItem);
+    yield* play.keydown(picker, "Escape");
+    yield* play.expect(picker).toBeAbsent();
+    assert.deepStrictEqual(server.commands.workspaceMoves, []);
+
+    yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+    yield* play.click(moveItem);
+    yield* play.type(picker, "no project");
+    yield* play.keydown(picker, "Enter");
+    yield* play.expect(Locator.text("Thread moved", { exact: false })).toExist();
+    assert.deepStrictEqual(server.commands.workspaceMoves, [
+      { threadId: ThreadId.make("thread-2"), target: { type: "scratch" } },
+    ]);
+  }).pipe(Effect.provide(appWith())),
 );
 
 it.effect("a server that cannot move workspaces offers no Move to project…", () =>

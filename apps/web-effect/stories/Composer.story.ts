@@ -41,7 +41,8 @@ import { Toast } from "../src/ui/index.ts";
 import { Confirmations } from "../src/ui/Confirmations.ts";
 import { TrackCitationSource } from "../src/components/composer/ComposerCitations.ts";
 import { I18n } from "../src/i18n/I18n.ts";
-import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { DEFAULT_CAPABILITIES, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
   CLEAN_MAIN_CHECKOUT,
   CODEX_ENCODED,
@@ -288,6 +289,54 @@ it.effect("Attach is hidden when the server takes no uploads", () =>
       }),
     ),
   ),
+);
+
+it.effect(
+  "a New worktree draft has the server prepare its worktree while the message is typed, and a draft in the checkout does not",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedNewThreadView, {
+        projects: [
+          {
+            id: ProjectId.make("proj-1"),
+            environmentId: PRIMARY_ENVIRONMENT_ID,
+            title: "codething-mvp",
+            workspaceRoot: "/workspace/codething-mvp",
+            defaultProvider: ProviderInstanceId.make("devReplay"),
+            defaultModel: "showcase",
+          },
+        ],
+        modelOptions,
+        primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
+      });
+      yield* play.expect(Locator.text("What should we build in", { exact: false })).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Ship"));
+      assert.deepStrictEqual(server.sourceControl.worktreesAhead, []);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Workspace" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "New worktree" }));
+      yield* play.mounted(MountPromptEditor, edited("Ship it"));
+      assert.deepStrictEqual(server.sourceControl.worktreesAhead.at(0), {
+        cwd: "/workspace/codething-mvp",
+        refName: "main",
+        // New worktree starts from the remote's commit where the checkout has one.
+        startFromOrigin: true,
+        path: null,
+        ahead: true,
+      });
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/new",
+          primary: {
+            sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
+            capabilities: { ...DEFAULT_CAPABILITIES, createWorktreeAhead: true },
+            serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, fastWorktreeCheckout: true } },
+          },
+        }),
+      ),
+    ),
 );
 
 it.effect("new thread starts one worktree thread per chosen model and opens the first", () =>

@@ -26,10 +26,19 @@ import {
   threadJumpCommandForIndex,
 } from "../../lib/keybindings.ts";
 import { projectGroupMembers } from "../../lib/projectGroups.ts";
-import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model.ts";
+import {
+  isThreadActiveStatus,
+  type ProjectItem,
+  projectRefOf,
+  sameProjectRef,
+  sameThreadRef,
+} from "../../model.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  isMoveThreadTarget,
+  pickableProjectGroups,
+} from "@t3tools/client-runtime/state/project-grouping";
 
 import {
   type AddProjectRemoteSource,
@@ -58,7 +67,7 @@ import {
 } from "@t3tools/client-runtime/state/projects";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { FilesystemBrowseEntry, FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -88,6 +97,7 @@ import {
   isSnoozedNow,
   isUnreadThread,
   resolveThreadStatus,
+  sidebarProjectOf,
   sortProjectsByActivity,
   type SidebarProject,
   joinableThreadGroups,
@@ -175,6 +185,12 @@ export type PaletteAction =
   /** apps/web's Custom frontend rows: choose one, or go back to the bundled frontend. */
   | { readonly _tag: "SwitchFrontend"; readonly restore: boolean }
   | { readonly _tag: "StartWithoutProject" }
+  /** apps/web's ThreadProjectPicker row: move the thread to a project, or to none. */
+  | {
+      readonly _tag: "MoveThread";
+      readonly thread: ScopedThreadRef;
+      readonly projectId: ProjectId | null;
+    }
   | { readonly _tag: "ShowLinkedItems"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "ShowSubagents"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "LinkPullRequest"; readonly thread: ScopedThreadRef }
@@ -476,6 +492,18 @@ export interface PaletteGroup {
   readonly order?: MessageOrder;
 }
 
+/** The thread "Move to project…" moves, with its machine's projects. */
+export interface PaletteMoveThread {
+  readonly thread: ScopedThreadRef;
+  readonly projectId: ProjectId | null;
+  readonly worktreePath: string | null;
+  /** The project the thread was dropped on, listed first so Enter confirms the drop. */
+  readonly droppedOn?: ProjectId | undefined;
+  readonly projects: ReadonlyArray<ProjectItem>;
+}
+
+export const MOVE_THREAD_SUBMENU = "move-thread";
+
 export interface PaletteInput {
   readonly activeThread: ScopedThreadRef | null;
   readonly primaryEnvironmentId?: EnvironmentId | null | undefined;
@@ -541,6 +569,8 @@ export interface PaletteInput {
     | undefined;
   /** The desktop's custom frontend switch; absent where the desktop offers none. */
   readonly customFrontend?: { readonly running: boolean } | null | undefined;
+  /** The thread the "move-thread" submenu moves. */
+  readonly moveThread?: PaletteMoveThread | null | undefined;
 }
 
 const CUSTOM_FRONTEND_SUBMENU = "custom-frontend";
@@ -816,6 +846,117 @@ function newThreadInItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     },
     ...ordered.slice(at),
   ];
+}
+
+/**
+ * apps/web's ThreadProjectPicker: every project on the thread's machine is its own destination,
+ * also when the sidebar groups some; its own project leads, then the one it was dropped on.
+ */
+function moveThreadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
+  const move = input.moveThread;
+  if (move == null) return [];
+  const { m } = input;
+  const { thread } = move;
+  const shell =
+    move.projectId === null ? null : { projectId: move.projectId, worktreePath: move.worktreePath };
+  const byRef = new Map(
+    move.projects.map((project) => [projectKey(projectRefOf(project)), project]),
+  );
+  const entries = pickerProjects(input)
+    .flatMap((group) =>
+      projectGroupMembers(group).flatMap((ref) => {
+        const project = byRef.get(projectKey(ref));
+        if (
+          project === undefined ||
+          !isMoveThreadTarget(
+            {
+              id: project.id,
+              environmentId: project.environmentId,
+              archivedAt: project.archived === true ? "archived" : null,
+            },
+            thread.environmentId,
+            shell,
+          )
+        ) {
+          return [];
+        }
+        const canPin = projectGroupMembers(group).every((member) =>
+          input.caps.projectOrganization.includes(member.environmentId),
+        );
+        return [{ project, group, canPin, isPreferred: project.id === move.projectId }];
+      }),
+    )
+    .toSorted((left, right) => Number(right.isPreferred) - Number(left.isPreferred))
+    .map((entry) => ({
+      ...entry,
+      isScratch: isScratch(input, sidebarProjectOf(entry.project)),
+      pinned: entry.group.pinned === true,
+    }));
+  const environment = input.environments?.find((entry) => entry.id === thread.environmentId);
+  const machine =
+    environment !== undefined
+      ? environmentLocationLabel(environment, m)
+      : thread.environmentId === input.primaryEnvironmentId
+        ? m(msg({ context: "machine location" })`Local`)
+        : m(msg({ context: "machine location" })`Remote`);
+  const rows = entries
+    .filter((entry) => !entry.isScratch)
+    .map(({ project, group, canPin, isPreferred }): PaletteItem => {
+      const location = `${isolateRightToLeft(machine)} · ${project.workspaceRoot}`;
+      return {
+        id: `move-to:${projectKey(projectRefOf(project))}`,
+        label: project.title,
+        description: isPreferred
+          ? `${m(msg({ context: "this project is the current one" })`Current`)} · ${location}`
+          : location,
+        descriptionBelow: true,
+        searchDescription: projectSearchPathTerm(project.workspaceRoot),
+        keywords: [machine],
+        action: { _tag: "MoveThread", thread, projectId: project.id },
+        pin: canPin
+          ? {
+              _tag: "Project",
+              project: group.ref,
+              name: group.title,
+              pinned: group.pinned === true,
+            }
+          : undefined,
+      };
+    });
+  const current = move.projects.find((project) => project.id === move.projectId);
+  const withNoProject =
+    current !== undefined && isScratch(input, sidebarProjectOf(current))
+      ? rows
+      : rows.toSpliced(noProjectIndex(entries), 0, {
+          id: "move-to:no-project",
+          label: m(msg("No project")),
+          keywords: ["no project", "without project", "none"],
+          action: { _tag: "MoveThread", thread, projectId: null },
+        });
+  const droppedFirst = (row: PaletteItem) =>
+    row.action._tag === "MoveThread" &&
+    move.droppedOn !== undefined &&
+    row.action.projectId === move.droppedOn
+      ? 0
+      : 1;
+  return withNoProject.toSorted((left, right) => droppedFirst(left) - droppedFirst(right));
+}
+
+/** apps/web's newThreadNoProjectIndex: where a pinned or current scratch home is, else after the pinned and one more. */
+function noProjectIndex(
+  entries: ReadonlyArray<{
+    readonly isScratch: boolean;
+    readonly pinned: boolean;
+    readonly isPreferred: boolean;
+  }>,
+): number {
+  const projects = entries.filter((entry) => !entry.isScratch);
+  const scratchAt = entries.findIndex((entry) => entry.isScratch);
+  const scratch = entries[scratchAt];
+  if (scratch && (scratch.pinned || scratch.isPreferred)) {
+    return entries.slice(0, scratchAt).filter((entry) => !entry.isScratch).length;
+  }
+  return Math.min(projects.filter((entry) => entry.pinned).length + 1, projects.length);
 }
 
 /** apps/web's enumerateCommandPaletteItems: the shown project rows take the jump keys in order. */
@@ -1763,6 +1904,10 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
           items: withJumpKeys(input, newThreadInItems(input)),
         },
       ];
+    case MOVE_THREAD_SUBMENU: {
+      const items = moveThreadItems(input);
+      return items.length === 0 ? [] : [{ id: "projects", label: m(msg("Projects")), items }];
+    }
     case "add-project":
       return addProjectGroups(input);
     case "new-project":
@@ -1844,6 +1989,8 @@ export function submenuTitle(submenu: string | null, resolve: M = mSource): stri
       return null;
     case "new-thread-in":
       return resolve(msg("New thread in..."));
+    case MOVE_THREAD_SUBMENU:
+      return resolve(msg("Move to project…"));
     case "add-project":
       return resolve(msg("Add project"));
     case "new-project":
@@ -1943,8 +2090,10 @@ export function buildPaletteGroups(
   ];
   if (input.submenu !== null) {
     const scoped = searchGroups(input, submenuGroups(input, input.submenu), query, false);
-    // apps/web: a submenu query that matches none of its options searches everything instead.
-    if (scoped.length > 0 || query.length === 0) return scoped;
+    // apps/web: a submenu query that matches none of its options searches everything instead;
+    // the move picker is a dialog of its own, so it only searches its projects.
+    if (scoped.length > 0 || query.length === 0 || input.submenu === MOVE_THREAD_SUBMENU)
+      return scoped;
     return searchGroups(input, rootGroups(), query, true);
   }
   return searchGroups(input, rootGroups(), query, !actionsOnly);
