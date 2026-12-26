@@ -647,17 +647,34 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
 ]);
 
 /**
+ * Events that cannot change any field of `OrchestrationV2ThreadShell` (for any thread, not just
+ * subagents); skipping them avoids rebuilding and decoding the full shell row every 50ms during
+ * active streaming only to discard an unchanged diff.
+ */
+export function isNonShellThreadEvent(event: OrchestrationV2StoredEvent["event"]): boolean {
+  switch (event.type) {
+    case "message.updated":
+      return event.payload.role !== "user";
+    case "node.updated":
+      return event.payload.kind !== "root_turn" || event.payload.runId !== null;
+    case "provider-turn.updated":
+      return true;
+    case "plan.updated":
+      return event.payload.kind !== "proposed_plan";
+    default:
+      return false;
+  }
+}
+
+/**
  * Transcript updates a subagent's shell row skips; a focused subagent receives them through its
  * thread subscription. `ShellChangeLog` applies the same rule to long-gap resumes.
  */
 export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["event"]): boolean {
+  if (isNonShellThreadEvent(event)) return true;
   switch (event.type) {
     case "turn-item.updated":
       return !turnItemCanChangeUserWait(event.payload);
-    // A provider-native subagent's runless root turn is its shell activity.
-    case "node.updated":
-      return event.payload.kind !== "root_turn" || event.payload.runId !== null;
-    case "provider-turn.updated":
     case "message.updated":
       return true;
     default:
@@ -665,7 +682,7 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
-/** Focused subagents receive these updates through their thread subscription. */
+/** Focused subagents and streaming transcript deltas skip full shell rebuilds. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
@@ -682,6 +699,7 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
+  if (isNonShellThreadEvent(event)) return false;
   return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
 }
 
