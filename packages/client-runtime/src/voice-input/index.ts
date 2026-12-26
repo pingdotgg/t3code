@@ -71,4 +71,5 @@ export {
   prepareSpeechSynthesis,
   removeSpeechSynthesisModel,
   startSpeechSynthesis,
+  stopSpeechSynthesis,
 } from "./environment.ts";

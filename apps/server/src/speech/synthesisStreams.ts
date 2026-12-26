@@ -1,3 +1,4 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
   SPEECH_SYNTHESIS_AUDIO_PATH,
   SpeechSynthesisError,
@@ -9,6 +10,7 @@ import {
 } from "@t3tools/contracts/readAloud";
 import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -23,8 +25,10 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
+import { authenticateRawRouteWithScope } from "../http.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
@@ -39,6 +43,8 @@ import {
 const UNREAD_GRACE: Duration.Input = "30 seconds";
 // Players reconnect, such as Safari probing a byte range before the real request.
 const RECONNECT_GRACE: Duration.Input = "5 seconds";
+// Stop aborts timings and audio in either order. An earlier timing failure must not rule out a reconnect.
+const STOP_WINDOW_MS = 250;
 // Finished audio stays for players that re-request it after playing.
 const FINISHED_RETENTION: Duration.Input = "2 minutes";
 // A timings read answers by then even when nothing changed, so a lost client is not held.
@@ -73,6 +79,8 @@ type Job = {
   alignment?: Fiber.Fiber<void>;
   failed: boolean;
   readers: number;
+  timingReaders: number;
+  timingAbortUntil: number;
   everRead: boolean;
   idle: number;
 };
@@ -102,6 +110,8 @@ export class SpeechSynthesisStreams extends Context.Service<
       after: number,
       levelsAfter?: number,
     ) => Effect.Effect<SpeechSynthesisTimings>;
+    /** Ends a reading its player stopped, without waiting for its requests to close. */
+    readonly cancel: (token: string) => Effect.Effect<void>;
   }
 >()("t3/speech/synthesisStreams/SpeechSynthesisStreams") {}
 
@@ -110,18 +120,31 @@ const make = Effect.gen(function* () {
   const local = yield* LocalSpeechSynthesis.LocalSpeechSynthesis;
   const aligner = yield* SpeechAligner.SpeechAligner;
   const random = yield* SecureRandom.SecureRandom;
+  const clock = yield* Clock.Clock;
   const scope = yield* Effect.scope;
   const jobs = new Map<string, Job>();
+
+  const end = Effect.fnUntraced(function* (token: string, job: Job) {
+    jobs.delete(token);
+    if (job.fiber) yield* Fiber.interrupt(job.fiber);
+    if (job.alignment) yield* Fiber.interrupt(job.alignment);
+  });
+
+  const cancel = Effect.fn("SpeechSynthesisStreams.cancel")(function* (token: string) {
+    const job = jobs.get(token);
+    if (job) yield* end(token, job);
+  });
 
   // A later reader or idle period supersedes this one through `job.idle`.
   const expireWhenIdle = Effect.fnUntraced(function* (token: string, job: Job) {
     const generation = ++job.idle;
     const { done } = yield* SubscriptionRef.get(job.progress);
-    yield* Effect.sleep(done ? FINISHED_RETENTION : job.everRead ? RECONNECT_GRACE : UNREAD_GRACE);
+    if (done || clock.currentTimeMillisUnsafe() >= job.timingAbortUntil)
+      yield* Effect.sleep(
+        done ? FINISHED_RETENTION : job.everRead ? RECONNECT_GRACE : UNREAD_GRACE,
+      );
     if (job.idle !== generation || job.readers > 0) return;
-    jobs.delete(token);
-    if (job.fiber) yield* Fiber.interrupt(job.fiber);
-    if (job.alignment) yield* Fiber.interrupt(job.alignment);
+    yield* end(token, job);
   });
 
   const start = Effect.fn("SpeechSynthesisStreams.start")(function* (
@@ -147,6 +170,8 @@ const make = Effect.gen(function* () {
       }),
       failed: false,
       readers: 0,
+      timingReaders: 0,
+      timingAbortUntil: 0,
       everRead: false,
       idle: 0,
     };
@@ -358,6 +383,7 @@ const make = Effect.gen(function* () {
       const tracked = Effect.acquireRelease(
         Effect.sync(() => {
           job.readers++;
+          job.timingAbortUntil = 0;
           job.everRead = true;
           job.idle++;
         }),
@@ -397,6 +423,8 @@ const make = Effect.gen(function* () {
   ) {
     const job = jobs.get(token);
     if (!job) return { words: [], done: true };
+    job.timingReaders++;
+    job.timingAbortUntil = 0;
     yield* SubscriptionRef.changes(job.progress).pipe(
       Stream.filter(
         (progress) =>
@@ -406,6 +434,14 @@ const make = Effect.gen(function* () {
       ),
       Stream.runHead,
       Effect.timeoutOption(TIMINGS_WAIT),
+      Effect.onExit((exit) => {
+        job.timingReaders--;
+        if (!Exit.hasInterrupts(exit) || !job.everRead || job.timingReaders > 0) return Effect.void;
+        job.timingAbortUntil = clock.currentTimeMillisUnsafe() + STOP_WINDOW_MS;
+        return job.readers === 0
+          ? expireWhenIdle(token, job).pipe(Effect.forkIn(scope), Effect.asVoid)
+          : Effect.void;
+      }),
     );
     const { timed } = yield* SubscriptionRef.get(job.progress);
     return {
@@ -416,21 +452,23 @@ const make = Effect.gen(function* () {
     };
   });
 
-  return SpeechSynthesisStreams.of({ start, read, timings });
+  return SpeechSynthesisStreams.of({ start, read, timings, cancel });
 });
 
 export const layer = Layer.effect(SpeechSynthesisStreams, make);
 
+const requestUrl = Effect.map(HttpServerRequest.HttpServerRequest, HttpServerRequest.toURL);
+const tokenOf = Option.flatMapNullishOr((url: URL) => url.searchParams.get("token"));
+
 export const speechSynthesisAudioRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const streams = yield* SpeechSynthesisStreams;
-    return HttpRouter.add(
+    const audioRoute = HttpRouter.add(
       "GET",
       SPEECH_SYNTHESIS_AUDIO_PATH,
       Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const url = HttpServerRequest.toURL(request);
-        const token = Option.flatMapNullishOr(url, (value) => value.searchParams.get("token"));
+        const url = yield* requestUrl;
+        const token = tokenOf(url);
         // `at`, in seconds, starts the audio there for players that cannot seek it.
         const at = Option.flatMapNullishOr(url, (value) => value.searchParams.get("at")).pipe(
           Option.map(Number),
@@ -446,5 +484,24 @@ export const speechSynthesisAudioRouteLayer = Layer.unwrap(
         });
       }),
     );
+    // Tunnels can report a stopped player's closed audio request 30 seconds late.
+    const cancelRoute = HttpRouter.add(
+      "POST",
+      SPEECH_SYNTHESIS_AUDIO_PATH,
+      Effect.gen(function* () {
+        // The token travels in media URLs, so it only lets its holder listen.
+        yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+        const token = tokenOf(yield* requestUrl);
+        if (Option.isSome(token)) yield* streams.cancel(token.value);
+        return HttpServerResponse.empty({ status: 204 });
+      }).pipe(
+        Effect.catchTags({
+          EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+          EnvironmentInternalError: HttpServerRespondable.toResponse,
+          EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+        }),
+      ),
+    );
+    return Layer.mergeAll(audioRoute, cancelRoute);
   }),
 );

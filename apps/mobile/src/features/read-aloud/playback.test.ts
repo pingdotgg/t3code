@@ -56,6 +56,7 @@ vi.mock("../../state/session", () => ({
 }));
 vi.mock("@t3tools/client-runtime/voice-input", () => ({
   startSpeechSynthesis: vi.fn(() => ({ kind: "audio" })),
+  stopSpeechSynthesis: vi.fn(() => ({ kind: "stop" })),
   getSpeechSynthesisTimings: vi.fn(() => ({ kind: "timings" })),
   getSpeechSynthesisModels: vi.fn((_prepared: unknown, provider: string) => ({
     kind: "catalog",
