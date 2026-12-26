@@ -656,6 +656,64 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("drops account limits on a custom endpoint and keeps the endpoint's own", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const checkedAt = refreshedSnapshot.checkedAt;
+        const account: ServerProvider = {
+          ...refreshedSnapshot,
+          usageLimits: {
+            checkedAt,
+            windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100 }],
+          },
+        };
+        const endpoint: ServerProvider = {
+          ...refreshedSnapshot,
+          auth: { ...refreshedSnapshot.auth, endpoint: "https://proxy.example" },
+          usageLimits: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+        };
+        const checked = yield* Ref.make(account);
+        const started = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(checked),
+          checkUsageLimits: Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(finish)),
+            Effect.as(account.usageLimits),
+          ),
+          refreshInterval: "1 hour",
+        });
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, account.usageLimits);
+
+        const accountRefresh = yield* Effect.forkChild(provider.refreshUsage!());
+        yield* Deferred.await(started);
+        yield* Ref.set(checked, endpoint);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, []);
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(accountRefresh);
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows, []);
+
+        const windows = [
+          { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
+        ] as const;
+        yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:05:00.000Z", windows });
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+
+        // A failed check hides the endpoint, so a usage refresh can read the account again.
+        yield* Ref.set(checked, { ...refreshedSnapshot, auth: { status: "unknown" } });
+        yield* provider.refresh;
+        yield* provider.refreshUsage!();
+        yield* Ref.set(checked, endpoint);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, []);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("applies runtime usage updates onto the published snapshot", () =>
     Effect.scoped(
       Effect.gen(function* () {

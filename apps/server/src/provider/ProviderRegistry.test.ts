@@ -52,7 +52,11 @@ import {
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
-import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
+import {
+  type ClaudeCapabilitiesProbe,
+  checkClaudeProviderStatus,
+  probeClaudeWorkspaceSnapshot,
+} from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -326,6 +330,7 @@ function booleanDescriptor(id: string, label: string) {
 }
 
 type TestClaudeCapabilities = {
+  readonly usage?: NonNullable<ClaudeCapabilitiesProbe["usage"]>;
   readonly email: string | undefined;
   readonly subscriptionType: string | undefined;
   readonly tokenSource: string | undefined;
@@ -3912,10 +3917,16 @@ it.layer(
             tokenSource: "ANTHROPIC_AUTH_TOKEN",
             apiKeySource: "none",
             apiProvider,
+            usage: {
+              rate_limits_available: true,
+              rate_limits: { seven_day: { utilization: 100, resets_at: "2030-12-21T13:00:00Z" } },
+            },
           }),
           { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
           stateDir,
         );
+        // The subscription's full week must not hold tasks that run on the endpoint.
+        assert.deepStrictEqual(status.usageLimits?.windows, []);
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");
