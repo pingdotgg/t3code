@@ -260,7 +260,10 @@ it.effect("reports clone progress from git's stderr and keeps its error text on 
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-function rejectingSsh(urls: Array<string>) {
+function rejectingSsh(
+  urls: Array<string>,
+  reason: GitCommandError["reason"] = "authentication_failed",
+) {
   return {
     execute: (input: GitVcsDriver.ExecuteGitInput) =>
       Effect.gen(function* () {
@@ -275,7 +278,7 @@ function rejectingSsh(urls: Array<string>) {
           operation: input.operation,
           command: "git",
           cwd: input.cwd,
-          reason: "authentication_failed",
+          reason,
           detail: "Git command exited with a non-zero status.",
         });
       }),
@@ -301,10 +304,13 @@ const cloneInTemporaryDirectory = (
     }).pipe(Effect.provide(layer({ git }).pipe(Layer.orDie)));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
+it.effect.each([
+  ["the SSH login is refused", "authentication_failed"],
+  ["SSH cannot connect", "ssh_connection_failed"],
+] as const)("retries a clone over HTTPS when %s", ([, reason]) =>
   Effect.gen(function* () {
     const urls: Array<string> = [];
-    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls), {
+    const result = yield* cloneInTemporaryDirectory(rejectingSsh(urls, reason), {
       remoteUrl: CLONE_URLS.sshUrl,
     });
 

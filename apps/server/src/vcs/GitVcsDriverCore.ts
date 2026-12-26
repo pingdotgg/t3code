@@ -856,6 +856,11 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
     "authentication_failed",
   ],
   [/host key verification failed/i, "host_key_unverified"],
+  // Git ends a missing repository with the same fatal line, so only ssh's own line tells them apart.
+  [
+    /^ssh: (?:connect to host |could not resolve hostname )[\s\S]*^fatal: could not read from remote repository/im,
+    "ssh_connection_failed",
+  ],
   [
     /(?:could not read from remote repository|does not appear to be a git repository|repository .+ not found)/i,
     "remote_unreachable",
@@ -922,9 +927,9 @@ const GIT_NOT_A_COMMIT_PATTERN = /^error: .+(?:, not a commit|expected commit ty
 // Trust only Git's diagnostic prefixes: local hooks can write indistinguishable text.
 // Exclude `remote:` too, since it prefixes remote hook output as well as server diagnostics.
 const GIT_DIAGNOSTIC_LINE_PATTERN = /^(?:fatal|error):|^!\s|^\s+!\s/;
-// SSH credential refusals are unprefixed; Git's later generic error would otherwise misclassify them as unreachable.
-const SSH_TRANSPORT_REFUSAL_PATTERN =
-  /Permission denied \((?:publickey|password|keyboard-interactive)|Permission denied, please try again|Host key verification failed/i;
+// ssh's own errors lack Git's prefixes; Git's later generic error would otherwise misclassify them as unreachable.
+const SSH_TRANSPORT_FAILURE_PATTERN =
+  /^ssh: (?:connect to host |Could not resolve hostname )|Permission denied \((?:publickey|password|keyboard-interactive)|Permission denied, please try again|Host key verification failed/i;
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   const diagnostics = stderr
@@ -934,7 +939,7 @@ function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
     .filter(
       (line) =>
         GIT_DIAGNOSTIC_LINE_PATTERN.test(line) ||
-        (!/^remote:/.test(line) && SSH_TRANSPORT_REFUSAL_PATTERN.test(line)),
+        (!/^remote:/.test(line) && SSH_TRANSPORT_FAILURE_PATTERN.test(line)),
     )
     .join("\n");
   if (diagnostics.length === 0) return null;

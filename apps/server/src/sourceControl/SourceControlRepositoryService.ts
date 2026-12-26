@@ -185,8 +185,8 @@ type CloneFallback =
   | { readonly protocol: "ssh"; readonly url: string };
 
 /**
- * SSH rejection can be retried over HTTPS when the host's credential helper is available,
- * and a GitHub HTTPS authentication failure can be retried over SSH. Explicit protocol
+ * A refused or failed SSH connection can be retried over HTTPS when the host's credential helper
+ * is available, and a GitHub HTTPS authentication failure can be retried over SSH. Explicit protocol
  * requests and embedded URL credentials must not fall back; unknown URL shapes must not be guessed.
  */
 function fallbackClone(
@@ -215,9 +215,11 @@ function fallbackClone(
   return null;
 }
 
-const isSshRejection = (error: SourceControlRepositoryError) =>
+const isSshAccessFailure = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
-  (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
+  (error.cause.reason === "authentication_failed" ||
+    error.cause.reason === "host_key_unverified" ||
+    error.cause.reason === "ssh_connection_failed");
 
 const isHttpsAuthRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) && error.cause.reason === "authentication_failed";
@@ -226,7 +228,7 @@ function isRetryableFallbackError(
   fallback: CloneFallback,
   error: SourceControlRepositoryError,
 ): boolean {
-  return fallback.protocol === "https" ? isSshRejection(error) : isHttpsAuthRejection(error);
+  return fallback.protocol === "https" ? isSshAccessFailure(error) : isHttpsAuthRejection(error);
 }
 
 function fallbackFailureDetail(
@@ -653,12 +655,12 @@ export const make = Effect.gen(function* () {
           ),
         );
 
-      // Like clone, an auto-selected SSH remote switches to HTTPS when SSH is refused;
+      // Like clone, an auto-selected SSH remote switches to HTTPS when SSH is refused or unreachable;
       // otherwise the remote keeps failing every later fetch and push.
       const canSwitchToHttps = input.protocol !== "ssh" && remoteUrl === urls.sshUrl;
       const pushed = yield* push(remoteUrl).pipe(
         Effect.catchIf(
-          (error) => canSwitchToHttps && isSshRejection(error),
+          (error) => canSwitchToHttps && isSshAccessFailure(error),
           (sshError) =>
             git
               .execute({

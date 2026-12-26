@@ -221,6 +221,7 @@ const LOCAL_FAILURE_CODES = {
   ref_name_conflict: "PullRequestGitRefNameConflict",
   ref_not_found: "PullRequestGitRefNotFound",
   remote_unreachable: "PullRequestGitRemoteUnreachable",
+  ssh_connection_failed: "PullRequestGitSshConnectionFailed",
   tag_would_be_clobbered: "PullRequestGitTagWouldBeClobbered",
 } as const satisfies Record<PullRequestLocalFailure, string>;
 
