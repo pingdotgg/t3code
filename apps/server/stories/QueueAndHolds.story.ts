@@ -95,12 +95,12 @@ describe("Spec: Queue and Holds", () => {
           }),
         ),
 
-        // A turn on another provider unloads codex and completes while codex remains limited.
+        // A turn on another provider starts, unloads codex and completes while codex remains limited.
         Story.when(Thread.send(t1, "alt-turn", { modelSelection: altModel })),
-        Story.call(story.providers.codex.unloadThread, { threadId: t1 }),
-        Story.succeed(story.providers.codex.unloadThread),
         Story.call(story.providers.codex_alt.startTurn, { threadId: t1, text: /alt-turn/ }),
         Story.succeed(story.providers.codex_alt.startTurn),
+        Story.call(story.providers.codex.unloadThread, { threadId: t1 }),
+        Story.succeed(story.providers.codex.unloadThread),
         Story.emit(Provider.turnRunning(t1)),
         Story.emit(Provider.turnCompleted(t1)),
         Story.resumeQueuedRuns(),
@@ -108,13 +108,15 @@ describe("Spec: Queue and Holds", () => {
 
         ...(release === "the reset passes"
           ? [Story.advance("61 minutes"), Story.resumeQueuedRuns()]
-          : [
-              Story.when(Thread.resumeQueue(t1)),
-              Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
-              Story.succeed(story.providers.codex_alt.unloadThread),
-            ]),
+          : [Story.when(Thread.resumeQueue(t1))]),
         Story.call(story.providers.codex.startTurn, { threadId: t1, text: /queued-codex/ }),
         Story.succeed(story.providers.codex.startTurn),
+        ...(release === "the user resumes"
+          ? [
+              Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
+              Story.succeed(story.providers.codex_alt.unloadThread),
+            ]
+          : []),
         Story.emit(Provider.turnRunning(t1)),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["failed", "completed", "completed"]),
@@ -166,13 +168,13 @@ describe("Spec: Queue and Holds", () => {
         Story.emit(Provider.turnInterrupted(t2)),
         Story.when(Thread.setModel(t2, altModel)),
         Story.when(Thread.resumeQueue(t2)),
-        Story.call(story.providers.codex.unloadThread, { threadId: t2 }),
-        Story.succeed(story.providers.codex.unloadThread),
         Story.call(story.providers.codex_alt.startTurn, {
           threadId: t2,
           text: /scheduled prompt/,
         }),
         Story.succeed(story.providers.codex_alt.startTurn),
+        Story.call(story.providers.codex.unloadThread, { threadId: t2 }),
+        Story.succeed(story.providers.codex.unloadThread),
         Story.emit(Provider.turnRunning(t2)),
         Story.emit(Provider.turnCompleted(t2)),
         Story.projection(t2, (p) => {
@@ -298,13 +300,13 @@ describe("Spec: Queue and Holds", () => {
       }),
 
       Story.emit(Provider.turnCompleted(t1)),
-      Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
-      Story.succeed(story.providers.claude.unloadThread),
       Story.call(story.providers.codex_alt.startTurn, {
         threadId: t1,
         text: /edited prompt/,
       }),
       Story.succeed(story.providers.codex_alt.startTurn),
+      Story.call(story.providers.claude.unloadThread, { threadId: t1 }),
+      Story.succeed(story.providers.claude.unloadThread),
       Story.emit(Provider.turnRunning(t1)),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed", "completed", "cancelled"]),

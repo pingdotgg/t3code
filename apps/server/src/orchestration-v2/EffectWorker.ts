@@ -237,6 +237,9 @@ export const layerExecutor: Layer.Layer<
               ...(effect.request.handoffProviderThread === undefined
                 ? {}
                 : { handoffProviderThread: effect.request.handoffProviderThread }),
+              ...(effect.request.keepIfWorking === undefined
+                ? {}
+                : { keepIfWorking: effect.request.keepIfWorking }),
             });
             return Effect.gen(function* () {
               if (handoffRunId === undefined) return yield* detach;
@@ -518,23 +521,7 @@ export const layerExecutor: Layer.Layer<
                   ? { replacementProviderSessionId: transition.replacementProviderSessionId }
                   : {}),
               });
-              if (transition?.type === "detach") {
-                // Like direct and queued handoffs, a steered provider handoff starts its own
-                // session; keep the old one up while background work or a dev server survives.
-                const hasBackgroundWork = yield* providerSessions.hasBackgroundWork({
-                  providerSessionId: request.providerSessionId,
-                  threadId,
-                  includeDetachedCommands: true,
-                  includeListeningServers: true,
-                });
-                if (!hasBackgroundWork) {
-                  yield* providerSessions.detach({
-                    providerSessionId: request.providerSessionId,
-                    threadId,
-                    detail: "Provider thread handoff replaced this session binding.",
-                  });
-                }
-              } else if (transition?.type === "replace") {
+              if (transition?.type === "replace") {
                 const handoff = transition.handoffProviderThread;
                 const released = yield* Effect.result(
                   providerSessions.detach({
@@ -552,6 +539,26 @@ export const layerExecutor: Layer.Layer<
               }
               // Failed interruption or detach must not report the old process stopped.
               yield* startRun(effect, request.runId, willRetry, options?.launchSlot);
+              if (transition?.type === "detach") {
+                // After the start, so the steered message does not wait for the listener scan.
+                yield* providerSessions
+                  .detach({
+                    providerSessionId: request.providerSessionId,
+                    threadId,
+                    detail: "Provider thread handoff replaced this session binding.",
+                    keepIfWorking: true,
+                  })
+                  .pipe(
+                    // Retrying this effect would restart the run that just started.
+                    Effect.catch((cause) =>
+                      Effect.logWarning("Provider handoff could not detach the replaced session", {
+                        providerSessionId: request.providerSessionId,
+                        threadId,
+                        cause,
+                      }),
+                    ),
+                  );
+              }
             }).pipe(
               Effect.mapError(
                 (cause) =>

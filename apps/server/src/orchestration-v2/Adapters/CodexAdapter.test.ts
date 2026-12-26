@@ -6505,7 +6505,6 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.isTrue(yield* threadPending);
         yield* Ref.set(workers, []);
         assert.isFalse(yield* pending);
-        assert.isFalse(yield* threadPending);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
