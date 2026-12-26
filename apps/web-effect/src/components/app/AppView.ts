@@ -214,6 +214,10 @@ const UsageView = Component.lazy("UsageView", () =>
   import("../UsageView.ts").then((module) => module.UsageView),
 );
 
+const WrappedView = Component.lazy("WrappedView", () =>
+  import("../WrappedView.ts").then((module) => module.WrappedView),
+);
+
 const HostedPairingView = Component.lazy("HostedPairingView", () =>
   import("../auth/HostedPairingView.ts").then((module) => module.HostedPairingView),
 );
@@ -1102,7 +1106,9 @@ export function AppView(
         ),
         // Electron builds drag regions in document order, ignoring z-index: this no-drag box must
         // come after the page header's drag region or the window takes its clicks.
+        // Wrapped fills the window, where this control would sit on top of it.
         !model.sidebarOpen &&
+          model.route._tag !== "Wrapped" &&
           h.div
             .attr("data-sidebar-control", "")
             .class(
@@ -1647,6 +1653,26 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
                 ? AppMessage.RequestedCloseAppModal()
                 : AppMessage.RequestedUsageEnvironments({ environmentIds: event.environmentIds }),
           }),
+    Wrapped: (route) =>
+      WrappedView(h, {
+        key: AppRoute.printPath(route),
+        fallback,
+        props: {
+          // Every saved machine counts; only a connected one can be read.
+          environments: model.environments.map((env) => ({
+            environmentId: env.environmentId,
+            label: env.label,
+            connected: env.primary || env.phase === "connected",
+            connecting: env.connectionPhase === "connecting",
+          })),
+        },
+        onEmit: (event) =>
+          event._tag === "RequestedClose"
+            ? AppMessage.RequestedCloseAppModal()
+            : AppMessage.RequestedRoute({
+                route: AppRoute.SettingsSection({ params: { section: "connections" } }),
+              }),
+      }),
     Workflows: (route) => {
       const environmentId = page.workflowsEnvironmentOf(route.search.env);
       // apps/web keeps an environment the address names while it is away.

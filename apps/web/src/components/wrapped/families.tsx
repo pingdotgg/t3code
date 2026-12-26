@@ -73,7 +73,6 @@ const FAMILY: Record<WrappedFamily, Family> = {
 export const FAMILIES = Object.keys(FAMILY) as ReadonlyArray<WrappedFamily>;
 
 type Families = NonNullable<WrappedReport["families"]>;
-type Shares = NonNullable<Families[number]["shares"]>;
 
 export const familyName = (family: WrappedFamily) => FAMILY[family].name;
 export const familyLogo = (family: WrappedFamily) => FAMILY[family].logo;
@@ -84,8 +83,7 @@ export const familyColor = (family: WrappedFamily, dark: boolean) =>
 export const shownFamilies = (families: Families) =>
   FAMILIES.filter((family) => families.some(({ shares }) => (shares?.[family] ?? 0) >= 0.01));
 
-export const leadingFamily = (shares: Shares) =>
-  FAMILIES.reduce((a, b) => ((shares[b] ?? 0) > (shares[a] ?? 0) ? b : a));
+export { leadingFamily } from "@t3tools/client-runtime/state/wrapped-slides";
 
 /** A family's logo in the colour and size of the text around it. */
 export function Logo({

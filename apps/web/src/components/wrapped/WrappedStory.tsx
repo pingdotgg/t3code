@@ -1,5 +1,12 @@
 /* oxlint-disable shadcn/no-unknown-classes -- the story's own stylesheet is in styles.ts */
 
+import {
+  ENDING,
+  LOOKS,
+  type SlideId,
+  type SlideLook,
+  slidesOf,
+} from "@t3tools/client-runtime/state/wrapped-slides";
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import { part, plural, T, useGT, useLocale } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, RotateCwIcon } from "lucide-react";
@@ -15,20 +22,15 @@ import { buildShareCard, exportShareCard, type ShareCardCopy } from "./shareCard
 import {
   AgentsSlide,
   AwaySlide,
-  ENDING,
   FamiliesSlide,
   HandoffsSlide,
   HoursSlide,
   LaunchesSlide,
   LongestThreadSlide,
-  LOOKS,
   MachinesSlide,
   MainModelSlide,
   PromptsPerDaySlide,
   RankingSlide,
-  type SlideId,
-  type SlideLook,
-  slidesOf,
   SpendSlide,
   StartSlide,
   TitleSlide,

@@ -29,6 +29,7 @@ export const NavigateTarget = Schema.Literals([
   "issues",
   "workflows",
   "usage",
+  "wrapped",
 ]);
 
 export const SidebarProps = Schema.Struct({

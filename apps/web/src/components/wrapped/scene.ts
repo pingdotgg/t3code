@@ -26,15 +26,7 @@ export const T3_MARK: Mark = {
 export const SANS =
   '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
 
-export function formatHourLabel(hr: number, locale: string): string {
-  const n = ((hr % 24) + 24) % 24;
-  if (!locale.startsWith("en")) {
-    return new Intl.DateTimeFormat(locale, { timeZone: "UTC", hour: "numeric" }).format(
-      n * 3_600_000,
-    );
-  }
-  return `${n % 12 === 0 ? 12 : n % 12} ${n < 12 ? "AM" : "PM"}`;
-}
+export { formatHourLabel } from "@t3tools/client-runtime/state/wrapped-format";
 
 export type CardLayout = "land" | "port";
 

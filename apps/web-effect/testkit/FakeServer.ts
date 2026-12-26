@@ -36,6 +36,7 @@ import * as Shell from "./server/Shell.ts";
 import * as SourceControl from "./server/SourceControl.ts";
 import * as Tools from "./server/Tools.ts";
 import * as Usage from "./server/Usage.ts";
+import * as Wrapped from "./server/Wrapped.ts";
 import * as Threads from "./server/Threads.ts";
 import * as Voice from "./server/Voice.ts";
 import * as Workspace from "./server/Workspace.ts";
@@ -84,6 +85,7 @@ export interface FakeServerOptions {
   readonly connect?: Connect.ConnectOptions;
   readonly previews?: Previews.PreviewsOptions;
   readonly usage?: Usage.UsageOptions;
+  readonly wrapped?: Wrapped.WrappedOptions;
   readonly scheduledTasks?: ScheduledTasks.ScheduledTasksOptions;
   readonly serverUpdates?: ServerUpdates.ServerUpdatesOptions;
   readonly answers?: FakeAnswers;
@@ -203,6 +205,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     connect: Connect.install(ctx, options.connect),
     previews: Previews.install(ctx, options.previews),
     usage: Usage.install(ctx, options.usage),
+    wrapped: Wrapped.install(ctx, options.wrapped),
     scheduledTasks: ScheduledTasks.install(ctx, options.scheduledTasks),
     serverUpdates: ServerUpdates.install(ctx, options.serverUpdates),
     guests: Guests.install(ctx, shell, threads),

@@ -12,6 +12,7 @@ import {
   deduplicateWrappedEnvironments,
   type EnvironmentWrappedStatus,
 } from "@t3tools/client-runtime/state/wrapped";
+import { ENDING } from "@t3tools/client-runtime/state/wrapped-slides";
 import { WRAPPED_MIN_PROMPTS, type WrappedReport } from "@t3tools/shared/wrappedReport";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -33,7 +34,6 @@ import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
-import { ENDING } from "./slides";
 import { cssVars } from "./stage";
 import { WrappedStory } from "./WrappedStory";
 

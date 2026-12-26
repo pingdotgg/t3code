@@ -27,6 +27,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChartNoAxesColumn,
+  Gift,
   CircleDot,
   ListFilter,
   GitPullRequestArrow,
@@ -373,6 +374,7 @@ const NOT_MAIN_APP_ROUTES: ReadonlySet<string> = new Set([
   "Settings",
   "SettingsSection",
   "Usage",
+  "Wrapped",
   "Pair",
   "Welcome",
   "ConnectAgent",
@@ -2767,6 +2769,15 @@ export const SidebarNoDeps = SidebarDef.make({
                                 active: h.props.activeRouteTag === "Usage",
                               }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
                             }),
+                          sidebarTip(h, {
+                            id: "wrapped",
+                            label: m(msg("Wrapped 2026")),
+                            element: SidebarIconButton(h, {
+                              shrinks: true,
+                              label: m(msg("Wrapped 2026")),
+                              onPress: SidebarMessage.PressedNavigate({ target: "wrapped" }),
+                            }).children(LucideIcon(h, Gift, { size: 16 })),
+                          }),
                         ],
                     shownUndoNotice !== null
                       ? UndoNotice(h, m, shownUndoNotice, undoShortcut)

@@ -11,8 +11,13 @@ import type { AppRoute } from "../../routes.ts";
 
 type Tag = AppRoute["_tag"];
 
-/** Settings and Usage open as modals over the last main-app view. */
-const MODAL_PAGES: ReadonlySet<string> = new Set<Tag>(["Settings", "SettingsSection", "Usage"]);
+/** Settings, Usage and Wrapped open as modals over the last main-app view. */
+const MODAL_PAGES: ReadonlySet<string> = new Set<Tag>([
+  "Settings",
+  "SettingsSection",
+  "Usage",
+  "Wrapped",
+]);
 /** Pages that render without the app shell, so they are never a page to return to. */
 const SHELL_LESS_PAGES: ReadonlySet<string> = new Set<Tag>([
   "Pair",

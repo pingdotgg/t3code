@@ -2067,7 +2067,9 @@ export const AppNoDeps = Html.component({
               ? AppRoute.Issues({ search: storedIssueSearch() })
               : target === "workflows"
                 ? AppRoute.Workflows()
-                : AppRoute.Usage();
+                : target === "wrapped"
+                  ? AppRoute.Wrapped()
+                  : AppRoute.Usage();
         return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
       },
       PressedEscapeOnPullRequests: ($) => $.run(BackInSession.make({})),

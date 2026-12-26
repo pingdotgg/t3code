@@ -113,7 +113,13 @@ export const RECENT_THREAD_LIMIT = 12;
 const THREAD_LIMIT = 20;
 const SECONDARY_LIMIT = 3;
 
-export type PaletteNavigateTarget = "new" | "pull-requests" | "issues" | "workflows" | "usage";
+export type PaletteNavigateTarget =
+  | "new"
+  | "pull-requests"
+  | "issues"
+  | "workflows"
+  | "usage"
+  | "wrapped";
 
 /** What choosing a row does; the palette maps each to an event or a Command. */
 export type PaletteAction =
@@ -1279,6 +1285,12 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       ...input.keyed("usage.open"),
       keywords: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
       action: { _tag: "Navigate", target: "usage" },
+    },
+    {
+      id: "action:wrapped",
+      label: m(msg("Open Wrapped 2026")),
+      keywords: ["wrapped", "year", "recap", "review", "2026", "stats", "share"],
+      action: { _tag: "Navigate", target: "wrapped" },
     },
     ...([false, true] as const).map((backward): PaletteItem => {
       const label = backward

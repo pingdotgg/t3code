@@ -118,6 +118,8 @@ export const AppRoute = Route.union({
   PullRequests: PullRequestsRouteDef,
   Issues: IssuesRouteDef,
   Usage: Route.make("/usage"),
+  /** apps/web's T3 Code Wrapped: the year over every machine, as a story. */
+  Wrapped: Route.make("/wrapped"),
   Workflows: Route.make("/workflows", {
     search: {
       /** The environment whose workflows show; absent is the primary. */
