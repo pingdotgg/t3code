@@ -610,6 +610,16 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const OrchestrationV2AgentRole = Schema.Literals([
+  "worker",
+  "reviewer",
+  "tester",
+  "researcher",
+  "designer",
+  "planner",
+]);
+export type OrchestrationV2AgentRole = typeof OrchestrationV2AgentRole.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -688,6 +698,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
   /** Set by a rename or a naming launch until a generated title replaces it; absent reads false. */
   titleRenamed: Schema.optional(Schema.Boolean),
+  /** A subagent thread's role, picked by the model that wrote its title. */
+  agentRole: Schema.optional(OrchestrationV2AgentRole),
   rollbackRequestId: Schema.optional(CommandId),
   rollbackFailure: Schema.optional(
     Schema.NullOr(
@@ -2866,6 +2878,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
     ),
   ),
   lastTitleRegeneration: Schema.optional(Schema.NullOr(OrchestrationV2LastTitleRegeneration)),
+  agentRole: OrchestrationV2AppThread.fields.agentRole,
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
@@ -2949,6 +2962,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
   lastTitleRegeneration: OrchestrationV2ThreadShell.fields.lastTitleRegeneration,
+  agentRole: OrchestrationV2ThreadShell.fields.agentRole,
   deletedAt: Schema.optionalKey(OrchestrationV2ThreadShell.fields.deletedAt),
 } satisfies Record<Exclude<keyof typeof OrchestrationV2ThreadShell.fields, "id">, unknown>);
 export type OrchestrationV2ThreadShellPatch = typeof OrchestrationV2ThreadShellPatch.Type;
@@ -3903,6 +3917,7 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     requestId: CommandId,
     title: Schema.optional(TrimmedNonEmptyString),
+    agentRole: Schema.optional(OrchestrationV2AgentRole),
     outcome: Schema.optional(ThreadTitleRegenerationOutcome),
   }),
   Schema.Struct({

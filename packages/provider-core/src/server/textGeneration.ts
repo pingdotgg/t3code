@@ -2,6 +2,7 @@ import type {
   BranchNamingOptions,
   ChatAttachment,
   ModelSelection,
+  OrchestrationV2AgentRole,
   ProjectId,
   PullRequestReviewGuide,
   TextGenerationError,
@@ -75,9 +76,12 @@ export interface ThreadTitleGenerationInput {
   instructions?: string | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
+  /** Also pick the role of the subagent this thread belongs to. */
+  withAgentRole?: boolean | undefined;
 }
 
 export interface ThreadTitleGenerationResult {
+  agentRole?: OrchestrationV2AgentRole | undefined;
   title: string;
   needsRefinement?: boolean | undefined;
 }

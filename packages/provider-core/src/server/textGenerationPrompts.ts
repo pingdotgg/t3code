@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { limitTitleMessage, VOICE_MESSAGE } from "./threadTitleContext.ts";
-import type { BranchNamingOptions, ChatAttachment } from "@t3tools/contracts";
+import {
+  type BranchNamingOptions,
+  type ChatAttachment,
+  OrchestrationV2AgentRole,
+} from "@t3tools/contracts";
 
 import { limitSection } from "./textGenerationUtils.ts";
 import type { ReviewGuideStackLayer } from "./textGeneration.ts";
@@ -393,6 +397,7 @@ export interface ThreadTitlePromptInput {
   forkSource?: ThreadTitleForkSource | undefined;
   attachments?: ReadonlyArray<ChatAttachment> | undefined;
   instructions?: string | undefined;
+  withAgentRole?: boolean | undefined;
 }
 
 /** The thread a fork branched from, and its conversation up to the fork point. */
@@ -545,10 +550,15 @@ export function buildThreadTitlePrompt(input: ThreadTitlePromptInput) {
       input.forkSource === undefined ? "Thread contents" : "Thread contents after the fork";
     prompt = `${regenerateThreadTitlePrompt(input.previousTitle, input.projectTitle, hasInstructions)}${forkSourceSection(input.forkSource)}\n\n${label}:\n${message}${threadTitlePromptSuffix(input)}`;
   }
-  const outputSchema = Schema.Struct({
+  const titleFields = {
     title: Schema.String,
     needsRefinement: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  });
+  };
+  if (!input.withAgentRole) return { prompt, outputSchema: Schema.Struct(titleFields) };
 
-  return { prompt, outputSchema };
+  return {
+    prompt: `${prompt}\n\nThis message is a task given to a sub-agent. Also return "role": the one of ${OrchestrationV2AgentRole.literals.join(", ")} that best describes what it does.`,
+    // A plain string: an unexpected word must not cost the title.
+    outputSchema: Schema.Struct({ ...titleFields, role: Schema.String }),
+  };
 }

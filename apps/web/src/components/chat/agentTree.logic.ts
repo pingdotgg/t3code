@@ -31,15 +31,17 @@ const TITLE_ROLES: ReadonlyArray<readonly [AgentRole, RegExp]> = [
   ["planner", /\b(?:plan|planner|planning|architect\w*)\b/i],
 ];
 
-/** The role the caller asked for, else what the agent does, else the first role its title names. */
+/** The caller's role, else orchestrator, else the text model's pick, else the title's first role. */
 export function resolveAgentRole(input: {
   readonly prompt: string;
   readonly title: string;
   readonly spawnedAgents: boolean;
+  readonly generated?: AgentRole | undefined;
 }): AgentRole {
   const delegated = DELEGATED_ROLES[DELEGATED_ROLE.exec(input.prompt)?.[1] ?? ""];
   if (delegated) return delegated;
   if (input.spawnedAgents) return "orchestrator";
+  if (input.generated) return input.generated;
   let role: AgentRole = "worker";
   let first = Number.POSITIVE_INFINITY;
   for (const [candidate, pattern] of TITLE_ROLES) {

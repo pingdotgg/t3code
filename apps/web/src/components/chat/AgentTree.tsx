@@ -258,6 +258,8 @@ function AgentNode(props: {
           prompt: props.prompt,
           title: task,
           spawnedAgents: spawns || members.length > 0,
+          // A workflow member shares no thread of its own with this record.
+          generated: props.agent.id === record.id ? shell?.source.agentRole : undefined,
         })}
         task={task}
         status={waiting ? "waiting" : isAgentFinished(agent) ? "completed" : agent.status}

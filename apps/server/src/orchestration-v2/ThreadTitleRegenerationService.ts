@@ -2,6 +2,7 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
+  type OrchestrationV2AgentRole,
   CommandId,
   type ChatAttachment,
   type MessageId,
@@ -52,7 +53,11 @@ export class ThreadTitleRegenerationService extends Context.Service<
 >()("t3/orchestration-v2/ThreadTitleRegenerationService") {}
 
 type Outcome =
-  | { readonly status: "renamed"; readonly title: string }
+  | {
+      readonly status: "renamed";
+      readonly title: string;
+      readonly agentRole?: OrchestrationV2AgentRole | undefined;
+    }
   | { readonly status: "unchanged" }
   | { readonly status: "failed"; readonly message: string };
 
@@ -95,7 +100,14 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(`${input.requestId}:title-complete`),
         threadId: input.threadId,
         requestId: input.requestId,
-        ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
+        ...(input.outcome.status === "renamed"
+          ? {
+              title: input.outcome.title,
+              ...(input.outcome.agentRole === undefined
+                ? {}
+                : { agentRole: input.outcome.agentRole }),
+            }
+          : {}),
         ...(input.kind.type === "regenerate"
           ? {
               outcome: {
@@ -230,12 +242,13 @@ const make = Effect.gen(function* () {
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
+        withAgentRole: projection.thread.lineage.relationshipToParent === "subagent",
       });
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { status: "unchanged" as const }
-        : { status: "renamed" as const, title: result.title };
+        : { status: "renamed" as const, title: result.title, agentRole: result.agentRole };
     }).pipe(
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,

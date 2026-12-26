@@ -50,7 +50,14 @@ export function ProviderUsagePanel() {
             const weekly =
               windows.find((window) => window.id === "seven_day") ??
               windows.find((window) => window.kind === "weekly");
-            const reset = weekly && nextPoolReset(weekly, now);
+            const session =
+              windows.find((window) => window.id === "five_hour") ??
+              windows.find((window) => window.kind === "session");
+            const resets = [session, weekly].flatMap((window) => {
+              const reset = window && nextPoolReset(window, now);
+              const text = reset && formatResetsIn(reset.member.window, now, m, "refill");
+              return text ? [`${window.label} ${text}`] : [];
+            });
             return (
               <div key={driver} className="col-span-3 grid grid-cols-subgrid items-center gap-y-1">
                 <h4 className="col-span-3 flex items-center gap-2 pt-1 font-medium">
@@ -60,9 +67,9 @@ export function ProviderUsagePanel() {
                     iconClassName="size-4"
                   />
                   <span className="truncate">{label}</span>
-                  {reset ? (
+                  {resets.length > 0 ? (
                     <span className="ms-auto shrink-0 text-2xs font-normal text-muted-foreground">
-                      {formatResetsIn(reset.member.window, now, m)}
+                      {resets.join(" · ")}
                     </span>
                   ) : null}
                 </h4>

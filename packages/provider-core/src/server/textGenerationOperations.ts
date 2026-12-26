@@ -2,7 +2,12 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@t3tools/contracts";
+import {
+  type ChatAttachment,
+  type ModelSelection,
+  OrchestrationV2AgentRole,
+  TextGenerationError,
+} from "@t3tools/contracts";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
@@ -118,6 +123,12 @@ export const generatedThreadTitle = (raw: string) => {
     : Effect.succeed(title);
 };
 
+export const generatedAgentRole = (generated: object) => {
+  const role = "role" in generated ? String(generated.role).trim().toLowerCase() : "";
+  const agentRole = OrchestrationV2AgentRole.literals.find((candidate) => candidate === role);
+  return agentRole === undefined ? {} : { agentRole };
+};
+
 export function fromRunner(
   name: string,
   runner: Runner,
@@ -211,9 +222,11 @@ export function fromRunner(
         linkedContext: input.linkedContext,
         attachments: input.attachments,
         instructions: input.instructions,
+        withAgentRole: input.withAgentRole,
       }),
     });
     return {
+      ...generatedAgentRole(generated),
       title: yield* generatedThreadTitle(generated.title),
       ...(generated.needsRefinement ? { needsRefinement: true } : {}),
     };

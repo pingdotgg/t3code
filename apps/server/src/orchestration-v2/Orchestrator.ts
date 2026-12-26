@@ -6653,6 +6653,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ? {}
                     : { titleRenamed: false }
                   : { title: command.title, titleRenamed: false }),
+                ...(command.agentRole === undefined ? {} : { agentRole: command.agentRole }),
                 ...(command.outcome === undefined
                   ? {}
                   : {
@@ -11839,6 +11840,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: childMessageId,
         text: command.task,
         attachments: [],
+        // Has the settings' text model name the child and pick its role, as for a new thread.
+        titleSeed: taskTitle,
         modelSelection: command.modelSelection,
         dispatchMode:
           command.workspaceStrategy === undefined

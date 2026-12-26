@@ -15,6 +15,14 @@ import { selectAgentTreeSpawners } from "./agentTree.state";
 const role = (title: string, prompt = "", spawnedAgents = false) =>
   resolveAgentRole({ title, prompt, spawnedAgents });
 
+it("takes the text model's role over keywords, but not over the caller's", () => {
+  const input = { title: "Fix it", prompt: "", spawnedAgents: false, generated: "tester" } as const;
+  expect(resolveAgentRole(input)).toBe("tester");
+  expect(resolveAgentRole({ ...input, prompt: "Act as the review sub-agent for this task." })).toBe(
+    "reviewer",
+  );
+});
+
 it("drops only a title tag that names the agent's model", () => {
   expect(stripModelTag("5.5 coal gas (Opus)", "Opus 5.5", "claude-opus-5-5")).toBe("5.5 coal gas");
   expect(stripModelTag("Review 1.2 (Neon)", "Gemini 4 Neon", "gemini-4-neon")).toBe("Review 1.2");
