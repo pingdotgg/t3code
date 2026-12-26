@@ -6,7 +6,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ResourceAttributionEntry,
   ResourceTelemetryAggregate,
-  ResourceTelemetryHistoryBucket,
   ResourceTelemetryIoSemantics,
   ResourceTelemetryProcess,
   ResourceTelemetryProcessCategory,
@@ -62,11 +61,10 @@ import {
   formatHistoryWindowLabel,
   formatSamplingStatus,
   processIdentityKey,
-  resourceHistoryBarHeight,
-  resourceHistoryCpuScaleMax,
   shouldShowResourceMonitorRetry,
   visibleResourceTelemetryProcesses,
 } from "./ResourceTelemetryDiagnostics.logic";
+import { CpuHistoryChart, DiskHistoryChart } from "./ResourceHistoryChart";
 import { SettingsSection } from "./settingsLayout";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -383,83 +381,6 @@ function HistoryWindowSelector({
   );
 }
 
-function ResourceHistoryChart({
-  buckets,
-}: {
-  buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>;
-}) {
-  const gt = useGT();
-  const maxCpu = resourceHistoryCpuScaleMax(buckets);
-  const maxIo = Math.max(1, ...buckets.map((bucket) => bucket.ioReadBytes + bucket.ioWriteBytes));
-
-  return (
-    <div className="border-t border-border/60 px-4 py-4 sm:px-5">
-      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-3 rounded-full bg-foreground/70" /> <T>CPU average</T>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-3 rounded-full bg-info/70" /> <T>I/O reads</T>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-3 rounded-full bg-warning/80" /> <T>I/O writes</T>
-        </span>
-      </div>
-      <div className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border/40 bg-muted/8 px-2 pt-3 pb-2">
-        {buckets.map((bucket) => {
-          const cpuHeight = resourceHistoryBarHeight({
-            value: bucket.avgCpuPercent,
-            max: maxCpu,
-            minimumVisiblePercent: 2,
-          });
-          const readHeight = resourceHistoryBarHeight({
-            value: bucket.ioReadBytes,
-            max: maxIo,
-            minimumVisiblePercent: 1,
-          });
-          const writeHeight = resourceHistoryBarHeight({
-            value: bucket.ioWriteBytes,
-            max: maxIo,
-            minimumVisiblePercent: 1,
-          });
-          return (
-            <SharedTooltipTrigger
-              key={DateTime.formatIso(bucket.startedAt)}
-              render={
-                <div className="grid h-full min-w-1 flex-1 grid-cols-3 items-end gap-px">
-                  <span
-                    className="block rounded-t-sm bg-foreground/65"
-                    style={{ height: `${cpuHeight}%` }}
-                  />
-                  <span
-                    className="block rounded-t-sm bg-info/70"
-                    style={{ height: `${readHeight}%` }}
-                  />
-                  <span
-                    className="block rounded-t-sm bg-warning/80"
-                    style={{ height: `${writeHeight}%` }}
-                  />
-                </div>
-              }
-              label={
-                <>
-                  <div className="space-y-0.5">
-                    <div>{gt`CPU avg ${{ percent: formatCpuPercent(bucket.avgCpuPercent) }}%`}</div>
-                    <div>{gt`CPU peak ${{ percent: formatCpuPercent(bucket.maxCpuPercent) }}%`}</div>
-                    <div>{gt`Read ${{ bytes: formatBytes(bucket.ioReadBytes) }}`}</div>
-                    <div>{gt`Write ${{ bytes: formatBytes(bucket.ioWriteBytes) }}`}</div>
-                  </div>
-                </>
-              }
-              className="text-left"
-            />
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function ProcessTreeName({
   process,
   collapsed,
@@ -656,10 +577,10 @@ function ProcessTable({
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.residentBytes)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
+                <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatRate(process.ioReadBytesPerSecond)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
+                <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatRate(process.ioWriteBytesPerSecond)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
@@ -784,10 +705,10 @@ function HistoryProcessTable({
                 <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.peakRssBytes)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
+                <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.ioReadBytes)}
                 </td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
+                <td className="px-3 py-2 text-right font-mono tabular-nums">
                   {formatBytes(process.ioWriteBytes)}
                 </td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums text-muted-foreground">
@@ -860,10 +781,10 @@ function AttributionTable({
                 {entry.component}
               </td>
               <td className="truncate px-3 py-2 text-muted-foreground">{entry.operation}</td>
-              <td className="px-3 py-2 text-right font-mono tabular-nums text-info-foreground">
+              <td className="px-3 py-2 text-right font-mono tabular-nums">
                 {formatBytes(entry.logicalReadBytes)}
               </td>
-              <td className="px-3 py-2 text-right font-mono tabular-nums text-warning-foreground">
+              <td className="px-3 py-2 text-right font-mono tabular-nums">
                 {formatBytes(entry.logicalWriteBytes)}
               </td>
               <td className="px-3 py-2 text-right font-mono tabular-nums">{entry.count}</td>
@@ -1371,7 +1292,8 @@ function ResourceTelemetryDiagnosticsBody({
               <span>{history.error}</span>
             </div>
           ) : null}
-          <ResourceHistoryChart buckets={history.data?.buckets ?? []} />
+          <CpuHistoryChart buckets={history.data?.buckets ?? []} />
+          <DiskHistoryChart buckets={history.data?.buckets ?? []} />
           <HistoryProcessTable processes={history.data?.topProcesses ?? null} />
         </div>
       </SettingsSection>

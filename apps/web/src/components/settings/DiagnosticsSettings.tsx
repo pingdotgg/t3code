@@ -59,6 +59,7 @@ import {
   formatCpuTime,
   formatHistoryWindowLabel,
 } from "./ResourceTelemetryDiagnostics.logic";
+import { CpuHistoryChart } from "./ResourceHistoryChart";
 import { EachMachine } from "./EachMachine";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsNote } from "./SettingsNote";
@@ -503,68 +504,6 @@ function ResourceHistoryProcessNameCell({
         label={process.command}
         variant="code"
       />
-    </div>
-  );
-}
-
-function ProcessResourceHistoryChart({
-  buckets,
-}: {
-  buckets: ReadonlyArray<{
-    readonly startedAt: DateTime.Utc;
-    readonly avgCpuPercent: number;
-    readonly maxCpuPercent: number;
-  }>;
-}) {
-  const gt = useGT();
-  const maxCpuPercent = Math.max(1, ...buckets.map((bucket) => bucket.maxCpuPercent));
-
-  return (
-    <div className="py-4">
-      <div className="mb-3 flex items-center justify-between gap-4 text-xs text-muted-foreground">
-        <span>
-          <T>CPU</T>
-        </span>
-        <span className="flex items-center gap-4" aria-hidden>
-          <span className="flex items-center gap-1.5">
-            <span className="size-2 rounded-xs bg-foreground/60" />
-            <T>Average</T>
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="size-2 rounded-xs bg-foreground/15" />
-            <T>Peak</T>
-          </span>
-        </span>
-      </div>
-      <div className="flex h-28 items-end gap-1 overflow-hidden">
-        {buckets.map((bucket) => {
-          const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
-          const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
-          return (
-            <SharedTooltipTrigger
-              key={DateTime.formatIso(bucket.startedAt)}
-              render={
-                <div className="flex h-full min-w-1 flex-1 items-end">
-                  <div className="relative h-full w-full">
-                    <span className="sr-only">
-                      {gt`Average CPU ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak CPU ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
-                    </span>
-                    <div
-                      className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15"
-                      style={{ height: `${peakHeight}%` }}
-                    />
-                    <div
-                      className="absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/60"
-                      style={{ height: `${averageHeight}%` }}
-                    />
-                  </div>
-                </div>
-              }
-              label={gt`Avg ${{ average: formatCpuPercent(bucket.avgCpuPercent) }}%, peak ${{ peak: formatCpuPercent(bucket.maxCpuPercent) }}%`}
-            />
-          );
-        })}
-      </div>
     </div>
   );
 }
@@ -1413,7 +1352,7 @@ function DiagnosticsSettingsBody() {
             </div>
           ) : null}
           {resourceData && resourceData.buckets.length > 0 ? (
-            <ProcessResourceHistoryChart buckets={resourceData.buckets} />
+            <CpuHistoryChart buckets={resourceData.buckets} />
           ) : null}
           {resourceData || !resourceError ? (
             <ProcessResourceHistoryTable
