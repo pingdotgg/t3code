@@ -31,6 +31,7 @@ import {
   ChevronUpIcon,
   Clock3Icon,
   MessagesSquareIcon,
+  WorkflowIcon,
   PencilIcon,
   XIcon,
 } from "lucide-react";
@@ -60,7 +61,11 @@ import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
+import {
+  FoldedMessageHeader,
+  useOpenWorkflowRun,
+  useScheduledTaskTitle,
+} from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface EditQueuedRunRequest {
@@ -616,6 +621,8 @@ function QueuedMessage(props: {
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
+  const workflowRun = presentation?.workflowRun;
+  const openRun = useOpenWorkflowRun(workflowRun);
   const sender =
     attribution === "agent" && props.message ? messageSenderReference(props.message) : null;
   const senderRef = sender === null ? null : threadReferenceRef(sender, props.environmentId);
@@ -623,7 +630,7 @@ function QueuedMessage(props: {
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
   const senderTitle = useThreadTitle(senderRef, props.environmentId) || sender?.title?.trim();
   const summaryText =
-    attribution === "automation" || attribution === "agent"
+    attribution === "automation" || attribution === "workflow" || attribution === "agent"
       ? assistantCitationsToPlainText(props.previewText).trim()
       : "";
   const fold =
@@ -634,16 +641,23 @@ function QueuedMessage(props: {
           fitLabel: true,
           summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
         }
-      : attribution === "agent"
+      : workflowRun
         ? {
-            icon: MessagesSquareIcon,
-            label:
-              senderTitle ||
-              gt({ context: "fallback name of the agent that sent a message" })`Agent`,
-            fitLabel: !senderTitle,
-            summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            icon: WorkflowIcon,
+            label: workflowRun.workflow,
+            fitLabel: false,
+            summary: summaryText.split(/\r?\n/, 1)[0] ?? "",
           }
-        : null;
+        : attribution === "agent"
+          ? {
+              icon: MessagesSquareIcon,
+              label:
+                senderTitle ||
+                gt({ context: "fallback name of the agent that sent a message" })`Agent`,
+              fitLabel: !senderTitle,
+              summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            }
+          : null;
   const bodyVisible = fold === null || expanded;
 
   return (
@@ -678,9 +692,14 @@ function QueuedMessage(props: {
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
             onOpenLabel={
-              senderRef === null
-                ? undefined
-                : () => props.onOpenThread(senderRef.threadId, senderRef.environmentId)
+              workflowRun
+                ? openRun
+                : senderRef === null
+                  ? undefined
+                  : () => props.onOpenThread(senderRef.threadId, senderRef.environmentId)
+            }
+            openLabelTooltip={
+              workflowRun && gt`Open workflow run: ${{ title: workflowRun.workflow }}`
             }
           />
         ) : null}

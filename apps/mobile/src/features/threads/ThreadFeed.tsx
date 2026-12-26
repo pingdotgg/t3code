@@ -53,6 +53,7 @@ import {
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -1934,12 +1935,13 @@ function ThreadHomeWidgetUnsupported() {
   );
 }
 
-/** Automation prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
+/** Automation and workflow prompts are long, repeated runbooks; a folded bubble keeps them out of the way. */
 function ThreadAutomationMessageRow(props: {
   readonly environmentId: EnvironmentId;
   readonly text: string;
   readonly context?: OrchestrationMessageContext;
   readonly scheduledTaskId: ScheduledTaskId | undefined;
+  readonly workflowRun: OrchestrationV2WorkflowOrigin | undefined;
   readonly timestampLabel: string;
   readonly expanded: boolean;
   readonly onToggle: () => void;
@@ -1957,6 +1959,8 @@ function ThreadAutomationMessageRow(props: {
 }) {
   const gt = useGT();
   const navigation = useNavigation();
+  const { workflowRun } = props;
+  const label = workflowRun?.workflow ?? gt`Automation`;
   const tasks = useEnvironmentQuery(
     props.scheduledTaskId
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
@@ -1977,7 +1981,7 @@ function ThreadAutomationMessageRow(props: {
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt`Automation: ${{ summary }}`}
+          accessibilityLabel={workflowRun ? `${label}: ${summary}` : gt`Automation: ${{ summary }}`}
           accessibilityHint={
             props.expanded ? gt`Double tap to hide the prompt.` : gt`Double tap to show the prompt.`
           }
@@ -1990,14 +1994,20 @@ function ThreadAutomationMessageRow(props: {
           }}
         >
           <SymbolView
-            name="calendar.badge.clock"
+            name={workflowRun ? "point.3.connected.trianglepath.dotted" : "calendar.badge.clock"}
             size={14}
             weight="medium"
             tintColorClassName="accent-user-bubble-foreground-muted"
             type="monochrome"
           />
-          <Text className="font-t3-medium text-sm text-user-bubble-foreground-muted">
-            <T>Automation</T>
+          <Text
+            numberOfLines={1}
+            className={cn(
+              "font-t3-medium text-sm text-user-bubble-foreground-muted",
+              workflowRun && "max-w-[50%] shrink-0",
+            )}
+          >
+            {label}
           </Text>
           <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
             {summary}
@@ -2038,6 +2048,22 @@ function ThreadAutomationMessageRow(props: {
             >
               <Text className="font-t3-medium text-xs text-foreground-secondary">
                 <T>Open automation</T>
+              </Text>
+            </Pressable>
+          ) : null}
+          {workflowRun ? (
+            <Pressable
+              accessibilityRole="link"
+              hitSlop={6}
+              onPress={() =>
+                navigation.navigate("WorkflowRun", {
+                  environmentId: workflowRun.environmentId,
+                  runId: workflowRun.runId,
+                })
+              }
+            >
+              <Text className="font-t3-medium text-xs text-foreground-secondary">
+                {gt`Open run`}
               </Text>
             </Pressable>
           ) : null}
@@ -2829,7 +2855,10 @@ function renderFeedEntry(
     const collapsedProblem = intentBadge?.problemLabel ? (
       <View className="mt-1 flex-row justify-end pr-0.5">{deliveryBadge}</View>
     ) : null;
-    if (isUser && presentation.attribution === "automation") {
+    if (
+      isUser &&
+      (presentation.attribution === "automation" || presentation.attribution === "workflow")
+    ) {
       const rowId = `automation:${message.id}`;
       return (
         <ThreadAutomationMessageRow
@@ -2837,6 +2866,7 @@ function renderFeedEntry(
           text={presentation.text}
           context={message.context}
           scheduledTaskId={presentation.scheduledTaskId}
+          workflowRun={presentation.workflowRun}
           timestampLabel={props.formatMessageTime(message.createdAt)}
           expanded={props.expandedWorkRows[rowId] ?? false}
           onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
@@ -5609,9 +5639,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 return "message:assistant-progress";
               }
               const { attribution } = resolveUserMessagePresentation(entry.message);
-              return attribution === "automation" || attribution === "agent"
-                ? `message:${attribution}`
-                : `message:${entry.message.role}`;
+              if (attribution === "automation" || attribution === "workflow") {
+                return "message:automation";
+              }
+              return attribution === "agent" ? "message:agent" : `message:${entry.message.role}`;
             }}
             getFixedItemSize={getFixedItemSize}
             drawDistance={500}

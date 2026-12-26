@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -46,6 +46,35 @@ describe("Spec: Queue and Holds", () => {
       );
     },
   );
+
+  it.effect("a queued workflow message names its run in the chat and to the agent", () => {
+    const story = Story.make({ name: "queue-workflow-message" });
+    const t1 = Thread.ref("workflow-message");
+    const workflowRun = {
+      environmentId: EnvironmentId.make("here"),
+      runId: "run-1",
+      workflow: "pr-review",
+      step: "deliver",
+    };
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(
+        Thread.queue(t1, "findings", {
+          createdBy: "system",
+          creationSource: "server",
+          workflowRun,
+        }),
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /^\[T3 Code: the workflow "pr-review", .*\]\n\nfindings$/),
+      Story.projection(t1, (p) => {
+        const item = p.turnItems.find(
+          (candidate) => candidate.type === "user_message" && candidate.text === "findings",
+        );
+        assert.deepInclude(item, { workflowRun });
+      }),
+    );
+  });
 
   it.effect("releases held agent messages once a later run completes, not the user's", () => {
     const story = Story.make({ name: "queue-release-held-agent" });

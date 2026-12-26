@@ -713,6 +713,20 @@ describe("withMessageSenderNote", () => {
       "Hi",
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
     ],
+    [
+      {
+        createdBy: "agent",
+        creationSource: "mcp",
+        workflowRun: {
+          environmentId: EnvironmentId.make("e"),
+          runId: "r",
+          workflow: "pr-review",
+          step: "s",
+        },
+      },
+      "Hi",
+      '[T3 Code: the workflow "pr-review", which the user set up, sent this message on their behalf. The user did not type it.]\n\nHi',
+    ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);

@@ -1,5 +1,6 @@
 // Agent steps in a linked environment: the same three operations, as that environment's T3 tools.
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
 import {
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptResult,
@@ -63,12 +64,14 @@ export const make = Effect.gen(function* () {
     tool: string,
     success: S,
     args: Record<string, unknown>,
+    workflowRun?: OrchestrationV2WorkflowOrigin,
   ) =>
     peers.call({
       environmentId: environment as EnvironmentId,
       tool,
       arguments: args,
       limits: LIMITS,
+      ...(workflowRun === undefined ? {} : { workflowRun }),
       success,
     });
 
@@ -80,8 +83,9 @@ export const make = Effect.gen(function* () {
     tool: string,
     success: S,
     args: Record<string, unknown>,
+    workflowRun?: OrchestrationV2WorkflowOrigin,
   ) =>
-    callPeer(environment, tool, success, args).pipe(
+    callPeer(environment, tool, success, args, workflowRun).pipe(
       Effect.retry(retried),
       Effect.mapError(
         (error) => new WorkflowAgentError({ reason: refused(environment, tool, error) }),
@@ -200,13 +204,19 @@ export const make = Effect.gen(function* () {
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
-      const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
-        threadId: input.thread,
-        message: input.prompt,
-        mode: "queue",
-        ...outputSchema,
-        clientRequestId: requestId,
-      });
+      const sent = yield* call(
+        environment,
+        "t3_thread_send",
+        OrchestratorMcpThreadSendResult,
+        {
+          threadId: input.thread,
+          message: input.prompt,
+          mode: "queue",
+          ...outputSchema,
+          clientRequestId: requestId,
+        },
+        { environmentId: here, ...input.origin },
+      );
       return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
     if (input.project === undefined) {

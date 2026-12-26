@@ -705,6 +705,23 @@ it.effect("an agent here works on a linked environment's threads within its own 
         title: "thread:laptop-full",
       });
 
+      // A workflow run here is named by the link, not by an argument an agent could pass.
+      const workflowRun = {
+        environmentId: laptop.environmentId,
+        runId: "run-1",
+        workflow: "review/é",
+        step: "deliver",
+      };
+      yield* a.peers.call({
+        environmentId: box.environmentId,
+        tool: "t3_thread_send",
+        arguments: { threadId: boxThread, message: "Findings." },
+        limits: { runtimeMode: "auto", interactionMode: "default" },
+        workflowRun,
+        success: Schema.Unknown,
+      });
+      expect((yield* Ref.get(seen)).sends[1]?.workflowRun).toEqual(workflowRun);
+
       // A plan-mode agent here may not steer that thread there: the box
       // refuses it, because the call carries the agent's own modes.
       const planned = yield* a.call("thread:laptop-plan", "t3_thread_send", {
@@ -713,7 +730,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         message: "Change course.",
       });
       expect(failureOf(planned)).toMatchObject({ code: "interaction_mode_escalation_denied" });
-      expect((yield* Ref.get(seen)).sends).toHaveLength(1);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(2);
 
       // stop=true stops the thread there as its Stop button does: the whole
       // thread and the tasks it delegated, not just the running turn.

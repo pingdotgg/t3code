@@ -1005,8 +1005,9 @@ function codexTurnTrigger(
   if (createdBy === "agent" && (senderThreadId !== undefined || creationSource === "mcp")) {
     return "agent";
   }
-  // T3's own notifications, such as pull request watch updates and delegated task results.
-  if (createdBy === "agent" && creationSource === "server") return "automation";
+  // T3's own notifications, such as pull request watch updates and delegated task results, and
+  // a workflow's messages.
+  if (createdBy !== "user" && creationSource === "server") return "automation";
   if (createdBy === "user" && (creationSource === "web" || creationSource === "mobile")) {
     return "user";
   }
