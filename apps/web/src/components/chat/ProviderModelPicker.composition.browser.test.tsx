@@ -3,7 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
@@ -13,7 +13,13 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+function Picker({
+  keybindings = [],
+  docked = false,
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  docked?: boolean;
+}) {
   const [model, setModel] = useState("original");
   return (
     <>
@@ -51,6 +57,7 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
           ])
         }
         triggerAriaLabel="Choose model"
+        {...(docked ? { effortColumn: <div /> } : {})}
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
     </>
@@ -138,4 +145,31 @@ it("locks background scroll on the owning pop-out window instead of the main win
   );
   expect(wheel(popout.document.body)).toBe(false);
   expect(popout.document.body.style.overflow).toBe("");
+});
+
+it("opens the docked picker on press without the release picking the model under it", async () => {
+  await using screen = await render(
+    // Too little room above, so the popup opens over its trigger.
+    <div className="pt-20">
+      <Picker docked />
+    </div>,
+  );
+  const trigger = page.getByRole("button", { name: "Choose model" });
+  await trigger.hover();
+  await commands.pointerDown();
+  await expect.element(page.getByPlaceholder("Search models...")).toHaveFocus();
+
+  const row = page.getByRole("option", { name: /Target model/ });
+  // Forced: the pressed trigger, not the row, receives the pointer's events.
+  await row.hover({ force: true });
+  await commands.pointerUp();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("original");
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+
+  await row.click();
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("target");
 });

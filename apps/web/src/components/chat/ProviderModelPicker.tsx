@@ -159,6 +159,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   }, [isMenuOpen]);
   const gt = useGT();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const openedOnPress = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
@@ -379,6 +380,36 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }}
     >
       <PopoverTrigger
+        onPointerDown={(event) => {
+          openedOnPress.current =
+            docked &&
+            !isMenuOpen &&
+            !props.disabled &&
+            event.pointerType === "mouse" &&
+            event.button === 0 &&
+            // Virtual clicks can send a mouse pointerdown without a physical press.
+            event.buttons === 1 &&
+            event.pressure > 0 &&
+            !event.ctrlKey;
+          if (!openedOnPress.current) return;
+          // In a short window the popup opens under the cursor, and a release there would pick a model.
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setIsMenuOpen(true);
+        }}
+        onClick={(event) => {
+          // Ignore the release of the opening mouse press, but keep keyboard and shortcut clicks.
+          if (event.detail > 0 && openedOnPress.current) {
+            openedOnPress.current = false;
+            event.preventBaseUIHandler();
+            return;
+          }
+          if (!isMenuOpen || !docked) return;
+          const target = takeOpenTarget(triggerRef.current);
+          if (!target) return;
+          // A shortcut aimed at the open picker moves within it instead of closing it.
+          event.preventBaseUIHandler();
+          openTarget(target);
+        }}
         render={
           <ComposerControl
             ref={triggerRef}
@@ -391,16 +422,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             size={size}
             data-chat-provider-model-picker="true"
             data-composer-shortcut={props.triggerShortcuts}
-            onClick={(event) => {
-              if (!isMenuOpen || !docked) return;
-              const target = takeOpenTarget(triggerRef.current);
-              if (!target) return;
-              // A shortcut aimed at the open picker moves within it instead of closing it.
-              (
-                event as typeof event & { preventBaseUIHandler?: () => void }
-              ).preventBaseUIHandler?.();
-              openTarget(target);
-            }}
             className={cn(
               "min-w-0 shrink justify-between whitespace-nowrap",
               props.compact
