@@ -15,6 +15,7 @@ export const USAGE_PROVIDERS = {
   opencode: provider("opencode"),
   antigravity: provider("antigravity"),
   pi: provider("pi"),
+  githubCopilot: provider("githubCopilot"),
   muse: provider("muse"),
   acp: provider("acpRegistry", "ACP"),
 } satisfies Record<
@@ -35,6 +36,7 @@ export const USAGE_PROVIDER_BRAND_COLORS = {
   opencode: "#5b9bbd",
   antigravity: "#8c7bd1",
   pi: "#4d9f8a",
+  githubCopilot: "#be62bb",
   muse: "#0866ff",
   acp: "#c0699a",
 } satisfies Partial<Record<UsageProviderKind, string>>;
