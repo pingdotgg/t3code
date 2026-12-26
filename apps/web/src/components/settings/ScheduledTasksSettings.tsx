@@ -8,7 +8,6 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   CalendarClockIcon,
-  CheckIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -60,10 +59,7 @@ import {
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
-import {
-  nextLocalHour,
-  scheduleTimeZoneLabel,
-} from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
@@ -156,7 +152,15 @@ import {
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
 import { Label } from "../ui/label";
-import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
+import { SelectButton } from "../ui/select";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuTrigger,
+  MenuPopup,
+  MenuItem,
+  MenuSeparator,
+} from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
@@ -199,16 +203,6 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
-const WEEKDAY_SHORT = [
-  msg({ context: "two-letter Sunday" })`Su`,
-  msg({ context: "two-letter Monday" })`Mo`,
-  msg({ context: "two-letter Tuesday" })`Tu`,
-  msg({ context: "two-letter Wednesday" })`We`,
-  msg({ context: "two-letter Thursday" })`Th`,
-  msg({ context: "two-letter Friday" })`Fr`,
-  msg({ context: "two-letter Saturday" })`Sa`,
-] as const;
-
 const WORKSPACE_MODE_LABELS: Record<WorkspaceMode, string> = {
   worktree: msg("Create a new worktree"),
   root: msg("Use the project checkout"),
@@ -1728,7 +1722,19 @@ function ScheduledTaskEditorForm({
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
+  const selectedDays = WEEKDAY_ORDER.filter((day) => draft.weekdays.has(day));
+  const dayPresets = [
+    { label: gt`Every day`, days: WEEKDAY_ORDER },
+    { label: gt`Weekdays`, days: WEEKDAY_ORDER.slice(0, 5) },
+    { label: gt`Weekends`, days: WEEKDAY_ORDER.slice(5) },
+  ];
+  const repeatLabel =
+    dayPresets.find(
+      (preset) =>
+        preset.days.length === selectedDays.length &&
+        preset.days.every((day) => draft.weekdays.has(day)),
+    )?.label ?? selectedDays.map((day) => weekdayShortLabel(day, locale)).join(", ");
+  const dayNames = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
@@ -2275,27 +2281,55 @@ function ScheduledTaskEditorForm({
                   </div>
                 ) : draft.scheduleMode === "fixed" ? (
                   <div className="@container/timing">
-                    <div className="grid items-end gap-4 @min-[26rem]/timing:grid-cols-[9rem_minmax(0,1fr)]">
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-baseline justify-between gap-x-1">
-                          <Label htmlFor="scheduled-task-time">
-                            <T>Run at</T>
-                          </Label>
-                          {runAtZone === undefined ? null : (
-                            <span
-                              id="scheduled-task-time-zone"
-                              className="text-xs text-muted-foreground"
-                            >
-                              {runAtZone}
-                            </span>
-                          )}
-                        </div>
+                    <div className="grid gap-3 @min-[22rem]/timing:grid-cols-[minmax(0,1fr)_9rem]">
+                      <Field label={gt`Repeat`} htmlFor="scheduled-repeat">
+                        <Menu>
+                          <MenuTrigger
+                            render={<SelectButton id="scheduled-repeat" className="w-full" />}
+                          >
+                            <span className="truncate">{repeatLabel}</span>
+                          </MenuTrigger>
+                          <MenuPopup align="start" className="w-[var(--anchor-width)]">
+                            {dayPresets.map((preset) => (
+                              <MenuItem
+                                key={preset.label}
+                                onClick={() =>
+                                  setDraft((current) => ({
+                                    ...current,
+                                    weekdays: new Set(preset.days),
+                                  }))
+                                }
+                              >
+                                {preset.label}
+                              </MenuItem>
+                            ))}
+                            <MenuSeparator />
+                            {WEEKDAY_ORDER.map((day) => (
+                              <MenuCheckboxItem
+                                key={day}
+                                indicatorPlacement="end"
+                                closeOnClick={false}
+                                checked={draft.weekdays.has(day)}
+                                disabled={draft.weekdays.size === 1 && draft.weekdays.has(day)}
+                                onCheckedChange={(checked) =>
+                                  setDraft((current) => {
+                                    const weekdays = new Set(current.weekdays);
+                                    if (checked) weekdays.add(day);
+                                    else if (weekdays.size > 1) weekdays.delete(day);
+                                    return { ...current, weekdays };
+                                  })
+                                }
+                              >
+                                {dayNames.format(Date.UTC(2023, 0, 1 + day))}
+                              </MenuCheckboxItem>
+                            ))}
+                          </MenuPopup>
+                        </Menu>
+                      </Field>
+                      <Field label={gt`Run at`} htmlFor="scheduled-task-time">
                         <Input
                           type="time"
                           id="scheduled-task-time"
-                          aria-describedby={
-                            runAtZone === undefined ? undefined : "scheduled-task-time-zone"
-                          }
                           nativeInput
                           className="w-full"
                           value={draft.timeOfDay}
@@ -2303,42 +2337,7 @@ function ScheduledTaskEditorForm({
                             setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
                           }
                         />
-                      </div>
-                      <div className="min-w-0 space-y-1.5">
-                        <Label>
-                          <T>Days to run</T>
-                        </Label>
-                        <div
-                          role="group"
-                          aria-label={gt`Days to run`}
-                          className="grid grid-cols-7 gap-1.5"
-                        >
-                          {WEEKDAY_ORDER.map((day) => (
-                            <button
-                              key={day}
-                              type="button"
-                              aria-pressed={draft.weekdays.has(day)}
-                              aria-label={weekdayShortLabel(day, locale)}
-                              className="flex h-8 min-w-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg border border-border bg-background text-xs font-medium text-muted-foreground outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-transparent aria-pressed:bg-foreground aria-pressed:text-background"
-                              onClick={() =>
-                                setDraft((current) => {
-                                  const weekdays = new Set(current.weekdays);
-                                  if (weekdays.has(day)) {
-                                    if (weekdays.size === 1) return current;
-                                    weekdays.delete(day);
-                                  } else weekdays.add(day);
-                                  return { ...current, weekdays };
-                                })
-                              }
-                            >
-                              {draft.weekdays.has(day) ? (
-                                <CheckIcon aria-hidden className="size-3 shrink-0" />
-                              ) : null}
-                              {messages(WEEKDAY_SHORT[day])}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      </Field>
                     </div>
                     {draft.timeOfDay ? (
                       <p role="status" className="mt-2 text-xs text-muted-foreground">
