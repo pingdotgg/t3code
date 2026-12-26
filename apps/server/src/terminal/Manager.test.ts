@@ -2843,7 +2843,8 @@ it.layer(
     "repaints only for a replay that may miss the screen, and shows viewers one finished paint",
     () =>
       Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager();
+        const ptyAdapter = new GatedPtyAdapter();
+        const { manager } = yield* createManager(5, { ptyAdapter });
         yield* manager.open(openInput());
         const process = ptyAdapter.processes[0]!;
         const resizedRows = yield* Queue.unbounded<number>();
@@ -2887,8 +2888,18 @@ it.layer(
         yield* emit(updates);
         yield* attach(100_000);
         yield* attach(8_192);
+        // Another terminal that is slow to start must not keep the output waiting.
+        const gate = {
+          spawning: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+        };
+        ptyAdapter.gate = gate;
+        const opening = yield* Effect.forkChild(manager.open(openInput({ terminalId: "slow" })));
+        yield* Deferred.await(gate.spawning);
         expect(yield* Queue.takeN(resizedRows, 2)).toEqual([23, 24]);
         expect(yield* Queue.take(outputs)).toBe("<23><24>");
+        yield* Deferred.succeed(gate.release, undefined);
+        yield* Fiber.join(opening);
 
         // The replay holds that repaint, then a clear that nothing older survives.
         yield* attach(8_192);

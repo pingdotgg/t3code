@@ -3003,11 +3003,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return resizePtyProcess(session, process, session.cols, session.rows + step);
     }).pipe(
       Effect.andThen(Effect.sleep(REPAINT_RESIZE_HOLD)),
+      // Not under the thread lock: a slow terminal start would keep this output waiting.
       Effect.andThen(
-        withThreadLock(
-          session.threadId,
-          Effect.suspend(() => resizePtyProcess(session, process, session.cols, session.rows)),
-        ),
+        Effect.suspend(() => resizePtyProcess(session, process, session.cols, session.rows)),
       ),
       Effect.andThen(Effect.sleep(REPAINT_RESIZE_HOLD)),
       // The process can exit meanwhile, which leaves nothing to repaint.
