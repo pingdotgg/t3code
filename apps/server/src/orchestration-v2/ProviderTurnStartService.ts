@@ -259,9 +259,9 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
   return undefined;
 });
 
-const CUT_TURN_SETTLED = "cut-turn-settled";
-const ABANDONED_TURN_ENDED = "abandoned-turn-ended";
-const RETRY_ADMISSION = "retry-admission";
+const CUT_TURN_SETTLED = "cut-turn-settled" as const;
+const EARLIER_TURN_ENDED = "earlier-turn-ended" as const;
+const RETRY_ADMISSION = "retry-admission" as const;
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -1721,7 +1721,7 @@ export const layer: Layer.Layer<
         if (!repaired.committed) return;
         // The provider reported how a turn ended while this start waited for it to stop. That can
         // change what this start must send, so read the stored outcome.
-        if (repaired.storedEvents.length < repairEvents.length) return ABANDONED_TURN_ENDED;
+        if (repaired.storedEvents.length < repairEvents.length) return EARLIER_TURN_ENDED;
         const repairedTurns = new Map(
           repairEvents.map((event) => [event.payload.id, event.payload]),
         );
@@ -1936,6 +1936,7 @@ export const layer: Layer.Layer<
           runId: run.id,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
+          whileProviderTurnsStopped: droppedCutTurns.map((dropped) => dropped.turn.id),
           events: [
             ...(yield* Effect.forEach(droppedCutTurns, (dropped) =>
               Effect.map(allocateEventId(), (id) => ({
@@ -1975,9 +1976,12 @@ export const layer: Layer.Layer<
             )),
           ],
         });
-        if (!settled.committed) return;
+        if (!settled.committed && !(yield* isCurrentAttemptInStatus("starting"))) return;
         // The restarted start captures the same baseline; never let the two write at once.
         yield* baseline;
+        // Refused for a current run: the provider reported how a turn ended during the check, so
+        // read the stored outcome.
+        if (!settled.committed) return EARLIER_TURN_ENDED;
         return CUT_TURN_SETTLED;
       }
       const preparedCompaction =
@@ -4051,14 +4055,12 @@ export const layer: Layer.Layer<
             // Settling a turn a restart cut off, or moving to a compacted session, changes what a
             // start reads, so it starts again; each can happen once.
             const firstAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
-            // The repair leaves no abandoned turn running, so this too can happen only once.
-            const startAttempt = firstAttempt.pipe(
-              Effect.filterOrElse(
-                (started) => started !== ABANDONED_TURN_ENDED,
-                () => firstAttempt,
-              ),
-              Effect.map((started) => (started === ABANDONED_TURN_ENDED ? undefined : started)),
-            );
+            // Each repeat follows an earlier turn's reported end, so the thread's turns bound it.
+            const startAttempt = Effect.gen(function* () {
+              let started = yield* firstAttempt;
+              while (started === EARLIER_TURN_ENDED) started = yield* firstAttempt;
+              return started;
+            });
             const startSettled = startAttempt.pipe(
               Effect.filterOrElse(
                 (started) => started !== CUT_TURN_SETTLED,
