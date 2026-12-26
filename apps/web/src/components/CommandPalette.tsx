@@ -3002,21 +3002,8 @@ function OpenCommandPaletteDialog(props: {
       environmentLabelById.get(newProjectFlow.environmentId) ??
       null)
     : null;
-  const startNewProjectFolderPick = () => {
-    if (newProjectFlow === null) return;
-    setNewProjectFolderPick(newProjectFlow);
-    setNewProjectFlow(null);
-    pushPaletteView({
-      addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
-      groups: [],
-      initialQuery:
-        newProjectParentDirectory === null
-          ? getAddProjectInitialQueryForEnvironment(newProjectFlow.environmentId)
-          : withTrailingPathSeparator(newProjectParentDirectory),
-    });
-  };
   const newProjectFolderGroup: CommandPaletteView["groups"][number] | null =
-    newProjectPathPreview === null || !canSetNewProjectParent
+    newProjectFlow === null || newProjectPathPreview === null || !canSetNewProjectParent
       ? null
       : {
           value: "new-project-folder",
@@ -3035,7 +3022,16 @@ function OpenCommandPaletteDialog(props: {
               ...(isCreatingNewProject ? { disabled: true } : {}),
               keepOpen: true,
               run: async () => {
-                startNewProjectFolderPick();
+                setNewProjectFolderPick(newProjectFlow);
+                setNewProjectFlow(null);
+                pushPaletteView({
+                  addonIcon: <FolderIcon className={ADDON_ICON_CLASS} />,
+                  groups: [],
+                  initialQuery:
+                    newProjectParentDirectory === null
+                      ? getAddProjectInitialQueryForEnvironment(newProjectFlow.environmentId)
+                      : withTrailingPathSeparator(newProjectParentDirectory),
+                });
               },
             },
           ],

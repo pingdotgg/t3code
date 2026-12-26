@@ -443,13 +443,13 @@ function FolderBrowser(props: {
   readonly onNavigate: (path: string) => void;
   /** A clone's folder name: browsing keeps it on the end of the path. */
   readonly pinnedDirectoryName?: string;
-  /** Adds a "Use default" row for this folder. */
-  readonly defaultPath?: string | null;
-  readonly onUseDefault?: (path: string) => void;
+  /** Adds a "Use default" row for the environment's New project folder. */
+  readonly onUseDefault?: ((path: string) => void) | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { environment, defaultPath } = props;
+  const { environment } = props;
+  const defaultPath = props.onUseDefault ? environment.newProjectsRoot : null;
   const access = useFilesystemReadAccess(environment.environmentId);
   const browsePath = getFilesystemBrowsePath(props.path, environment.platform);
   const pinned = props.pinnedDirectoryName ?? "";
@@ -761,15 +761,13 @@ function LocalFolderScreen(props: {
           environment={environment}
           path={path}
           onNavigate={browseTo}
-          {...(newProjectParent !== undefined
-            ? {
-                defaultPath: environment.newProjectsRoot,
-                onUseDefault: (path: string) => {
-                  if (submitting) return;
-                  void pickParent(() => saveParent(environment, path));
-                },
-              }
-            : {})}
+          onUseDefault={
+            newProjectParent === undefined
+              ? undefined
+              : (path) => {
+                  if (!submitting) void pickParent(() => saveParent(environment, path));
+                }
+          }
         />
       )}
     </SettingsPage>

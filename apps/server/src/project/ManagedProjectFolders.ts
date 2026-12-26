@@ -572,29 +572,25 @@ const make = Effect.gen(function* () {
 
   const resolveNamedProjectParent = Effect.fn("ManagedProjectFolders.resolveNamedProjectParent")(
     function* (parentDirectory: string) {
+      const refused = new NamedProjectParentError({ parentDirectory });
+      const orRefuse = Effect.mapError(
+        (cause: unknown) => new NamedProjectParentError({ parentDirectory, cause }),
+      );
       // A relative path would resolve against the server's working directory.
       if (!path.isAbsolute(expandHomePath(parentDirectory, yield* HostProcess.HomeDirectory))) {
-        return yield* new NamedProjectParentError({ parentDirectory });
+        return yield* refused;
       }
       // Registering the project would refuse it, but only after its folder and repository exist.
-      if (isWslSharePath(parentDirectory) && (yield* HostProcess.isWindows)) {
-        return yield* new NamedProjectParentError({ parentDirectory });
-      }
-      const chosen = yield* workspacePaths
-        .normalizeWorkspaceRoot(parentDirectory)
-        .pipe(Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })));
-      const target = yield* realPath(chosen).pipe(
-        Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })),
-      );
+      if (isWslSharePath(parentDirectory) && (yield* HostProcess.isWindows)) return yield* refused;
+      const chosen = yield* orRefuse(workspacePaths.normalizeWorkspaceRoot(parentDirectory));
+      const target = yield* orRefuse(realPath(chosen));
+      const baseDir = yield* orRefuse(realPath(config.baseDir));
       // Elsewhere in the data folder, a project could take over a folder T3 Code uses itself.
-      const baseDir = yield* realPath(config.baseDir).pipe(
-        Effect.mapError((cause) => new NamedProjectParentError({ parentDirectory, cause })),
-      );
       if (
         isSameOrInsideProjectPath(baseDir, target) &&
         !isSameOrInsideProjectPath(path.join(baseDir, "projects"), target)
       ) {
-        return yield* new NamedProjectParentError({ parentDirectory });
+        return yield* refused;
       }
       return { root: withDriveLetter(chosen, target), target };
     },
@@ -616,17 +612,12 @@ const make = Effect.gen(function* () {
   // on macOS, in other letter case. A missing one does not lead to an existing folder. One whose real
   // path cannot be found owns a folder of the same name, and any folder if `whenUnsure`.
   const isOwned = Effect.fn("ManagedProjectFolders.isOwned")(function* (
-    folder: Pick<ClaimedFolder, "workspaceRoot" | "target">,
+    folder: ClaimedFolder,
     whenUnsure: boolean,
   ) {
     const roots = (yield* projects.listShells()).map((project) => project.workspaceRoot);
-    if (
-      roots.some(
-        (root) => isSamePath(root, folder.workspaceRoot) || isSamePath(root, folder.target),
-      )
-    ) {
-      return true;
-    }
+    const paths = [folder.workspaceRoot, folder.target];
+    if (roots.some((root) => paths.some((owned) => isSamePath(root, owned)))) return true;
     const owners = yield* Effect.forEach(
       roots,
       (root) =>
@@ -654,17 +645,6 @@ const make = Effect.gen(function* () {
   ) {
     if ((yield* folderIdentity(workspaceRoot, target)) !== identity) return;
     yield* fileSystem.remove(workspaceRoot, options);
-  });
-
-  const acceptNamedFolder = Effect.fn("ManagedProjectFolders.acceptNamedFolder")(function* (
-    folder: ClaimedFolder,
-  ) {
-    const owned = yield* isOwned(folder, false);
-    // Looking up owners can take seconds. After a swap, the next name would be made elsewhere too.
-    if ((yield* folderIdentity(folder.workspaceRoot, folder.target)) !== folder.identity) {
-      return yield* new FolderReplacedError({ folder: folder.workspaceRoot });
-    }
-    return owned ? Option.none() : Option.some(folder);
   });
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
@@ -697,7 +677,17 @@ const make = Effect.gen(function* () {
           const target = path.join(rootTarget, path.basename(workspaceRoot));
           const identity = yield* folderIdentity(workspaceRoot, target);
           const folder: ClaimedFolder = { workspaceRoot, target, identity };
-          return yield* acceptNamedFolder(folder).pipe(
+          return yield* isOwned(folder, false).pipe(
+            // Looking up owners can take seconds. After a swap, the next name would be made elsewhere too.
+            Effect.tap(() =>
+              folderIdentity(workspaceRoot, target).pipe(
+                Effect.filterOrFail(
+                  (current) => current === identity,
+                  () => new FolderReplacedError({ folder: workspaceRoot }),
+                ),
+              ),
+            ),
+            Effect.map((owned) => (owned ? Option.none() : Option.some(folder))),
             Effect.onExit((exit) =>
               Exit.isSuccess(exit) && Option.isSome(exit.value)
                 ? Effect.void

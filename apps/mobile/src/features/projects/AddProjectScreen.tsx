@@ -1142,11 +1142,10 @@ function FolderBrowser(props: {
   }) => Promise<boolean>;
   readonly pinnedDirectoryName?: string;
   readonly cloning?: boolean;
-  /** Adds a "Use default" row for this folder. */
-  readonly defaultPath?: string | null;
-  readonly onUseDefault?: (path: string) => void;
+  /** Adds a "Use default" row for the environment's New project folder. */
+  readonly onUseDefault?: ((path: string) => void) | undefined;
 }) {
-  const { defaultPath } = props;
+  const defaultPath = props.onUseDefault ? props.environment.newProjectsRoot : null;
   const messages = useMessages();
   const browsePath = getFilesystemBrowsePath(props.pathInput, props.environment.platform);
   const browseInput =
@@ -1760,15 +1759,13 @@ export function AddProjectLocalFolderScreen(props: {
             navigateToBrowsePath={navigateToBrowsePath}
             pathInput={pathInput}
             setPathInput={setPathInput}
-            {...(newProjectParent !== null
-              ? {
-                  defaultPath: environment.newProjectsRoot,
-                  onUseDefault: (path: string) => {
-                    if (isSubmitting) return;
-                    void pickParent(() => saveParent(environment, path));
-                  },
-                }
-              : {})}
+            onUseDefault={
+              newProjectParent === null
+                ? undefined
+                : (path) => {
+                    if (!isSubmitting) void pickParent(() => saveParent(environment, path));
+                  }
+            }
           />
         </>
       ) : (
