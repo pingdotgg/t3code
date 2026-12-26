@@ -150,12 +150,34 @@ describe("convertCodeFenceOnEnter", () => {
   function paragraphEditor(text: string) {
     const editor = new Editor({
       extensions,
-      content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] },
+      content: {
+        type: "doc",
+        content: text
+          .split("\n")
+          .map((line) => ({ type: "paragraph", content: [{ type: "text", text: line }] })),
+      },
     });
-    editor.view.dispatch(
-      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + text.length)),
-    );
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
     return editor;
+  }
+
+  function hardBreakEditor(text: string) {
+    const content = text
+      .split("\n")
+      .flatMap((line, index) => [
+        ...(index > 0 ? [{ type: "hardBreak" }] : []),
+        { type: "text", text: line },
+      ]);
+    const editor = new Editor({
+      extensions,
+      content: { type: "doc", content: [{ type: "paragraph", content }] },
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    return editor;
+  }
+
+  function convert(editor: Editor) {
+    return convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr));
   }
 
   it.each([
@@ -163,11 +185,168 @@ describe("convertCodeFenceOnEnter", () => {
     ["~~~py", "~~~", "py"],
   ])("turns %s into a code block", (text, fence, language) => {
     const editor = paragraphEditor(text);
-    expect(convertCodeFenceOnEnter(editor.state, (tr) => editor.view.dispatch(tr))).toBe(true);
+    expect(convert(editor)).toBe(true);
     const block = editor.state.doc.firstChild!;
     expect(block.type.name).toBe("codeBlock");
     expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
+  });
+
+  it.each([
+    ["text ``` ", "text", "```", ""],
+    ["check this ~~~py ", "check this", "~~~", "py"],
+    ["text \\ ~~~py", "text \\", "~~~", "py"],
+    ["use ```foo``` ```ts", "use ```foo```", "```", "ts"],
+    ['use <span title="```"> ```ts', 'use <span title="```">', "```", "ts"],
+    [`text \`\`\`${"a".repeat(98)}`, "text", "```", "a".repeat(98)],
+    [`text \`\`\`${" ".repeat(100)}`, "text", "```", ""],
+  ])(
+    "splits trailing fence in %j into preceding paragraph %j and %s(%s) code block",
+    (text, prefix, fence, language) => {
+      const editor = paragraphEditor(text);
+      expect(convert(editor)).toBe(true);
+      expect(editor.state.doc.childCount).toBe(2);
+      const before = editor.state.doc.child(0);
+      const block = editor.state.doc.child(1);
+      expect(before.type.name).toBe("paragraph");
+      expect(before.textContent).toBe(prefix);
+      expect(block.type.name).toBe("codeBlock");
+      expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
+      expect(block.textContent).toBe("");
+      expect(editor.state.selection.from).toBe(before.nodeSize + 1);
+      editor.view.dispatch(editor.state.tr.insertText("const x = 1"));
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(
+        `${prefix}\n${fence}${language}\nconst x = 1\n${fence}`,
+      );
+    },
+  );
+
+  it("preserves preceding inline chips and marks when opening a trailing code fence", () => {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "see " },
+              {
+                type: "composer-mention",
+                attrs: { path: "README.md", source: "@README.md" },
+              },
+              { type: "text", text: " " },
+              { type: "text", text: "now", marks: [{ type: "bold" }] },
+              { type: "text", text: " " },
+              { type: "text", text: "foo", marks: [{ type: "code" }] },
+              { type: "text", text: "  ```ts " },
+            ],
+          },
+        ],
+      },
+    });
+    const endPos = 1 + editor.state.doc.firstChild!.content.size;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, endPos)),
+    );
+
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(2);
+    const before = editor.state.doc.child(0);
+    const block = editor.state.doc.child(1);
+    expect(block.type.name).toBe("codeBlock");
+    expect(block.attrs).toMatchObject({ fence: "```", language: "ts", close: "\n```" });
+    expect(editor.state.selection.from).toBe(before.nodeSize + 1);
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "see @README.md **now** `foo`\n```ts\nx\n```",
+    );
+  });
+
+  it("ignores fence runs in earlier code-marked text", () => {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "~~~", marks: [{ type: "code" }] },
+              { type: "text", text: " ~~~py" },
+            ],
+          },
+        ],
+      },
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.lastChild!.attrs).toMatchObject({ fence: "~~~", language: "py" });
+  });
+
+  it("keeps marked prefix characters outside an adjacent unmarked opening fence", () => {
+    const editor = new Editor({
+      extensions,
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "text " },
+              { type: "text", text: "`", marks: [{ type: "bold" }] },
+              { type: "text", text: "```ts" },
+            ],
+          },
+        ],
+      },
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+
+    expect(convert(editor)).toBe(true);
+    expect(editor.state.doc.childCount).toBe(2);
+    const before = editor.state.doc.child(0);
+    const block = editor.state.doc.child(1);
+    expect(before.textContent).toBe("text `");
+    expect(block.type.name).toBe("codeBlock");
+    expect(block.attrs).toMatchObject({ fence: "```", language: "ts", close: "\n```" });
+    editor.view.dispatch(editor.state.tr.insertText("x"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("text **`**\n```ts\nx\n```");
+  });
+
+  it.each([
+    ["```js\nx\n````\n```ts", "```", "ts"],
+    ["hello~~~\ncheck this ~~~py", "~~~", "py"],
+    ["~~~js\n~~~not-a-close\n~~~\ntext ~~~py", "~~~", "py"],
+    ["```js\n```not-a-close\n```\ntext ```ts", "```", "ts"],
+  ])("opens the trailing fence in %j after earlier lines", (text, fence, language) => {
+    for (const editor of [paragraphEditor(text), hardBreakEditor(text)]) {
+      expect(convert(editor)).toBe(true);
+      expect(editor.state.doc.lastChild!.attrs).toMatchObject({ fence, language });
+    }
+  });
+
+  it("leaves a longer closing fence after hard breaks untouched", () => {
+    const editor = hardBreakEditor("```js\nx\n````");
+    expect(convert(editor)).toBe(false);
+  });
+
+  it.each([
+    "use ```foo``` ",
+    "use ```foo```` ```ts",
+    "````md\nsee ```ts",
+    "~~~js\n~~~not-a-close\ntext ~~~py",
+    "use ```foo ```",
+    "fix this: ```ts\nconst x = 1\nfoo()```",
+    "use ```ts for typescript",
+    "text \\```",
+    "text \\~~~py",
+    "hello~~~",
+  ])("leaves %j untouched so Enter can send normally", (text) => {
+    const editor = paragraphEditor(text);
+    const before = editor.state.doc.toJSON();
+    expect(convert(editor)).toBe(false);
+    expect(editor.state.doc.toJSON()).toEqual(before);
   });
 });
