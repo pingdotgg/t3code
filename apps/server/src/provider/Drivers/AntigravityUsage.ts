@@ -13,31 +13,37 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
+  ANTIGRAVITY_CACHE_VERSION,
+  LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
+  antigravityCacheBase,
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  isNewerDatabaseRead,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
 } from "./antigravityUsageReader.ts";
 
 const PERSIST_DEBOUNCE_MS = 2_000;
-const decodeCacheFile = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
-);
+const decodeCacheFile = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 export class AntigravityUsage extends Context.Service<
   AntigravityUsage,
@@ -56,6 +62,7 @@ export class AntigravityUsage extends Context.Service<
 >()("t3/provider/Drivers/AntigravityUsage") {}
 
 const make = Effect.gen(function* () {
+  const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -65,23 +72,91 @@ const make = Effect.gen(function* () {
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
-  const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
-      Effect.flatMap((raw) => decodeCacheFile(raw)),
-      Effect.catchCause(() => Effect.succeed(null)),
-      Effect.map((document) => {
-        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
-          cache.databases.set(canonical, entry);
+  const changesPath = `${cachePath}.changes`;
+  const legacyPath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
+  let base: ReturnType<typeof antigravityCacheBase> | undefined;
+  let hasLegacy = false;
+  const readFile = (filePath: string) =>
+    fileSystem
+      .readFileString(filePath)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+  const ensureLoaded = yield* Effect.cachedWithTTL(
+    Effect.gen(function* () {
+      const [current, legacy, changes] = yield* Effect.all(
+        [readFile(cachePath), readFile(legacyPath), readFile(changesPath)],
+        { concurrency: 3 },
+      );
+      const overlayDatabases = (document: unknown) => {
+        const databases = decodeAntigravityUsageCache(document);
+        for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
+        return databases;
+      };
+      if (current !== undefined) {
+        const document = Option.getOrUndefined(decodeCacheFile(current));
+        const databases = overlayDatabases(document);
+        if (
+          Predicate.isObject(document) &&
+          document.version === ANTIGRAVITY_CACHE_VERSION &&
+          typeof document.baseId === "string"
+        ) {
+          base = antigravityCacheBase(document.baseId, databases);
         }
-      }),
-    ),
+      }
+      if (changes !== undefined) {
+        const patch = Option.getOrUndefined(decodeCacheFile(changes));
+        // Without a base, saved updates are still history; removals only apply to their own base.
+        if (Predicate.isObject(patch) && (base === undefined || patch.baseId === base.id)) {
+          overlayDatabases(patch);
+          if (base !== undefined && Array.isArray(patch.removed)) {
+            for (const canonical of patch.removed) cache.databases.delete(canonical);
+          }
+        }
+      }
+      if (base === undefined && (current !== undefined || changes !== undefined)) {
+        cache.dirty = true;
+      }
+      if (legacy !== undefined) {
+        const databases = decodeAntigravityUsageCache(
+          Option.getOrUndefined(decodeCacheFile(legacy)),
+        );
+        // An older server may have read a conversation again after a downgrade. Expired entries
+        // it brings back are pruned by the scan.
+        for (const [canonical, entry] of databases) {
+          const saved = cache.databases.get(canonical);
+          if (saved === undefined || isNewerDatabaseRead(entry, saved)) {
+            cache.databases.set(canonical, entry);
+          }
+        }
+        hasLegacy = true;
+        cache.dirty = true;
+      }
+    }),
+    (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   );
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
-    yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
-      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+    yield* Effect.gen(function* () {
+      const changes = base?.changes(cache.databases);
+      if (changes !== undefined) {
+        yield* writeFileStringAtomically({ filePath: changesPath, contents: changes });
+      } else {
+        const id = yield* random.uuidV4();
+        // Scans can replace entries while the writer yields between batches.
+        const snapshot = new Map(cache.databases);
+        yield* writeFileStringAtomically({
+          filePath: cachePath,
+          contents: encodeAntigravityUsageCache(snapshot, id),
+        });
+        base = antigravityCacheBase(id, snapshot);
+        yield* fileSystem.remove(changesPath, { force: true }).pipe(Effect.ignore({ log: true }));
+      }
+      if (hasLegacy) {
+        yield* fileSystem.remove(legacyPath, { force: true }).pipe(Effect.ignore({ log: true }));
+        hasLegacy = false;
+      }
+    }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.catchCause(() =>
@@ -189,13 +264,14 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
+    cacheLoaded: boolean,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
       const exists = result.existingDirs.has(dir);
-      const failed = result.errors.some(
-        (error) => error === dir || error.startsWith(`${dir}${path.sep}`),
-      );
+      const failed =
+        !cacheLoaded ||
+        result.errors.some((error) => error === dir || error.startsWith(`${dir}${path.sep}`));
       const filesForDir =
         !exists && !failed ? null : result.files.filter((file) => file.root === dir);
       const hasRecords =
@@ -221,7 +297,13 @@ const make = Effect.gen(function* () {
   }) {
     // No allowed instance means nothing to count, not even T3's own Antigravity profiles.
     if (instances.length === 0) return [];
-    yield* ensureLoaded;
+    // A transient read failure must not let a scan overwrite cache-only history.
+    const loaded = yield* ensureLoaded.pipe(
+      Effect.as(true),
+      Effect.catch(() =>
+        Effect.logWarning("Could not read the Antigravity usage cache.").pipe(Effect.as(false)),
+      ),
+    );
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -259,7 +341,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Path.Path, path),
       );
       if (cachedResult.files.some((file) => file.records.length > 0)) {
-        return buildScanned(dirs, cachedResult, true);
+        return buildScanned(dirs, cachedResult, true, loaded);
       }
     }
 
@@ -274,7 +356,7 @@ const make = Effect.gen(function* () {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false);
+      return buildScanned(dirs, cachedResult, false, loaded);
     }
 
     return yield* scanLock.withPermit(
@@ -292,21 +374,22 @@ const make = Effect.gen(function* () {
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false);
+          return buildScanned(dirs, cachedResult, false, loaded);
         }
         const result = yield* readAntigravityUsage(
           dirs,
           windowStartMs,
-          cache,
+          loaded ? cache : undefined,
           retentionCutoffMs,
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
-        cache.lastScannedAtMs = result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
-        if (cache.dirty) yield* schedulePersist;
-        return buildScanned(dirs, result, false);
+        cache.lastScannedAtMs =
+          loaded && result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
+        if (loaded && cache.dirty) yield* schedulePersist;
+        return buildScanned(dirs, result, false, loaded);
       }),
     );
   });
