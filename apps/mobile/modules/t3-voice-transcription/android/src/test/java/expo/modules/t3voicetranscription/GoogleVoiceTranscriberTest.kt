@@ -11,9 +11,15 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [31])
 class GoogleVoiceTranscriberTest {
   @Test
   fun dropsRegionalPreferenceExtensionsFromTheSpeechLocale() {
@@ -107,7 +113,7 @@ class GoogleVoiceTranscriberTest {
       val clients = mutableListOf<Client>()
       assertEquals(
         supported,
-        isGoogleVoiceTranscriptionSupported { mode ->
+        isGoogleVoiceTranscriptionSupported(Locale.US) { _, mode ->
           Client(
             if (mode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) advancedStatus else basicStatus
           ).also { clients.add(it) }
@@ -119,6 +125,44 @@ class GoogleVoiceTranscriberTest {
   }
 
   @Test
+  @Config(sdk = [31, 36]) // ICU on newer Android versions infers Hans for cmn.
+  fun prefersExactRegionsAndFallsBackWithinTheSameLanguageAndScript() = runBlocking {
+    val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
+    val models = setOf(
+      "en-US", "en-GB", "es-ES", "fr-FR", "fr-CA", "de-DE", "hi-IN", "zh-Hant-TW"
+    )
+    fun client(locale: Locale, mode: Int): GoogleSpeechClient =
+      if (mode == basic && locale.toLanguageTag() in models) {
+        Client(FeatureStatus.DOWNLOADABLE)
+      } else {
+        Client(FeatureStatus.UNAVAILABLE)
+      }
+
+    for ((requested, expected) in listOf(
+      "en-GE" to "en-US",
+      "en-GB" to "en-GB",
+      "es-MX" to "es-ES",
+      "fr-SN" to "fr-FR",
+      "fr-CA" to "fr-CA",
+      "de-LU" to "de-DE",
+      "zh-Hant-HK" to "zh-Hant-TW"
+    )) {
+      val locale = Locale.forLanguageTag(requested)
+      assertTrue(requested, isGoogleVoiceTranscriptionSupported(locale, ::client))
+      val model = prepareGoogleVoiceTranscription(locale, ::client)
+      assertEquals(requested, Locale.forLanguageTag(expected) to basic, model)
+    }
+    assertFalse(isGoogleVoiceTranscriptionSupported(Locale.forLanguageTag("hi-Latn-IN"), ::client))
+    for (tag in listOf("ka-GE", "cmn-Hans-CN")) {
+      val locale = Locale.forLanguageTag(tag)
+      assertFalse(isGoogleVoiceTranscriptionSupported(locale) { candidate, mode ->
+        assertEquals(locale, candidate)
+        client(candidate, mode)
+      })
+    }
+  }
+
+  @Test
   fun preparesAdvancedBeforeConsideringBasic() = runBlocking {
     for (status in listOf(
       FeatureStatus.AVAILABLE,
@@ -126,8 +170,8 @@ class GoogleVoiceTranscriberTest {
       FeatureStatus.DOWNLOADING
     )) {
       val client = Client(status)
-      val mode = prepareGoogleVoiceTranscription {
-        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, it)
+      val (_, mode) = prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, candidateMode)
         client
       }
       assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, mode)
@@ -167,8 +211,8 @@ class GoogleVoiceTranscriberTest {
         }
       )
       val basic = Client(FeatureStatus.DOWNLOADABLE)
-      val mode = prepareGoogleVoiceTranscription {
-        if (it == SpeechRecognizerOptions.Mode.MODE_ADVANCED) advanced else basic
+      val (_, mode) = prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+        if (candidateMode == SpeechRecognizerOptions.Mode.MODE_ADVANCED) advanced else basic
       }
       assertEquals(SpeechRecognizerOptions.Mode.MODE_BASIC, mode)
       assertTrue(advanced.closed && basic.closed)
@@ -176,7 +220,9 @@ class GoogleVoiceTranscriberTest {
     }
     val clients = mutableListOf<Client>()
     val result = runCatching {
-      prepareGoogleVoiceTranscription { Client(FeatureStatus.UNAVAILABLE).also { clients.add(it) } }
+      prepareGoogleVoiceTranscription(Locale.US) { _, _ ->
+        Client(FeatureStatus.UNAVAILABLE).also { clients.add(it) }
+      }
     }
     assertEquals("unavailable", (result.exceptionOrNull() as VoiceTranscriptionException).code)
     assertTrue(clients.all { it.closed })
@@ -191,8 +237,9 @@ class GoogleVoiceTranscriberTest {
       val error = GenAiException(Exception("Preparation failed"), errorCode)
       val client = Client(FeatureStatus.DOWNLOADABLE, onDownload = { throw error })
       val result = runCatching {
-        prepareGoogleVoiceTranscription {
-          assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, it)
+        prepareGoogleVoiceTranscription(Locale.UK) { candidate, candidateMode ->
+          assertEquals(Locale.UK, candidate)
+          assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, candidateMode)
           client
         }
       }
@@ -214,8 +261,8 @@ class GoogleVoiceTranscriberTest {
       download.await()
     })
     val job = launch {
-      prepareGoogleVoiceTranscription {
-        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, it)
+      prepareGoogleVoiceTranscription(Locale.US) { _, candidateMode ->
+        assertEquals(SpeechRecognizerOptions.Mode.MODE_ADVANCED, candidateMode)
         client
       }
     }

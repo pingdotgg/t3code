@@ -1,6 +1,7 @@
 package expo.modules.t3voicetranscription
 
 import android.content.Context
+import android.icu.util.ULocale
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
@@ -37,34 +38,53 @@ private val recognitionModes = listOf(
   SpeechRecognizerOptions.Mode.MODE_BASIC
 )
 
-internal suspend fun isGoogleVoiceTranscriptionSupported(
-  createClient: (Int) -> GoogleSpeechClient
-): Boolean {
-  for (mode in recognitionModes) {
-    createClient(mode).use { client ->
-      when (checkModelSupport(client)) {
-        FeatureStatus.AVAILABLE,
-        FeatureStatus.DOWNLOADABLE,
-        FeatureStatus.DOWNLOADING -> return true
-      }
-    }
+// ML Kit may reject a region (es-MX) and the bare language (es) but offer es-ES.
+private fun fallbackSpeechLocale(locale: Locale): Locale? {
+  if (locale.language.isEmpty()) return null
+  val script = ULocale.addLikelySubtags(ULocale.forLocale(locale)).script
+  if (script.isEmpty()) return null
+  // Keep non-default scripts explicit. ML Kit also requires Hans in cmn-Hans-CN.
+  val defaultScript = ULocale.addLikelySubtags(ULocale(locale.language)).script
+  val language = if (script == defaultScript && locale.language != "cmn") {
+    locale.language
+  } else {
+    "${locale.language}-$script"
   }
-  return false
+  val region = ULocale.addLikelySubtags(ULocale.forLanguageTag(language)).country
+  if (region.isEmpty()) return null
+  val fallback = speechLocale(Locale.forLanguageTag("$language-$region"))
+  return fallback.takeUnless { it == locale }
 }
 
-internal suspend fun prepareGoogleVoiceTranscription(
-  createClient: (Int) -> GoogleSpeechClient
-): Int {
-  for (mode in recognitionModes) {
-    createClient(mode).use { client ->
-      if (prepareModel(client)) return mode
+private suspend fun findSpeechModel(
+  locale: Locale,
+  createClient: (Locale, Int) -> GoogleSpeechClient,
+  accept: suspend (GoogleSpeechClient) -> Boolean
+): Pair<Locale, Int>? {
+  suspend fun tryLocale(candidate: Locale): Pair<Locale, Int>? {
+    for (mode in recognitionModes) {
+      createClient(candidate, mode).use { client ->
+        if (accept(client)) return candidate to mode
+      }
     }
+    return null
   }
-  throw VoiceTranscriptionException(
+  return tryLocale(locale) ?: fallbackSpeechLocale(locale)?.let { tryLocale(it) }
+}
+
+internal suspend fun isGoogleVoiceTranscriptionSupported(
+  locale: Locale,
+  createClient: (Locale, Int) -> GoogleSpeechClient
+): Boolean = findSpeechModel(locale, createClient, ::checkModelSupport) != null
+
+internal suspend fun prepareGoogleVoiceTranscription(
+  locale: Locale,
+  createClient: (Locale, Int) -> GoogleSpeechClient
+): Pair<Locale, Int> = findSpeechModel(locale, createClient, ::prepareModel)
+  ?: throw VoiceTranscriptionException(
     "unavailable",
     "On-device voice transcription is not available for this device language."
   )
-}
 
 private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
   val status = client.checkStatus()
@@ -91,10 +111,15 @@ private suspend fun prepareModel(client: GoogleSpeechClient): Boolean = try {
 }
 
 // Any probe failure for one mode means "try the next mode"; prepare surfaces the real error.
-private suspend fun checkModelSupport(client: GoogleSpeechClient): Int = try {
-  client.checkStatus()
+private suspend fun checkModelSupport(client: GoogleSpeechClient): Boolean = try {
+  when (client.checkStatus()) {
+    FeatureStatus.AVAILABLE,
+    FeatureStatus.DOWNLOADABLE,
+    FeatureStatus.DOWNLOADING -> true
+    else -> false
+  }
 } catch (_: GenAiException) {
-  FeatureStatus.UNAVAILABLE
+  false
 }
 
 private fun isModelUnavailable(error: GenAiException): Boolean = when (error.errorCode) {
