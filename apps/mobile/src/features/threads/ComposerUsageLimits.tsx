@@ -64,6 +64,8 @@ export function ComposerUsageLimits({
                 resetCreditInput && account.limits.resetCredits ? (
                   <ResetCredits
                     dense
+                    provider={driverLabel}
+                    account={[account.label, account.email].filter(Boolean).join(" · ")}
                     environmentId={environmentId}
                     input={resetCreditInput}
                     credits={account.limits.resetCredits}
