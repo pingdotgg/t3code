@@ -58,7 +58,7 @@ export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelP
   return (
     <aside
       aria-label={`${app.label} side dock`}
-      className="glass-backdrop fixed top-12 right-3 bottom-3 z-[48] flex w-[390px] max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl transition-transform duration-300 ease-[var(--ease-drawer)]"
+      className="glass-backdrop fixed top-12 right-3 bottom-3 z-[45] flex w-[390px] max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl transition-transform duration-300 ease-[var(--ease-drawer)]"
       onPointerDown={unmute}
     >
       <header className="flex shrink-0 items-center justify-between border-b border-border px-3.5 py-2.5">
@@ -81,11 +81,12 @@ export function SocialDockPanel({ app, pauseTrigger, onClose }: SocialDockPanelP
           createElement("webview", {
             key: app.id,
             ref: (node: ElectronWebviewElement | null) => {
+              webviewRef.current?.removeEventListener("close", onClose);
               webviewRef.current = node;
+              node?.addEventListener("close", onClose);
             },
             src: app.url,
             partition: "persist:social-dock",
-            allowpopups: "true",
             className: "h-full w-full",
           })
         ) : (

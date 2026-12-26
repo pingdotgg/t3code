@@ -29,6 +29,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as SocialDock from "../socialDock/Session.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -1337,6 +1338,40 @@ describe("PreviewManager", () => {
       },
     };
   };
+
+  effectIt.effect(
+    "excludes Side Dock guests from preview setup, registration and debugger control",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const dock = makeAttachingGuest(42);
+          Object.assign(dock.wc, { session: {} });
+          using _session = vi
+            .spyOn(SocialDock, "isSocialDockSession")
+            .mockImplementation((session) => session === dock.wc.session);
+          yield* manager.prepareWebview(dock.wc);
+          expect(dock.wc.setAudioMuted).not.toHaveBeenCalled();
+          expect(dock.wc.on).not.toHaveBeenCalled();
+
+          yield* manager.createTab("tab_private");
+          fromId.mockReturnValue(dock.wc);
+          expect(yield* Effect.result(manager.registerWebview("tab_private", 42))).toMatchObject({
+            failure: { _tag: "PreviewWebContentsNotFoundError" },
+          });
+
+          // A stale lookup must not reuse the registered guest's debugger for a private guest.
+          fromId.mockReturnValue(makeAttachingGuest(42).wc);
+          yield* manager.registerWebview("tab_private", 42);
+          fromId.mockReturnValue(dock.wc);
+          expect(yield* Effect.result(manager.setColorScheme("tab_private", "dark"))).toMatchObject(
+            {
+              failure: { _tag: "PreviewOperationError", operation: "ensureControlSession" },
+            },
+          );
+          expect(dock.attach).not.toHaveBeenCalled();
+        }),
+      ),
+  );
 
   effectIt.effect("closes open DevTools when DevTools is requested again", () =>
     withManager((manager) =>

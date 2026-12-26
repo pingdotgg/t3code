@@ -1090,8 +1090,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         readonly [BrowserControlSession, ReadonlyMap<number, BrowserControlSession>],
         PreviewManagerError
       > => {
-        const existing = sessions.get(wc.id);
-        if (existing) return Effect.succeed([existing, sessions] as const);
         if (wc.isDestroyed()) {
           return Effect.fail(
             new PreviewOperationError({
@@ -1101,6 +1099,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             }),
           );
         }
+        if (isSocialDockSession(wc.session)) {
+          return Effect.fail(
+            new PreviewOperationError({
+              operation: "ensureControlSession",
+              webContentsId: wc.id,
+              cause: new Error("Side Dock guests cannot be controlled by preview automation"),
+            }),
+          );
+        }
+        const existing = sessions.get(wc.id);
+        if (existing) return Effect.succeed([existing, sessions] as const);
         if (wc.isDevToolsOpened()) {
           return Effect.fail(
             new PreviewAutomationDevToolsOpenError({
@@ -2220,6 +2229,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const prepareWebview = Effect.fn("PreviewManager.prepareWebview")(function* (
     wc: Electron.WebContents,
   ) {
+    if (wc.isDestroyed() || isSocialDockSession(wc.session)) return;
     const webContentsId = wc.id;
     // A guest can start playing before registration associates it with a visible tab.
     yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>

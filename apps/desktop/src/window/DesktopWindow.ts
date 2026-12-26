@@ -46,8 +46,10 @@ import {
 } from "../preview/GuestProtocol.ts";
 import { trackHostComposition } from "../preview/GuestInput.ts";
 import {
+  attachSocialDockGuest,
   ensureSocialDockSession,
   isAllowedSocialDockNavigationUrl,
+  isClearingSocialDockSession,
   isSocialDockSession,
   SOCIAL_DOCK_PARTITION,
 } from "../socialDock/Session.ts";
@@ -800,7 +802,11 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
       if (params.partition === SOCIAL_DOCK_PARTITION) {
-        if (!isAllowedSocialDockNavigationUrl(params.src)) {
+        if (
+          isClearingSocialDockSession() ||
+          !params.src ||
+          !isAllowedSocialDockNavigationUrl(params.src)
+        ) {
           event.preventDefault();
           return;
         }
@@ -973,19 +979,7 @@ export const make = Effect.gen(function* () {
     installContextMenu(window, window.webContents);
     window.webContents.on("did-attach-webview", (_event, contents) => {
       if (isSocialDockSession(contents.session)) {
-        // Keep private guests out of preview registration and its agent-facing controls.
-        contents.on("will-navigate", (event, url) => {
-          if (!isAllowedSocialDockNavigationUrl(url)) event.preventDefault();
-        });
-        contents.on("will-redirect", (event, url, _inPlace, isMainFrame) => {
-          if (isMainFrame && !isAllowedSocialDockNavigationUrl(url)) event.preventDefault();
-        });
-        contents.setWindowOpenHandler(({ url }) => {
-          if (isAllowedSocialDockNavigationUrl(url)) {
-            void contents.loadURL(url).catch(() => {});
-          }
-          return { action: "deny" };
-        });
+        attachSocialDockGuest(contents);
         return;
       }
       installContextMenu(window, contents, true);

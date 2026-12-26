@@ -34,6 +34,8 @@ export function isAllowedSocialDockNavigationUrl(rawUrl: string): boolean {
 }
 
 let dockSession: Electron.Session | undefined;
+const activeGuests = new Set<Electron.WebContents>();
+let clearing: Promise<void> | undefined;
 
 export function ensureSocialDockSession(): Electron.Session {
   if (dockSession) return dockSession;
@@ -53,7 +55,62 @@ export function isSocialDockSession(candidate: Electron.Session): boolean {
   return dockSession !== undefined && candidate === dockSession;
 }
 
-export async function clearSocialDockStorageData(): Promise<void> {
-  const isolated = session.fromPartition(SOCIAL_DOCK_PARTITION);
-  await Promise.all([isolated.clearStorageData(), isolated.clearCache()]);
+export function isClearingSocialDockSession(): boolean {
+  return clearing !== undefined;
+}
+
+export function attachSocialDockGuest(contents: Electron.WebContents): void {
+  if (contents.isDestroyed() || activeGuests.has(contents)) return;
+  if (isClearingSocialDockSession()) {
+    // The attachment may have passed will-attach-webview just before logout.
+    contents.close({ waitForBeforeUnload: false });
+    return;
+  }
+  activeGuests.add(contents);
+  contents.once("destroyed", () => activeGuests.delete(contents));
+  contents.on("will-navigate", (event) => {
+    if (!isAllowedSocialDockNavigationUrl(event.url)) event.preventDefault();
+  });
+  contents.on("will-redirect", (event) => {
+    if (event.isMainFrame && !isAllowedSocialDockNavigationUrl(event.url)) event.preventDefault();
+  });
+  contents.setWindowOpenHandler(({ url }) => {
+    if (!isClearingSocialDockSession() && isAllowedSocialDockNavigationUrl(url)) {
+      void contents.loadURL(url).catch(() => {});
+    }
+    return { action: "deny" };
+  });
+}
+
+function closeGuest(contents: Electron.WebContents): Promise<void> {
+  return new Promise((resolve) => {
+    if (contents.isDestroyed()) {
+      resolve();
+      return;
+    }
+    contents.once("destroyed", resolve);
+    contents.stop();
+    contents.setAudioMuted(true);
+    contents.close({ waitForBeforeUnload: false });
+  });
+}
+
+export function clearSocialDockStorageData(): Promise<void> {
+  clearing ??= Promise.resolve()
+    .then(async () => {
+      const isolated = ensureSocialDockSession();
+      await Promise.all(Array.from(activeGuests, closeGuest));
+      const wipes = [isolated.clearStorageData(), isolated.clearCache(), isolated.clearAuthCache()];
+      try {
+        await Promise.all(wipes);
+      } catch (error) {
+        // Keep new guests out until even the slower operations have finished.
+        await Promise.allSettled(wipes);
+        throw error;
+      }
+    })
+    .finally(() => {
+      clearing = undefined;
+    });
+  return clearing;
 }
