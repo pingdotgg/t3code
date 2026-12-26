@@ -549,19 +549,49 @@ jobs:
       matrix:
         shard: [1, 2]
     steps:
+      # Web tests read no other app's source, but release.yml's test_web replays this
+      # job's cached result from a full checkout. So the install stays unfiltered (a
+      # filter hoists other package versions), which needs every workspace manifest and
+      # apps/mobile's file: modules, and docs/README.md keeps docs/ in the root listing.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/server/*
+            /apps/server/package.json
+            !/apps/mobile/*
+            /apps/mobile/package.json
+            /apps/mobile/deps/
+            /apps/mobile/modules/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+            !/apps/mobile-nitro/*
+            /apps/mobile-nitro/package.json
+            /apps/mobile-nitro/Modules/
+            !/apps/mobile-nitro/Modules/*/*
+            /apps/mobile-nitro/Modules/*/package.json
+            !/apps/desktop/*
+            /apps/desktop/package.json
+            !/apps/marketing/*
+            /apps/marketing/package.json
+            !/apps/docs/*
+            /apps/docs/package.json
+            !/assets/dev/
+            !/assets/nightly/
+            !/docs/*
+            /docs/README.md
+            !/evals/*
+            /evals/package.json
+            !/infra/relay/*
+            /infra/relay/package.json
           sparse-checkout-cone-mode: false
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
+          save-pnpm-store: ${{ matrix.shard == 1 }}
 
       # The browser project runs React tests in headless Chromium. Same cache key as
       # test_server, so both jobs share one downloaded browser.
