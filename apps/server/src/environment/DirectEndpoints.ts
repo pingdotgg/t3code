@@ -218,7 +218,8 @@ export const make = Effect.gen(function* () {
     httpsOwnsPort: false,
     tailnetIpv4Addresses: new Set<string>() as ReadonlySet<string>,
   };
-  const serveState = yield* Ref.make(emptyServeState);
+  const serveState = yield* Ref.make({ seq: 0, state: emptyServeState });
+  let serveDiscoverySeq = 0;
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -275,7 +276,7 @@ export const make = Effect.gen(function* () {
     const endpoints = yield* config.loopbackByDefault
       ? resolveConnectOnly
       : resolveBound(config.host);
-    const { servedUrl, httpsOwnsPort, tailnetIpv4Addresses } = yield* Ref.get(serveState);
+    const { servedUrl, httpsOwnsPort, tailnetIpv4Addresses } = (yield* Ref.get(serveState)).state;
     // When Tailscale Serve terminates TLS on the backend port, plain HTTP on the tailnet IP hits
     // Serve's HTTPS listener and fails with HTTP 400.
     const visibleEndpoints =
@@ -295,37 +296,47 @@ export const make = Effect.gen(function* () {
   const resolve = Effect.gen(function* () {
     // Serve setup can fail without stopping startup; advertise only after it answers as this server.
     if (config.tailscaleServeEnabled) {
-      const nextServeState = yield* readTailscaleStatus.pipe(
-        Effect.flatMap((status) => {
-          const tailnetIpv4Addresses: ReadonlySet<string> = new Set(
-            status.running === false ? [] : status.tailnetIpv4Addresses,
-          );
-          if (status.magicDnsName === null) {
-            return Effect.succeed({
-              servedUrl: Option.none<string>(),
-              httpsOwnsPort: false,
-              tailnetIpv4Addresses,
-            });
-          }
+      const discoverySeq = ++serveDiscoverySeq;
+      const status = yield* readTailscaleStatus.pipe(
+        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      let nextServeState = emptyServeState;
+      if (status !== undefined) {
+        const tailnetIpv4Addresses: ReadonlySet<string> = new Set(
+          status.running === false ? [] : status.tailnetIpv4Addresses,
+        );
+        if (status.magicDnsName === null) {
+          nextServeState = {
+            servedUrl: Option.none<string>(),
+            httpsOwnsPort: false,
+            tailnetIpv4Addresses,
+          };
+        } else {
           const httpBaseUrl = buildTailscaleHttpsBaseUrl({
             magicDnsName: status.magicDnsName,
             servePort: config.tailscaleServePort,
           });
-          return probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId }).pipe(
-            Effect.map((result) => ({
-              servedUrl: result === "matched" ? Option.some(httpBaseUrl) : Option.none<string>(),
-              httpsOwnsPort: result !== "unreachable",
-              tailnetIpv4Addresses,
-            })),
+          // Let the HTTPS probe run under its own bounded deadline independently of status lookup.
+          const result = yield* probeTailscaleHttpsEndpoint({
+            baseUrl: httpBaseUrl,
+            environmentId,
+          }).pipe(
+            Effect.orElseSucceed(() => "unreachable" as const),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
           );
-        }),
-        Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-        Effect.map(Option.getOrElse(() => emptyServeState)),
-        Effect.orElseSucceed(() => emptyServeState),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
+          nextServeState = {
+            servedUrl: result === "matched" ? Option.some(httpBaseUrl) : Option.none<string>(),
+            httpsOwnsPort: result !== "unreachable",
+            tailnetIpv4Addresses,
+          };
+        }
+      }
+      yield* Ref.update(serveState, (current) =>
+        discoverySeq < current.seq ? current : { seq: discoverySeq, state: nextServeState },
       );
-      yield* Ref.set(serveState, nextServeState);
     }
     return yield* resolveAvailable();
   });

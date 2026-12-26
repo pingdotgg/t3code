@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -532,6 +533,118 @@ describe("DirectEndpoints Tailscale Serve", () => {
           { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
         ]);
+
+        // Status lookup and HTTPS probe have separate deadlines: a 1s status check followed by a
+        // stalled 200 body still finishes within the probe's 2.5s budget as "other-https".
+        const slowStatusStalledProbe = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", { port: 3773, servePort: 3773 }),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+              NodeFileSystem.layer,
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make(() =>
+                  Effect.sleep("1 second").pipe(
+                    Effect.as(
+                      ChildProcessSpawner.makeHandle({
+                        pid: ChildProcessSpawner.ProcessId(1),
+                        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                        exitStatus: Effect.succeed({
+                          _tag: "Exited",
+                          code: ChildProcessSpawner.ExitCode(0),
+                        }),
+                        isRunning: Effect.succeed(false),
+                        kill: () => Effect.void,
+                        unref: Effect.succeed(Effect.void),
+                        stdin: Sink.drain,
+                        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
+                        stderr: Stream.empty,
+                        all: Stream.empty,
+                        getInputFd: () => Sink.drain,
+                        getOutputFd: () => Stream.empty,
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) =>
+                  Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      request,
+                      new Response(
+                        new ReadableStream({
+                          start() {
+                            // Never closes so body decode hits the probe deadline.
+                          },
+                        }),
+                        { status: 200, headers: { "content-type": "application/json" } },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const stalledFiber = yield* Effect.forkScoped(slowStatusStalledProbe.resolve());
+        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("2500 millis");
+        expect(yield* Fiber.join(stalledFiber)).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+        ]);
+
+        // Overlapping discoveries: an older slow "other-https" result must not overwrite a newer
+        // "unreachable" result that already restored the plain-HTTP tailnet endpoint.
+        const olderProbeStarted = yield* Deferred.make<void>();
+        const finishOlderProbe = yield* Deferred.make<void>();
+        let probeAttempt = 0;
+        const overlapping = yield* DirectEndpoints.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerServeConfig("0.0.0.0", { port: 3773, servePort: 3773 }),
+              layerConnect(),
+              Layer.succeed(HostProcess.Platform, "darwin"),
+              Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+              NodeFileSystem.layer,
+              layerTailscaleUp,
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make((request) => {
+                  probeAttempt += 1;
+                  if (probeAttempt === 1) {
+                    return Deferred.succeed(olderProbeStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(finishOlderProbe)),
+                      Effect.as(serveProbeResponse(request, 502)),
+                    );
+                  }
+                  return Effect.fail(
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.TransportError({
+                        request,
+                        cause: new Error("ECONNREFUSED"),
+                      }),
+                    }),
+                  );
+                }),
+              ),
+            ),
+          ),
+        );
+        const olderDiscovery = yield* Effect.forkScoped(overlapping.resolve());
+        yield* Deferred.await(olderProbeStarted);
+        const newerResult = yield* overlapping.resolve();
+        expect(newerResult).toEqual([
+          { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+          { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+        ]);
+        yield* Deferred.succeed(finishOlderProbe, undefined);
+        expect(yield* Fiber.join(olderDiscovery)).toEqual(newerResult);
+        expect(yield* overlapping.resolveAvailable()).toEqual(newerResult);
       }),
   );
 });
