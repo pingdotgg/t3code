@@ -1218,9 +1218,10 @@ export const make = Effect.gen(function* () {
       fitUnmaximizedWindowAfterDisplayRemoval(window, () => lastDisplayId);
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
-        const history = window.webContents.navigationHistory;
-        if (direction === "left" && history.canGoBack()) history.goBack();
-        else if (direction === "right" && history.canGoForward()) history.goForward();
+        if (direction === "left") window.webContents.send(MENU_ACTION_CHANNEL, "navigation.back");
+        else if (direction === "right") {
+          window.webContents.send(MENU_ACTION_CHANNEL, "navigation.forward");
+        }
       });
     }
     window.on("enter-full-screen", () => {
