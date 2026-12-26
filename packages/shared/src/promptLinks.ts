@@ -53,13 +53,16 @@ export type PromptLinkResult<T, E extends string = string> =
 
 // Hidden characters let models read instructions invisible to the person reviewing the prompt.
 const HIDDEN_CHARACTERS =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]/gu;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}]|(?<![\u0600-\u061B\u061D-\u0DFF])\u200C/gu;
 // Numeric emoji ranges because Hermes lacks Unicode property escapes.
 const isEmojiPart = (codePoint: number | undefined) =>
   codePoint !== undefined &&
   ((codePoint >= 0x1f000 && codePoint <= 0x1faff) ||
     (codePoint >= 0x2190 && codePoint <= 0x2bff) ||
     codePoint === 0xfe0f);
+// Arabic through Sinhala: a joiner after one of these spells a word, as in Persian or Malayalam.
+const isJoinerScript = (codePoint: number | undefined) =>
+  codePoint !== undefined && codePoint >= 0x0600 && codePoint <= 0x0dff;
 
 export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
   let hiddenCharacters = 0;
@@ -72,9 +75,10 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
   const text = visible
     .filter((character, index) => {
       if (character !== "\u200D") return true;
+      const previous = visible[index - 1]?.codePointAt(0);
       const kept =
-        isEmojiPart(visible[index - 1]?.codePointAt(0)) &&
-        isEmojiPart(visible[index + 1]?.codePointAt(0));
+        isJoinerScript(previous) ||
+        (isEmojiPart(previous) && isEmojiPart(visible[index + 1]?.codePointAt(0)));
       if (!kept) hiddenCharacters++;
       return kept;
     })
