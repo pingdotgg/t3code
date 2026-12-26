@@ -80,6 +80,21 @@ describe("codexRateLimitsToLimits", () => {
     });
   });
 
+  it("gives a window no reset time until it starts", () => {
+    const resetIn = (mins: number) => Date.parse(checkedAt) / 1000 + mins * 60;
+    const { windows } = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {
+        primary: { usedPercent: 0, resetsAt: resetIn(300), windowDurationMins: 300 },
+        secondary: { usedPercent: 0, resetsAt: resetIn(10020), windowDurationMins: 10080 },
+      },
+    });
+    expect(windows.map((window) => window.resetsAt)).toEqual([
+      undefined,
+      "2026-07-25T09:00:00.000Z",
+    ]);
+  });
+
   it("selects the main Codex allowance and leaves Spark out", () => {
     const spark = {
       limitId: "codex_bengalfox",
