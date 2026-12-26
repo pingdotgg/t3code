@@ -195,6 +195,7 @@ const managerLayer = (
       Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
         register: () => Effect.void,
         recordMetrics: () => Effect.void,
+        recordInputPipeWedged: () => Effect.void,
         shutdown: Effect.void,
         mainRendererGone: Stream.empty,
       }),

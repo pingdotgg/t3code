@@ -30,6 +30,7 @@ export class DesktopRendererHistory extends Context.Service<
       identity: RendererIdentity,
     ) => Effect.Effect<void>;
     readonly recordMetrics: (metrics: ReadonlyArray<Electron.ProcessMetric>) => Effect.Effect<void>;
+    readonly recordInputPipeWedged: (webContents: Electron.WebContents) => Effect.Effect<void>;
     readonly shutdown: Effect.Effect<void>;
     /** Why the main window's renderer process died, each time it does. */
     readonly mainRendererGone: Stream.Stream<DesktopRendererGoneReport["reason"]>;
@@ -54,6 +55,7 @@ interface RendererRecord {
     | "identified"
     | "dom-ready"
     | "sample"
+    | "input-pipe-wedged"
     | "render-process-gone"
     | "destroyed";
   readonly webContentsId: number;
@@ -290,6 +292,16 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
         () => Effect.void,
       ),
     );
+  const recordInputPipeWedged = (webContents: Electron.WebContents) =>
+    Effect.sync(() => {
+      const renderer = accepting ? active.get(webContents.id) : undefined;
+      if (renderer !== undefined) record(renderer, "input-pipe-wedged");
+    }).pipe(
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterrupts(cause),
+        () => Effect.void,
+      ),
+    );
   const shutdown = Effect.sync(() => {
     accepting = false;
     for (const renderer of active.values()) renderer.removeListeners();
@@ -304,6 +316,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
   return DesktopRendererHistory.of({
     register,
     recordMetrics,
+    recordInputPipeWedged,
     shutdown,
     mainRendererGone: Stream.fromPubSub(mainRendererGone),
   });

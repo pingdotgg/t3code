@@ -28,6 +28,7 @@ import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 const layerHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
   register: () => Effect.void,
   recordMetrics: () => Effect.void,
+  recordInputPipeWedged: () => Effect.void,
   shutdown: Effect.void,
   mainRendererGone: Stream.empty,
 });
@@ -269,6 +270,62 @@ describe("DesktopRendererHistory", () => {
       assert.include(current, `"tabId":"${"h".repeat(127)}…${"t".repeat(128)}"`);
       assert.notInclude(current, "h".repeat(128));
       assert.notInclude(current, "t".repeat(129));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("records input-pipe-wedged incidents for tracked renderers", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3code-renderer-history-wedge-",
+      });
+      const filePath = `${directory}/renderer-history.ndjson`;
+      let writes = 0;
+      const secondWrite = yield* Deferred.make<void>();
+      const layerFile = Layer.succeed(FileSystem.FileSystem, {
+        ...fileSystem,
+        writeFile: (target, bytes, options) =>
+          fileSystem.writeFile(target, bytes, options).pipe(
+            Effect.tap(() => {
+              writes += 1;
+              return writes >= 2 ? Deferred.succeed(secondWrite, undefined) : Effect.void;
+            }),
+          ),
+      });
+      const layer = DesktopRendererHistory.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              DesktopEnvironment.DesktopEnvironment,
+              DesktopEnvironment.DesktopEnvironment.of({
+                logDir: directory,
+              } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            ),
+            layerFile,
+          ),
+        ),
+      );
+      const renderer = Object.assign(new NodeEvents.EventEmitter(), {
+        id: 1,
+        getOSProcessId: () => 42_001,
+        isDestroyed: () => false,
+      });
+      yield* Effect.gen(function* () {
+        const history = yield* DesktopRendererHistory.DesktopRendererHistory;
+        yield* history.register(renderer as unknown as Electron.WebContents, { surface: "main" });
+        yield* history.recordInputPipeWedged(renderer as unknown as Electron.WebContents);
+        yield* Deferred.await(secondWrite);
+      }).pipe(Effect.provide(layer));
+      const lines = (yield* fileSystem.readFileString(filePath))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { event: string; surface: string; rendererPid: number });
+      assert.deepEqual(
+        lines.map((entry) => entry.event),
+        ["created", "input-pipe-wedged"],
+      );
+      assert.equal(lines[1]?.surface, "main");
+      assert.equal(lines[1]?.rendererPid, 42_001);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -52,9 +52,20 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import {
+  INPUT_PIPE_PROBE_CHANNEL,
+  INPUT_PIPE_PROBE_REPLY_CHANNEL,
+  QUIT_SHORTCUT_CHANNEL,
+  SNAP_SHOT_EVENT_CHANNEL,
+} from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import {
+  INPUT_PIPE_ACK_GRACE_MS,
+  INPUT_PIPE_CANARY_RETRY_DELAY_MS,
+  INPUT_PIPE_CANARY_SETTLE_MS,
+  INPUT_PIPE_FOCUS_SETTLE_MS,
+} from "./InputPipeWatchdog.ts";
 import { QUIT_HOLD_DURATION_MS } from "./QuitHold.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -78,9 +89,12 @@ const environmentInput = {
 function makeFakeBrowserWindow() {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
+  const ipcListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
+  const mainFrame = {};
   const webContents = {
     id: 1,
+    mainFrame,
     session: {
       setPermissionRequestHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
@@ -92,6 +106,11 @@ function makeFakeBrowserWindow() {
     },
     copyImageAt: vi.fn(),
     focus: vi.fn(),
+    ipc: {
+      on: vi.fn((channel: string, listener: (...args: readonly unknown[]) => void) => {
+        ipcListeners.set(channel, listener);
+      }),
+    },
     isDestroyed: vi.fn(() => false),
     getURL: vi.fn(() => "t3code-dev://app/"),
     getZoomLevel: vi.fn(() => zoomLevel),
@@ -115,6 +134,7 @@ function makeFakeBrowserWindow() {
     reloadIgnoringCache: vi.fn(),
     replaceMisspelling: vi.fn(),
     send: vi.fn(),
+    sendInputEvent: vi.fn(),
     setBackgroundThrottling: vi.fn(),
     setIgnoreMenuShortcuts: vi.fn(),
     setWindowOpenHandler: vi.fn(),
@@ -129,6 +149,7 @@ function makeFakeBrowserWindow() {
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => true),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
@@ -180,6 +201,7 @@ function makeFakeBrowserWindow() {
     navigationHistory: webContents.navigationHistory,
     setIgnoreMenuShortcuts: webContents.setIgnoreMenuShortcuts,
     send: webContents.send,
+    sendInputEvent: webContents.sendInputEvent,
     setZoomLevel: webContents.setZoomLevel,
     setWindowButtonPosition: window.setWindowButtonPosition,
     setBackgroundThrottling: webContents.setBackgroundThrottling,
@@ -188,6 +210,7 @@ function makeFakeBrowserWindow() {
     setOpacity: window.setOpacity,
     webContentsListeners,
     webContentsOnce: webContents.once,
+    ipcListeners,
     windowListeners,
   };
 }
@@ -267,6 +290,7 @@ function layerTest(input: {
   readonly openedExternalUrls?: unknown[];
   readonly onCopyText?: (text: string) => Effect.Effect<void>;
   readonly onPopupTemplate?: (input: ElectronMenu.ElectronMenuTemplateInput) => Effect.Effect<void>;
+  readonly getPopupState?: () => ElectronMenu.ElectronMenuPopupState;
   readonly previewZoomReapplies?: number[];
   readonly onReveal?: (window: Electron.BrowserWindow) => void;
   readonly focusedWindow?: Electron.BrowserWindow;
@@ -278,6 +302,7 @@ function layerTest(input: {
   }>;
   readonly primaryPasteEnabled?: boolean;
   readonly previewPasskeyBridgeEnabled?: boolean;
+  readonly onInputPipeWedged?: (webContents: Electron.WebContents) => void;
 }) {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
@@ -357,6 +382,8 @@ function layerTest(input: {
         Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
+          recordInputPipeWedged: (webContents) =>
+            Effect.sync(() => input.onInputPipeWedged?.(webContents)),
           shutdown: Effect.void,
           mainRendererGone: Stream.empty,
         }),
@@ -374,6 +401,8 @@ function layerTest(input: {
           setApplicationMenu: () => Effect.void,
           showContextMenu: () => Effect.succeedNone,
           popupTemplate: input.onPopupTemplate ?? (() => Effect.void),
+          popupApplicationMenu: () => Effect.void,
+          getPopupState: input.getPopupState ?? (() => ({ open: false, seq: 0 })),
         }),
         Layer.succeed(ElectronShell.ElectronShell, {
           openExternal: (url) =>
@@ -1365,6 +1394,233 @@ describe("DesktopWindow", () => {
           Effect.provide(layer),
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
         );
+      }),
+  );
+
+  it.effect(
+    "reloads the main renderer and records history when the input pipe wedges after canceled external link and refocus",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const wedgedContents: Electron.WebContents[] = [];
+        const openedExternalUrls: unknown[] = [];
+
+        // Simulate a wedged renderer: IPC probes answer immediately, but trustedInputSeq never moves.
+        fakeWindow.send.mockImplementation((channel: string, payload: unknown) => {
+          if (
+            channel !== INPUT_PIPE_PROBE_CHANNEL ||
+            typeof payload !== "object" ||
+            payload === null
+          ) {
+            return;
+          }
+          const { probeId } = payload as { probeId: number };
+          queueMicrotask(() => {
+            const replyListener = fakeWindow.ipcListeners.get(INPUT_PIPE_PROBE_REPLY_CHANNEL);
+            // Subframe reply must be ignored.
+            replyListener?.(
+              { senderFrame: {} },
+              {
+                probeId,
+                trustedInputSeq: 999,
+                msSinceLastTrustedInput: 0,
+                canaryTargetsApp: true,
+              },
+            );
+            replyListener?.(
+              { senderFrame: fakeWindow.window.webContents.mainFrame },
+              {
+                probeId,
+                trustedInputSeq: 0,
+                msSinceLastTrustedInput: null,
+                canaryTargetsApp: true,
+              },
+            );
+          });
+        });
+
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "linux",
+          openedExternalUrls,
+          onInputPipeWedged: (wc) => {
+            wedgedContents.push(wc);
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          // Finish initial load, then simulate a canceled external navigation (will-navigate
+          // opens the system browser without replacing the document — must NOT disarm watchdog).
+          fakeWindow.webContentsListeners.get("did-finish-load")?.();
+          const willNavigateEvent = { preventDefault: vi.fn() };
+          fakeWindow.webContentsListeners.get("will-navigate")?.(
+            willNavigateEvent,
+            "https://example.com/docs",
+          );
+          assert.equal(willNavigateEvent.preventDefault.mock.calls.length, 1);
+          assert.deepEqual(openedExternalUrls, ["https://example.com/docs"]);
+
+          // Simulate app switch away and back while input pipe is wedged.
+          fakeWindow.windowListeners.get("blur")?.();
+          fakeWindow.windowListeners.get("focus")?.();
+
+          for (const stepMs of [
+            INPUT_PIPE_FOCUS_SETTLE_MS,
+            INPUT_PIPE_CANARY_SETTLE_MS,
+            INPUT_PIPE_CANARY_RETRY_DELAY_MS,
+            INPUT_PIPE_CANARY_SETTLE_MS,
+          ]) {
+            yield* TestClock.adjust(stepMs);
+            yield* Effect.promise(() => Promise.resolve());
+            yield* Effect.promise(() => Promise.resolve());
+          }
+
+          assert.equal(fakeWindow.sendInputEvent.mock.calls.length, 2);
+          assert.equal(fakeWindow.reload.mock.calls.length, 1);
+          assert.equal(wedgedContents.length, 1);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "suppresses input-pipe checks while a mouse button is held and checks after release",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        fakeWindow.send.mockImplementation((channel: string, payload: unknown) => {
+          if (
+            channel !== INPUT_PIPE_PROBE_CHANNEL ||
+            typeof payload !== "object" ||
+            payload === null
+          ) {
+            return;
+          }
+          const { probeId } = payload as { probeId: number };
+          queueMicrotask(() =>
+            fakeWindow.ipcListeners.get(INPUT_PIPE_PROBE_REPLY_CHANNEL)?.(
+              { senderFrame: fakeWindow.window.webContents.mainFrame },
+              {
+                probeId,
+                trustedInputSeq: 0,
+                msSinceLastTrustedInput: null,
+                canaryTargetsApp: true,
+              },
+            ),
+          );
+        });
+
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "linux",
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          fakeWindow.webContentsListeners.get("did-finish-load")?.();
+
+          const inputEvent = fakeWindow.webContentsListeners.get("input-event");
+          inputEvent?.({}, { type: "mouseDown", button: "left" });
+          // Multi-button chord: releasing right while left stays held must not clear suppression.
+          inputEvent?.({}, { type: "mouseDown", button: "right" });
+          inputEvent?.({}, { type: "mouseUp", button: "right" });
+          // Pressing Escape while holding a mouse button must not clear suppression (iframe drag capture).
+          fakeWindow.webContentsListeners.get("before-input-event")?.(
+            { defaultPrevented: false, preventDefault: vi.fn() },
+            {
+              type: "keyDown",
+              key: "Escape",
+              code: "Escape",
+              meta: false,
+              control: false,
+              alt: false,
+              shift: false,
+              isAutoRepeat: false,
+            },
+          );
+          // Held drag/selection must neither probe nor reload, even if a wheel event arrives mid-drag.
+          inputEvent?.({}, { type: "mouseWheel" });
+          yield* TestClock.adjust(2_000);
+          yield* Effect.promise(() => Promise.resolve());
+          assert.equal(fakeWindow.send.mock.calls.length, 0);
+          assert.equal(fakeWindow.sendInputEvent.mock.calls.length, 0);
+          assert.equal(fakeWindow.reload.mock.calls.length, 0);
+
+          // Once left is released, a wedged pipe is detected and recovered.
+          inputEvent?.({}, { type: "mouseUp", button: "left" });
+          for (const stepMs of [
+            INPUT_PIPE_ACK_GRACE_MS,
+            INPUT_PIPE_CANARY_SETTLE_MS,
+            INPUT_PIPE_CANARY_RETRY_DELAY_MS,
+            INPUT_PIPE_CANARY_SETTLE_MS,
+          ]) {
+            yield* TestClock.adjust(stepMs);
+            yield* Effect.promise(() => Promise.resolve());
+            yield* Effect.promise(() => Promise.resolve());
+          }
+          assert.equal(fakeWindow.sendInputEvent.mock.calls.length, 2);
+          assert.equal(fakeWindow.reload.mock.calls.length, 1);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "skips input-pipe watchdog checks while a native menu is open and clears swallowed mouseUp after it closes",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        let menuState: ElectronMenu.ElectronMenuPopupState = { open: false, seq: 0 };
+
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount: yield* Ref.make(0),
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          platform: "linux",
+          getPopupState: () => menuState,
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          fakeWindow.webContentsListeners.get("did-finish-load")?.();
+
+          // While a native popup is open, focus checks must be skipped.
+          menuState = { open: true, seq: 1 };
+          fakeWindow.windowListeners.get("blur")?.();
+          fakeWindow.windowListeners.get("focus")?.();
+          yield* TestClock.adjust(INPUT_PIPE_FOCUS_SETTLE_MS + 1_000);
+          yield* Effect.promise(() => Promise.resolve());
+          assert.equal(fakeWindow.send.mock.calls.length, 0);
+          assert.equal(fakeWindow.reload.mock.calls.length, 0);
+          menuState = { open: false, seq: 1 };
+
+          // Right-click opening showContextMenu without blur swallows mouseUp; a subsequent left
+          // click must reconcile the stale right button before recording left press.
+          fakeWindow.webContentsListeners.get("input-event")?.(
+            {},
+            { type: "mouseDown", button: "right" },
+          );
+          menuState = { open: true, seq: 2 };
+          menuState = { open: false, seq: 2 };
+          fakeWindow.webContentsListeners.get("input-event")?.(
+            {},
+            { type: "mouseDown", button: "left" },
+          );
+          fakeWindow.webContentsListeners.get("input-event")?.(
+            {},
+            { type: "mouseUp", button: "left" },
+          );
+          yield* TestClock.adjust(INPUT_PIPE_ACK_GRACE_MS + 10);
+          yield* Effect.promise(() => Promise.resolve());
+          assert.equal(fakeWindow.send.mock.calls.length, 1);
+        }).pipe(Effect.provide(layer));
       }),
   );
 });
