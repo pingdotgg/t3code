@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- the ONNX worker thread and its deadlines live outside the Effect runtime, like native.ts.
-import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import { atomize, modelWords } from "./atoms.ts";
@@ -24,6 +24,7 @@ const WARM_MS = 350;
 const PER_WINDOW_MS = 250;
 const MAX_WAIT_MS = 1_000;
 const STALLED_MS = 10_000;
+const LOAD_WITH_ALTERED_SEARCH_PATH = 0x8;
 
 // Inference runs on its own thread so a 100 ms window never blocks the server's event loop.
 const workerEntry = rawAsset("speech/cleanup/inference.raw.cjs");
@@ -69,31 +70,26 @@ const isFiniteHead = (head: Head, length: number, width: number) =>
   head.data.length === length * width &&
   head.data.every(Number.isFinite);
 
-const preloadedWindowsOrt = new Map<string, unknown>();
-
-// Some Windows 11 builds ship System32\onnxruntime.dll (1.17.x), which wins static DLL resolution
-// over onnxruntime_binding.node's sibling DLL and aborts on ORT API version mismatch.
-function preloadWindowsOrt(
-  baseUrl: string,
-  platform: NodeJS.Platform | undefined,
-  arch: NodeJS.Architecture | undefined,
-): void {
-  if (platform !== "win32" || arch === undefined) return;
-  const ortPackage = NodeModule.findPackageJSON("onnxruntime-node", baseUrl);
-  if (ortPackage === undefined) return;
-  const bundledDll = NodePath.join(
-    NodePath.dirname(ortPackage),
-    "bin",
-    "napi-v6",
-    "win32",
-    arch,
-    "onnxruntime.dll",
+// Some Windows 11 builds resolve onnxruntime_binding.node's onnxruntime.dll import to an older copy in
+// System32, which aborts the process on an API version mismatch. A DLL already loaded under that name
+// wins. Loads on koffi's thread pool, off the event loop, and is never freed, so it outlives workers.
+async function preloadWindowsOrt(baseUrl: string, arch: NodeJS.Architecture) {
+  const require = NodeModule.createRequire(baseUrl);
+  const dll = NodePath.join(
+    NodePath.dirname(require.resolve("onnxruntime-node/package.json")),
+    `bin/napi-v6/win32/${arch}/onnxruntime.dll`,
+    // Windows opens native libraries outside Electron's ASAR-aware filesystem.
+  ).replace(/\.asar([\\/])/g, ".asar.unpacked$1");
+  const koffi = require("koffi") as typeof import("koffi");
+  const loadLibrary = koffi
+    .load("kernel32.dll")
+    .func("void * __stdcall LoadLibraryExW(str16 path, void *file, uint32 flags)");
+  const handle = await NodeUtil.promisify(loadLibrary.async)(
+    dll,
+    null,
+    LOAD_WITH_ALTERED_SEARCH_PATH,
   );
-  const unpacked = bundledDll.replace(/\.asar([\\/])/g, ".asar.unpacked$1");
-  const dllPath = unpacked !== bundledDll && NodeFS.existsSync(unpacked) ? unpacked : bundledDll;
-  if (!NodeFS.existsSync(dllPath) || preloadedWindowsOrt.has(dllPath)) return;
-  const koffi = NodeModule.createRequire(baseUrl)("koffi") as typeof import("koffi");
-  preloadedWindowsOrt.set(dllPath, koffi.load(dllPath));
+  if (!handle) throw new Error("bundled ONNX Runtime library failed to load");
 }
 
 /** Loads tokenizer, runtime config and the ONNX model from an installed bundle folder. */
@@ -101,11 +97,11 @@ export async function loadCleanupTagger(
   folder: string,
   baseUrl: string,
   lifetime: {
-    readonly platform?: NodeJS.Platform;
-    readonly arch?: NodeJS.Architecture;
+    readonly platform: NodeJS.Platform;
+    readonly arch: NodeJS.Architecture;
     readonly signal?: AbortSignal;
     readonly onExit?: () => void;
-  } = {},
+  },
 ): Promise<CleanupTagger> {
   const [tokenizerJson, runtimeJson] = await Promise.all([
     NodeFSP.readFile(NodePath.join(folder, TOKENIZER), "utf8"),
@@ -120,8 +116,8 @@ export async function loadCleanupTagger(
       if (id === undefined) throw new Error(`cleanup tokenizer lacks ${token}`);
       prefixIds.set(token, id);
     }
+  if (lifetime.platform === "win32") await preloadWindowsOrt(baseUrl, lifetime.arch);
   lifetime.signal?.throwIfAborted();
-  preloadWindowsOrt(baseUrl, lifetime.platform, lifetime.arch);
 
   const worker = new NodeWorkerThreads.Worker(workerEntry, {
     eval: true,
