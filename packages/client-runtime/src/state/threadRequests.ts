@@ -418,6 +418,29 @@ export function pruneResolvedUserInputDrafts<T>(
     : Object.fromEntries(retained);
 }
 
+/** Names one question's answer field to voice input. */
+export function userInputVoiceOwnerKey(
+  environmentId: string,
+  threadId: string,
+  requestId: string,
+  questionId: string,
+): string {
+  return `${userInputDraftKey(environmentId, threadId, requestId)}:${questionId}`;
+}
+
+/** Whether `ownerKey` names an answer field whose request is no longer pending. */
+export function isResolvedUserInputVoiceOwner(
+  ownerKey: string,
+  { environmentId, threadId, pendingRequestIds }: ThreadRequestsResolved,
+): boolean {
+  return (
+    ownerKey.startsWith(`${JSON.stringify([environmentId, threadId]).slice(0, -1)},`) &&
+    !pendingRequestIds.some((requestId) =>
+      ownerKey.startsWith(`${userInputDraftKey(environmentId, threadId, requestId)}:`),
+    )
+  );
+}
+
 /** Custom answers typed for `unansweredRequestIds`, which closed unsent. */
 export function unsentCustomAnswers(
   draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,

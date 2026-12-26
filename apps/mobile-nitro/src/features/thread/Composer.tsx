@@ -203,7 +203,7 @@ import {
 } from "./composerLocalCommands.ts";
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
-import { useDictation } from "./dictation.ts";
+import { type Dictation, useDictation } from "./dictation.ts";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   type ComposerSendPresentation,
@@ -318,6 +318,37 @@ function RoundButton(props: {
   );
 }
 
+/** The mic, Stop while recording, and a spinner while preparing or transcribing. */
+export function DictationButton(props: {
+  readonly dictation: Dictation;
+  readonly onStart: () => void;
+  readonly enabled: boolean;
+  readonly large?: boolean;
+}) {
+  const m = useMessages();
+  const { phase } = props.dictation.state;
+  const recording = phase === "recording";
+  const busy = phase !== "idle" && phase !== "error" && !recording;
+  if (!props.dictation.isAvailable && !recording && !busy) return null;
+  return (
+    <RoundButton
+      icon={recording ? "stop.fill" : "mic"}
+      title={
+        busy
+          ? m(msg("Preparing voice input"))
+          : recording
+            ? m(msg("Stop voice input"))
+            : m(msg("Start dictation"))
+      }
+      onPress={recording ? props.dictation.stop : props.onStart}
+      filled={false}
+      large={props.large}
+      enabled={!props.dictation.sendQueued && (recording || props.enabled)}
+      busy={busy}
+    />
+  );
+}
+
 /** Send, with apps/mobile's long-press menu of follow-up modes while a turn runs. */
 function SendButton(props: {
   readonly presentation: ComposerSendPresentation;
@@ -406,11 +437,45 @@ const WAVEFORM_BAR_STEP = WAVEFORM_BAR_WIDTH + WAVEFORM_BAR_GAP;
 const WAVEFORM_BAR_MIN_HEIGHT = 3;
 const LEVEL_PILL_BARS = Math.floor((LEVEL_PILL_WIDTH + WAVEFORM_BAR_GAP) / WAVEFORM_BAR_STEP);
 
-/** Floats above the composer so its height doesn't change the conversation's inset. */
-function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
+/** The latest audio levels as a row of bars, in a container `height` tall. */
+export function DictationLevelBars(props: {
+  readonly levels: ReadonlyArray<number>;
+  readonly height: number;
+  readonly barHeight: number;
+}) {
   const theme = useTheme();
   const barStyle = { background: theme.secondary, cornerRadius: WAVEFORM_BAR_WIDTH / 2 };
-  const maxDelta = LEVEL_PILL_BAR_HEIGHT - WAVEFORM_BAR_MIN_HEIGHT;
+  const maxDelta = props.barHeight - WAVEFORM_BAR_MIN_HEIGHT;
+  return (
+    <View
+      layout={{
+        width: LEVEL_PILL_WIDTH,
+        height: props.height,
+        marginLeft: 12,
+        marginRight: 12,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+      }}
+    >
+      {props.levels.slice(-LEVEL_PILL_BARS).map((value, index) => (
+        <View
+          // Bars are positional: index is the slot, its height the level shifting through it.
+          // oxlint-disable-next-line react/no-array-index-key
+          key={index}
+          layout={{
+            width: WAVEFORM_BAR_WIDTH,
+            height: WAVEFORM_BAR_MIN_HEIGHT + value * maxDelta,
+          }}
+          style={barStyle}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** Floats above the composer so its height doesn't change the conversation's inset. */
+function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
   return (
     <View
       isUserInteractionEnabled={false}
@@ -423,32 +488,29 @@ function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
       }}
     >
       <ComposerSurface radius={LEVEL_PILL_HEIGHT / 2}>
-        <View
-          layout={{
-            width: LEVEL_PILL_WIDTH,
-            height: LEVEL_PILL_HEIGHT,
-            marginLeft: 12,
-            marginRight: 12,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
-        >
-          {props.levels.slice(-LEVEL_PILL_BARS).map((value, index) => (
-            <View
-              // Bars are positional: index is the slot, its height the level shifting through it.
-              // oxlint-disable-next-line react/no-array-index-key
-              key={index}
-              layout={{
-                width: WAVEFORM_BAR_WIDTH,
-                height: WAVEFORM_BAR_MIN_HEIGHT + value * maxDelta,
-              }}
-              style={barStyle}
-            />
-          ))}
-        </View>
+        <DictationLevelBars
+          levels={props.levels}
+          height={LEVEL_PILL_HEIGHT}
+          barHeight={LEVEL_PILL_BAR_HEIGHT}
+        />
       </ComposerSurface>
     </View>
+  );
+}
+
+/** What a failed dictation has to say. Silence is a quiet note that clears itself. */
+export function DictationNotice(props: { readonly dictation: Dictation }) {
+  const { state, cancel } = props.dictation;
+  if (state.error === null) return null;
+  return state.errorCode === "no-speech" ? (
+    <ComposerNotice icon="mic" text={state.error} />
+  ) : (
+    <ComposerNotice
+      icon="exclamationmark.circle"
+      text={state.error}
+      tone="danger"
+      onDismiss={cancel}
+    />
   );
 }
 
@@ -1166,7 +1228,6 @@ export const Composer = memo(function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  const dictationBusy = phase === "preparing" || transcribing;
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1805,23 +1866,12 @@ export const Composer = memo(function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {dictation.isAvailable || dictating ? (
-        <RoundButton
-          icon={phase === "recording" ? "stop.fill" : "mic"}
-          title={
-            dictationBusy
-              ? m(msg("Preparing voice input"))
-              : phase === "recording"
-                ? m(msg("Stop voice input"))
-                : m(msg("Start dictation"))
-          }
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
-          filled={false}
-          large={usesLargeControls}
-          enabled={!dictation.sendQueued && (recording || editable)}
-          busy={dictationBusy}
-        />
-      ) : null}
+      <DictationButton
+        dictation={dictation}
+        onStart={() => void startVoiceInput()}
+        enabled={editable}
+        large={usesLargeControls}
+      />
       {dictating ? (
         <SendButton
           presentation={presentation}
@@ -2014,16 +2064,7 @@ export const Composer = memo(function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
-        dictation.state.errorCode === "no-speech" ? (
-          <ComposerNotice icon="mic" text={dictation.state.error} />
-        ) : (
-          <ComposerNotice
-            icon="exclamationmark.circle"
-            text={dictation.state.error}
-            tone="danger"
-            onDismiss={dictation.cancel}
-          />
-        )
+        <DictationNotice dictation={dictation} />
       ) : message === null ? null : (
         <Text
           fontSize={13}

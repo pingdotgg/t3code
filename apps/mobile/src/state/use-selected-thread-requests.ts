@@ -73,6 +73,18 @@ function seededDraft(
   return seedUserInputDraftAnswers([question], drafts ?? {})[question.id];
 }
 
+/** The answer text as it is now, for dictation that outlives the card it started in. */
+export function readUserInputCustomAnswer(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  requestId: RuntimeRequestId,
+  question: ThreadUserInputQuestion,
+): string {
+  const drafts = appAtomRegistry.get(userInputDraftsByRequestKeyAtom);
+  const requestKey = userInputDraftKey(environmentId, threadId, requestId);
+  return seededDraft(drafts[requestKey], question)?.customAnswer ?? "";
+}
+
 /** Returns the typed answer text the option replaced, "" when none. */
 function setUserInputDraftOption(
   requestKey: string,

@@ -1,5 +1,9 @@
 import { useMessages } from "gt-react-native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  isResolvedUserInputVoiceOwner,
+  onThreadRequestsResolved,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
@@ -239,7 +243,15 @@ export const voiceInputAtom = Atom.make((get) => {
       session.controller.cancel();
     }
   });
+  // A question can close anywhere, and its answer field takes no transcript after that.
+  const stopWatchingRequests = onThreadRequestsResolved((event) => {
+    const { ownerKey } = session;
+    if (ownerKey !== null && isResolvedUserInputVoiceOwner(ownerKey, event)) {
+      session.cancel(ownerKey);
+    }
+  });
   get.addFinalizer(() => {
+    stopWatchingRequests();
     permission.dispose();
     session.dispose();
     recorder.release();
