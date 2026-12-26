@@ -8694,15 +8694,12 @@ describe("ClaudeAdapter rollback", () => {
     { when: "while a prompt hook runs", resumes: false },
     { when: "before any reply, with a steer", resumes: false },
     { when: "during /compact", resumes: false },
-  ] as const)("a turn stopped $when is a rollback and fork point: $resumes", ({ when, resumes }) =>
+  ] as const)("a turn stopped $when is a rollback point: $resumes", ({ when, resumes }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const environment = yield* savedClaudeHome(NATIVE_SESSION);
-      const h = yield* makeClaudeHarness({
-        environment,
-        query: { onForkSession: () => Effect.succeed({ sessionId: "forked" }) },
-      });
+      const h = yield* makeClaudeHarness({ environment });
       const input = yield* h.startTurn(when === "during /compact" ? "/compact" : "Write an essay.");
       const prompt = h.claude.promptUuid(0);
       yield* h.claude.emitAndWait(F.commandLifecycle(prompt, "started"));
@@ -8727,8 +8724,6 @@ describe("ClaudeAdapter rollback", () => {
       assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
 
       const stopped = h.lastProviderTurn();
-      const turns = [stopped, { ...stopped, id: ProviderTurnId.make("next"), ordinal: 2 }];
-      const message = { ...input.message, role: "user" as const };
       const rollback = h.runtime.rollbackThread({
         providerThread: h.lastProviderThread(),
         target: {
@@ -8736,29 +8731,19 @@ describe("ClaudeAdapter rollback", () => {
           checkpointId: CheckpointId.make("cp-stopped"),
           appRunOrdinal: 1,
           providerTurn: stopped,
-          message,
+          message: { ...input.message, role: "user" },
         },
-        providerThreadTurns: turns,
-      });
-      const fork = h.runtime.forkThread({
-        sourceProviderThread: h.lastProviderThread(),
-        sourceProviderTurns: turns,
-        providerTurnId: stopped.id,
-        message,
-        targetThreadId: ThreadId.make("side"),
+        providerThreadTurns: [stopped, { ...stopped, id: ProviderTurnId.make("next"), ordinal: 2 }],
       });
       if (!resumes) {
         assert.instanceOf(
           yield* Effect.flip(rollback),
           ProviderAdapter.ProviderAdapterRollbackThreadError,
         );
-        assert.instanceOf(yield* Effect.flip(fork), ProviderAdapter.ProviderAdapterForkThreadError);
         return;
       }
       const { providerThread } = yield* rollback;
       assert.equal(providerThread.nativeConversationHeadRef?.nativeId, prompt);
-      yield* fork;
-      assert.equal(h.claude.forkCalls()[0]?.options.upToMessageId, prompt);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

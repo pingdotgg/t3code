@@ -3718,10 +3718,11 @@ const STOPPED_PROMPT_SEPARATOR = ":prompt:";
 // The prompt of a turn stopped before any reply. Claude reports a prompt as started before its
 // UserPromptSubmit hooks run and stores it only after them, so check the transcript before using it.
 const claudeStoppedPromptUuid = (
-  turn: OrchestrationV2ProviderTurn | undefined,
-  message: ProviderAdapter.ProviderAdapterForkThreadInput["message"],
+  target: ProviderAdapter.ProviderAdapterRollbackTarget,
 ): string | undefined => {
-  const ref = turn?.nativeTurnRef;
+  if (target.type === "thread_start") return undefined;
+  const { message } = target;
+  const ref = target.providerTurn.nativeTurnRef;
   if (ref?.driver !== CLAUDE_PROVIDER || !ref.nativeId || !isSyntheticClaudeTurnId(ref.nativeId)) {
     return undefined;
   }
@@ -19750,10 +19751,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // The rewound history may no longer hold the turns that carried app notes.
               deliveredAppContext.set(resolveAdoptedNativeThreadId(nativeThreadId), new Map());
               const now = yield* DateTime.now;
-              const stoppedPrompt =
-                target.type === "provider_turn"
-                  ? claudeStoppedPromptUuid(target.providerTurn, target.message)
-                  : undefined;
+              const stoppedPrompt = claudeStoppedPromptUuid(target);
               const recordedCursor =
                 (stoppedPrompt === undefined
                   ? undefined
@@ -19850,15 +19848,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
               const sourceNativeThreadId = yield* getNativeThreadId(forkInput.sourceProviderThread);
               yield* closeLiveQueryForNativeThread(sourceNativeThreadId);
-              const stoppedPrompt = claudeStoppedPromptUuid(
-                forkInput.sourceProviderTurns?.find((turn) => turn.id === forkInput.providerTurnId),
-                forkInput.message,
-              );
-              const recordedCursor =
-                (stoppedPrompt === undefined
-                  ? undefined
-                  : yield* resolveCopiedCursor(sourceNativeThreadId, stoppedPrompt)) ??
-                (yield* resolveClaudeForkUpToMessageId(forkInput));
+              const recordedCursor = yield* resolveClaudeForkUpToMessageId(forkInput);
               const upToMessageId =
                 recordedCursor === undefined
                   ? undefined
