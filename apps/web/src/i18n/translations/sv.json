@@ -8230,6 +8230,7 @@
   "ee21fef822c4f18b": "Visningsnamn",
   "7ea2b2ddea55aa92": "Alternativ som visas i inmatningsfältet",
   "b1137657751dd7f0": "Kopiera från…",
+  "794d89f1f5283fb6": "Leverantören listar den här modellen, så inmatningsfältet använder leverantörens alternativ. Alternativ som sparas här gäller bara om leverantören slutar lista den.",
   "5bcce79726ce6ad8": "Inga anpassade alternativ. Inmatningsfältet använder leverantörens standardalternativ.",
   "b584f8e39d1179c7": "Anpassat alternativ",
   "eb7bc66b7b9b37bf": "Databas",

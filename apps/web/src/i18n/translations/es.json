@@ -8489,6 +8489,7 @@
   "ee21fef822c4f18b": "Nombre visible",
   "7ea2b2ddea55aa92": "Opciones que se muestran en el cuadro de mensaje",
   "b1137657751dd7f0": "Copiar de…",
+  "794d89f1f5283fb6": "El proveedor incluye este modelo, así que el cuadro de mensaje usa las opciones del proveedor. Las opciones guardadas aquí solo se aplican si el proveedor deja de incluirlo.",
   "5bcce79726ce6ad8": "No hay opciones personalizadas. El cuadro de mensaje usa las opciones predeterminadas del proveedor.",
   "b584f8e39d1179c7": "Opción personalizada",
   "eb7bc66b7b9b37bf": "Base de datos",

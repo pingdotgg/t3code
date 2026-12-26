@@ -131,6 +131,7 @@ export function ProviderModelsSection({
 
   // Not from the listing: the editor's option-array cache needs it derived after the effect.
   const builtInModels = models.filter((model) => !model.isCustom);
+  const isListed = (slug: string) => builtInModels.some((model) => model.slug === slug);
   const canAddModels = canManageCustomModels && supportsCustomModels(driverKind);
 
   const keepOnScreen = (slug: string) =>
@@ -176,7 +177,8 @@ export function ProviderModelsSection({
 
   // Stable because both run after an await and must act on the lists as they are by then.
   const forgetModel = useStableCallback((slug: string) => {
-    if (!canWritePreferences) return;
+    // A model the provider lists outlives its custom entry, so its preferences stay.
+    if (!canWritePreferences || isListed(slug)) return;
     if (modelOrder.includes(slug)) {
       onModelOrderChange(modelOrder.filter((model) => model !== slug));
     }
@@ -184,23 +186,26 @@ export function ProviderModelsSection({
       onFavoriteModelsChange(favoriteModels.filter((model) => model !== slug));
     }
   });
-  const removeModel = useStableCallback(async (slug: string) => {
+  const removeModel = useStableCallback(async (slug: string, warned: boolean) => {
     if (!canManageCustomModels) return;
     if (editingSlug === slug) {
       editAttemptRef.current += 1;
       setEditingSlug(null);
     }
-    if (await onChange(customModels.filter((entry) => entry.slug !== slug))) forgetModel(slug);
+    const saved = await onChange(customModels.filter((entry) => entry.slug !== slug));
+    if (saved && warned) forgetModel(slug);
   });
 
   const handleRemove = async (slug: string) => {
     const name = customModels.find((entry) => entry.slug === slug)?.name ?? slug;
     const question = gt`Remove ${{ name }}?`;
     const consequence = gt`This also removes its options, favorite and place in the list.`;
-    const confirmed = await ensureLocalApi().dialogs.confirm(`${question}\n${consequence}`, {
+    const warned = !isListed(slug);
+    const message = warned ? `${question}\n${consequence}` : question;
+    const confirmed = await ensureLocalApi().dialogs.confirm(message, {
       variant: "destructive",
     });
-    if (confirmed) await removeModel(slug);
+    if (confirmed) await removeModel(slug, warned);
   };
 
   const handleBulk = async () => {
@@ -452,7 +457,7 @@ export function ProviderModelsSection({
             const label =
               index === 0 || visibleRows[index - 1]?.group !== group ? groupLabel(group) : null;
             const editingEntry =
-              canManageCustomModels && model.isCustom && editingSlug === model.slug
+              canManageCustomModels && editingSlug === model.slug
                 ? customModels.find((entry) => entry.slug === model.slug)
                 : undefined;
             return (
@@ -469,6 +474,7 @@ export function ProviderModelsSection({
                 )}
                 <ProviderModelRow
                   model={model}
+                  hasCustomEntry={customModels.some((entry) => entry.slug === model.slug)}
                   isHidden={row.hidden}
                   isFavorite={group === "favorite"}
                   canMoveUp={rows[position - 1]?.group === group}
@@ -532,6 +538,7 @@ const REVEALED_ON_ROW =
 
 const ProviderModelRow = memo(function ProviderModelRow({
   model,
+  hasCustomEntry,
   isHidden,
   isFavorite,
   canMoveUp,
@@ -548,6 +555,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
   onRemove,
 }: {
   readonly model: ServerProviderModel;
+  readonly hasCustomEntry: boolean;
   readonly isHidden: boolean;
   readonly isFavorite: boolean;
   readonly canMoveUp: boolean;
@@ -600,7 +608,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           >
             {model.name}
           </span>
-          {model.isCustom ? (
+          {hasCustomEntry ? (
             <span className="shrink-0 text-xs text-muted-foreground">
               {gt({ context: "badge, user-added model" })`custom`}
             </span>
@@ -650,7 +658,7 @@ const ProviderModelRow = memo(function ProviderModelRow({
           </SharedTooltipTrigger>
         </span>
       ) : null}
-      {model.isCustom && canManageCustomModels ? (
+      {hasCustomEntry && canManageCustomModels ? (
         <Menu>
           <SharedTooltipTrigger
             render={

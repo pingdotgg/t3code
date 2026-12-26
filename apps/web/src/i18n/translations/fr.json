@@ -8541,6 +8541,7 @@
   "ee21fef822c4f18b": "Nom affiché",
   "7ea2b2ddea55aa92": "Options affichées dans la zone de saisie",
   "b1137657751dd7f0": "Copier depuis…",
+  "794d89f1f5283fb6": "Le fournisseur propose ce modèle, donc la zone de saisie utilise les options du fournisseur. Les options enregistrées ici ne s'appliquent que si le fournisseur cesse de le proposer.",
   "5bcce79726ce6ad8": "Aucune option personnalisée. La zone de saisie utilise les options par défaut du fournisseur.",
   "b584f8e39d1179c7": "Option personnalisée",
   "eb7bc66b7b9b37bf": "Base de données",

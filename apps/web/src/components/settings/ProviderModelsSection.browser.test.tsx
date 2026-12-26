@@ -7,7 +7,16 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
+const dialogs = vi.hoisted(() => ({ confirm: vi.fn<() => Promise<boolean>>() }));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+vi.mock(import("../../localApi"), async (original) => ({
+  ...(await original()),
+  ensureLocalApi: () => ({ dialogs }) as never,
+}));
+
+function setup() {
+  dialogs.confirm.mockReset().mockResolvedValue(true);
+}
 
 function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
   return (
@@ -31,6 +40,7 @@ function section(props: Partial<ComponentProps<typeof ProviderModelsSection>>) {
 }
 
 it("keeps custom model drafts until they save, so a failed save can be retried", async () => {
+  setup();
   const saves: Array<(saved: boolean) => void> = [];
   const onChange = () => new Promise<boolean>((resolve) => saves.push(resolve));
   const kept = { slug: "kept-model", name: "kept-model", capabilities: null };
@@ -75,7 +85,48 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
   await expect.element(displayName).not.toBeInTheDocument();
 });
 
+it("edits and removes a custom model the provider also lists, keeping its preferences", async () => {
+  setup();
+  const onChange = vi.fn(async () => true);
+  const onFavoriteModelsChange = vi.fn();
+  const onModelOrderChange = vi.fn();
+  const entry = { slug: "listed-model", name: "Stale name", capabilities: null };
+  await using screen = await render(
+    section({
+      onChange,
+      onFavoriteModelsChange,
+      onModelOrderChange,
+      models: [{ ...entry, isCustom: false }],
+      customModels: [entry],
+      favoriteModels: [entry.slug],
+      modelOrder: [entry.slug],
+    }),
+  );
+
+  const actions = screen.getByRole("button", { name: "More actions for Stale name" });
+  await userEvent.click(actions);
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit name and options" }));
+  await expect
+    .element(
+      screen.getByText("Options saved here apply only if the provider stops listing it.", {
+        exact: false,
+      }),
+    )
+    .toBeVisible();
+  await userEvent.fill(screen.getByRole("textbox", { name: "Display name" }), "Renamed");
+  await userEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  expect(onChange).toHaveBeenLastCalledWith([{ ...entry, name: "Renamed" }]);
+
+  await userEvent.click(actions);
+  await userEvent.click(page.getByRole("menuitem", { name: "Remove" }));
+  await vi.waitFor(() => expect(onChange).toHaveBeenLastCalledWith([]));
+  expect(dialogs.confirm).toHaveBeenCalledWith("Remove Stale name?", { variant: "destructive" });
+  expect(onFavoriteModelsChange).not.toHaveBeenCalled();
+  expect(onModelOrderChange).not.toHaveBeenCalled();
+});
+
 it("names the custom model field and links its error for screen readers", async () => {
+  setup();
   await using screen = await render(section({}));
   await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
   const input = screen.getByRole("textbox", { name: "Model ID" });

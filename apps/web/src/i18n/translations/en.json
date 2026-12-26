@@ -7958,6 +7958,7 @@
   "ee21fef822c4f18b": "Display name",
   "7ea2b2ddea55aa92": "Options shown in the composer",
   "b1137657751dd7f0": "Copy from…",
+  "794d89f1f5283fb6": "The provider lists this model, so the composer uses the provider's options. Options saved here apply only if the provider stops listing it.",
   "5bcce79726ce6ad8": "No custom options. The composer uses the provider's default options.",
   "b584f8e39d1179c7": "Custom option",
   "eb7bc66b7b9b37bf": "Database",

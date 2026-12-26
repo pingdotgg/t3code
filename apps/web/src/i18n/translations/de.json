@@ -8730,6 +8730,7 @@
   "ee21fef822c4f18b": "Anzeigename",
   "7ea2b2ddea55aa92": "Im Eingabefeld angezeigte Optionen",
   "b1137657751dd7f0": "Kopieren von…",
+  "794d89f1f5283fb6": "Der Anbieter listet dieses Modell, daher verwendet das Eingabefeld die Optionen des Anbieters. Hier gespeicherte Optionen gelten nur, wenn der Anbieter es nicht mehr listet.",
   "5bcce79726ce6ad8": "Keine benutzerdefinierten Optionen. Das Eingabefeld verwendet die Standardoptionen des Anbieters.",
   "b584f8e39d1179c7": "Benutzerdefinierte Option",
   "eb7bc66b7b9b37bf": "Datenbank",
