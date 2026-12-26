@@ -3,6 +3,7 @@ import {
   accessColumns,
   type AccessClientRow,
   type AccessEnvironment,
+  accessLinkExpiries,
   type AccessPlace,
   accessPlaceDetails,
   accessPlaceLabel,
@@ -53,6 +54,7 @@ import {
 import { type CSSProperties, type ReactNode, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
+import { useNowAfterDeadlines } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
@@ -108,7 +110,7 @@ function useAccessClients(environmentId: EnvironmentId | null) {
   const { environments: known } = useEnvironments();
   const reported = useAtomValue(accessEnvironmentsAtom);
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
+  const minuteMs = Date.parse(`${useNowMinute()}:00Z`);
   // Two machines can share a name; the picker tells them apart the same way.
   const inScope =
     environmentId === null
@@ -122,6 +124,9 @@ function useAccessClients(environmentId: EnvironmentId | null) {
       ? environment
       : { ...environment, label: settingsScopeEnvironmentLabel(presentation, known) };
   });
+  const linkExpiries = accessLinkExpiries(inScope);
+  const expiryNowMs = useNowAfterDeadlines(linkExpiries);
+  const nowMs = Math.max(minuteMs, expiryNowMs);
   return {
     environments,
     deviceKey,
@@ -573,7 +578,11 @@ function ClientDetails(props: {
   const { environments, deviceKey, nowMs, rows } = props.access;
   const listed = rows.find(({ key }) => key === props.clientKey);
   const [seen, setSeen] = useState(listed);
-  const row = withUnansweredPlaces(listed, seen, environments);
+  const isOpenLink =
+    props.clientKey.startsWith("link:") && (listed !== undefined || seen !== undefined);
+  const linkNowMs = useNowSecond(isOpenLink);
+  const detailsNowMs = isOpenLink ? Math.max(nowMs, linkNowMs) : nowMs;
+  const row = withUnansweredPlaces(listed, seen, environments, detailsNowMs);
   if (accessPlacesKey(row) !== accessPlacesKey(seen)) setSeen(row);
   // Keeps the title once the client is revoked.
   const [name, setName] = useState(row?.name);

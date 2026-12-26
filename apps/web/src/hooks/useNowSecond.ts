@@ -4,7 +4,14 @@ import { useSyncExternalStore } from "react";
 import { useOwnerWindow } from "../lib/ownerWindow";
 import { visibleClock } from "../lib/visibleClock";
 
-export function useNowSecond(): number {
+const subscribeNever = () => () => {};
+const inactiveSnapshot = () => 0;
+
+export function useNowSecond(enabled = true): number {
   const clock = visibleClock(secondTick, useOwnerWindow());
-  return useSyncExternalStore(clock.subscribe, clock.getSnapshot, clock.getSnapshot);
+  return useSyncExternalStore(
+    enabled ? clock.subscribe : subscribeNever,
+    enabled ? clock.getSnapshot : inactiveSnapshot,
+    enabled ? clock.getSnapshot : inactiveSnapshot,
+  );
 }

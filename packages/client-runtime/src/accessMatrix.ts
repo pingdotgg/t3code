@@ -368,11 +368,13 @@ export function clientPageNote(
 /**
  * A client's row for its open page. `seen` is what the page showed before: an environment that has
  * stopped answering since keeps its place there, because the client may still have access to it.
+ * An open pairing link still ends once its expiry passes on that environment's clock.
  */
 export function withUnansweredPlaces(
   row: AccessClientRow | undefined,
   seen: AccessClientRow | undefined,
   environments: ReadonlyArray<AccessEnvironment>,
+  nowMs: number,
 ): AccessClientRow | undefined {
   const unanswered = (seen?.places ?? []).flatMap((place): AccessPlace[] => {
     const environment = environments.find(
@@ -383,9 +385,17 @@ export function withUnansweredPlaces(
       : [];
   });
   const base = row ?? seen;
-  return base === undefined || (row === undefined && unanswered.length === 0)
-    ? undefined
-    : { ...base, places: [...(row?.places ?? []), ...unanswered] };
+  const places = [...(row?.places ?? []), ...unanswered];
+  if (base === undefined || (row === undefined && unanswered.length === 0)) return undefined;
+  if (
+    base.kind === "link" &&
+    base.link !== null &&
+    places[0] !== undefined &&
+    !(Date.parse(base.link.expiresAt) > serverNow(places[0].environment, nowMs))
+  ) {
+    return undefined;
+  }
+  return { ...base, places };
 }
 
 /** Changes when a client's page has other places to remember. */
@@ -667,6 +677,23 @@ const linkRowKey = (environmentId: EnvironmentId, linkId: string) =>
 /** Whether time runs down on the list, which then needs a clock that is right to the second. */
 export const hasOpenAccessLinks = (environments: ReadonlyArray<AccessEnvironment>) =>
   environments.some(({ lists }) => lists !== null && lists.pairingLinks.length > 0);
+
+/** Client-clock timestamps when listed pairing links expire. */
+export function accessLinkExpiries(
+  environments: ReadonlyArray<AccessEnvironment>,
+): ReadonlyArray<number> {
+  const deadlines: number[] = [];
+  for (const environment of accessColumns(environments)) {
+    const { lists } = environment;
+    if (lists === null) continue;
+    const offset = toServerClock(environment.environmentId, 0);
+    for (const link of lists.pairingLinks) {
+      const expiresAtMs = Date.parse(link.expiresAt);
+      if (Number.isFinite(expiresAtMs)) deadlines.push(expiresAtMs - offset);
+    }
+  }
+  return deadlines;
+}
 
 /** How long a link still works, in whole minutes, hours or days. */
 export function openLinkLeft(leftMs: number): string | Msg {
