@@ -25,6 +25,12 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
+import {
+  spokenStepLabel,
+  spokenTurnDetail,
+  type SpokenEntry,
+  type TurnDetail,
+} from "../state/turnDetailAnnouncement.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
@@ -3391,6 +3397,97 @@ function liveToolActivitySummary(
     commandlessCommandLabel(activity.workEntry, status, resolve) ??
     compactWorkEntryText(activity.detail ?? activity.summary)
   );
+}
+
+type SpokenFeedEntry =
+  | { readonly entry: Exclude<ThreadFeedEntry, ThreadFeedActivityGroup>; readonly activity: null }
+  | { readonly entry: ThreadFeedActivityGroup; readonly activity: ThreadFeedActivity };
+
+/** The latest turn's messages and steps in a feed from `buildThreadFeed`, for a screen reader. */
+export function threadFeedTurnDetail(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  options: {
+    readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
+    readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+    readonly knownTailId: string | null;
+    readonly windowsHost: boolean;
+  },
+  resolve: M = mSource,
+): TurnDetail {
+  const entries = feed.flatMap((entry): ReadonlyArray<SpokenFeedEntry> =>
+    entry.type === "activity-group"
+      ? entry.activities.map((activity) => ({ entry, activity }))
+      : [{ entry, activity: null }],
+  );
+  const read = ({ entry, activity }: SpokenFeedEntry): SpokenEntry => {
+    if (activity !== null) {
+      const work = activity.workEntry;
+      const base = { id: activity.id, runId: activity.runId, attemptId: activity.attemptId };
+      if (work.itemType === "notification") return { ...base, kind: "start" };
+      if (work.itemType === "compaction") {
+        const running = activity.lifecycleStatus === "inProgress";
+        return { ...base, kind: "compaction", label: running ? activity.summary : null };
+      }
+      // Notices, todo lists and checkpoints sit beside the turn's steps without being one.
+      if (work.tone !== "tool" && work.itemType !== "reasoning") return { ...base, kind: "aside" };
+      return {
+        ...base,
+        kind: "step",
+        label: () => {
+          if (work.itemType === "approval_request" || work.itemType === "user_input_request") {
+            return undefined;
+          }
+          // Reasoning text is never read out.
+          if (work.itemType === "reasoning") return resolve(msg("Thinking"));
+          const status = activity.lifecycleStatus;
+          if (status === "failed" || status === "declined" || status === "stopped") return null;
+          const label = liveToolActivitySummary(
+            activity,
+            true,
+            options.windowsHost,
+            resolve,
+          ).trim();
+          return label === "" ? null : spokenStepLabel(work, label, resolve);
+        },
+      };
+    }
+    if (entry.type !== "message") {
+      return { id: entry.id, runId: entry.runId, attemptId: null, kind: "output" };
+    }
+    const { message } = entry;
+    const steered =
+      message.inputIntent === "steer" || message.inputIntent === "promoted_queued_to_steer";
+    if (message.role === "user") {
+      return {
+        id: entry.id,
+        runId: null,
+        attemptId: null,
+        kind: steered ? "aside" : "start",
+      };
+    }
+    const item = message.projectedItem?.item;
+    const node = options.nodes?.find(({ id }) => id === item?.nodeId);
+    const attempt = options.attempts?.find(
+      ({ rootNodeId, runId }) =>
+        runId === item?.runId && (rootNodeId === item.nodeId || rootNodeId === node?.rootNodeId),
+    );
+    return {
+      id: entry.id,
+      runId: message.runId,
+      attemptId: attempt?.id ?? null,
+      kind: "message",
+      messageId: message.id,
+      text: message.text,
+      streaming: message.streaming,
+      attemptSuperseded: attempt?.status === "superseded",
+      completedBeforeSuperseded: () =>
+        item?.status === "completed" &&
+        item.completedAt !== null &&
+        attempt?.completedAt != null &&
+        DateTime.isLessThan(item.completedAt, attempt.completedAt),
+    };
+  };
+  return spokenTurnDetail(entries, read, options.knownTailId);
 }
 
 interface ThreadFeedBuild {

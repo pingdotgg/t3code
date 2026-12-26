@@ -60,6 +60,7 @@ describe("decodePreferences", () => {
       followUpBehavior: "queue",
       reviewDefaultSection: "latest-turn",
       composerEnterBehavior: "newline",
+      screenReaderAnnouncements: "everything",
       projectGroupingMode: "repository_path",
       sidebarThreadGroupTint: true,
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },

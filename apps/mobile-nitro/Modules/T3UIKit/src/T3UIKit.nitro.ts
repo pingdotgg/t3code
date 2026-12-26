@@ -290,6 +290,9 @@ export declare class T3UIKit extends HybridObject {
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
 
+  /** Has VoiceOver or TalkBack say `text` after what it is reading; silent while both are off. */
+  announce(text: string): void;
+
   /** Whether frame hitch recording is on; it persists across launches. */
   isHitchRecording(): boolean;
   /** Turns frame hitch recording on or off. On keeps the display at its top rate. */

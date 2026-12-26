@@ -1,6 +1,7 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
+import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,10 +12,12 @@ import {
   mobilePreferencesAtom,
   resizeImageAttachmentsFromPreferences,
   saveMobilePreferences,
+  screenReaderAnnouncementsAtom,
 } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 
@@ -35,12 +38,22 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   },
 ];
 
+const SCREEN_READER_OPTIONS: ReadonlyArray<{
+  readonly level: ScreenReaderAnnouncements;
+  readonly label: string;
+}> = [
+  { level: "status", label: msg("Status only") },
+  { level: "messages", label: msg("Status and messages") },
+  { level: "everything", label: msg("Everything") },
+];
+
 export function SettingsFollowUpRouteScreen() {
   const gt = useGT();
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const screenReaderAnnouncements = useAtomValue(screenReaderAnnouncementsAtom);
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const selectedBehavior = AsyncResult.isSuccess(preferencesResult)
     ? (preferencesResult.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
@@ -106,6 +119,31 @@ export function SettingsFollowUpRouteScreen() {
           disabled={!preferencesReady}
           onValueChange={(value) => {
             void savePreferences({ resizeImageAttachments: value });
+          }}
+        />
+      </SettingsSection>
+      <SettingsSection
+        title={gt`Screen reader`}
+        footer={gt`Status says when a turn starts, needs you, or ends. Everything also reads each step.`}
+      >
+        <SettingsSelectRow
+          label={gt`Announce`}
+          value={m(
+            SCREEN_READER_OPTIONS.find(({ level }) => level === screenReaderAnnouncements)?.label ??
+              "",
+          )}
+          actions={
+            preferencesReady
+              ? SCREEN_READER_OPTIONS.map(({ level, label }) => ({
+                  id: level,
+                  title: m(label),
+                  state: level === screenReaderAnnouncements ? "on" : "off",
+                }))
+              : []
+          }
+          onSelect={(id) => {
+            const option = SCREEN_READER_OPTIONS.find(({ level }) => level === id);
+            if (option) void savePreferences({ screenReaderAnnouncements: option.level });
           }}
         />
       </SettingsSection>

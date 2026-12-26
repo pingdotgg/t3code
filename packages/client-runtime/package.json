@@ -197,6 +197,7 @@
     "./state/terminal": "./src/state/terminal.ts",
     "./state/threads": "./src/state/threads.ts",
     "./state/thread-activity-announcement": "./src/state/threadActivityAnnouncement.ts",
+    "./state/turn-detail-announcement": "./src/state/turnDetailAnnouncement.ts",
     "./state/subagent-display": "./src/state/subagentDisplay.ts",
     "./state/subagentRuntime": "./src/state/subagentRuntime.ts",
     "./state/thread-sort": "./src/state/threadSort.ts",

@@ -4,6 +4,7 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { watchShownPage } from "./threadForkNavigation";
+import { threadActivityStatus } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { useForkFromRun } from "./useForkFromRun";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -270,6 +271,7 @@ import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { useTurnDetailAnnouncements } from "./useTurnDetailAnnouncements";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { threadOpens } from "../../state/threadOpens";
 import { reviewPrompt } from "../app-store/reviewPrompt";
@@ -345,6 +347,8 @@ export interface ThreadDetailScreenProps {
   readonly environmentId: EnvironmentId;
   readonly projectWorkspaceRoot: string | null;
   readonly threadCwd: string | null;
+  /** See isDetailBehindShell. */
+  readonly detailBehindShell?: boolean;
   readonly selectedThreadQueueCount: number;
   /** The provider's predicted next prompt, offered while the composer is empty. */
   readonly promptSuggestion?: string | null;
@@ -484,6 +488,11 @@ const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleT
       ((item.attachments?.length ?? 0) > 0 || item.text.trim().toLowerCase() !== "/compact"),
   );
 
+type SpokenTurn = Pick<
+  Parameters<typeof useTurnDetailAnnouncements>[0],
+  "threadKey" | "detailBehind" | "status"
+>;
+
 /**
  * Isolated sibling that owns `isolatedTimelineVisibleTurnItemsAtom` and `buildThreadFeed` so
  * tool updates stay inside the timeline instead of cascading through `ThreadDetailScreen`,
@@ -493,9 +502,10 @@ const selectHasCompactableMessage = (rows: ReadonlyArray<ThreadStructureVisibleT
 function ThreadTimelineFeed(
   props: Omit<ComponentProps<typeof ThreadFeed>, "feed"> & {
     readonly pendingCreationMessage: QueuedThreadMessage | null;
+    readonly spokenTurn: SpokenTurn;
   },
 ) {
-  const { pendingCreationMessage, ...feedProps } = props;
+  const { pendingCreationMessage, spokenTurn, ...feedProps } = props;
   const resolve = useMessages();
   const locale = useLocale();
   const timelineVisibleTurnItems = useTimelineVisibleTurnItems(feedProps.detailRef);
@@ -525,6 +535,13 @@ function ThreadTimelineFeed(
     cache: feedCache,
     resolve,
     locale,
+  });
+  useTurnDetailAnnouncements({
+    ...spokenTurn,
+    windowsHost: feedProps.windowsHost ?? false,
+    feed: baseFeed,
+    attempts: structure?.projection.attempts,
+    nodes: structure?.projection.nodes,
   });
   const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
     threadKey,
@@ -1957,6 +1974,16 @@ function ThreadDetailBody(
                     <ThreadTimelineFeed
                       {...feedProps}
                       pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      spokenTurn={{
+                        threadKey: isProviderSubagent ? null : selectedThreadKey,
+                        detailBehind: props.detailBehindShell === true,
+                        status: threadActivityStatus({
+                          approvalRequestId: props.activePendingApproval?.requestId ?? null,
+                          userInputRequestId: props.activePendingUserInput?.requestId ?? null,
+                          shellPendingUserInput: props.selectedThread.hasPendingUserInput === true,
+                          working: props.activeWorkStartedAt !== null || props.isCompacting,
+                        }),
+                      }}
                     />
                   )}
                 </McpServerIconsProvider>

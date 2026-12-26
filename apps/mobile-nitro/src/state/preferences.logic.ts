@@ -15,7 +15,11 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  ScreenReaderAnnouncements,
+  SidebarProjectGroupingMode,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -256,6 +260,8 @@ const Preferences = Schema.Struct({
   followUpBehavior: FollowUpBehavior,
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
+  /** What VoiceOver and TalkBack hear from the open thread. */
+  screenReaderAnnouncements: ScreenReaderAnnouncements,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
@@ -335,6 +341,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   followUpBehavior: "steer",
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
+  screenReaderAnnouncements: "status",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
@@ -483,6 +490,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ReviewDefaultSection,
       record.reviewDefaultSection,
       DEFAULT_PREFERENCES.reviewDefaultSection,
+    ),
+    screenReaderAnnouncements: fieldOr(
+      ScreenReaderAnnouncements,
+      record.screenReaderAnnouncements,
+      DEFAULT_PREFERENCES.screenReaderAnnouncements,
     ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,

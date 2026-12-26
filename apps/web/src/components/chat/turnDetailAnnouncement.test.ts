@@ -5,11 +5,12 @@ import { describe, expect, it } from "vite-plus/test";
 import type { TimelineEntry, WorkLogEntry } from "../../session-logic";
 import {
   nextTurnDetailAnnouncement,
-  turnDetail,
   type TurnDetailMemory,
   type TurnDetailSnapshot,
   type TurnMessage,
-} from "./turnDetailAnnouncement";
+} from "@t3tools/client-runtime/state/turn-detail-announcement";
+import { markdownPlainText } from "./timelineMinimapItems";
+import { turnDetail } from "./turnDetailAnnouncement";
 
 const run = RunId.make("run-1");
 const at = "2026-01-01T00:00:00.000Z";
@@ -144,7 +145,11 @@ function speak(level: ScreenReaderAnnouncements, frames: ReadonlyArray<Frame>) {
   let memory: TurnDetailMemory | null = null;
   const spoken: string[] = [];
   for (const next of frames) {
-    const result = nextTurnDetailAnnouncement(memory, { ...next, level, tailId: null });
+    const result = nextTurnDetailAnnouncement(
+      memory,
+      { ...next, level, tailId: null },
+      markdownPlainText,
+    );
     memory = result.memory;
     spoken.push(...result.messages);
     if (result.activity !== null) spoken.push(result.activity);

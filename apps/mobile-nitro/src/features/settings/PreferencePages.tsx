@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import type {
+  ScreenReaderAnnouncements,
+  SidebarProjectGroupingMode,
+} from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -14,8 +17,9 @@ import {
 } from "../../state/preferences.ts";
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow, ValueRow } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -202,6 +206,15 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   },
 ];
 
+const SCREEN_READER_OPTIONS: ReadonlyArray<{
+  readonly level: ScreenReaderAnnouncements;
+  readonly title: string;
+}> = [
+  { level: "status", title: msg("Status only") },
+  { level: "messages", title: msg("Status and messages") },
+  { level: "everything", title: msg("Everything") },
+];
+
 export function ChatScreen() {
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
@@ -248,6 +261,40 @@ export function ChatScreen() {
           value={preferences.resizeImageAttachments}
           disabled={!preferencesLoaded}
           onChange={(resizeImageAttachments) => void savePreferences({ resizeImageAttachments })}
+        />
+      </GroupedSection>
+      <GroupedSection
+        title={m(msg("Screen reader"))}
+        footer={m(
+          msg(
+            "Status says when a turn starts, needs you, or ends. Everything also reads each step.",
+          ),
+        )}
+      >
+        <ValueRow
+          label={m(msg("Announce"))}
+          value={m(
+            SCREEN_READER_OPTIONS.find(
+              ({ level }) => level === preferences.screenReaderAnnouncements,
+            )?.title ?? "",
+          )}
+          chevron="down"
+          disabled={!preferencesLoaded}
+          menu={
+            <MenuOverlay
+              accessibilityTitle={m(msg("Announce"))}
+              items={SCREEN_READER_OPTIONS.map(({ level, title }) => ({
+                id: level,
+                title: m(title),
+                group: "",
+                on: level === preferences.screenReaderAnnouncements,
+              }))}
+              onSelect={(id) => {
+                const option = SCREEN_READER_OPTIONS.find(({ level }) => level === id);
+                if (option) void savePreferences({ screenReaderAnnouncements: option.level });
+              }}
+            />
+          }
         />
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "settings section for haptic feedback" })`Feedback`)}>

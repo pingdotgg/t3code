@@ -36,6 +36,7 @@ import {
   backgroundWorkRefusedRunId,
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
+  deriveLatestThreadRun,
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
@@ -68,6 +69,12 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
+import {
+  announcedRun,
+  isDetailBehindShell,
+  threadActivityStatus,
+  type ThreadActivityStatus,
+} from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
@@ -170,6 +177,10 @@ import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
+import {
+  useThreadStatusAnnouncements,
+  useTurnDetailAnnouncements,
+} from "./useThreadAnnouncements.ts";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
@@ -1210,6 +1221,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           runlessWorkStartedAt: null,
           activeWorkStartedAt: null,
           providerSubagentStatus: null,
+          detailLatestRun: null,
         };
       }
       const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
@@ -1221,12 +1233,37 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         activeWorkStartedAt:
           resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
         providerSubagentStatus: deriveProviderSubagentStatus(projection),
+        detailLatestRun: deriveLatestThreadRun(projection),
       };
     },
     [providers],
   );
-  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt, providerSubagentStatus } =
-    useAtomValue(environmentThreadDetails.structureValueAtom(threadRef, selectActivity));
+  const {
+    latestRun,
+    runlessWorkStartedAt,
+    activeWorkStartedAt,
+    providerSubagentStatus,
+    detailLatestRun,
+  } = useAtomValue(environmentThreadDetails.structureValueAtom(threadRef, selectActivity));
+
+  const spokenThreadKey = isProviderSubagent ? null : scopedThreadKey(threadRef);
+  const working = activeWorkStartedAt !== null;
+  const detailBehind = isDetailBehindShell(detailLatestRun, shellRun);
+  const spokenActivity = {
+    approvalRequestId: approval?.requestId ?? null,
+    userInputRequestId: userInput?.requestId ?? null,
+    shellPendingUserInput: shell?.hasPendingUserInput === true,
+    working,
+  };
+  useThreadStatusAnnouncements({
+    ...spokenActivity,
+    threadKey: spokenThreadKey,
+    // A preview beside its host names its thread, so the two threads' statuses can't be confused.
+    subject: inspectorPreview?.onMaximize === undefined ? null : (shell?.title ?? null),
+    detailBehind,
+    shellRequestId: shell?.source.pendingRuntimeRequest?.id ?? null,
+    run: announcedRun(latestRun, projection?.runs ?? []),
+  });
 
   const providerSubagentProvider =
     isProviderSubagent && shell
@@ -1453,6 +1490,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           openAgents={openAgents}
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
+          spokenThreadKey={spokenThreadKey}
+          spokenStatus={threadActivityStatus(spokenActivity)}
+          detailBehind={detailBehind}
         />
         {inspectorPreview === undefined && serverBrowserEnabled ? (
           <ThreadBrowserFloat
@@ -1548,6 +1588,11 @@ interface ThreadTimelinePaneProps {
   readonly openAgents: () => void;
   readonly contentSidesLeft: number;
   readonly contentSidesRight: number;
+  /** Null when the thread is not read out. */
+  readonly spokenThreadKey: string | null;
+  readonly spokenStatus: ThreadActivityStatus;
+  /** See isDetailBehindShell. */
+  readonly detailBehind: boolean;
 }
 
 /**
@@ -1572,6 +1617,9 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     openAgents,
     contentSidesLeft,
     contentSidesRight,
+    spokenThreadKey,
+    spokenStatus,
+    detailBehind,
   } = props;
   const projection =
     useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ?? null;
@@ -1750,6 +1798,26 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     readonly windowsDrivePaths: boolean | undefined;
     readonly entries: ReadonlyMap<string, string>;
   } | null>(null);
+
+  const buildFeed = useCallback(
+    () =>
+      buildThreadFeed(items, {
+        ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
+        cache: feedCache,
+        resolve: m,
+        locale,
+      }),
+    [items, projection, feedCache, m, locale],
+  );
+  useTurnDetailAnnouncements({
+    threadKey: spokenThreadKey,
+    detailBehind,
+    status: spokenStatus,
+    buildFeed,
+    attempts: projection?.attempts,
+    nodes: projection?.nodes,
+    windowsHost,
+  });
 
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {

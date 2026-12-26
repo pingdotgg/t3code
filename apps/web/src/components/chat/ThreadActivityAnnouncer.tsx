@@ -12,32 +12,14 @@ import {
   type ThreadAnnouncementMemory,
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
+  asOneAnnouncement,
   nextTurnDetailAnnouncement,
   NO_TURN_DETAIL,
-  turnDetail,
+  spokenHoldMs,
   type TurnDetailMemory,
-} from "./turnDetailAnnouncement";
-
-// Long enough for a screen reader to finish a short label before the next one.
-const ACTIVITY_GAP_MS = 2_000;
-// A polite region queues what it can't say yet, so steps written while a
-// message is still being read would all be heard late. They wait this long.
-const MESSAGE_HOLD_MS_PER_CHARACTER = 50;
-const MESSAGE_HOLD_MAX_MS = 15_000;
-
-function holdAfter(text: string) {
-  return Math.min(
-    MESSAGE_HOLD_MAX_MS,
-    Math.max(ACTIVITY_GAP_MS, text.length * MESSAGE_HOLD_MS_PER_CHARACTER),
-  );
-}
-
-/** One write, since a second write to a region replaces the first before it is heard. */
-function asOneAnnouncement(texts: ReadonlyArray<string>) {
-  return texts
-    .map((text, index) => (index === texts.length - 1 || /[.!?:…]$/.test(text) ? text : `${text}.`))
-    .join(" ");
-}
+} from "@t3tools/client-runtime/state/turn-detail-announcement";
+import { markdownPlainText } from "./timelineMinimapItems";
+import { turnDetail } from "./turnDetailAnnouncement";
 
 /**
  * The open thread's polite live regions. Status has its own, so "Needs
@@ -131,6 +113,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
         level,
         status,
       },
+      markdownPlainText,
       m,
     );
     memoryRef.current = { threadKey, level, memory: turn.memory, detail: detail.memory };
@@ -146,10 +129,10 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
       const text = asOneAnnouncement(
         turn.announcement === null ? detail.messages : [...detail.messages, turn.announcement],
       );
-      write(text, holdAfter(text));
+      write(text, spokenHoldMs(text));
     } else if (turn.announcement !== null) {
       announce(turn.announcement);
-      step.quietUntil = Math.max(step.quietUntil, Date.now() + ACTIVITY_GAP_MS);
+      step.quietUntil = Math.max(step.quietUntil, Date.now() + spokenHoldMs());
     }
     // A waiting label is stale once its step is over or the level no longer reads steps.
     const label =
@@ -159,7 +142,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     if (label === null) return;
     const speakStep = () => {
       step.waiting = null;
-      write(label, ACTIVITY_GAP_MS);
+      write(label, spokenHoldMs());
     };
     const wait = step.quietUntil - Date.now();
     if (wait <= 0) {

@@ -38,6 +38,7 @@ import {
   deriveThreadFeedPresentation,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
+  threadFeedTurnDetail,
   type ThreadFeedCache,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
@@ -109,6 +110,31 @@ it("keeps an MCP app call's tool activity beside its app card", () => {
   );
   expect(activities).toHaveLength(1);
   expect(activities[0]?.getFullDetail()).toContain("@type:view");
+});
+
+it("reads the turn's finished message and running step out, not what came before the prompt", () => {
+  const running = { ...command(), status: "running", completedAt: null } as OrchestrationV2TurnItem;
+  const feed = buildThreadFeed([
+    projected(command(), 0),
+    projected(userMessage(), 1),
+    projected(assistantMessage(), 2),
+    projected(running, 3),
+  ]);
+  const detail = (rows: typeof feed) =>
+    threadFeedTurnDetail(rows, {
+      attempts: undefined,
+      nodes: undefined,
+      knownTailId: null,
+      windowsHost: false,
+    });
+  expect(detail(feed)).toMatchObject({
+    activity: expect.stringMatching(/^Running /),
+    messages: [{ finished: true }],
+  });
+  expect(detail(feed.slice(0, 2))).toMatchObject({
+    activity: null,
+    messages: [],
+  });
 });
 
 it("keeps historical plan detail accessible from its paged turn item", () => {

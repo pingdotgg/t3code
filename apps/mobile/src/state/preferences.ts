@@ -1,4 +1,5 @@
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ScreenReaderAnnouncements } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -130,6 +131,13 @@ export const usageLimitsShowUsedAtom = Atom.make((get): boolean | null => {
   const preferences = get(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(preferences) || preferences.waiting) return null;
   return preferences.value.usageLimitsShowUsed === true;
+});
+
+export const screenReaderAnnouncementsAtom = Atom.make((get): ScreenReaderAnnouncements => {
+  const preferences = get(mobilePreferencesAtom);
+  return (
+    (AsyncResult.isSuccess(preferences) && preferences.value.screenReaderAnnouncements) || "status"
+  );
 });
 
 export function resizeImageAttachmentsFromPreferences(
