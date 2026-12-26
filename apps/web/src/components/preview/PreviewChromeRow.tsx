@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Camera,
   ExternalLink,
+  LayoutDashboard,
   MousePointerClick,
   PictureInPicture2,
 } from "lucide-react";
@@ -38,6 +39,10 @@ interface Props {
   onStopLoading: () => void;
   onSubmit: (url: string) => void;
   onOpenInBrowser?: (() => void) | undefined;
+  onToggleCanvas?: (() => void) | undefined;
+  canvasActive?: boolean | undefined;
+  returningToCanvas?: boolean | undefined;
+  canvasPending?: boolean | undefined;
   onCapture?: ((record: boolean) => void) | undefined;
   captureDisabled?: boolean | undefined;
   recording?: boolean | undefined;
@@ -68,6 +73,10 @@ export function PreviewChromeRow({
   onStopLoading,
   onSubmit,
   onOpenInBrowser,
+  onToggleCanvas,
+  canvasActive,
+  returningToCanvas,
+  canvasPending,
   onCapture,
   captureDisabled,
   recording,
@@ -82,6 +91,7 @@ export function PreviewChromeRow({
   leadingActions,
 }: Props) {
   const gt = useGT();
+  const canvasLabel = canvasActive ? gt`Back to preview` : gt`Open in Canvas`;
   const [draft, setDraft] = useState(url);
   const [inputFocused, setInputFocused] = useState(false);
 
@@ -236,6 +246,7 @@ export function PreviewChromeRow({
                 aria-description={
                   pickDisabled && pickDisabledReason ? pickDisabledReason : undefined
                 }
+                disabled={canvasActive || canvasPending}
                 aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
                 aria-pressed={pickActive ? "true" : "false"}
                 type="button"
@@ -252,6 +263,26 @@ export function PreviewChromeRow({
             <MousePointerClick className={cn(pickActive && "text-primary")} />
           </SharedTooltipTrigger>
         ) : null}
+        {onToggleCanvas ? (
+          <SharedTooltipTrigger
+            label={canvasLabel}
+            render={
+              <Button
+                variant={canvasActive ? "secondary" : "ghost"}
+                size={returningToCanvas ? "xs" : "icon-xs"}
+                type="button"
+                aria-label={canvasLabel}
+                aria-pressed={Boolean(canvasActive)}
+                aria-busy={canvasPending}
+                disabled={canvasPending || pickActive || recording}
+                onClick={onToggleCanvas}
+              />
+            }
+          >
+            <LayoutDashboard className={cn(canvasActive && "text-primary")} />
+            {returningToCanvas ? gt`Canvas` : null}
+          </SharedTooltipTrigger>
+        ) : null}
         {onCapture ? (
           <SharedTooltipTrigger
             render={
@@ -262,7 +293,7 @@ export function PreviewChromeRow({
                 aria-label={recording ? gt`Stop recording` : gt`Capture screenshot`}
                 type="button"
                 className="relative"
-                disabled={captureDisabled}
+                disabled={canvasActive || canvasPending || captureDisabled}
               />
             }
             label={recording ? gt`Stop recording` : gt`Screenshot · Shift-click to record`}
@@ -289,7 +320,7 @@ export function PreviewChromeRow({
                 }
                 aria-pressed={pictureInPicture ? "true" : "false"}
                 type="button"
-                disabled={pictureInPictureDisabled}
+                disabled={canvasActive || canvasPending || pictureInPictureDisabled}
               />
             }
             label={pictureInPicture ? gt`Close floating preview` : gt`Float preview over chat`}

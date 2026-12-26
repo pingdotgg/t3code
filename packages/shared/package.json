@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./previewCanvas": "./src/previewCanvas.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",
@@ -64,6 +65,7 @@
     "./notebookOutput": "./src/notebookOutput.ts",
     "./toolOutput": "./src/toolOutput.ts",
     "./appLinks": "./src/appLinks.ts",
+    "./htmlMarkup": "./src/htmlMarkup.ts",
     "./htmlRender": "./src/htmlRender.ts",
     "./favicon": "./src/favicon.ts",
     "./Struct": "./src/Struct.ts",

@@ -1,3 +1,4 @@
+import type { CanvasFile } from "@t3tools/client-runtime/preview/canvas-files";
 import {
   previewStreamControlLabel,
   previewStreamHostSetupMessage,
@@ -13,7 +14,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
-import { copyText, t3Platform } from "../../platform/native.ts";
+import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
 import { usePreviewStreamAccess } from "../../state/preview.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -26,7 +27,7 @@ import {
   previewStreamDocument,
   previewStreamMessage,
   type PreviewStreamConfiguration,
-} from "./previewStreamDocument.ts";
+} from "@t3tools/client-runtime/preview/stream-document";
 import { previewPromptText } from "./previewPromptText.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
@@ -35,6 +36,9 @@ import { previewPromptText } from "./previewPromptText.ts";
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;
   readonly paste: () => void;
+  readonly addDesign: (boardId: string, file: CanvasFile) => void;
+  readonly session: string;
+  readonly openCanvas: (url: string) => void;
   readonly togglePictureInPicture: () => void;
 }
 
@@ -52,6 +56,8 @@ type StreamBridge = {
   readonly onControl?: (control: PreviewStreamControl | null) => void;
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
+  readonly onCanvasDesign?: (boardId: string) => void;
+  readonly onCanvasDraft?: (value: unknown) => void;
   readonly onStreamingChange?: (streaming: boolean) => void;
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
@@ -158,6 +164,31 @@ function AuthorizedPreviewStream(
     labels: {
       page: m(msg("Browser page")),
       pageInput: m(msg("Browser page input")),
+      backToPreview: m(msg("Back to preview")),
+      pinSnapshot: m(msg("Pin snapshot and return to preview")),
+      removeSnapshot: m(msg("Remove snapshot")),
+      agent: m(msg("Agent")),
+      designs: m(msg("Thread designs")),
+      move: m(msg("Move frame")),
+      reset: m(msg("Reset layout")),
+      play: m(msg("Play design")),
+      pause: m(msg("Stop playback")),
+      area: m(msg("Selected area")),
+      note: m(msg("My note")),
+      screenshot: m(msg("Screenshot")),
+      canvas: m(msg("Canvas")),
+      comment: m(msg("Comment")),
+      pick: m(msg("Tap an element or drag to select an area")),
+      change: m(msg("Change")),
+      question: m(msg("Question")),
+      kind: m(msg("Kind of comment")),
+      add: m(msg("Add to message")),
+      viewport: m(msg("Page viewport")),
+      original: m(msg("Original")),
+      full: m(msg("Full page")),
+      mobile: m(msg("Mobile")),
+      tablet: m(msg("Tablet")),
+      desktop: m(msg("Desktop")),
       pictureInPictureNotReady: m(msg("The page has not shown yet. Try again in a moment.")),
       pictureInPictureUnavailable: m(msg("Picture in picture is unavailable.")),
     },
@@ -271,16 +302,25 @@ function PreviewStreamDocumentView(
       handlers.current.onControl?.(null);
     };
   }, []);
+  const [session] = useState(randomUUID);
   const [source] = useState(() => ({
     html: previewStreamDocument(
       configuration,
       previewStreamScript,
       m(msg("Browser viewer stopped unexpectedly.")),
+      session,
     ),
   }));
   useImperativeHandle(ref, () => ({
+    session,
     command,
     paste,
+    addDesign: (boardId, file) =>
+      run.current?.(
+        `window.T3PreviewStream?.addDesign(${JSON.stringify(boardId)},${JSON.stringify(file)});`,
+      ),
+    openCanvas: (url) =>
+      run.current?.(`window.T3PreviewStream?.openCanvas(${JSON.stringify(url)});`),
     togglePictureInPicture: () => run.current?.("window.T3PreviewStream?.pictureInPicture();"),
   }));
   const processTerminated = () => {
@@ -341,10 +381,14 @@ function PreviewStreamDocumentView(
 
   const onMessage = (data: string) => {
     if (!active.current || failed.current) return;
-    const message = previewStreamMessage(data);
+    const message = previewStreamMessage(data, session);
     if (message === null) return;
     const current = handlers.current;
     switch (message.type) {
+      case "canvasDesign":
+        return current.onCanvasDesign?.(message.boardId);
+      case "canvasDraft":
+        return current.onCanvasDraft?.(message.value);
       case "control": {
         setControl(message);
         const previousDialog = dialogRef.current;
@@ -456,7 +500,7 @@ function PreviewStreamDocumentView(
       <View layout={{ flex: 1 }}>
         <WebView
           source={source}
-          allowedURLs={["about:blank"]}
+          allowedURLs={["about:blank", "about:srcdoc"]}
           layout={{ flex: 1 }}
           nested
           scrollEnabled={false}

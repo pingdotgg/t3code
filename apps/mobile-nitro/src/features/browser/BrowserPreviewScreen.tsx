@@ -1,3 +1,16 @@
+import { appAtomRegistry } from "../../state/registry.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  environmentProjects,
+} from "../../state/threads.ts";
+import { threadDesigns } from "@t3tools/client-runtime/preview/canvas-files";
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { randomUUID } from "../../platform/native.ts";
+import { addComposerDraftRecord, readComposerDraft } from "../../state/composerDrafts.ts";
+import { queueComposerDraft } from "../thread/Composer.tsx";
+import { mobileCanvasComment } from "@t3tools/client-runtime/preview/canvas-comments";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
@@ -13,7 +26,7 @@ import { environmentSession } from "../../state/server.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { alert, chooseOption } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
@@ -57,6 +70,44 @@ export function BrowserPreviewScreen(props?: {
   const [streaming, setStreaming] = useState(false);
   const [canControl, setCanControl] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
+  const chooseDesign = async (boardId: string) => {
+    const stream = streamRef.current;
+    if (!stream) return;
+    const files = threadDesigns(
+      { environmentId, threadId },
+      {
+        registry: appAtomRegistry,
+        projects: projectEnvironment,
+        details: environmentThreadDetails,
+        shells: environmentThreadShells,
+        catalog: environmentProjects,
+      },
+    );
+
+    const title = m(msg("Thread designs"));
+    if (!files.length) {
+      alert(title, m(msg("No HTML files in the loaded conversation.")));
+      return;
+    }
+    const index = await chooseOption(
+      title,
+      files.map((file) => ({ title: file.title, selected: false })),
+    );
+    const selected = files[index];
+    if (!selected || streamRef.current?.session !== stream.session) return;
+    const action = selected.canWrite
+      ? await chooseOption(selected.title, [
+          { title: m(msg("Compare")), selected: false },
+          { title: m(msg("Duplicate and compare")), selected: false },
+        ])
+      : 0;
+    if ((action !== 0 && action !== 1) || streamRef.current?.session !== stream.session) return;
+    const result = await selected.load(action === 1, m);
+    if (streamRef.current?.session !== stream.session) return;
+    if (typeof result === "string") alert(title, result);
+    else stream.addDesign(boardId, result);
+  };
+
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
   const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
   const pdfUri =
@@ -146,6 +197,14 @@ export function BrowserPreviewScreen(props?: {
                 environmentId={environmentId}
                 tab={tab}
                 streaming={streaming}
+                onCanvas={
+                  streaming &&
+                  (tab.navStatus._tag === "Success" || tab.navStatus._tag === "Idle") &&
+                  !pdfUri &&
+                  !pictureInPicture.active
+                    ? () => streamRef.current?.openCanvas(browserTabUrl(tab))
+                    : undefined
+                }
                 ink={ink}
                 scheme={scheme}
                 onOpenOnDevice={(url) =>
@@ -175,6 +234,26 @@ export function BrowserPreviewScreen(props?: {
             interactive
             background={theme.sheet}
             onPictureInPicture={onPictureInPicture}
+            onCanvasDesign={(boardId) => void chooseDesign(boardId)}
+            onCanvasDraft={(value) => {
+              const note = mobileCanvasComment(value, randomUUID());
+              if (!note) return;
+              const key = `${environmentId}:${threadId}`;
+              if (!addComposerDraftRecord(key, note.record)) {
+                alert(
+                  m(msg("Too many context items")),
+                  m(msg("Remove some context from the draft and try again.")),
+                );
+                return;
+              }
+              const draft = readComposerDraft(key).text;
+              queueComposerDraft(
+                { environmentId, threadId },
+                draft + leadingBoundary(draft, draft.length) + note.reference + " ",
+                "append",
+              );
+              onClose();
+            }}
             onStreamingChange={setStreaming}
             onControl={(control) => setCanControl(control?.controller === "you")}
           />

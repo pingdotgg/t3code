@@ -1,3 +1,5 @@
+import { uuidv4 } from "../../lib/uuid";
+import type { CanvasFile } from "@t3tools/client-runtime/preview/canvas-files";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -42,11 +44,14 @@ import {
   previewStreamDocument,
   previewStreamMessage,
   type PreviewStreamConfiguration,
-} from "./preview-stream-document";
+} from "@t3tools/client-runtime/preview/stream-document";
 
 export interface PreviewStreamRef {
   readonly command: (input: PreviewStreamInput) => void;
   readonly paste: () => void;
+  readonly addDesign: (boardId: string, file: CanvasFile) => void;
+  readonly session: string;
+  readonly openCanvas: (url: string) => void;
   readonly togglePictureInPicture: () => void;
 }
 
@@ -67,6 +72,8 @@ type NativeStreamBridge = {
   readonly onControl?: (control: PreviewStreamControl | null) => void;
   readonly onPictureInPicture?: (state: PreviewPictureInPictureState, detail?: string) => void;
   /** True while frames show, so commands reach the page. */
+  readonly onCanvasDesign?: (boardId: string) => void;
+  readonly onCanvasDraft?: (value: unknown) => void;
   readonly onStreamingChange?: (streaming: boolean) => void;
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
@@ -202,6 +209,31 @@ function AuthorizedPreviewStream({
     labels: {
       page: gt`Browser page`,
       pageInput: gt`Browser page input`,
+      backToPreview: gt`Back to preview`,
+      pinSnapshot: gt`Pin snapshot and return to preview`,
+      removeSnapshot: gt`Remove snapshot`,
+      agent: gt`Agent`,
+      designs: gt`Thread designs`,
+      move: gt`Move frame`,
+      reset: gt`Reset layout`,
+      play: gt`Play design`,
+      pause: gt`Stop playback`,
+      area: gt`Selected area`,
+      note: gt`My note`,
+      screenshot: gt`Screenshot`,
+      canvas: gt`Canvas`,
+      comment: gt`Comment`,
+      pick: gt`Tap an element or drag to select an area`,
+      change: gt`Change`,
+      question: gt`Question`,
+      kind: gt`Kind of comment`,
+      add: gt`Add to message`,
+      viewport: gt`Page viewport`,
+      original: gt`Original`,
+      full: gt`Full page`,
+      mobile: gt`Mobile`,
+      tablet: gt`Tablet`,
+      desktop: gt`Desktop`,
       pictureInPictureNotReady: gt`The page has not shown yet. Try again in a moment.`,
       pictureInPictureUnavailable: gt`Picture in picture is unavailable.`,
     },
@@ -251,6 +283,8 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
+  onCanvasDesign,
+  onCanvasDraft,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -351,17 +385,28 @@ function PreviewStreamDocumentView({
       streamEnded();
     };
   }, []);
+  const [session] = useState(uuidv4);
   const source = {
     html: previewStreamDocument(
       configuration,
       previewStreamScript,
       gt`Browser viewer stopped unexpectedly.`,
+      session,
     ),
     baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
   };
   useImperativeHandle(ref, () => ({
+    session,
     command,
     paste,
+    addDesign: (boardId, file) =>
+      webView.current?.injectJavaScript(
+        `window.T3PreviewStream?.addDesign(${JSON.stringify(boardId)},${JSON.stringify(file)}); true;`,
+      ),
+    openCanvas: (url) =>
+      webView.current?.injectJavaScript(
+        `window.T3PreviewStream?.openCanvas(${JSON.stringify(url)}); true;`,
+      ),
     togglePictureInPicture: () =>
       webView.current?.injectJavaScript("window.T3PreviewStream?.pictureInPicture(); true;"),
   }));
@@ -414,13 +459,19 @@ function PreviewStreamDocumentView({
           onContentProcessDidTerminate={processTerminated}
           onRenderProcessGone={processTerminated}
           onShouldStartLoadWithRequest={(request) =>
-            request.url === "about:blank" || request.url === source.baseUrl
+            request.url === "about:blank" ||
+            request.url === source.baseUrl ||
+            (!request.isTopFrame && request.url === "about:srcdoc")
           }
           onMessage={(event) => {
             if (!active.current || failed.current) return;
-            const message = previewStreamMessage(event.nativeEvent.data);
+            const message = previewStreamMessage(event.nativeEvent.data, session);
             if (message === null) return;
             switch (message.type) {
+              case "canvasDesign":
+                return onCanvasDesign?.(message.boardId);
+              case "canvasDraft":
+                return onCanvasDraft?.(message.value);
               case "control": {
                 setControl(message);
                 if (message.controller !== "you") setSelectMenu(null);

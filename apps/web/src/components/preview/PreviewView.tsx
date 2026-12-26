@@ -34,7 +34,7 @@ import {
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
@@ -84,6 +84,8 @@ import { isHiddenFromPanel } from "./agentOpenedPreviews";
 import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
+import type { CanvasNotebook } from "~/board/BoardView";
+import type { PreviewFrame } from "./PreviewCanvas";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
@@ -130,8 +132,23 @@ import {
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+
+const loadCanvas = () => import("./PreviewCanvas");
+const PreviewCanvas = lazy(loadCanvas);
+
+interface CanvasSession {
+  readonly tabId: string;
+  readonly pinned: ReadonlyArray<PreviewFrame>;
+  readonly notebook: CanvasNotebook;
+  readonly open: boolean;
+  readonly currentId: string | null;
+  readonly current: PreviewFrame | null;
+  readonly pending: boolean;
+  readonly url: string;
+}
 
 type SavedCaptureArtifact = Pick<
   DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
@@ -293,6 +310,71 @@ export function PreviewView({
   const showEmptyState = navStatus._tag === "Idle";
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
+  const view = useOwnerWindow();
+  const [canvas, setCanvas] = useState<CanvasSession | null>(null);
+  const canvasAvailable =
+    visible &&
+    runtimeTabId !== null &&
+    (showEmptyState ||
+      (navStatus._tag === "Success" &&
+        !loading &&
+        (isServerTab
+          ? !serverStreamPending && !previewPdfAssetUrl(url, environmentHttpBaseUrl)
+          : Boolean(previewBridge && desktopOverlay?.hasWebContents))));
+  // The tab identity includes the environment, thread and server epoch. Never carry pixels
+  // across a change of owner, even if a capture resolves after the switch.
+  if (canvas && canvas.tabId !== runtimeTabId) setCanvas(null);
+  else if (canvas?.pending && (!canvasAvailable || canvas.url !== url)) {
+    setCanvas({ ...canvas, current: null, open: false, pending: false });
+  }
+  const canvasOpen = Boolean(canvas?.open);
+  const closeCanvas = () => {
+    setCanvas((session) =>
+      session ? { ...session, current: null, open: false, pending: false } : null,
+    );
+  };
+  const captureFailed = useStableCallback((request: CanvasSession) => {
+    if (canvas !== request) return;
+    setCanvas({ ...request, pending: false });
+    toastManager.add({ type: "error", title: gt`Unable to capture screenshot` });
+  });
+  const toggleCanvas = () => {
+    if (canvasOpen) return closeCanvas();
+    if (!canvasAvailable || canvas?.pending) return;
+    const request: CanvasSession = {
+      tabId: runtimeTabId,
+      pinned: canvas?.pinned ?? [],
+      notebook: canvas?.notebook ?? { labels: new Map(), comments: new Map(), replies: new Map() },
+      open: showEmptyState,
+      currentId: canvas?.url === url ? canvas.currentId : null,
+      current: null,
+      pending: !showEmptyState,
+      url,
+    };
+    setCanvas(request);
+    setFind(null);
+    if (showEmptyState) return;
+    const stream = serverSurfaceRef.current;
+    const source = isServerTab ? stream : runtimeTabId;
+    void loadCanvas()
+      .then(({ captureFrame }) => captureFrame(source, url, navStatus.title, view.document))
+      .then(
+        (current) => {
+          setCanvas((session) =>
+            session === request
+              ? {
+                  ...request,
+                  current: { ...current, id: request.currentId ?? current.id },
+                  currentId: request.currentId ?? current.id,
+                  open: true,
+                  pending: false,
+                }
+              : session,
+          );
+        },
+        () => captureFailed(request),
+      );
+  };
   const controller = desktopOverlay?.controller ?? "none";
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
   const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
@@ -964,9 +1046,9 @@ export function PreviewView({
   }, [runtimeTabId]);
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
-  const view = useOwnerWindow();
   const onPreviewAction = useEffectEvent(
     (action: Parameters<Parameters<typeof subscribePreviewAction>[0]>[0]) => {
+      if (canvasOpen && action !== "toggle-panel") closeCanvas();
       switch (action) {
         case "refresh":
           handleRefresh();
@@ -1068,12 +1150,28 @@ export function PreviewView({
         refreshDisabled={refreshDisabled || serverInputDisabled}
         inputDisabled={serverInputDisabled}
         urlInputRef={urlInputRef}
-        onBack={handleBack}
-        onForward={handleForward}
-        onRefresh={handleRefresh}
+        onBack={() => {
+          closeCanvas();
+          handleBack();
+        }}
+        onForward={() => {
+          closeCanvas();
+          handleForward();
+        }}
+        onRefresh={() => {
+          closeCanvas();
+          handleRefresh();
+        }}
         onStopLoading={handleStopLoading}
-        onSubmit={(next) => void handleSubmitUrl(next)}
+        onSubmit={(next) => {
+          closeCanvas();
+          void handleSubmitUrl(next);
+        }}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
+        onToggleCanvas={canvasOpen || canvasAvailable ? toggleCanvas : undefined}
+        canvasActive={canvasOpen}
+        returningToCanvas={Boolean(canvas && !canvasOpen)}
+        canvasPending={canvas?.pending}
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
         captureDisabled={!desktopOverlay || isUnreachable}
         recording={recordingRuntimeTabId !== null}
@@ -1143,7 +1241,7 @@ export function PreviewView({
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {runtimeTabId && snapshot && isServerTab ? (
           <>
-            {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
+            {viewport._tag !== "fill" && !canvasOpen && !showEmptyState && !isUnreachable ? (
               <div className="absolute inset-x-0 top-0 z-10">
                 <BrowserDeviceToolbar
                   setting={viewport}
@@ -1161,9 +1259,11 @@ export function PreviewView({
             ) : null}
             <div
               ref={serverSurfaceBoxRef}
+              inert={canvasOpen}
               className={cn(
                 "absolute inset-x-0 bottom-0",
                 (showEmptyState || isUnreachable) && "invisible",
+                canvasOpen && "opacity-0",
               )}
               style={{ top: viewport._tag !== "fill" ? BROWSER_DEVICE_TOOLBAR_HEIGHT : 0 }}
             >
@@ -1178,7 +1278,7 @@ export function PreviewView({
                     ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
                     : null
                 }
-                visible={visible}
+                visible={visible && !canvasOpen}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>
@@ -1195,10 +1295,10 @@ export function PreviewView({
             <BrowserSurfaceSlot
               key={runtimeTabId}
               tabId={runtimeTabId}
-              visible={visible && !isUnreachable}
+              visible={visible && !canvasOpen && !isUnreachable}
               className="absolute inset-0 h-full w-full"
             >
-              {pageOverlays}
+              {canvasOpen ? null : pageOverlays}
             </BrowserSurfaceSlot>
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">
@@ -1208,7 +1308,40 @@ export function PreviewView({
             </div>
           )
         ) : null}
-        {showEmptyState ? (
+        {canvas?.open ? (
+          <Suspense fallback={null}>
+            <PreviewCanvas
+              current={canvas.current}
+              onOpenPreview={closeCanvas}
+              notebook={canvas.notebook}
+              pinned={canvas.pinned}
+              threadRef={threadRef}
+              onPin={() =>
+                setCanvas({
+                  ...canvas,
+                  pinned: canvas.current ? [...canvas.pinned, canvas.current] : canvas.pinned,
+                  current: null,
+                  currentId: null,
+                  open: false,
+                })
+              }
+              onRemove={(ids) =>
+                setCanvas({
+                  ...canvas,
+                  pinned: canvas.pinned.filter((frame) => !ids.has(frame.id)),
+                  currentId:
+                    canvas.currentId && ids.has(canvas.currentId) ? null : canvas.currentId,
+                  current: canvas.current && ids.has(canvas.current.id) ? null : canvas.current,
+                })
+              }
+              onSend={(annotation) => {
+                if (canSendAnnotation) onSendAnnotation?.(annotation, null);
+                else addPreviewAnnotation(threadRef, annotation);
+              }}
+            />
+          </Suspense>
+        ) : null}
+        {showEmptyState && !canvasOpen ? (
           <PreviewEmptyState
             threadRef={threadRef}
             environmentId={threadRef.environmentId}
@@ -1218,7 +1351,7 @@ export function PreviewView({
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
           />
         ) : null}
-        {snapshot && desktopOverlay ? (
+        {snapshot && desktopOverlay && !canvasOpen ? (
           <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
         ) : null}
         {desktopSlotShown ? null : pageOverlays}

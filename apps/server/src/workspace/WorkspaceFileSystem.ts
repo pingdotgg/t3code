@@ -147,6 +147,19 @@ export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileC
   }
 }
 
+export class WorkspaceFileExistsError extends Schema.TaggedError<WorkspaceFileExistsError>()(
+  "WorkspaceFileExistsError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Workspace file '${this.relativePath}' in '${this.workspaceRoot}' already exists.`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -175,6 +188,7 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
       | WorkspaceFileChangedError
+      | WorkspaceFileExistsError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
@@ -753,6 +767,13 @@ export const make = Effect.gen(function* () {
     replacesFile: boolean,
   ) {
     const realTargetPath = target.realTargetPath;
+    const exists = () =>
+      new WorkspaceFileExistsError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+      });
+    if (input.createOnly && replacesFile) return yield* exists();
     const base64 = input.encoding === "base64";
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
@@ -763,7 +784,7 @@ export const make = Effect.gen(function* () {
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
     let compared: ProjectReadFileResult | null = null;
-    if (input.ifRevisions !== undefined) {
+    if (!input.createOnly && input.ifRevisions !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
       const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
       compared = yield* readTarget(
@@ -799,20 +820,23 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* Effect.tryPromise({
-      try: () =>
-        base64
-          ? // `compared` holds base64 text here, not what is in the file.
-            replaceContents(realTargetPath, decodeBase64(input.contents), null)
-          : replaceContents(realTargetPath, contents, compared),
+      try: () => {
+        const data = base64 ? decodeBase64(input.contents) : contents;
+        // A file created after the existence check must never be overwritten.
+        if (input.createOnly) return NodeFSP.writeFile(realTargetPath, data, { flag: "wx" });
+        return replaceContents(realTargetPath, data, base64 ? null : compared);
+      },
       catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
+        input.createOnly && (cause as NodeJS.ErrnoException)?.code === "EEXIST"
+          ? exists()
+          : new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: realTargetPath,
+              operation: "write-file",
+              cause,
+            }),
       // An interrupted write goes on in the OS, so the lock is kept until it is done.
     }).pipe(Effect.uninterruptible);
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and

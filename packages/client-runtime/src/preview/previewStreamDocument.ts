@@ -15,6 +15,31 @@ export interface PreviewStreamConfiguration {
   readonly background: string;
   /** Translated in React Native: the WebView cannot load the catalogs. */
   readonly labels: {
+    readonly backToPreview: string;
+    readonly pinSnapshot: string;
+    readonly removeSnapshot: string;
+    readonly agent: string;
+    readonly designs: string;
+    readonly note: string;
+    readonly move: string;
+    readonly reset: string;
+    readonly play: string;
+    readonly pause: string;
+    readonly area: string;
+    readonly screenshot: string;
+    readonly canvas: string;
+    readonly comment: string;
+    readonly pick: string;
+    readonly change: string;
+    readonly question: string;
+    readonly kind: string;
+    readonly add: string;
+    readonly viewport: string;
+    readonly original: string;
+    readonly full: string;
+    readonly mobile: string;
+    readonly tablet: string;
+    readonly desktop: string;
     readonly page: string;
     readonly pageInput: string;
     readonly pictureInPictureNotReady: string;
@@ -23,6 +48,8 @@ export interface PreviewStreamConfiguration {
 }
 
 export type PreviewStreamMessage =
+  | { readonly type: "canvasDesign"; readonly boardId: string }
+  | { readonly type: "canvasDraft"; readonly value: unknown }
   | ({ readonly type: "control" } & PreviewStreamControl)
   | {
       readonly type: "status";
@@ -50,11 +77,13 @@ export function previewStreamDocument(
   configuration: string,
   script: string,
   stoppedDetail: string,
+  session: string,
 ) {
   const safeConfiguration = configuration.replace(/</g, "\\u003c");
   const safeScript = script.replace(/<\/script/gi, "<\\/script");
   const safeStoppedDetail = JSON.stringify(stoppedDetail).replace(/</g, "\\u003c");
-  const failure = `window.ReactNativeWebView.postMessage(JSON.stringify({type:"status",status:"error",detail:${safeStoppedDetail}}));`;
+  const safeSession = JSON.stringify(session).replace(/</g, "\\u003c");
+  const failure = `window.ReactNativeWebView.postMessage(${safeSession}+JSON.stringify({type:"status",status:"error",detail:${safeStoppedDetail}}));`;
   // oxlint-disable-next-line t3code/no-untranslated-copy -- WebView document markup
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
@@ -85,12 +114,16 @@ export function previewStreamDocument(
     padding: 0; margin: -1px; border: 0; overflow: hidden;
     clip: rect(0, 0, 0, 0); white-space: nowrap; font-size: 16px;
   }
-</style></head><body><script>window.addEventListener("error",function(){${failure}});window.addEventListener("unhandledrejection",function(){${failure}});\n${safeScript}\ntry{T3PreviewStream.start(${safeConfiguration});}catch{${failure}}</script></body></html>`;
+</style></head><body><script>window.addEventListener("error",function(){${failure}});window.addEventListener("unhandledrejection",function(){${failure}});\n${safeScript}\ntry{T3PreviewStream.start(${safeConfiguration},${safeSession});}catch{${failure}}</script></body></html>`;
 }
 
-export function previewStreamMessage(data: string): PreviewStreamMessage | null {
+// A sandboxed project frame can see a platform WebView bridge on some devices.
+// Only the native owner and the top-level preview document know the session prefix.
+export function previewStreamMessage(data: string, session: string): PreviewStreamMessage | null {
+  if (!session || typeof data !== "string" || !data.startsWith(session)) return null;
   try {
-    return JSON.parse(data) as PreviewStreamMessage;
+    const value = JSON.parse(data.slice(session.length));
+    return typeof value?.type === "string" ? (value as PreviewStreamMessage) : null;
   } catch {
     return null;
   }

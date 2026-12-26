@@ -56,12 +56,14 @@ export function BrowserTabMenu({
   environmentId,
   tab,
   streaming,
+  onCanvas,
   onPaste,
   onReleaseControl,
 }: {
   readonly environmentId: EnvironmentId;
   readonly tab: PreviewSessionSnapshot;
   readonly streaming: boolean;
+  readonly onCanvas?: (() => void) | undefined;
   readonly onPaste?: () => void;
   readonly onReleaseControl?: () => void;
 }) {
@@ -101,6 +103,9 @@ export function BrowserTabMenu({
     : [];
   const actions: MenuAction[] = [
     ...openOnDevice,
+    ...(onCanvas
+      ? [{ id: "canvas", title: gt`Open in Canvas`, image: "rectangle.split.2x1" }]
+      : []),
     ...(onPaste
       ? [{ id: "paste", title: gt({ context: "verb" })`Paste`, image: "doc.on.clipboard" }]
       : []),
@@ -167,6 +172,7 @@ export function BrowserTabMenu({
     if (id === "open-on-device" && deviceUrl) {
       return openLocalPreview({ environmentId, threadId: tab.threadId }, deviceUrl);
     }
+    if (id === "canvas") return onCanvas?.();
     if (id === "paste") return onPaste?.();
     if (id === "release-control") return onReleaseControl?.();
     if (id === "hard-reload") return void run({ hardReload: true });

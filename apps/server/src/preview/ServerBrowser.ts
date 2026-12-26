@@ -3,6 +3,7 @@
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CANVAS_SNAPSHOT_SCRIPT, CANVAS_SNAPSHOT_LIMIT } from "@t3tools/shared/previewCanvas";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -260,6 +261,11 @@ export type ServerBrowserViewerOutput =
         readonly defaultValue: string;
         readonly authChallengeId?: string;
       } | null;
+    }
+  | {
+      readonly _tag: "canvasSnapshot";
+      readonly id: string;
+      readonly text: string | null;
     }
   | {
       readonly _tag: "probe";
@@ -3837,6 +3843,24 @@ const make = Effect.gen(function* () {
         releaseSelectHandle(viewer, session, offer.objectId);
         return;
       }
+      case "canvasSnapshot": {
+        const { id } = message;
+        if (typeof id !== "string" || id.length > 64) return;
+        const result = await session
+          .send("Runtime.evaluate", {
+            expression: CANVAS_SNAPSHOT_SCRIPT,
+            returnByValue: true,
+            timeout: 1500,
+          })
+          .catch(() => null);
+        const text = result?.result.value;
+        viewer.push({
+          _tag: "canvasSnapshot",
+          id,
+          text: typeof text === "string" && text.length <= CANVAS_SNAPSHOT_LIMIT ? text : null,
+        });
+        return;
+      }
       case "probe": {
         const x = num(message.x);
         const y = num(message.y);
@@ -4048,6 +4072,7 @@ const make = Effect.gen(function* () {
             "fileChooser",
             "selectMenu",
             "selectMenuClosed",
+            "canvasSnapshot",
           ].includes(next._tag)
         ) {
           const dropped = runSyncExit(Queue.clear(output));

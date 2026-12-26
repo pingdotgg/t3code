@@ -5165,6 +5165,13 @@ export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): vo
   composerDebouncedStorage.flush();
 }
 
+export function useComposerPreviewAnnotations(threadRef: ComposerThreadTarget) {
+  return useComposerDraftStore(
+    (state) =>
+      getComposerDraftState(state, threadRef)?.previewAnnotations ?? EMPTY_PREVIEW_ANNOTATIONS,
+  );
+}
+
 export function useComposerThreadDraft(threadRef: ComposerThreadTarget): ComposerThreadDraftState {
   return useComposerDraftStore((state) => {
     return getComposerDraftState(state, threadRef) ?? EMPTY_THREAD_DRAFT;

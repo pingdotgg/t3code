@@ -1,3 +1,5 @@
+import type { CanvasFile } from "@t3tools/client-runtime/preview/canvas-files";
+import { createPreviewCanvas } from "./previewCanvas.browser";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -9,7 +11,10 @@ import {
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 
-import type { PreviewStreamConfiguration, PreviewStreamMessage } from "./preview-stream-document";
+import type {
+  PreviewStreamConfiguration,
+  PreviewStreamMessage,
+} from "@t3tools/client-runtime/preview/stream-document";
 
 declare global {
   interface Window {
@@ -44,6 +49,8 @@ const AGENT_CURSOR_SVG =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
 
 interface Viewer {
+  readonly addDesign: (boardId: string, file: CanvasFile) => void;
+  readonly openCanvas: (url: string) => void;
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
   readonly togglePictureInPicture: () => void;
@@ -60,15 +67,23 @@ export function command(input: PreviewStreamInput) {
   activeViewer?.command(input);
 }
 
+export function addDesign(boardId: string, file: CanvasFile) {
+  activeViewer?.addDesign(boardId, file);
+}
+
+export function openCanvas(url: string) {
+  activeViewer?.openCanvas(url);
+}
+
 export function pictureInPicture() {
   activeViewer?.togglePictureInPicture();
 }
 
-export function start(configuration: PreviewStreamConfiguration) {
+export function start(configuration: PreviewStreamConfiguration, session: string) {
   stop();
   const post = (message: PreviewStreamMessage) => {
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- The native WebView bridge takes one string.
-    window.ReactNativeWebView.postMessage(JSON.stringify(message));
+    window.ReactNativeWebView.postMessage(session + JSON.stringify(message));
   };
   const { interactive } = configuration;
   document.body.style.background = configuration.background;
@@ -156,7 +171,21 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.blur();
   };
 
+  const board = createPreviewCanvas({
+    labels: configuration.labels,
+    canvas,
+    request: (id) => send({ type: "canvasSnapshot", id }),
+    pause: (paused) => {
+      if (paused) clearInput();
+      if (!stopped) client?.setPaused(paused);
+      input.disabled = paused || !interactive || control?.controller !== "you";
+    },
+    chooseDesign: (boardId) => post({ type: "canvasDesign", boardId }),
+    draft: (value) => post({ type: "canvasDraft", value }),
+  });
+
   const connect = () => {
+    board.close();
     if (client) reportStatus("connecting");
     client?.stop();
     control = null;
@@ -172,6 +201,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         interactive,
       },
       {
+        onCanvasSnapshot: board.finish,
         onFrame: (jpeg) => painter.paint(jpeg),
         onPointer: showAgentCursor,
         onClipboard: (text) => post({ type: "clipboard", text }),
@@ -213,13 +243,14 @@ export function start(configuration: PreviewStreamConfiguration) {
           if (nextControl.controller === "you") agentCursor.style.opacity = "0";
           if (nextControl.controller !== "you") clearInput();
           else {
-            input.disabled = !interactive;
+            input.disabled = !interactive || board.active;
             if (interactive && size && previous?.controller !== "you")
               next.send({ type: "resize", ...size });
           }
         },
         onConnectedChange: (connected) => {
           if (!connected) {
+            board.close();
             control = null;
             clearInput();
             if (streaming) reportStatus("connecting");
@@ -694,8 +725,13 @@ export function start(configuration: PreviewStreamConfiguration) {
   };
 
   activeViewer = {
+    addDesign: board.addDesign,
+    openCanvas: (url) => {
+      if (streaming && interactive && !stopped && !pictureInPictureActive()) board.open(url);
+    },
     stop: () => {
       stopped = true;
+      board.stop();
       observer.disconnect();
       window.removeEventListener("blur", onBlur);
       visualViewport?.removeEventListener("resize", followVisualViewport);
@@ -711,6 +747,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       if (video) video.srcObject = null;
     },
     command: (message) => {
+      board.close();
       probe = null;
       send(message);
     },

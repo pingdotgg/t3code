@@ -6,6 +6,7 @@ import type {
   PreviewStreamEvents,
   PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -35,7 +36,7 @@ vi.mock(import("~/state/previewStream"), async (original) => ({
   usePreviewStreamAccess: () => mocks.access as never,
 }));
 
-import { ServerBrowserSurface } from "./ServerBrowserSurface";
+import { type ServerBrowserHandle, ServerBrowserSurface } from "./ServerBrowserSurface";
 
 function setup() {
   mocks.sent.length = 0;
@@ -145,6 +146,40 @@ describe("ServerBrowserSurface page copies without the async clipboard", () => {
 });
 
 describe("ServerBrowserSurface frames", () => {
+  it("waits for control before capturing a page on a reconnect", async () => {
+    setup();
+    const surface = createRef<ServerBrowserHandle>();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 400px; height: 300px; display: flex;";
+    await using _screen = await render(
+      <ServerBrowserSurface
+        ref={surface}
+        environmentId={EnvironmentId.make("environment-frames")}
+        threadId="thread-frames"
+        tabId="tab-frames"
+        visible
+        followSize={false}
+        className="flex-1"
+      />,
+      { container },
+    );
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    const snapshot = surface.current!.snapshot();
+    expect(mocks.sent).toHaveLength(0);
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null }),
+    );
+    const request = mocks.sent.find((input) => input.type === "canvasSnapshot");
+    expect(request).toBeDefined();
+    handlers.onCanvasSnapshot?.(request!.id, "page");
+    await expect(snapshot).resolves.toBe("page");
+    const interrupted = surface.current!.snapshot();
+    await act(() => handlers.onConnectedChange?.(false));
+    await expect(interrupted).resolves.toBeNull();
+    expect(surface.current!.canvas()).toBeNull();
+  });
+
   it("reports a connected stream that never delivers a frame until one arrives", async () => {
     setup();
     const onNoFrames = vi.fn();
