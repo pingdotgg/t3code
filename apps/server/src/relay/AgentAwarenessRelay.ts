@@ -53,10 +53,13 @@ import {
 } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
+import { limitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 
 export class AgentAwarenessRelay extends Context.Service<
   AgentAwarenessRelay,
@@ -336,16 +339,22 @@ interface SubagentWait extends SubagentRequestAwareness {
 const waitingUser = (thread: AgentAwarenessThread | null) =>
   thread !== null && thread.archivedAt === null ? subagentUserWait(thread) : null;
 
-const hasSideChatResult = (environmentId: EnvironmentId, thread: AgentAwarenessThread) =>
-  thread.lineage.sideChat === true &&
-  thread.archivedAt === null &&
-  projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread }) !== null;
+const hasSideChatResult = (
+  environmentId: EnvironmentId,
+  thread: AgentAwarenessThread,
+  limitHandled: boolean,
+) => {
+  if (thread.lineage.sideChat !== true || thread.archivedAt !== null) return false;
+  const state = projectThreadAwarenessV2({ environmentId, project: { title: "" }, thread });
+  return state !== null && !(limitHandled && state.phase === "failed");
+};
 
 function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
   readonly pendingSubagentRequest: SubagentWait | null;
+  readonly limitHandled: boolean;
 }): {
   readonly projectId: string | null;
   readonly state: RelayAgentActivityState | null;
@@ -389,9 +398,11 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
-      ? null
-      : sanitizeRelayAgentActivityState(state),
+    state:
+      (state?.phase === "completed" && snoozedAtRunEnd(input.thread.value)) ||
+      (state?.phase === "failed" && input.limitHandled)
+        ? null
+        : sanitizeRelayAgentActivityState(state),
     subagentWait,
     waitRequestId:
       subagentWait?.requestId ??
@@ -401,11 +412,8 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
 }
 
 // Checked at completion time, so a completion processed after the wake stays silent too.
-function snoozedCompletion(
-  thread: AgentAwarenessThread,
-  state: { readonly phase: string } | null,
-): boolean {
-  if (state?.phase !== "completed" || thread.latestRunCompletedAt == null) return false;
+function snoozedAtRunEnd(thread: AgentAwarenessThread): boolean {
+  if (thread.latestRunCompletedAt == null) return false;
   const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
   if (thread.snoozedAt != null && completedAt < DateTime.toEpochMillis(thread.snoozedAt)) {
     return false;
@@ -456,12 +464,19 @@ export interface AgentAwarenessSource {
     "getAgentAwarenessSnapshot" | "streamReactorEvents"
   >;
   readonly projects: Pick<ProjectService.ProjectService["Service"], "getById" | "snapshot">;
+  readonly projections: Pick<
+    ProjectionStore.ProjectionStoreV2["Service"],
+    "getLimitRecoveryCandidates"
+  >;
+  readonly settings: Pick<ServerSettings.ServerSettingsService["Service"], "getSettings">;
 }
 
 /** @public */
 export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(function* ({
   threads,
   projects,
+  projections,
+  settings,
 }: AgentAwarenessSource) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -723,6 +738,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
+    const limitHandled = threadShell !== null && (yield* isUsageLimitHandled(threadShell));
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     const relayMayHoldRow =
       hasLivePublishedState(publishedStateByThread, threadId) || pendingRemovals.has(threadId);
@@ -731,7 +747,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       !isListedThreadLineage(threadShell.lineage) &&
       !relayMayHoldRow &&
       (!heldCompletions.has(threadId) || threadShell.activeRunId !== null) &&
-      !hasSideChatResult(environmentId, threadShell)
+      !hasSideChatResult(environmentId, threadShell, limitHandled)
     ) {
       // Subagents and unfinished side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       // A side chat that resumes during the hold drops the result the relay never saw.
@@ -751,6 +767,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
+      limitHandled,
     });
     const publishIdentity = agentAwarenessPublishIdentity(
       snapshot.state,
@@ -840,6 +857,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               thread: Option.some({ ...thread.value, settledOverride: null }),
               project,
               pendingSubagentRequest: null,
+              limitHandled,
             })
           : null;
       if (unsettled?.state?.phase === "completed") {
@@ -933,6 +951,43 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     threads
       .getAgentAwarenessSnapshot(threadId)
       .pipe(Effect.map((snapshot) => snapshot.threads[0] ?? null));
+
+  // The failure is published before UsageLimitRecoveryWorker's next sweep records the recovery, so
+  // an unrecorded one asks the worker's own rules. Untraced: it runs per event, almost always
+  // returning at the first check.
+  const isUsageLimitHandled = Effect.fnUntraced(
+    function* (thread: AgentAwarenessThread) {
+      if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit") return false;
+      const recovery = thread.limitRecovery;
+      const stopped = thread.latestRunStopRequested === true;
+      // A recovery the user cancelled stays recorded, so cancelling does not alert late.
+      if (recovery != null && recovery.runId === thread.latestRunId) {
+        return recovery.autoResume || recovery.snooze === true || !stopped;
+      }
+      if (snoozedAtRunEnd(thread)) return true;
+      if (stopped) return false;
+      const { autoResumeLimitedThreads, snoozeLimitedThreads } = yield* settings.getSettings;
+      const now = yield* DateTime.now;
+      const [candidate] = yield* projections.getLimitRecoveryCandidates({
+        threadId: thread.id,
+        now,
+        autoResume: autoResumeLimitedThreads,
+        snooze: snoozeLimitedThreads,
+      });
+      return (
+        candidate !== undefined &&
+        candidate.latestRunId === thread.latestRunId &&
+        limitRecoveryCommand(
+          candidate,
+          autoResumeLimitedThreads,
+          DateTime.toEpochMillis(now),
+          snoozeLimitedThreads,
+        ) !== null
+      );
+    },
+    // Unknown recovery alerts: a missed failure is worse than an extra push.
+    Effect.orElseSucceed(() => false),
+  );
 
   // The subagent helpers below are untraced: they run per event inside
   // publishThreadUnsafe, whose span already covers them.
@@ -1271,7 +1326,9 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 export const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
-  return yield* makeWithSource({ threads, projects });
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  return yield* makeWithSource({ threads, projects, projections, settings });
 });
 
 export const layer = Layer.effect(AgentAwarenessRelay, make);

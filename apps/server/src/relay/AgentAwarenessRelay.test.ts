@@ -19,6 +19,7 @@ import type {
 import type { Project } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -94,6 +95,19 @@ function shell(overrides: Partial<OrchestrationV2ThreadShell> = {}): Orchestrati
     ...overrides,
   };
 }
+
+const LIMITED_RUN_ID = RunId.make("run-limited");
+const LIMIT_RESET_AT = "2026-09-04T12:30:00.000Z";
+
+const usageLimitedShell = (overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
+  shell({
+    status: "failed",
+    latestRunId: LIMITED_RUN_ID,
+    latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:01.000Z"),
+    lastErrorClass: "usage_limit",
+    usageLimitResetAt: LIMIT_RESET_AT,
+    ...overrides,
+  });
 
 const CHILD_THREAD_ID = ThreadId.make("relay-child-thread");
 
@@ -172,6 +186,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
+    readonly settings?: Partial<ServerSettings>;
   } = {},
 ) {
   const layerPlatform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -276,7 +291,19 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getById: () => Ref.get(currentProject).pipe(Effect.asSome),
   };
   const layerSecrets = Layer.succeed(ServerSecretStore.ServerSecretStore, secrets);
-  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects }).pipe(
+  const relay = yield* AgentAwarenessRelay.makeWithSource({
+    threads,
+    projects,
+    projections: {
+      getLimitRecoveryCandidates: () =>
+        Ref.get(currentShell).pipe(
+          Effect.map((thread) =>
+            thread === null ? [] : [{ ...thread, latestRunModel: thread.modelSelection.model }],
+          ),
+        ),
+    },
+    settings: { getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, ...options.settings }) },
+  }).pipe(
     Effect.provide(
       Layer.mergeAll(
         EnvironmentKeys.layer,
@@ -1007,6 +1034,63 @@ describe("AgentAwarenessRelay", () => {
         phase: "completed",
         updatedAt: DateTime.formatIso(next),
       });
+    }),
+  );
+
+  it.effect("clears a usage-limited run without a failure alert when it will recover", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        settings: { autoResumeLimitedThreads: true, snoozeLimitedThreads: true },
+      });
+      const phases = () => publications.map((publication) => publication.state?.phase ?? null);
+      yield* relay.publishThread(THREAD_ID);
+
+      // Published before the recovery worker's next sweep records anything.
+      const limited = usageLimitedShell();
+      yield* Ref.set(currentShell, limited);
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(phases(), ["running"]);
+
+      const recovery = { runId: LIMITED_RUN_ID, resetAt: LIMIT_RESET_AT };
+      yield* Ref.set(currentShell, {
+        ...limited,
+        snoozedUntil: DateTime.makeUnsafe(LIMIT_RESET_AT),
+        snoozedAt: DateTime.makeUnsafe("2026-09-04T12:00:02.000Z"),
+        limitRecovery: { ...recovery, autoResume: true, snooze: true },
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(phases(), ["running", null]);
+
+      yield* Ref.set(currentShell, {
+        ...limited,
+        limitRecovery: { ...recovery, autoResume: false, snooze: false },
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(phases(), ["running", null]);
+    }),
+  );
+
+  it.effect.each([
+    { label: "recovery is off", autoResume: false, stopped: false },
+    { label: "the user stopped the run", autoResume: true, stopped: true },
+  ])("still alerts a usage-limited failure when $label", ({ autoResume, stopped }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)));
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        settings: { autoResumeLimitedThreads: autoResume, snoozeLimitedThreads: false },
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, usageLimitedShell({ latestRunStopRequested: stopped }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase),
+        ["running", "failed"],
+      );
     }),
   );
 });
