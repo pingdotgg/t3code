@@ -26,6 +26,10 @@ import * as ForgejoCli from "./ForgejoCli.ts";
 import * as ForgejoPullRequestProvider from "./ForgejoPullRequestProvider.ts";
 import * as ForgejoSourceControlProvider from "./ForgejoSourceControlProvider.ts";
 
+/** A mocked Forgejo CLI beside a host whose git and processes die if a test reaches them. */
+const mockForgejoCli = (service: Partial<ForgejoCli.ForgejoCli["Service"]>) =>
+  Layer.merge(Layer.mock(ForgejoCli.ForgejoCli)(service), TestSourceControlHost.layer());
+
 const onPath = (command: string) => `/usr/bin/${command}`;
 
 const processOutput = TestSourceControlHost.processOutput;
@@ -136,7 +140,7 @@ const requiredChecksLayer = (
   statuses = requiredChecksStatuses,
   pull: Readonly<Record<string, unknown>> = requiredChecksPullRequest,
 ) =>
-  Layer.mock(ForgejoCli.ForgejoCli)({
+  mockForgejoCli({
     api: (input) => {
       const [path, query] = input.path.split("?");
       const respond = (response: unknown) =>
@@ -230,7 +234,7 @@ const forgejoMergeProvider = (repository: Effect.Effect<string, ForgejoCli.Forge
   const writes: Array<ForgejoCli.ForgejoApiInput> = [];
   const provider = ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
-      Layer.mock(ForgejoCli.ForgejoCli)({
+      mockForgejoCli({
         api: (input) => {
           if (input.method !== undefined && input.method !== "GET") writes.push(input);
           return (input.path === "repos/reviewer/project" ? repository : Effect.succeed("")).pipe(
@@ -356,7 +360,7 @@ it.effect.each([
       }
     }).pipe(
       Effect.provide(
-        Layer.mock(ForgejoCli.ForgejoCli)({
+        mockForgejoCli({
           api: (input) => {
             requests.push(input.path);
             const [path, query] = input.path.split("?");
@@ -414,7 +418,7 @@ it.effect("asks Forgejo for one required label by id and the author by login", (
     assert.strictEqual(params.get("poster"), "maria");
   }).pipe(
     Effect.provide(
-      Layer.mock(ForgejoCli.ForgejoCli)({
+      mockForgejoCli({
         api: (input) => {
           paths.push(input.path);
           const response = input.path.startsWith("repos/maria/project/labels")
@@ -449,7 +453,7 @@ it.effect.each([{ query: undefined, count: 3 }])(
       });
     }).pipe(
       Effect.provide(
-        Layer.mock(ForgejoCli.ForgejoCli)({
+        mockForgejoCli({
           api: (input) => {
             paths.push(input.path);
             assert.strictEqual(input.path.split("?")[0], "repos/maria/project/assignees");
@@ -809,7 +813,7 @@ it.effect(
       assert.strictEqual(reactionReads, 502);
     }).pipe(
       Effect.provide(
-        Layer.mock(ForgejoCli.ForgejoCli)({
+        mockForgejoCli({
           api: (input) => {
             if (input.method) {
               writes.push(input);
@@ -846,7 +850,7 @@ it.effect("lists each Forgejo assignee once as a reviewer candidate", () => {
     assert.strictEqual(paths.filter((path) => path.includes("/assignees")).length, 1);
   }).pipe(
     Effect.provide(
-      Layer.mock(ForgejoCli.ForgejoCli)({
+      mockForgejoCli({
         api: (input) => {
           paths.push(input.path);
           const respond = (response: unknown) =>
@@ -1584,7 +1588,7 @@ it.effect(
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
-              Layer.mock(ForgejoCli.ForgejoCli)({
+              mockForgejoCli({
                 getAccount: (input) => {
                   assert.strictEqual(scenario, "authenticated");
                   assert.deepStrictEqual(input, {
