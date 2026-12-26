@@ -4461,6 +4461,47 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("runs a turn without an attached image OpenCode cannot decode", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-oc2-damaged-image-" });
+      const good = imgAttach("12345678", "good.png");
+      const damaged = imgAttach("abcdefab", "damaged.png");
+      for (const attachment of [good, damaged])
+        yield* fs.writeFileString(resolveAttachmentPath({ attachmentsDir, attachment })!, "data");
+      const prompts: Array<unknown> = [];
+      const { thread } = yield* openResumed(
+        [
+          ...req("session.prompt", "<any>", {
+            status: 400,
+            body: {
+              _tag: "InvalidRequestError",
+              message: "Image could not be decoded: damaged.png",
+              field: "files",
+            },
+          }),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ],
+        { attachmentsDir, onPrompt: (input) => prompts.push(input) },
+      );
+      const turn = yield* thread.startTurn("What is in these images?", {
+        attachments: [good, damaged],
+      });
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepInclude(prompts.at(-1), {
+        files: [
+          {
+            uri: NodeURL.pathToFileURL(resolveAttachmentPath({ attachmentsDir, attachment: good })!)
+              .href,
+            name: "good.png",
+          },
+        ],
+      });
+    }),
+  );
+
   it.effect.each([
     [false, "image", false],
     [true, "text", false],
