@@ -2357,6 +2357,55 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
   );
 
   it.effect(
+    "gives an instance with its own home the folder trust from the server's Claude home",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-trust-" });
+        const instanceHome = path.join(home, "claude-work");
+        const repo = path.join(home, "repo");
+        const cwd = path.join(repo, "packages", "app");
+        yield* fileSystem.makeDirectory(path.join(repo, ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(cwd, { recursive: true });
+        yield* fileSystem.makeDirectory(instanceHome);
+        const trust = (folder: string) =>
+          fileSystem.writeFileString(
+            path.join(home, ".claude.json"),
+            JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } }),
+          );
+        const openedTrust = (homePath: string) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const h = yield* makeClaudeHarness({
+                environment: { PATH: "/usr/bin" },
+                settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+                runtimePolicy: { cwd },
+              }).pipe(
+                Effect.provideService(HostProcess.HomeDirectory, home),
+                Effect.provideService(HostProcess.Platform, "linux"),
+                Effect.provideService(HostProcess.Environment, {}),
+              );
+              yield* h.startTurn("Run the tests.");
+              return h.claude.latestOptions()?.workspaceTrust;
+            }),
+          );
+
+        assert.isUndefined(yield* openedTrust(instanceHome));
+        // Claude Code does not count a folder above the repository.
+        yield* trust(home);
+        assert.isUndefined(yield* openedTrust(instanceHome));
+        yield* trust(repo);
+        assert.deepStrictEqual(yield* openedTrust(instanceHome), {
+          accepted: true,
+          directory: cwd,
+        });
+        // The default home's own trust reaches Claude Code without an attestation.
+        assert.isUndefined(yield* openedTrust(""));
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
     "defaults Claude in Chrome on only with the extension, browser access, and no opt-out",
     () =>
       Effect.gen(function* () {

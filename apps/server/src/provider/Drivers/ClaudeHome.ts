@@ -2,6 +2,7 @@ import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerIns
 import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -11,6 +12,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
@@ -154,6 +156,61 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
     if (path.dirname(directory) === directory) return cwd;
   }
 });
+
+const decodeClaudeGlobalConfigProjects = Schema.decodeUnknownOption(
+  fromLenientJson(
+    Schema.StructWithRest(
+      Schema.Struct({
+        projects: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+      }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+// Claude Code records folder trust per home, in <home>/.claude.json (~/.claude.json by default),
+// and an SDK session never shows its trust dialog. So an instance with its own home takes the
+// trust the user gave the folder in the server's home, keyed like Claude Code: cwd or its root.
+export const claudeServerHomeTrustsWorkspace = Effect.fn("claudeServerHomeTrustsWorkspace")(
+  function* (input: {
+    readonly cwd: string;
+    readonly serverEnvironment: NodeJS.ProcessEnv;
+    readonly serverHomeDirectory: string;
+    readonly serverPlatform: NodeJS.Platform;
+  }) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const configDir = input.serverEnvironment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+    // Claude Code resolves a relative CLAUDE_CONFIG_DIR against its cwd.
+    const configFile = path.join(
+      configDir.length > 0 ? path.resolve(input.cwd, configDir) : input.serverHomeDirectory,
+      ".claude.json",
+    );
+    const raw = yield* fileSystem
+      .readFileString(configFile)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (raw === undefined) return false;
+    const projects = decodeClaudeGlobalConfigProjects(raw).pipe(
+      Option.flatMap((config) => Option.fromUndefinedOr(config.projects)),
+    );
+    if (Option.isNone(projects)) return false;
+    const projectRoot = yield* claudeLocalSettingsDirectory(input.cwd);
+    return [input.cwd, projectRoot].some((folder) =>
+      // Claude Code writes Windows keys with forward slashes; elsewhere a backslash is a name character.
+      (input.serverPlatform === "win32" ? [folder, folder.replaceAll("\\", "/")] : [folder]).some(
+        (key) => {
+          const project = Object.hasOwn(projects.value, key) ? projects.value[key] : undefined;
+          return (
+            typeof project === "object" &&
+            project !== null &&
+            "hasTrustDialogAccepted" in project &&
+            project.hasTrustDialogAccepted === true
+          );
+        },
+      ),
+    );
+  },
+);
 
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
   function* (

@@ -252,6 +252,7 @@ import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import {
   claudeLocalSettingsDirectory,
+  claudeServerHomeTrustsWorkspace,
   claudeSignedOutMessage,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
@@ -3089,6 +3090,8 @@ export function makeClaudeQueryOptions(input: {
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
    */
   readonly claudeInChrome?: boolean;
+  /** The user trusted cwd in a Claude home other than this instance's. */
+  readonly workspaceTrusted?: boolean;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -3235,6 +3238,9 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(environment === undefined ? {} : { env: environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.workspaceTrusted === true && input.cwd !== null
+      ? { workspaceTrust: { accepted: true as const, directory: input.cwd } }
+      : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -17097,6 +17103,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
+            workspaceTrusted:
+              customHome &&
+              turnInput.runtimePolicy.cwd !== null &&
+              (yield* claudeServerHomeTrustsWorkspace({
+                cwd: turnInput.runtimePolicy.cwd,
+                serverEnvironment: hostEnvironment,
+                serverHomeDirectory: hostHome,
+                serverPlatform: hostPlatform,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              )),
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
