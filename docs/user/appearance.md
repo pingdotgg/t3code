@@ -28,6 +28,10 @@ Turn on **Render math** in **Settings → Chat** on web and desktop or **Setting
 
 Sidebars, the right panel, and the terminal drawer open immediately by default. Adjust **Settings → Appearance → Advanced → Panel animations** (0–400 ms) to enable transitions, unless OS reduced motion is enabled.
 
+## Dithering
+
+On web and desktop, charts, usage meters, loading images, and the Planet version of the Horizon theme are drawn in fine dots. Turn off **Settings → Appearance → Dithering** for smooth versions of all of them.
+
 ## Custom themes
 
 On web and desktop, choose **Add theme** in **Settings → Appearance** to create or import a theme. Open a theme’s menu to edit or export it as JSON. An imported VS Code theme also colors code with its syntax colors.

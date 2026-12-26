@@ -1,5 +1,7 @@
 import type { Instance } from "img-fx";
 
+import { getClientSettings } from "~/hooks/useSettings";
+
 type Engine = typeof import("img-fx");
 type Cover = ReturnType<typeof createCover>;
 
@@ -180,7 +182,12 @@ function createCover(host: HTMLElement) {
 /** Covers `element` once it has been on screen for `WAIT_MS`. */
 function coverAfterWait(element: HTMLElement, onCover: (cover: Cover) => void) {
   const view = element.ownerDocument.defaultView;
-  if (!view || view.matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {};
+  if (
+    !view ||
+    !getClientSettings().usageDither ||
+    view.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return () => {};
   let timer: number | undefined;
   const observer = new view.IntersectionObserver((entries) => {
     view.clearTimeout(timer);

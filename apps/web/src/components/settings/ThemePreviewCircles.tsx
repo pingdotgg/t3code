@@ -4,6 +4,7 @@ import {
   THEME_PREVIEW_RENDER_SPECS,
   type ThemePreviewColors,
 } from "@t3tools/shared/themePreview";
+import { useClientSettings } from "../../hooks/useSettings";
 import { HORIZON_PLANET_THEME } from "../../horizonTheme";
 import { cn } from "../../lib/utils";
 import {
@@ -112,7 +113,7 @@ function getThemePreviewStyle(colors: ThemePreviewColors, mode: ThemeAppearance)
   };
 }
 
-// The picture's dotted planet edge, sized in percent so it follows the circle.
+// The picture's planet edge, sized in percent so it follows the circle.
 const PLANET_EDGE_MASK =
   "radial-gradient(95% 80% at 50% 125%, transparent 72%, rgb(0 0 0 / 0.55) 88%, #000 97%, rgb(0 0 0 / 0.35) 108%, transparent 128%)";
 
@@ -133,6 +134,7 @@ export function ThemePreviewCircle({
   planet?: boolean | undefined;
   className?: string;
 }) {
+  const dither = useClientSettings((settings) => settings.usageDither);
   return (
     <span
       aria-hidden
@@ -154,8 +156,12 @@ export function ThemePreviewCircle({
         <span
           className="absolute inset-0"
           style={{
-            backgroundImage: `radial-gradient(circle, ${colors.accent} 0.7px, transparent 1px)`,
-            backgroundSize: "3px 3px",
+            ...(dither
+              ? {
+                  backgroundImage: `radial-gradient(circle, ${colors.accent} 0.7px, transparent 1px)`,
+                  backgroundSize: "3px 3px",
+                }
+              : { backgroundColor: colors.accent, opacity: 0.4 }),
             maskImage: PLANET_EDGE_MASK,
           }}
         />

@@ -3137,6 +3137,9 @@ code {
     --media-still-cells: url("./assets/media-still.svg?inline");
   }
 }
+:root[data-dither="off"] .media-still {
+  --media-still-cells: none;
+}
 .media-still-icon {
   display: none;
 }

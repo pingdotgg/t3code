@@ -434,6 +434,17 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
   },
   {
+    id: "dithering",
+    title: msg("Dithering"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("Dither usage charts and bars"),
+      msg(
+        "dither dots pixel pattern texture smooth solid usage charts meters loading images mosaic planet",
+      ),
+    ],
+  },
+  {
     id: "diff-color-scheme",
     title: msg("Diff colors"),
     to: "/settings/diffs",
@@ -992,12 +1003,6 @@ const SETTINGS_SEARCH_ITEMS = [
       ),
       ...languageSearchTerms(SUPPORTED_LOCALES),
     ],
-  },
-  {
-    id: "usage-dither",
-    title: msg("Dither usage charts and bars"),
-    to: "/settings/general",
-    searchTerms: [msg("usage chart texture smooth solid meters thread details")],
   },
   {
     id: "usage-limits-show-used",

@@ -24,6 +24,8 @@ import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
+import { UsageMeter } from "../chat/UsageMeter";
 import { ColorSchemePicker, ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -226,6 +228,32 @@ export function AppearanceSettingsPanel() {
               unit="%"
               value={settings.glassOpacity}
             />
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("dithering")}
+          description={gt`Draw charts, meters, loading images and the Planet theme in fine dots. Off, they are smooth.`}
+          resetAction={
+            settings.usageDither !== DEFAULT_UNIFIED_SETTINGS.usageDither ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset dithering to default`}
+                onClick={() =>
+                  updateSettings({ usageDither: DEFAULT_UNIFIED_SETTINGS.usageDither })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex items-center gap-3">
+              <span aria-hidden dir="ltr" className="relative h-2.5 w-24 rounded-xs">
+                <UsageMeter fill={100} />
+              </span>
+              <Switch
+                checked={settings.usageDither}
+                onCheckedChange={(usageDither) => updateSettings({ usageDither })}
+                aria-label={gt`Dithering`}
+              />
+            </div>
           }
         />
       </SettingsSection>

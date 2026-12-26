@@ -1,5 +1,6 @@
 import type { ThemeColors, ThemeDefinition } from "@t3tools/shared/themePalettes";
 
+import horizonPlanetSmoothUrl from "./assets/horizon-planet-smooth.webp";
 import horizonPlanetUrl from "./assets/horizon-planet.png";
 
 const HORIZON_LIGHT_COLORS: ThemeColors = {
@@ -301,6 +302,9 @@ export const HORIZON_PLANET_THEME: ThemeDefinition = {
 };
 
 /** Pictures that ship with the app. Theme CSS cannot load files, so it reads them from a variable. */
-export const BUNDLED_THEME_BACKGROUNDS: ReadonlyMap<string, string> = new Map([
-  [HORIZON_PLANET_THEME.id, horizonPlanetUrl],
+export const BUNDLED_THEME_BACKGROUNDS: ReadonlyMap<
+  string,
+  { readonly dithered: string; readonly smooth: string }
+> = new Map([
+  [HORIZON_PLANET_THEME.id, { dithered: horizonPlanetUrl, smooth: horizonPlanetSmoothUrl }],
 ]);
