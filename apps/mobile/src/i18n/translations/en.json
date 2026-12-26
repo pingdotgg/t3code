@@ -5309,6 +5309,8 @@
   "5a190a1ff9c1bfeb": "Headings",
   "77e5d94940eab20c": "Links",
   "f060dfc4581205ca": "Images",
+  "b62419981ad56c12": "Copy table",
+  "a33df030bf37fbaa": "Copy table as Markdown",
   "1650e6f8bef29cb7": ["Copy ", ["count"], " Image URLs"],
   "0ace4a65809cf492": "Copy model reference",
   "9b718218125680d9": "Share model reference",

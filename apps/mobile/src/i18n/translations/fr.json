@@ -5817,6 +5817,8 @@
   "5a190a1ff9c1bfeb": "Titres",
   "77e5d94940eab20c": "Liens",
   "f060dfc4581205ca": "Images",
+  "b62419981ad56c12": "Copier le tableau",
+  "a33df030bf37fbaa": "Copier le tableau en Markdown",
   "1650e6f8bef29cb7": ["Copier ", ["count"], " URL d’images"],
   "0ace4a65809cf492": "Copier la référence du modèle",
   "9b718218125680d9": "Partager la référence du modèle",

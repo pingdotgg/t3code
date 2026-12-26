@@ -5791,6 +5791,8 @@
   "5a190a1ff9c1bfeb": "Encabezados",
   "77e5d94940eab20c": "Enlaces",
   "f060dfc4581205ca": "Imágenes",
+  "b62419981ad56c12": "Copiar tabla",
+  "a33df030bf37fbaa": "Copiar tabla como Markdown",
   "1650e6f8bef29cb7": ["Copiar ", ["count"], " URL de imágenes"],
   "0ace4a65809cf492": "Copiar referencia del modelo",
   "9b718218125680d9": "Compartir referencia del modelo",
