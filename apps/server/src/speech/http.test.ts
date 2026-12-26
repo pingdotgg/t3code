@@ -409,7 +409,10 @@ effectIt.effect(
                 configured(warm);
                 return { openai: stored, xai: false };
               }),
-            models: Effect.succeed([{ id: "acme/transcribe-1", name: "Acme Transcribe" }]),
+            models: Effect.succeed([
+              { id: "acme/transcribe-1", name: "Acme Transcribe" },
+              { id: "acme/transcribe-1:free", name: "Acme Transcribe (free)" },
+            ]),
             setKey: (provider, key) =>
               Effect.sync(() => {
                 save(provider, key);
@@ -532,6 +535,13 @@ effectIt.effect(
       const catalog = yield* call("openrouter/models");
       expect(yield* Effect.promise(() => catalog.json())).toEqual({
         models: [{ id: "acme/transcribe-1", name: "Acme Transcribe" }],
+      });
+      const variants = yield* call("openrouter/models?variants=1");
+      expect(yield* Effect.promise(() => variants.json())).toEqual({
+        models: [
+          { id: "acme/transcribe-1", name: "Acme Transcribe" },
+          { id: "acme/transcribe-1:free", name: "Acme Transcribe (free)" },
+        ],
       });
       const audio = {
         method: "POST",

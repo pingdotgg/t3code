@@ -992,6 +992,8 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     // Public catalog; carries no credential and no audio.
     HttpApiEndpoint.get("cloudModels", "/api/voice/cloud/openrouter/models", {
       headers: OptionalBearerHeaders,
+      // Clients that don't send this reject the whole list when an ID has a `:variant`.
+      query: { variants: Schema.optionalKey(Schema.Literal("1")) },
       success: CloudSpeechModels,
       error: [...EnvironmentScopedOperationErrors, CloudSpeechError],
     }).middleware(EnvironmentAuthenticatedAuth),

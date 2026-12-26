@@ -2123,7 +2123,7 @@
   "5ce2e1997e265e92": "Den här länken pekar på en pull request som T3 Code inte kan läsa.",
   "7e2a2a42f64ae9aa": "Den här länken har ingen prompt.",
   "a1c2c8fb58478ef7": "Den här länken pekar på ett repo som T3 Code inte kan läsa.",
-  "f6dd82054d2c8b75": ["När du stoppar skickar ", ["environment"], " inspelningen till OpenRouter. OpenRouter väljer vem som kör din modell. T3 begär att ingen data sparas; ditt OpenRouter-konto kan tillåta lagring av säkerhetsskäl."],
+  "7de580e418d29f37": ["När du stoppar skickar ", ["environment"], " inspelningen till OpenRouter. OpenRouter väljer vem som kör din modell. Inställningarna för datalagring i ditt OpenRouter-konto gäller."],
   "3dddfb8a85fbfab9": ["När du stoppar skickar ", ["environment"], " din inspelning och dina ordförrådstips, inklusive projektnamn, till ", ["provider"], "."],
   "dd12e4956281f080": "Länka en pull request",
   "ed7f90b692b42cde": "Länka pull requests",

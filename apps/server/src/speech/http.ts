@@ -390,7 +390,11 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "cloudModels",
         Effect.fn("environment.voice.cloudModels")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          return { models: yield* cloud.models };
+          const models = yield* cloud.models;
+          return {
+            models:
+              args.query.variants === "1" ? models : models.filter(({ id }) => !id.includes(":")),
+          };
         }),
       )
       .handle(

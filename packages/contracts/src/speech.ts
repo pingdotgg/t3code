@@ -87,13 +87,14 @@ export class OpenRouterSignInError extends Schema.TaggedError<OpenRouterSignInEr
 
 /**
  * An exact `author/model` slug with an optional `:variant`. Router shortcuts such as `:nitro`,
- * `:floor`, or `openrouter/auto` are not models.
+ * `:floor`, or `openrouter/auto` are not models, and `:batch` models only run through
+ * OpenRouter's asynchronous batch API.
  */
 export const CloudSpeechModelId = Schema.String.check(
   Schema.isMinLength(3),
   Schema.isMaxLength(160),
   Schema.isPattern(
-    /^(?!openrouter\/)[a-z\d][a-z\d.-]*\/[a-z\d][a-z\d._-]*(?::(?!(?:nitro|floor)$)[a-z\d_-]+)?$/i,
+    /^(?!openrouter\/)[a-z\d][a-z\d.-]*\/[a-z\d][a-z\d._-]*(?::(?!(?:nitro|floor|batch)$)[a-z\d_-]+)?$/i,
   ),
 );
 export type CloudSpeechModelId = typeof CloudSpeechModelId.Type;

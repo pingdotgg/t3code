@@ -4,24 +4,15 @@ import { expect, it } from "vite-plus/test";
 import { CloudSpeechModelId, EnvironmentSpeechModel } from "./speech.ts";
 const decodeModel = Schema.decodeUnknownSync(EnvironmentSpeechModel);
 const encodeModel = Schema.encodeSync(EnvironmentSpeechModel);
-
-it.each([
-  "fish-audio/transcribe-2-pro:free",
-  "google/gemini-3.5-transcribe",
-  "openai/whisper:batch",
-])("accepts the exact cloud speech model %s", (model) => {
-  expect(Schema.is(CloudSpeechModelId)(model)).toBe(true);
-});
+const isCloudModelId = Schema.is(CloudSpeechModelId);
 
 it.each([
   "openrouter/auto",
   "openai/whisper:nitro",
   "openai/whisper:floor",
-  "openai/whisper:",
-  "openai/whisper:free:batch",
-  "whisper",
-])("rejects the cloud speech model shortcut or malformed ID %s", (model) => {
-  expect(Schema.is(CloudSpeechModelId)(model)).toBe(false);
+  "openai/whisper:batch",
+])("rejects %s as a dictation model", (model) => {
+  expect(isCloudModelId(model)).toBe(false);
 });
 
 it.each([

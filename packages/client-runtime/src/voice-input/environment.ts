@@ -107,14 +107,16 @@ const readCloudSpeechKeys = (prepared: PreparedConnection, warm?: CloudSpeechPro
 
 export const getCloudSpeechKeys = (prepared: PreparedConnection) => readCloudSpeechKeys(prepared);
 
-export const getCloudSpeechModels = (prepared: PreparedConnection) =>
-  request({
+export const getCloudSpeechModels = (prepared: PreparedConnection) => {
+  const query = { variants: "1" as const };
+  return request({
     group: "voice",
     prepared,
     method: "GET",
-    path: (urls) => urls.cloudModels(),
-    run: ({ client, headers }) => client.cloudModels({ headers }),
+    path: (urls) => urls.cloudModels({ query }),
+    run: ({ client, headers }) => client.cloudModels({ headers, query }),
   });
+};
 
 export const requireCloudSpeechKey = (
   prepared: PreparedConnection,
