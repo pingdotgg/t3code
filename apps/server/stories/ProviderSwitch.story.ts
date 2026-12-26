@@ -1160,13 +1160,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
-  const listsCommands = (instanceId: ProviderInstanceId, names: () => ReadonlyArray<string>) =>
+  const listsCommands = (names: () => ReadonlyArray<string>) =>
     Effect.provideServiceEffect(
       ProviderRegistry.ProviderRegistry,
       Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
         ...registry,
-        getProviders: Effect.sync(() => [
-          {
+        getProviders: Effect.sync(() =>
+          [codexModel, claudeModel].map(({ instanceId }) => ({
             instanceId,
             driver: ProviderDriverKind.make("codex"),
             enabled: true,
@@ -1178,8 +1178,8 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
             models: [],
             slashCommands: names().map((name) => ({ name })),
             skills: [],
-          },
-        ]),
+          })),
+        ),
       })).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
     );
 
@@ -1217,7 +1217,7 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
           provider: claude,
         }),
         Story.emit(Provider.turnCompleted(path)),
-      ).pipe(listsCommands(claudeModel.instanceId, () => ["git/hello"]));
+      ).pipe(listsCommands(() => ["git/hello"]));
     },
   );
 
@@ -1261,12 +1261,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
         commands = ["git/hello"];
       }),
       ...prompt(added, "unrelated question", []),
-    ).pipe(listsCommands(codexModel.instanceId, () => commands));
+    ).pipe(listsCommands(() => commands));
   });
 
   it.effect("[#65641] a switch hands over a limited file until a prompt answers it", () => {
     const path = Thread.ref("answered-by-path-prompt");
     const command = Thread.ref("deferred-by-command");
+    const dropped = Thread.ref("dropped-before-command");
     let commands = ["git/hello"];
     const limitedRecording = (thread: ThreadId) =>
       [
@@ -1299,6 +1300,19 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       ...switchToClaude(path, "continue"),
       ...claudeTurn(path, []),
 
+      // Codex holds the dropped file back from its command, so Claude is still owed it.
+      Story.when(Thread.create(dropped)),
+      Story.when(Thread.send(dropped, "", { attachments: [recording] })),
+      Story.turnStarts(dropped, "", { provider: codex }),
+      Story.emit(Provider.turnInterrupted(dropped, { promptDropped: true })),
+      Story.when(Thread.send(dropped, "/git/hello WORLD")),
+      Story.call(codex.startTurn, { threadId: dropped, attachments: [] }),
+      Story.succeed(codex.startTurn),
+      Story.emit(Provider.turnRunning(dropped)),
+      Story.emit(Provider.turnCompleted(dropped)),
+      ...switchToClaude(dropped, "continue"),
+      ...claudeTurn(dropped, ["recording.wav"]),
+
       ...limitedRecording(command),
       ...switchToClaude(command, "/git/hello WORLD"),
       ...claudeTurn(command, []),
@@ -1307,6 +1321,6 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       }),
       Story.when(Thread.send(command, "continue")),
       ...claudeTurn(command, ["recording.wav"]),
-    ).pipe(listsCommands(claudeModel.instanceId, () => commands));
+    ).pipe(listsCommands(() => commands));
   });
 });

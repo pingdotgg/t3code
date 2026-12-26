@@ -1984,19 +1984,23 @@ export const layer: Layer.Layer<
         yield* baseline;
         return CUT_TURN_SETTLED;
       }
-      const provider = Option.isNone(providerRegistry)
-        ? undefined
-        : (yield* providerRegistry.value.getProviders).find(
-            (candidate) => candidate.instanceId === run.providerInstanceId,
-          );
-      const workspaceCommands = provider?.workspaceSnapshots?.find(
-        (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
-      )?.slashCommands;
-      const commandNames = new Set(
-        (workspaceCommands ?? provider?.slashCommands ?? []).map((command) => command.name),
-      );
+      const providers = Option.isNone(providerRegistry)
+        ? []
+        : yield* providerRegistry.value.getProviders;
+      const listsCommand = (
+        instanceId: typeof run.providerInstanceId,
+        candidate: typeof message | undefined,
+      ) => {
+        const name = candidate && leadingSlashName(candidate);
+        const provider = providers.find((other) => other.instanceId === instanceId);
+        const commands =
+          provider?.workspaceSnapshots?.find(
+            (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
+          )?.slashCommands ?? provider?.slashCommands;
+        return name !== undefined && commands?.some((command) => command.name === name) === true;
+      };
       const isCommandMessage = (candidate: typeof message) =>
-        isSlashCommandMessage(candidate) || commandNames.has(leadingSlashName(candidate) ?? "");
+        isSlashCommandMessage(candidate) || listsCommand(run.providerInstanceId, candidate);
       const contextRunIds = new Set(
         projection.contextHandoffs.flatMap(({ delivery }) =>
           delivery?.runId === undefined || delivery.status === "pending" ? [] : [delivery.runId],
@@ -3258,10 +3262,16 @@ export const layer: Layer.Layer<
               .filter(
                 (source) =>
                   source.status === "completed" &&
-                  // Only this provider was owed the handoff, so elsewhere no delivery proves nothing.
-                  !(source.providerThreadId === providerThread.id
-                    ? ranAsCommand(source)
-                    : plainCommandMessageIds.has(source.userMessageId)),
+                  // Another provider may have owed nothing, so there a grouped name must also be listed.
+                  !(
+                    ranAsCommand(source) &&
+                    (source.providerThreadId === providerThread.id ||
+                      plainCommandMessageIds.has(source.userMessageId) ||
+                      listsCommand(
+                        source.providerInstanceId,
+                        projection.messages.find(({ id }) => id === source.userMessageId),
+                      ))
+                  ),
               )
               .map((source) => source.ordinal),
           );
