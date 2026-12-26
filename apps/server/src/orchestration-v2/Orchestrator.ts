@@ -175,7 +175,9 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import {
+  isCheckpointFromScopeFolder,
   isCheckpointRestoreIsolated,
+  MOVED_WORKSPACE_RESTORE_MESSAGE,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
@@ -17780,6 +17782,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (command.restoreFiles !== false) {
+        if (
+          !(yield* mapDispatchError(command)(
+            isCheckpointFromScopeFolder(targetCheckpoint, projectionStore),
+          ))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: MOVED_WORKSPACE_RESTORE_MESSAGE,
+          });
+        }
         const isolated = yield* isCheckpointRestoreIsolated(
           projection.thread,
           targetScope,

@@ -2,11 +2,13 @@ import {
   isLiveSubagentShell,
   isProviderNativeSubagentThread,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -20,6 +22,27 @@ const STOPPED_SUBAGENT_STATUSES = new Set(["completed", "interrupted", "cancelle
 
 export const SHARED_WORKSPACE_RESTORE_MESSAGE =
   "File restore requires an isolated worktree. This workspace may contain changes from another thread or a side chat. Rewind the conversation without restoring files instead, or delete side chats you no longer need.";
+
+export const MOVED_WORKSPACE_RESTORE_MESSAGE =
+  "This checkpoint was taken before the thread moved to another folder, so its files cannot be restored here. Rewind the conversation without restoring files instead.";
+
+/**
+ * A thread keeps one root scope when it moves, and worktrees of a repository share its refs, so
+ * a checkpoint from before the move resolves in the new folder and would overwrite it. A baseline
+ * is recorded by a later run than the one whose start it holds, so any move rules it out.
+ */
+export const isCheckpointFromScopeFolder = Effect.fn("orchestrationV2.isCheckpointFromScopeFolder")(
+  function* (
+    checkpoint: Pick<OrchestrationV2Checkpoint, "scopeId" | "runId" | "capturedAt">,
+    projections: ProjectionStoreV2["Service"],
+  ) {
+    const changedAt = yield* projections.getCheckpointScopeCwdChangedAt(checkpoint.scopeId);
+    return (
+      changedAt === null ||
+      (checkpoint.runId !== null && !DateTime.isLessThan(checkpoint.capturedAt, changedAt))
+    );
+  },
+);
 
 // Check isolation at admission and rollback; checkpoints restore whole checkouts, which may become shared.
 export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpointRestoreIsolated")(
