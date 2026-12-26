@@ -8485,6 +8485,22 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   }
   const catalogModel = findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model);
   const modelOptions = explicitSelections(catalogModel, optionsFor($.model, $.props));
+  // apps/web's rememberedModelOptions: each other model starts on the traits last picked for it.
+  const selectedModelOptions = Object.fromEntries(
+    ($.props.selectedModels ?? []).flatMap((key) => {
+      const split = key.indexOf("::");
+      if (split < 0 || key === modelKey($.props.provider, $.props.model)) return [];
+      const options = explicitSelections(
+        findCatalogModel(
+          viewOf($).catalog,
+          ProviderInstanceId.make(key.slice(0, split)),
+          key.slice(split + 2),
+        ),
+        $.model.optionsByModel[key] ?? $.model.stickyOptions[key] ?? [],
+      );
+      return options.length > 0 ? [[key, [...options]] as const] : [];
+    }),
+  );
   const dispatchMode = $.props.isRunning
     ? dispatchModeFor({
         running: true,
@@ -8624,6 +8640,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       text,
       ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
       ...(modelOptions.length > 0 ? { modelOptions: [...modelOptions] } : {}),
+      ...(Object.keys(selectedModelOptions).length > 0 ? { selectedModelOptions } : {}),
       ...($.props.isRunning ? { dispatchMode } : {}),
       ...($.model.freshSession ? { freshContext: true } : {}),
       ...(threadMentions.length > 0 ? { threadMentions } : {}),

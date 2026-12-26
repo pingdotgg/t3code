@@ -199,6 +199,7 @@ const submitted = NewThreadMessage.SubmittedComposerPrompt({
   text: "Ship it",
   attachments: [],
   modelOptions: [],
+  extraModelOptions: {},
   threadMentions: [],
   background: false,
 });
@@ -378,6 +379,36 @@ describe("NewThreadView", () => {
 
       s.loaded("catalog", catalog(false)).send(submitted).expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("each extra model starts with the effort chosen for it, as apps/web (#65166)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+      });
+      const high = [{ id: "effort", value: "high" }];
+      s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+        .shared(AppClock, AFTER_RESET)
+        .loaded("config", config({}))
+        .loaded("catalog", catalog(true))
+        .loaded("repositories", NO_REPOSITORIES)
+        .loaded("status", plainFolder)
+        .send(NewThreadMessage.ToggledComposerModel({ provider: claude, model: "haiku" }))
+        .send(
+          NewThreadMessage.SubmittedComposerPrompt({
+            ...submitted,
+            extraModelOptions: { "claudeAgent::haiku": high },
+          }),
+        )
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(
+        launchedInputs(s).map((input) => input.modelOptions),
+        [[], high],
+      );
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
     }),
   );

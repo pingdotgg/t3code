@@ -348,6 +348,8 @@ const Submission = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
   modelOptions: Schema.Array(ModelOptionSelection),
+  /** The extra models' options, by `choiceKey`. */
+  extraModelOptions: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
   threadMentions: Schema.Array(ThreadMention),
   background: Schema.Boolean,
 });
@@ -2075,7 +2077,8 @@ const launchStep = (
   /** The UI's language, for the title seed. */
   locale?: string,
 ) => {
-  const { text, attachments, modelOptions, threadMentions, background } = submission;
+  const { text, attachments, modelOptions, extraModelOptions, threadMentions, background } =
+    submission;
   const facts = environmentFactsOf(queries);
   const project = projectOf(model, props, facts);
   if (!project)
@@ -2188,7 +2191,11 @@ const launchStep = (
   };
   const inputs = [
     { ...base, ...primary, modelOptions },
-    ...extras.map((extra) => ({ ...base, ...extra, modelOptions: [] })),
+    ...extras.map((extra) => ({
+      ...base,
+      ...extra,
+      modelOptions: extraModelOptions[choiceKey(extra)] ?? [],
+    })),
   ];
   if (workspace.type !== "worktree") {
     return {
@@ -2860,9 +2867,16 @@ export const NewThreadViewNoDeps = Html.component({
     },
     SubmittedComposerPrompt: (
       $,
-      { text, attachments, modelOptions, threadMentions, background },
+      { text, attachments, modelOptions, extraModelOptions, threadMentions, background },
     ) => {
-      const submission = { text, attachments, modelOptions, threadMentions, background };
+      const submission = {
+        text,
+        attachments,
+        modelOptions,
+        extraModelOptions,
+        threadMentions,
+        background,
+      };
       const facts = environmentFactsOf($.queries);
       const balancing = loadBalancingOf($.queries);
       const unbalanced = needsLoadBalancingOf(
@@ -5117,6 +5131,7 @@ export const NewThreadViewNoDeps = Html.component({
                             text: event.text,
                             attachments: [...(event.attachments ?? [])],
                             modelOptions: [...(event.modelOptions ?? [])],
+                            extraModelOptions: event.selectedModelOptions ?? {},
                             threadMentions: [...(event.threadMentions ?? [])],
                             background: event.background === true,
                           });

@@ -37,6 +37,7 @@ import {
   HostedComposer,
   commandTypes,
   composerApp,
+  draftComposerProps,
   edited,
   editorValue,
   expectDraft,
@@ -635,6 +636,65 @@ it.effect("a picked model starts with the traits last chosen for it, as apps/web
     ),
   );
 });
+
+it.effect(
+  "sending to several models keeps the effort chosen for each, as apps/web (#65166)",
+  () => {
+    const mini = {
+      slug: "gpt-5-mini",
+      name: "GPT-5 mini",
+      isCustom: false,
+      capabilities: CODEX_ENCODED.models[0]!.capabilities,
+    };
+    const withMini = [
+      ...modelOptions,
+      {
+        provider: ProviderInstanceId.make("codex"),
+        providerLabel: "Codex",
+        model: "gpt-5-mini",
+        modelLabel: "GPT-5 mini",
+      },
+    ];
+    return Effect.gen(function* () {
+      // GPT-5 was last used on High.
+      const onGpt5 = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        modelOptions: withMini,
+      });
+      yield* onGpt5.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      yield* onGpt5.click(Locator.text("High", { exact: false }));
+      // A new thread's draft on GPT-5 mini that also starts GPT-5.
+      const draft = yield* HtmlPlay.make(HostedComposer, {
+        ...draftComposerProps(PRIMARY_ENVIRONMENT_ID),
+        model: "gpt-5-mini",
+        modelOptions: withMini,
+        selectedModels: ["codex::gpt-5-mini", "codex::gpt-5"],
+      });
+      yield* draft.mounted(MountPromptEditor, edited("Ship it"));
+      yield* draft.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* draft.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
+      const submitted = draft.root.emitted.find((event) => event._tag === "SubmittedPrompt");
+      assert.deepStrictEqual(
+        submitted?._tag === "SubmittedPrompt" ? submitted.selectedModelOptions : null,
+        { "codex::gpt-5": [{ id: "reasoningEffort", value: "high" }] },
+      );
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: {
+            serverConfig: {
+              providers: [
+                replay,
+                provider({ ...CODEX_ENCODED, models: [...CODEX_ENCODED.models, mini] }),
+              ],
+            },
+          },
+        }),
+      ),
+    );
+  },
+);
 
 it.effect(
   "a custom endpoint's initials keep a flag or a joined emoji whole, as apps/web [#50979]",

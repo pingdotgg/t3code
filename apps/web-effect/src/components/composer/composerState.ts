@@ -1588,6 +1588,10 @@ export const ComposerEvents = UiSchema.TaggedEnum({
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
     /** Explicit provider options for the selected model, such as reasoning effort. */
     modelOptions: Schema.optional(Schema.Array(ModelOptionSelection)),
+    /** The other `selectedModels`' explicit options, by their key, as last picked for each. */
+    selectedModelOptions: Schema.optional(
+      Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
+    ),
     /** How a send while a turn runs is delivered: queued after it, or steering it. */
     dispatchMode: Schema.optional(DispatchModeValue),
     /** Start a new provider session without earlier context (armed with /clear). */
