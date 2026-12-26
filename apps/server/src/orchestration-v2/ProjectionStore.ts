@@ -1168,7 +1168,10 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Includes non-message rows for fork visibility, summaries and coverage. */
+  /**
+   * Includes non-message rows for fork visibility, summaries and coverage. An undelivered pull
+   * request update comes back as in `getTurnStartHistory`.
+   */
   readonly getHandoffItems: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
