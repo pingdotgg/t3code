@@ -10,11 +10,13 @@ description = "Experimental native (no-webview) desktop GUI for T3 Code, written
 anyhow = "1"
 futures-util = "0.3"
 iced = { version = "0.13", features = ["tokio", "markdown"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+# Plain ws:// only: avoids pulling a C TLS stack, which keeps the
+# aarch64-pc-windows-gnullvm cross-build free of clang/cc requirements.
+tokio-tungstenite = { version = "0.26" }
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]
