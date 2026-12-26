@@ -422,7 +422,13 @@ export const make = Effect.gen(function* () {
       ]);
       if (root !== destination) return false;
       // A remote in the global config shows up in every checkout.
-      const remotes = yield* run(["config", "--local", "--get-regexp", "^remote\\..*\\.url$"]);
+      const remotes = yield* run([
+        "config",
+        "--local",
+        "--includes",
+        "--get-regexp",
+        "^remote\\..*\\.url$",
+      ]);
       return remotes.stdout.split("\n").some((line) => {
         const url = line.slice(line.indexOf(" ") + 1).trim();
         return url.length > 0 && isSameRepositoryRemote(url, remoteUrl);
