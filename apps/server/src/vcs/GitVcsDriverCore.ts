@@ -10682,9 +10682,53 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ":/.gitmodules",
     ]).pipe(Effect.map((entry) => entry.length > 0));
 
+  // A reference is optional. Only borrow from the same module and remote, and
+  // avoid stores that can be missing objects when --dissociate repacks the clone.
+  const submoduleReference = Effect.fn("GitVcsDriver.submoduleReference")(function* (
+    worktreePath: string,
+    source: string,
+    name: string,
+  ) {
+    const gitDir = (yield* resolveRepositoryPaths(source))?.gitDir;
+    if (!gitDir || !(yield* gitAtLeast(source, 18))) return;
+    if (path.isAbsolute(name) || name.split(/[\\/]/).includes("..")) return;
+    const modules = path.join(gitDir, "modules");
+    const candidate = path.resolve(modules, name);
+    if (candidate === modules || !isPathWithinRoot(modules, candidate)) return;
+    const objects = path.join(candidate, "objects");
+    if (path.relative(objects, yield* fileSystem.realPath(objects)) !== "") return;
+    if (
+      (yield* fileSystem.exists(path.join(candidate, "shallow"))) ||
+      (yield* fileSystem.exists(path.join(objects, "info", "alternates"))) ||
+      (yield* fileSystem.readDirectory(path.join(objects, "pack"))).some((file) =>
+        file.endsWith(".promisor"),
+      )
+    )
+      return;
+    const url = yield* readConfigValue(worktreePath, `submodule.${name}.url`);
+    // Local path clones already reuse objects via hard links.
+    if (!url || path.isAbsolute(url)) return;
+    const remote = yield* runGitStdout(
+      "GitVcsDriver.createWorktree.submoduleOrigin",
+      worktreePath,
+      [
+        "--git-dir",
+        candidate,
+        "config",
+        "--local",
+        "--null",
+        "--get-regexp",
+        "^(remote\\.origin\\.url|remote\\..*\\.promisor|extensions\\.partialclone)$",
+      ],
+    );
+    // One matching URL and no promisor remote or partial clone configuration.
+    return remote === `remote.origin.url\n${url}\0` ? candidate : undefined;
+  });
+
   const updateWorktreeSubmodules = Effect.fn("updateWorktreeSubmodules")(function* (
     worktreePath: string,
     options?: Pick<GitVcsDriver.CreateWorktreeOptions, "progress" | "submodules">,
+    source?: string,
   ) {
     const progress = options?.progress;
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
@@ -10727,22 +10771,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* progress.onSubmodulesStarted();
       }
       const onSubmoduleLine = progress?.onSubmoduleLine;
-      const updateSubmodules = (paths: readonly string[], cwd = worktreePath) =>
+      const updateSubmodules = (paths: readonly string[], cwd = worktreePath, reference?: string) =>
         runGit(
           "GitVcsDriver.createWorktree.updateSubmodules",
           cwd,
           [
             "submodule",
             "update",
-            "--init",
-            ...(submoduleMode.value === "recursive" ? ["--recursive"] : []),
+            ...(reference
+              ? ["--reference", reference, "--dissociate"]
+              : ["--init", ...(submoduleMode.value === "recursive" ? ["--recursive"] : [])]),
             // Git reports transfer progress to a pipe only when forced.
             ...(onSubmoduleLine ? ["--progress"] : []),
             // A clone left by a failed update already has HEAD at the gitlink, so Git would skip it.
             // Literal, so `lib[1]` cannot also match a populated `lib1` and discard its edits.
             // --checkout, since a configured merge or rebase would not fill an existing clone.
             ...(paths.length > 0
-              ? ["--force", "--checkout", "--", ...paths.map((path) => `:(literal)${path}`)]
+              ? [
+                  ...(reference ? [] : ["--force", "--checkout"]),
+                  "--",
+                  ...paths.map((path) => `:(literal)${path}`),
+                ]
               : []),
           ],
           {
@@ -10765,9 +10814,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // Recursive mode looks inside checked-out submodules too, where the same can happen.
       const checkOutUncheckedSubmodules: (
         repositoryPath: string,
+        referenceSource?: string,
       ) => Effect.Effect<void, GitCommandError> = Effect.fn(
         "GitVcsDriver.createWorktree.checkOutUncheckedSubmodules",
-      )(function* (repositoryPath) {
+      )(function* (repositoryPath, referenceSource) {
         if (!(yield* hasGitmodules(repositoryPath))) return;
         const listInput = {
           operation: "GitVcsDriver.createWorktree.listSubmodules",
@@ -10798,6 +10848,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         }
         // Records are "submodule.<name>.path\n<path>".
+        const names = new Map<string, string>();
         const declaredPaths = splitNullSeparatedPaths(
           listed.exitCode === 0 ? listed.stdout : "",
           false,
@@ -10812,7 +10863,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             if (segment !== "..") segments.push(segment);
             else if (segments.pop() === undefined) return [];
           }
-          return declared.startsWith("/") || segments.length === 0 ? [] : [segments.join("/")];
+          if (declared.startsWith("/") || segments.length === 0) return [];
+          const modulePath = segments.join("/");
+          const name = record.slice("submodule.".length, newline - ".path".length);
+          // A duplicate declaration leaves the choice of remote ambiguous.
+          names.set(modulePath, names.has(modulePath) ? "" : name);
+          return [modulePath];
         });
         // .gitmodules is only a declaration; a path that is not a gitlink in HEAD (the repository
         // itself, a folder, a symlink) would recurse into what is already being checked.
@@ -10868,6 +10924,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (uncheckedPaths.length > 0) {
           yield* updateSubmodules(uncheckedPaths, repositoryPath);
         }
+        // Reference just this top-level clone. The normal update below handles
+        // nested modules and any paths for which a local copy is unavailable.
+        if (
+          referenceSource &&
+          !(yield* readConfigValue(repositoryPath, "submodule.alternateLocation").pipe(
+            Effect.orElseSucceed(() => "no"),
+          ))
+        ) {
+          for (const { state, submodulePath, submoduleDir } of states) {
+            const name = names.get(submodulePath);
+            if (state !== "absent" || !name) continue;
+            const reference = yield* submoduleReference(repositoryPath, referenceSource, name).pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
+            if (!reference) continue;
+            const clone = yield* updateSubmodules([submodulePath], repositoryPath, reference).pipe(
+              Effect.result,
+            );
+            // A reference can disappear between discovery and clone. Let the ordinary
+            // update retry a missing clone, never credentials or an incomplete checkout.
+            if (Result.isSuccess(clone)) continue;
+            if (
+              clone.failure.reason === "authentication_failed" ||
+              clone.failure.reason === "host_key_unverified" ||
+              (yield* fileSystem
+                .exists(path.join(submoduleDir, ".git"))
+                .pipe(Effect.orElseSucceed(() => true)))
+            )
+              return yield* clone.failure;
+            break;
+          }
+        }
         if (submoduleMode.value === "recursive") {
           yield* Effect.forEach(
             states.filter(({ state }) => state === "checkedOut"),
@@ -10883,7 +10971,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["submodule", "init"],
         { writesSharedConfig: true },
       ).pipe(
-        Effect.andThen(checkOutUncheckedSubmodules(worktreePath)),
+        Effect.andThen(checkOutUncheckedSubmodules(worktreePath, source)),
         Effect.andThen(updateSubmodules([])),
         Effect.matchEffect({
           onFailure: (cause) =>
@@ -11271,7 +11359,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-    yield* updateWorktreeSubmodules(worktreePath, options);
+    yield* updateWorktreeSubmodules(worktreePath, options, input.cwd);
 
     // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
     // A full checkout refreshes before the worktree is returned: a refresh holds index.lock, so

@@ -9332,9 +9332,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect.each([["recursive", true]] as const)(
-      "finishes a slow submodule checkout (%s, progress: %s)",
-      ([submodules, progress]) =>
+    it.effect.each([
+      { submodules: "recursive", newerRemote: true },
+      { submodules: "top-level", newerRemote: false },
+    ] as const)(
+      "finishes a slow $submodules submodule checkout with an independent object store",
+      ({ submodules, newerRemote }) =>
         Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const pathService = yield* Path.Path;
@@ -9357,8 +9360,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ]);
           yield* git(cwd, ["commit", "-m", "add submodule"]);
           const recordedHead = yield* git(submoduleRepo, ["rev-parse", "HEAD"]);
-          yield* writeTextFile(submoduleRepo, "SHARED.md", "# newer remote default\n");
-          yield* git(submoduleRepo, ["commit", "-am", "advance remote default"]);
+          if (newerRemote) {
+            yield* writeTextFile(submoduleRepo, "SHARED.md", "# newer remote default\n");
+            yield* git(submoduleRepo, ["commit", "-am", "advance remote default"]);
+          }
 
           const updateStarted = yield* Deferred.make<void>();
           const releaseUpdate = yield* Deferred.make<void>();
@@ -9402,12 +9407,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 progress: {
                   onSubmodulesFinished: (result) =>
                     Ref.update(finished, (items) => [...items, result]),
-                  ...(progress
-                    ? {
-                        onSubmoduleLine: (line: string) =>
-                          Ref.update(lines, (items) => [...items, line]),
-                      }
-                    : {}),
+                  onSubmoduleLine: (line: string) => Ref.update(lines, (items) => [...items, line]),
                 },
               },
             )
@@ -9431,11 +9431,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* git(pathService.join(worktreePath, "shared"), ["status", "--porcelain"]),
             "",
           );
-          if (progress) {
-            assert.isTrue(
-              (yield* Ref.get(lines)).some((line) => line.startsWith("Receiving objects")),
-            );
-          }
+          assert.equal(
+            (yield* Ref.get(lines)).some((line) => line.startsWith("Receiving objects")),
+            newerRemote || !gitAtLeast(18),
+          );
+          // No dependency on the source's object store may outlive creation.
+          yield* fileSystem.rename(
+            pathService.join(cwd, ".git", "modules", "shared"),
+            pathService.join(cwd, ".git", "removed-shared"),
+          );
+          yield* git(pathService.join(worktreePath, "shared"), ["fsck", "--full"]);
         }).pipe(withGitFileProtocol),
     );
 
