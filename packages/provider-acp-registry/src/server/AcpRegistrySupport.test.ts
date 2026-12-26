@@ -735,6 +735,90 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("removes a replaced binary version once no session runs it", () => {
+    const makeBinaryAgent = (version: string) => ({
+      ...makeAgent({
+        binary: {
+          "linux-x86_64": {
+            archive: `https://registry.test/example-agent-${version}.bin`,
+            cmd: "./bin/example-agent",
+          },
+        },
+      }),
+      version,
+    });
+    let agent = makeBinaryAgent("1.2.3");
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-acp-registry-prune-",
+      });
+      const toolsDir = path.join(cacheDir, "tools");
+      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      });
+      const launch = (input = settings()) =>
+        Effect.scoped(resolver.resolve(input, "/workspace", {}));
+      const versionRoot = (version: string) => path.join(toolsDir, "example-agent", version);
+      const oldSession = yield* Scope.make();
+      yield* resolver.resolve(settings(), "/workspace", {}).pipe(Scope.provide(oldSession));
+
+      agent = makeBinaryAgent("1.2.4");
+      yield* resolver.refreshIndex();
+      yield* launch();
+      expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
+
+      yield* Scope.close(oldSession, Exit.void);
+      const binDirectory = (version: string) =>
+        path.join(versionRoot(version), "linux-x86_64", "bin");
+      // A terminal or another server sharing the tools directory still has 1.2.3.
+      yield* AcpRegistrySupport.markAcpRegistryBinaryDirectoriesInUse({
+        toolsDir,
+        directories: [binDirectory("1.2.3")],
+        pid: process.ppid,
+      });
+      yield* launch();
+      expect(yield* fileSystem.exists(versionRoot("1.2.3"))).toBe(true);
+
+      yield* fileSystem.rename(
+        path.join(versionRoot("1.2.3"), `.session-${process.ppid}`),
+        path.join(versionRoot("1.2.3"), ".session-2147483646"),
+      );
+      yield* launch();
+      expect(yield* fileSystem.readDirectory(path.join(toolsDir, "example-agent"))).toEqual([
+        "1.2.4",
+      ]);
+
+      // A saved local command, perhaps in another profile, reaches 1.2.4 through a symlink.
+      const pinnedCommand = path.join(cacheDir, "pinned-agent");
+      yield* fileSystem.symlink(path.join(binDirectory("1.2.4"), "example-agent"), pinnedCommand);
+      yield* launch(settings({ source: "local", commandPath: pinnedCommand }));
+      agent = makeBinaryAgent("1.2.5");
+      yield* resolver.refreshIndex();
+      yield* launch();
+      expect(yield* fileSystem.exists(pinnedCommand)).toBe(true);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                request.url === registryUrl
+                  ? makeRegistry(agent)
+                  : `#!/bin/sh\necho ${agent.version}\n`,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
   it.effect(
     "prepares the registry version despite an older PATH binary and permits explicit overrides",
     () => {
