@@ -1498,7 +1498,7 @@ it.effect("Stop ends a stuck native subagent that shares the parent's live sessi
   }).pipe(Effect.provide(layerLiveSessionTest)),
 );
 
-it.effect("wakes the parent once when its delegated task asks a question", () =>
+it.effect("wakes the parent once per delegated question or live approval", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1762,6 +1762,30 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       ).length,
       4,
     );
+    // A live approval blocks the child, but only the user can answer it.
+    const liveApproval = requestEvent("event:ask", "request:ask", "live", "command");
+    yield* eventSink.write({ events: [liveApproval] });
+    yield* reactor.handle(liveApproval);
+    yield* reactor.handle(liveApproval);
+    const notices = (yield* projections.getThreadRecords(parentThreadId, [
+      "messages",
+    ])).messages.filter((message) => message.text.includes(`t3-thread://v1/${task.childThreadId}`));
+    assert.lengthOf(notices, 1);
+    assert.notInclude(notices[0]!.text, "t3_pending_request");
+    const approvalRun = () =>
+      projections
+        .getThreadRecords(parentThreadId, ["runs"])
+        .pipe(Effect.map(({ runs }) => runs.find((run) => run.userMessageId === notices[0]!.id)));
+    assert.equal((yield* approvalRun())?.status, "queued");
+    const approved = {
+      ...liveApproval,
+      id: EventId.make("event:approved"),
+      payload: { ...liveApproval.payload, status: "resolved" as const, resolvedAt: now },
+    };
+    yield* eventSink.write({ events: [approved] });
+    yield* reactor.handle(approved);
+    assert.equal((yield* approvalRun())?.status, "cancelled");
+
     const waitDelivered = requestEvent("event:wait-delivered", "request:wait-delivered", "live");
     const waitDeliveredParentCompleted = {
       ...parentCompleted,
