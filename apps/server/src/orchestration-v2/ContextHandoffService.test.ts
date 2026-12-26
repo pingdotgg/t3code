@@ -302,6 +302,163 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
         assert.include(handoff.summaryText, expected[0]!);
       }),
   );
+
+  it.effect("carries comments and excerpts the user attached, apart from the message text", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const element = {
+        pageUrl: "http://localhost:5173/cart",
+        pageTitle: "Cart",
+        tagName: "button",
+        selector: "#checkout",
+        htmlPreview: "<button id='checkout'>Pay</button>",
+        componentName: "CheckoutButton",
+        source: null,
+        styles: "color: rgb(1, 2, 3);",
+      };
+      const records = [
+        {
+          version: 1,
+          kind: "review-comment",
+          contextId: ComposerContextId.make("comment"),
+          label: "cart.ts L4",
+          sectionId: "section",
+          sectionTitle: "Working tree",
+          filePath: "src/cart.ts",
+          startIndex: 4,
+          endIndex: 4,
+          rangeLabel: "L4",
+          text: "Please rename this to grandTotal73",
+          diff: `+const total = 1;\n${"+x\n".repeat(4_000)}`,
+        },
+        {
+          version: 1,
+          kind: "preview-annotation",
+          contextId: ComposerContextId.make("annotation"),
+          label: "Cart",
+          annotationId: "annotation",
+          pageUrl: element.pageUrl,
+          pageTitle: element.pageTitle,
+          comment: "Make this button wider",
+          targetSummary: "button#checkout",
+          styleChanges: ["width: 240px"],
+          elements: [element],
+        },
+        {
+          version: 1,
+          kind: "element",
+          contextId: ComposerContextId.make("picked"),
+          label: "button",
+          ...element,
+        },
+        {
+          version: 1,
+          kind: "terminal",
+          contextId: ComposerContextId.make("terminal"),
+          label: "zsh 1-2",
+          terminalId: "terminal",
+          terminalLabel: "zsh",
+          lineStart: 1,
+          lineEnd: 2,
+          text: "$ vp test\nFAIL cart.test.ts",
+        },
+        {
+          version: 1,
+          kind: "terminal",
+          contextId: ComposerContextId.make("removed"),
+          label: "zsh 9",
+          terminalId: "terminal",
+          terminalLabel: "zsh",
+          lineStart: 9,
+          lineEnd: 9,
+          text: "removed from the message",
+        },
+      ] as const;
+      const commented = importedItem({
+        role: "user",
+        id: "commented",
+        text: "Fix [cart.ts L4](t3-context://v1/review-comment/comment) [Cart](t3-context://v1/preview-annotation/annotation) [button](t3-context://v1/element/picked) [zsh 1-2](t3-context://v1/terminal/terminal)",
+        ordinal: 1,
+      });
+      if (commented.type !== "user_message") return assert.fail("Expected a user message");
+      const items = [{ ...commented, context: { version: 1, records } as const }];
+      const createdAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+      const route = {
+        targetRunId: RunId.make("run:handoff-comments"),
+        transferId: null,
+        fromProviderThreadIds: [ProviderThreadId.make("provider-thread:source")],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:target"),
+        fromProviderInstanceId: ProviderInstanceId.make("claude"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        createdAt,
+      };
+      const handoffs = [
+        yield* service.prepareProviderHandoff({
+          ...route,
+          threadId: commented.threadId,
+          strategy: "full_thread_summary",
+          items,
+        }),
+        yield* service.prepareForkDelta({
+          ...route,
+          sourceThreadId: commented.threadId,
+          targetThreadId: ThreadId.make("thread:parent"),
+          deltaItems: items,
+        }),
+        yield* service.prepareLegacyImport({ ...route, threadId: commented.threadId, items }),
+      ];
+      for (const handoff of handoffs) {
+        const message = handoff.history?.messages[0];
+        assert.equal(message?.text, commented.text);
+        assert.equal(
+          message?.attachedComments,
+          [
+            "[Review comment comment]",
+            "file: src/cart.ts",
+            "range: L4 (4-4)",
+            "section: Working tree",
+            "comment:",
+            "  Please rename this to grandTotal73",
+            "[Preview annotation annotation]",
+            "page: Cart",
+            "url: http://localhost:5173/cart",
+            "comment: Make this button wider",
+            "targets: button#checkout",
+            "requested visual changes:",
+            "- width: 240px",
+            "element 1:",
+            "  url: http://localhost:5173/cart",
+            "  tag: button",
+            "  title: Cart",
+            "  selector: #checkout",
+            "  component: CheckoutButton",
+            "[Element picked]",
+            "url: http://localhost:5173/cart",
+            "tag: button",
+            "title: Cart",
+            "selector: #checkout",
+            "component: CheckoutButton",
+          ].join("\n"),
+        );
+        const excerpts = message?.attachedExcerpts ?? "";
+        assert.include(excerpts, "[Review comment comment diff]\n+const total = 1;\n+x");
+        // The diff takes the whole allowance, so the later captures are left out, not the message.
+        assert.isTrue(excerpts.endsWith("\n[truncated]"));
+        assert.isBelow(excerpts.length, 8_100);
+        assert.notInclude(excerpts, "FAIL cart.test.ts");
+        assert.notInclude(`${message?.attachedComments}${excerpts}`, "removed from the message");
+      }
+      assert.include(handoffs[0]!.summaryText, "Please rename this to grandTotal73");
+      assert.deepEqual(
+        ContextHandoffService.attachedContext(
+          { ...commented, context: { version: 1, records: records.slice(3) } },
+          8_000,
+        ),
+        { attachedExcerpts: "[Terminal terminal zsh lines 1-2]\n$ vp test\nFAIL cart.test.ts" },
+      );
+    }),
+  );
 });
 
 it.effect("caps the side chat context block without summarizing discarded parent history", () =>
