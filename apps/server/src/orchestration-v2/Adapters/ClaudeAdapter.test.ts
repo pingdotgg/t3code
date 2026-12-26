@@ -8471,51 +8471,74 @@ describe("ClaudeAdapter rollback", () => {
   );
 
   it.effect.each([
-    { withOutput: true, expectedHeadAfterInterrupt: undefined },
-    { withOutput: false, expectedHeadAfterInterrupt: "00000000-0000-4000-8000-000000025510" },
-  ])(
-    "interrupted turn after rollback (withOutput=$withOutput) updates resumeSessionAt",
-    ({ withOutput, expectedHeadAfterInterrupt }) =>
-      Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
-        const pinnedHead = "00000000-0000-4000-8000-000000025510";
-        const pinnedThread: OrchestrationV2ProviderThread = {
-          ...h.providerThread,
-          nativeConversationHeadRef: {
-            driver: ClaudeAdapter.CLAUDE_PROVIDER,
-            nativeId: pinnedHead,
-            strength: "weak",
-          },
-        };
-        yield* h.startTurn("Run sleep 60.", {
-          providerThread: pinnedThread,
-          providerTurnOrdinal: 2,
-          nativeThreadHasTurns: true,
-        });
-        assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
-        if (withOutput) {
-          yield* h.claude.emitAndWait(F.assistantText("Noted. Running sleep."));
-        }
-        const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
-        yield* h.runtime.interruptTurn({
-          providerThread: pinnedThread,
-          providerTurnId: activeTurn.providerTurn.id,
-        });
-        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
-        const afterInterrupt = h.lastProviderThread();
-        assert.equal(
-          afterInterrupt.nativeConversationHeadRef?.nativeId,
-          expectedHeadAfterInterrupt,
-        );
+    { when: "after a reply", clearsHead: true },
+    { when: "before Claude starts it", clearsHead: false },
+    { when: "before any reply", clearsHead: true },
+    { when: "before any reply, with a steer", clearsHead: false },
+    { when: "during /compact", clearsHead: false },
+  ] as const)("a turn stopped $when after a rollback resumes at the right head", (scenario) =>
+    Effect.gen(function* () {
+      const { when, clearsHead } = scenario;
+      const h = yield* makeClaudeHarness();
+      const pinnedHead = "00000000-0000-4000-8000-000000025510";
+      const pinnedThread: OrchestrationV2ProviderThread = {
+        ...h.providerThread,
+        nativeConversationHeadRef: {
+          driver: ClaudeAdapter.CLAUDE_PROVIDER,
+          nativeId: pinnedHead,
+          strength: "weak",
+        },
+      };
+      const input = yield* h.startTurn(when === "during /compact" ? "/compact" : "Run sleep 60.", {
+        providerThread: pinnedThread,
+        providerTurnOrdinal: 2,
+        nativeThreadHasTurns: true,
+      });
+      assert.equal(h.claude.latestOptions()?.resumeSessionAt, pinnedHead);
+      const prompt = h.claude.promptUuid(0);
+      if (when !== "before Claude starts it") {
+        yield* h.claude.emitAndWait(F.commandLifecycle(prompt, "started"));
+      }
+      if (when === "before any reply, with a steer") yield* h.steerTurn(input, "Use 30 seconds.");
+      if (when === "after a reply") {
+        yield* h.claude.emitAndWait(F.assistantText("Noted. Running sleep."));
+      }
+      const activeTurn = yield* h.harness.awaitEventOf("provider_turn.updated");
+      yield* h.runtime.interruptTurn({
+        providerThread: pinnedThread,
+        providerTurnId: activeTurn.providerTurn.id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      let providerThread = h.lastProviderThread();
+      let expectedHead = clearsHead ? undefined : pinnedHead;
+      assert.equal(providerThread.nativeConversationHeadRef?.nativeId, expectedHead);
 
-        yield* h.startTurn("What is the secret word?", {
-          providerThread: afterInterrupt,
-          providerTurnOrdinal: 3,
-          nativeThreadHasTurns: true,
-        });
-        assert.equal(h.claude.processCount(), 2);
-        assert.equal(h.claude.latestOptions()?.resumeSessionAt, expectedHeadAfterInterrupt);
-      }).pipe(Effect.provide(layerAdapterTest)),
+      if (when === "before any reply") {
+        const stopped = h.lastProviderTurn();
+        ({ providerThread } = yield* h.runtime.rollbackThread({
+          providerThread,
+          target: {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint-stopped-before-reply"),
+            appRunOrdinal: 2,
+            providerTurn: stopped,
+          },
+          providerThreadTurns: [
+            stopped,
+            { ...stopped, id: ProviderTurnId.make("turn-after-stopped"), ordinal: 3 },
+          ],
+        }));
+        expectedHead = prompt;
+      }
+
+      yield* h.startTurn("What is the secret word?", {
+        providerThread,
+        providerTurnOrdinal: 3,
+        nativeThreadHasTurns: true,
+      });
+      assert.equal(h.claude.processCount(), 2);
+      assert.equal(h.claude.latestOptions()?.resumeSessionAt, expectedHead);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each(["before", "after", "result-only reply"] as const)(

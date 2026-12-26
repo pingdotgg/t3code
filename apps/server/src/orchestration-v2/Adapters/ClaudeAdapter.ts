@@ -12280,6 +12280,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
+          // Claude stores a started prompt under its own uuid, so a turn stopped before any reply can
+          // resume there. It can merge a steer into another uuid, and a stopped /compact rewinds past itself.
+          if (
+            input.status === "interrupted" &&
+            !promptDropped &&
+            input.context.promptStarted &&
+            input.context.steerUuids.size === 0 &&
+            !isCompactionCommandMessage({ ...input.context.input.message, role: "user" })
+          ) {
+            input.context.nativeMessageCursor ??= input.context.promptUuid;
+          }
           const terminalEvent: ProviderAdapter.ProviderAdapterEvent =
             input.status === "failed"
               ? {
