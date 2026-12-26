@@ -4136,6 +4136,33 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("a fork whose agent process ended starts the next one with its own T3 credential", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test");
+      const sourceThreadId = ThreadId.make("thread-acp-restarted-fork-source");
+      const targetThreadId = ThreadId.make("thread-acp-restarted-fork-target");
+      for (const [id, threadId] of [
+        ["fork-source", sourceThreadId],
+        ["fork-target", targetThreadId],
+      ] as const) {
+        yield* setMcpSession({ id, threadId, instanceId });
+      }
+      const acp = yield* openAcpHarness({ instanceId, threadId: targetThreadId });
+      yield* acp.controller().terminate(acpTransportError("agent exited"));
+      yield* acp.harness.session.forkThread({
+        sourceProviderThread: {
+          ...acp.thread.currentProviderThread(),
+          appThreadId: sourceThreadId,
+        },
+        targetThreadId,
+      });
+      assert.equal(acp.spawnCount(), 2);
+      const spawned = JSON.stringify(acp.runtimeInputs[1]);
+      assert.include(spawned, "Bearer fork-target-token");
+      assert.notInclude(spawned, "Bearer fork-source-token");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // Kept as it.live for loopback NodeHttp SSE server (zero agent subprocesses!).
   it.live("Stop closes an MCP-over-ACP call stalled on its SSE response", () =>
     Effect.gen(function* () {

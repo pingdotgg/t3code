@@ -14418,9 +14418,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 Effect.gen(function* () {
                   yield* Ref.set(prewarmedSession, null);
                   useProviderThreadIdentity(forkInput.sourceProviderThread);
-                  yield* restartRuntimeAfterTeardownIfRequired(
-                    forkInput.sourceProviderThread.appThreadId,
-                  ).pipe(Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))));
+                  // The process stays with the fork, so it starts with the fork's own T3 credential.
+                  yield* restartRuntimeAfterTeardownIfRequired(forkInput.targetThreadId).pipe(
+                    Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
+                  );
                   if (!capabilities.threads.canForkThread) {
                     return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                       driver,
