@@ -106,6 +106,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     providers,
     fallbackSelection?.instanceId,
     fallbackSelection?.model,
+    { keepHiddenSelection: true },
   );
   const mixedPermissions = useScopedSettingsMixed(["defaultRuntimeMode"]);
   const PermissionIcon = runtimeModeConfig[settings.defaultRuntimeMode].icon;
