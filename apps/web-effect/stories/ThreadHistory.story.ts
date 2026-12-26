@@ -6,6 +6,7 @@ import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -332,4 +333,38 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect("a finished turn keeps the whole-second time its timer showed (#65142)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Worked for 3s/ })).toExist();
+  }).pipe(
+    Effect.provide(
+      threadApp({
+        url: `/local/${THREAD}`,
+        primary: {
+          shell: {
+            threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })],
+          },
+          threads: {
+            timelines: {
+              [THREAD]: {
+                projection: {
+                  ...clampTurn,
+                  runs: [
+                    Turns.run("run-1", 1, "completed", "msg-user", {
+                      // The timer read 3s when the turn finished, 3.7s in.
+                      completedAt: DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, 3, 700)),
+                    }),
+                  ],
+                },
+              },
+            },
+          },
+        },
+      }),
+    ),
+  ),
 );

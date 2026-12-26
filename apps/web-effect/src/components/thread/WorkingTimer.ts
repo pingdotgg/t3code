@@ -1,7 +1,7 @@
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -49,9 +49,8 @@ export const WorkingTimer = Html.component({
         .class("tabular-nums")
         .children(compacting ? m(msg("Compacting…")) : m(msg("Working...")));
     }
-    // apps/web formatWorkingTimerNow: whole seconds under a minute, then a duration.
-    const seconds = Math.max(0, Math.floor((model.now - started) / 1000));
-    const duration = seconds < 60 ? m(msg`${{ seconds }}s`) : formatDuration(seconds * 1_000, m);
+    // apps/web formatWorkingTimerNow: whole seconds, as the finished turn's fold shows them.
+    const duration = formatWholeSecondsDuration(model.now - started, m);
     return h.span
       .class("tabular-nums")
       .children(
