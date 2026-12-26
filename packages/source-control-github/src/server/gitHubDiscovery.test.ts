@@ -94,16 +94,14 @@ it.effect.each([
   }),
 );
 
-const decodeSettings = Schema.decodeSync(ServerSettings);
-const referencedTokenSettings = decodeSettings({
-  sourceControlHosts: {
-    github: { tokens: { "github.com": { provider: "vault", reference: "op://v/gh" } } },
-  },
-});
+const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
+const savedTokenSettings = (host: string, token: unknown) =>
+  decodeSettings({ sourceControlHosts: { github: { tokens: { [host]: token } } } });
 
 it.effect.each([
   {
     name: "a readable",
+    host: "github.com",
     token: "resolved-token",
     status: "authenticated",
     detail: "the token saved in Settings",
@@ -111,19 +109,28 @@ it.effect.each([
   // getWithSecrets leaves a reference its secret provider could not read in place.
   {
     name: "an unreadable",
+    host: "github.com",
     token: { provider: "vault", reference: "op://v/gh" },
     status: "unauthenticated",
     detail: 'secret provider "vault"',
   },
+  {
+    name: "a GitHub Enterprise",
+    host: "github.acme.example",
+    environment: {},
+    token: "resolved-token",
+    status: "authenticated",
+    detail: "the token saved in Settings",
+  },
 ])("reports $name saved GitHub token instead of another credential", (scenario) =>
   Effect.gen(function* () {
-    const paths: Array<string> = [];
+    const requests: Array<string> = [];
     const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(GitHubRest.GitHubRest)({
             rest: (input) => {
-              paths.push(input.path);
+              requests.push(`${input.host} ${input.path}`);
               return Effect.succeed({
                 status: 200,
                 headers: {},
@@ -144,20 +151,17 @@ it.effect.each([
                 settings: {
                   ...host.settings,
                   getWithSecrets: () =>
-                    Effect.succeed(
-                      decodeSettings({
-                        sourceControlHosts: {
-                          github: { tokens: { "github.com": scenario.token } },
-                        },
-                      }),
-                    ),
+                    Effect.succeed(savedTokenSettings(scenario.host, scenario.token)),
                 },
               };
             }),
           ).pipe(
             Layer.provide(
               TestSourceControlHost.layer({
-                settings: referencedTokenSettings,
+                settings: savedTokenSettings(scenario.host, {
+                  provider: "vault",
+                  reference: "op://v/gh",
+                }),
                 process: {
                   run: () =>
                     Effect.succeed(
@@ -171,13 +175,17 @@ it.effect.each([
           ),
         ),
       ),
-      Effect.provideService(HostProcess.Environment, { GH_TOKEN: "environment-token" }),
+      Effect.provideService(
+        HostProcess.Environment,
+        scenario.environment ?? { GH_TOKEN: "environment-token" },
+      ),
     );
     if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
     const item = yield* discovery.probe("/repo");
     const authenticated = scenario.status === "authenticated";
-    assert.deepStrictEqual(paths, authenticated ? ["user"] : []);
+    assert.deepStrictEqual(requests, authenticated ? [`${scenario.host} user`] : []);
     assert.strictEqual(item.auth.status, scenario.status);
+    assert.deepStrictEqual(item.auth.host, Option.some(scenario.host));
     assert.deepStrictEqual(
       item.auth.account,
       authenticated ? Option.some("octocat") : Option.none(),

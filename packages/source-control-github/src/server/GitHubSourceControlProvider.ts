@@ -28,7 +28,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY, isGitHubHost } from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -215,6 +215,12 @@ function environmentTokenVariable(environment: NodeJS.ProcessEnv): string | null
   return ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => environment[name]?.trim()) ?? null;
 }
 
+/** An Enterprise host behind a VPN that is off must not hold up discovery of every provider. */
+const ENTERPRISE_CHECK_TIMEOUT = "3 seconds";
+
+const SAVED_TOKEN_REFUSED =
+  "GitHub refused the token saved in Settings. Replace or remove it in Settings → Source control & issues.";
+
 // `gh auth status` may not know environment tokens; check the API.
 export const makeDiscovery = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
@@ -224,6 +230,39 @@ export const makeDiscovery = Effect.gen(function* () {
   const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
   const offerAppSignIn = <A extends SourceControlProviderDiscoveryItem>(item: A): A =>
     appSignIn.enabled ? { ...item, appSignIn: true } : item;
+
+  /** Asks `host` who its credential belongs to, and describes the answer for Settings. */
+  const checkCredential = Effect.fn("GitHubSourceControlProvider.checkCredential")(function* (
+    host: string,
+    credential: { readonly name: string; readonly using: string; readonly refused: string },
+  ) {
+    const viewer = yield* api
+      .rest({ host, operation: "discovery", path: "user" })
+      .pipe(Effect.result);
+    const login = Result.isSuccess(viewer)
+      ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
+      : undefined;
+    if (login !== undefined) {
+      return providerAuth({
+        status: "authenticated",
+        account: login,
+        host,
+        detail: credential.using,
+      });
+    }
+    if (Result.isFailure(viewer) && viewer.failure._tag === "GitHubApiAuthenticationError") {
+      return providerAuth({ status: "unauthenticated", host, detail: credential.refused });
+    }
+    // A proxy's sign-in page can answer 200 without being GitHub's answer.
+    const reason = Result.isFailure(viewer)
+      ? viewer.failure.message
+      : `${host} did not answer like GitHub.`;
+    return providerAuth({
+      status: "unknown",
+      host,
+      detail: `Could not check ${credential.name}: ${reason}`,
+    });
+  });
 
   return {
     type: "managed-cli",
@@ -264,54 +303,88 @@ export const makeDiscovery = Effect.gen(function* () {
         appSignIn.enabled && !savedToken && (settings.signIns["github.com"] ?? "").trim() !== "";
       const variable = environmentTokenVariable(environment);
       const appName = GitHubClient.APP_SIGN_IN.appName;
+      const report = (auth: SourceControlProviderDiscoveryItem["auth"]) =>
+        offerAppSignIn({
+          ...cli,
+          status: "available" as const,
+          auth: {
+            ...auth,
+            ...(cli.auth.accounts === undefined ? {} : { accounts: cli.auth.accounts }),
+          },
+        } satisfies SourceControlProviderDiscoveryItem);
       const tokenSource = savedToken
         ? "the token saved in Settings"
         : signedIn
           ? `the ${appName} sign-in`
           : variable;
-      if (tokenSource === null || settings.hosts["github.com"]?.enabled === false) {
-        return offerAppSignIn(cli);
+      if (tokenSource !== null && settings.hosts["github.com"]?.enabled !== false) {
+        return report(
+          yield* checkCredential("github.com", {
+            name: savedToken || signedIn ? tokenSource : `the token in ${tokenSource}`,
+            using: savedToken
+              ? "Using the token saved in Settings; it overrides GH_TOKEN and the gh login."
+              : signedIn
+                ? `Signed in with ${appName}.`
+                : `Using ${variable} from the server environment; it overrides the account chosen in Settings.`,
+            refused: savedToken
+              ? SAVED_TOKEN_REFUSED
+              : signedIn
+                ? `GitHub refused the ${appName} sign-in. Sign in again in Settings → Source control & issues.`
+                : `GitHub refused the token in ${tokenSource}. Replace it, or unset it to use \`gh auth login\`.`,
+          }),
+        );
       }
-      const viewer = yield* api
-        .rest({ host: "github.com", operation: "discovery", path: "user" })
-        .pipe(Effect.result);
-      const login = Result.isSuccess(viewer)
-        ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
-        : undefined;
-      const accounts = cli.auth.accounts === undefined ? {} : { accounts: cli.auth.accounts };
-      return offerAppSignIn({
-        ...cli,
-        status: "available" as const,
-        auth: {
-          ...(login !== undefined
-            ? providerAuth({
-                status: "authenticated",
-                account: login,
-                host: "github.com",
-                detail: savedToken
-                  ? "Using the token saved in Settings; it overrides GH_TOKEN and the gh login."
-                  : signedIn
-                    ? `Signed in with ${appName}.`
-                    : `Using ${variable} from the server environment; it overrides the account chosen in Settings.`,
-              })
-            : Result.isFailure(viewer) && viewer.failure._tag !== "GitHubApiAuthenticationError"
-              ? providerAuth({
-                  status: "unknown",
-                  host: "github.com",
-                  detail: `Could not check ${savedToken || signedIn ? tokenSource : `the token in ${tokenSource}`}: ${viewer.failure.message}`,
-                })
-              : providerAuth({
-                  status: "unauthenticated",
-                  host: "github.com",
-                  detail: savedToken
-                    ? "GitHub refused the token saved in Settings. Replace or remove it in Settings → Source control & issues."
-                    : signedIn
-                      ? `GitHub refused the ${appName} sign-in. Sign in again in Settings → Source control & issues.`
-                      : `GitHub refused the token in ${tokenSource}. Replace it, or unset it to use \`gh auth login\`.`,
-                })),
-          ...accounts,
-        },
-      } satisfies SourceControlProviderDiscoveryItem);
+      if (cli.auth.status === "authenticated") return offerAppSignIn(cli);
+      // Requests to a GitHub Enterprise host use the token saved for it, whatever gh reports.
+      const enterprise = yield* Effect.forEach(
+        Object.entries(settings.tokens).filter(
+          ([host, token]) =>
+            host !== "github.com" &&
+            !(typeof token === "string" && token.trim() === "") &&
+            settings.hosts[host]?.enabled !== false,
+        ),
+        ([host, token]) =>
+          requireSettingsSecretLiteral(token, current?.secretProviders ?? {}).pipe(
+            Effect.matchEffect({
+              onFailure: (error) =>
+                Effect.succeed(
+                  providerAuth({ status: "unauthenticated", host, detail: error.message }),
+                ),
+              onSuccess: () =>
+                isGitHubHost(host) && URL.canParse(`https://${host}`)
+                  ? checkCredential(host, {
+                      name: "the token saved in Settings",
+                      using: "Using the token saved in Settings.",
+                      refused: SAVED_TOKEN_REFUSED,
+                    }).pipe(
+                      // Bounds the wait for a shared request slot too, not only the request.
+                      Effect.timeoutOption(ENTERPRISE_CHECK_TIMEOUT),
+                      Effect.map(
+                        Option.getOrElse(() =>
+                          providerAuth({
+                            status: "unknown",
+                            host,
+                            detail: `Could not check the token saved in Settings: ${host} did not answer in time.`,
+                          }),
+                        ),
+                      ),
+                    )
+                  : Effect.succeed(
+                      providerAuth({
+                        status: "unauthenticated",
+                        host,
+                        detail: `A token is saved for ${host}, which is not a valid host name. Save it again for the right host in Settings → Source control & issues.`,
+                      }),
+                    ),
+            }),
+          ),
+        { concurrency: "unbounded" },
+      );
+      const auth =
+        enterprise.find((entry) => entry.status === "authenticated") ??
+        enterprise.find((entry) => entry.status === "unknown") ??
+        enterprise[0];
+      return auth === undefined ? offerAppSignIn(cli) : report(auth);
     }),
     // Claim disabled hosts so errors identify the setting.
     refineUnknownRemote: ({ context }) => {
