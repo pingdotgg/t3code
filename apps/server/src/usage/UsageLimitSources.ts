@@ -174,6 +174,8 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
 
 // Each hub read makes management calls for every account, so minute-long health checks read it less often.
 const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
+// Lets a returning client load first.
+const CATCH_UP_DELAY = "15 seconds";
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -278,6 +280,9 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
+  // An interval elapsed with no client in the foreground, and no refresh has run since.
+  const overdueRef = yield* Ref.make(false);
+  const skippedIntervals = yield* Queue.sliding<void>(1);
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
     function* (automatic: boolean) {
       const settings = yield* settingsService.getSettings.pipe(
@@ -302,6 +307,7 @@ export const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      yield* Ref.set(overdueRef, false);
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
@@ -380,6 +386,13 @@ export const make = Effect.gen(function* () {
     ),
     Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
   );
+  const shouldRefreshOnInterval = Effect.gen(function* () {
+    // Set before the demand check, so a refresh that finishes during it can still clear this.
+    yield* Ref.set(overdueRef, true);
+    if (yield* backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })) return true;
+    yield* Queue.offer(skippedIntervals, undefined);
+    return false;
+  });
   yield* Effect.forever(
     interval.pipe(
       Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
@@ -392,13 +405,24 @@ export const make = Effect.gen(function* () {
       ),
       Effect.flatMap((elapsed) => (elapsed ? interval : Effect.succeed(Duration.zero))),
       Effect.flatMap((current) =>
-        Duration.isPositive(current)
-          ? backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
-          : Effect.succeed(false),
+        Duration.isPositive(current) ? shouldRefreshOnInterval : Effect.succeed(false),
       ),
       Effect.flatMap((shouldRun) => (shouldRun ? automaticRefresh : Effect.void)),
       Effect.ignoreCause({ log: true }),
     ),
+  ).pipe(Effect.forkScoped);
+
+  // Runs a skipped interval's work once a client returns. The interval above keeps its schedule:
+  // a hub reading under its minimum age is reused, and restarting from it would postpone the next read.
+  yield* Effect.forever(
+    Effect.gen(function* () {
+      yield* Queue.take(skippedIntervals);
+      yield* backgroundPolicy.awaitForegroundClient;
+      yield* Effect.sleep(CATCH_UP_DELAY);
+      if (!Duration.isPositive(yield* interval)) return;
+      if (!(yield* Ref.get(overdueRef)) || !(yield* shouldRefreshOnInterval)) return;
+      yield* automaticRefresh;
+    }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 
   yield* refresh.pipe(Effect.forkScoped);

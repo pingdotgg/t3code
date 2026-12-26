@@ -91,6 +91,7 @@ const layerBackgroundPolicyAlwaysRun = Layer.succeed(
     shouldRunScopeWork: () => Effect.succeed(true),
     shouldRunOpportunisticWork: Effect.succeed(true),
     shouldRunHostWork: Effect.succeed(true),
+    awaitForegroundClient: Effect.never,
   }),
 );
 

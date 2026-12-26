@@ -66,6 +66,8 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
 }
 
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
+// Checks can spawn provider CLIs, so a returning client gets to load first.
+const CATCH_UP_DELAY = "15 seconds";
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 
@@ -157,6 +159,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
+  // An interval elapsed with no client in the foreground, and no check has covered its work since.
+  const overdueRef = yield* Ref.make(false);
+  const skippedIntervals = yield* Queue.sliding<void>(1);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
@@ -329,6 +334,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
+    yield* Ref.set(overdueRef, false);
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
     if (
       options?.deferFailure === true &&
@@ -522,6 +528,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       yield* checkUsageLimits,
     );
     if (probed === undefined) return;
+    // A full check may have changed what the interval owes while this read was in flight.
+    const { snapshot: current } = yield* Ref.get(snapshotStateRef);
+    if (intervalUsageRead(current)) yield* Ref.set(overdueRef, false);
     const next = yield* Ref.modify(snapshotStateRef, (state) => {
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
@@ -664,14 +673,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       !state.snapshot.enabled ||
       (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
     ) {
+      yield* Ref.set(overdueRef, false);
       return false;
     }
+    // Set before the demand check, so a check that finishes during it can still clear this.
+    yield* Ref.set(overdueRef, true);
     const instanceId = state.snapshot.instanceId;
     const [genericDemand, instanceDemand] = yield* Effect.all([
       host.shouldRunBackgroundWork({ type: "provider-status" }),
       host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
     ]);
-    return genericDemand || instanceDemand;
+    if (genericDemand || instanceDemand) return true;
+    yield* Queue.offer(skippedIntervals, undefined);
+    return false;
   });
 
   const getRefreshInterval =
@@ -727,6 +741,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
                   Effect.flatMap((shouldRefresh) =>
                     shouldRefresh
                       ? Ref.set(recheckPendingRef, false).pipe(
+                          Effect.andThen(Ref.set(overdueRef, false)),
                           Effect.andThen(
                             refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
                           ),
@@ -746,6 +761,27 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     Effect.forkScoped,
   );
+
+  // Runs a skipped interval's work once a client returns. The interval above keeps its schedule:
+  // a check can answer from a cache, and restarting from one would postpone the next real read.
+  yield* Effect.forever(
+    Effect.gen(function* () {
+      yield* Queue.take(skippedIntervals);
+      yield* host.awaitForegroundClient;
+      yield* Effect.sleep(CATCH_UP_DELAY);
+      if (Duration.toMillis(Duration.fromInputUnsafe(yield* getRefreshInterval)) <= 0) return;
+      if (!(yield* Ref.get(overdueRef)) || !(yield* shouldRefreshOnInterval)) return;
+      yield* refreshSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          if (!(yield* Ref.getAndSet(overdueRef, false))) return;
+          const recheckPending = yield* Ref.getAndSet(recheckPendingRef, false);
+          yield* refreshOnInterval(!recheckPending);
+        }),
+      );
+      // The interval may be asleep for longer than a failed check should wait for its recheck.
+      if (yield* Ref.get(recheckPendingRef)) yield* Queue.offer(refreshIntervalChanges, undefined);
+    }).pipe(Effect.ignoreCause({ log: true })),
+  ).pipe(Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>), Effect.forkScoped);
 
   // Probes spawn provider CLIs; starting them during server startup slows the first client load.
   yield* (host.awaitServerReady ?? Effect.void).pipe(

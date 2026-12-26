@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 
 import * as ServerSettings from "../serverSettings.ts";
@@ -37,6 +38,11 @@ export class BackgroundPolicy extends Context.Service<
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
     /** Host power and lock state only, for server-owned work that no client lease asks for. */
     readonly shouldRunHostWork: Effect.Effect<boolean>;
+    /**
+     * Completes at the next report of a client in the foreground, even if one is there already.
+     * Lets skipped work wait for a return without polling.
+     */
+    readonly awaitForegroundClient: Effect.Effect<void>;
   }
 >()("t3/background/BackgroundPolicy") {}
 
@@ -197,6 +203,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
   const hostPowerMonitor = yield* HostPowerMonitor.HostPowerMonitor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const leasesRef = yield* Ref.make(new Map<string, ClientActivityLease>());
+  const foregroundReports = yield* PubSub.sliding<void>(1);
 
   const backgroundActivitySettings = serverSettings.getSettings.pipe(
     Effect.map(resolveServerBackgroundActivitySettings),
@@ -234,6 +241,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
       expiresAt,
     };
     yield* Ref.update(leasesRef, (leases) => upsertClientActivityLease(leases, lease, now));
+    if (isForegroundLease(lease, now)) yield* PubSub.publish(foregroundReports, undefined);
   });
 
   const removeRpcClient: BackgroundPolicy["Service"]["removeRpcClient"] = (
@@ -272,6 +280,11 @@ export const make = Effect.fn("background.policy.make")(function* () {
     (current) => current.shouldRunOpportunisticWork,
   );
 
+  const awaitForegroundClient = PubSub.subscribe(foregroundReports).pipe(
+    Effect.flatMap(PubSub.take),
+    Effect.scoped,
+  );
+
   yield* Effect.forever(
     Effect.sleep("15 seconds").pipe(
       Effect.andThen(
@@ -298,6 +311,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
     shouldRunHostWork,
+    awaitForegroundClient,
   });
 });
 
