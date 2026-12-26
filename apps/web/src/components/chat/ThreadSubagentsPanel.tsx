@@ -149,11 +149,9 @@ function formatCompactPreview(raw: string | null | undefined): string | null {
       /\[([^\]]+)(?:$|\](?:(\([^)\s]*(?:\)|$))|\((?:[^)\s]*\]\()?)?)/g,
       (match, label: string, destination?: string) => (destination === undefined ? match : label),
     )
-    // Every star goes, except beside a slash and in `*.ts`. This runs before the backticks go,
-    // since in **`src/`** a backtick keeps the bold mark off the slash.
-    .replace(/(?<![*/])(?!(?<!\w)\*\.[\w{])\*+(?![*/])/g, "")
-    // The lines are joined by now, so heading marks can stand anywhere. #12 and C# stay.
-    .replace(/`+|(?<!\S)#{1,6}(?=[\s…]|$)/g, "")
+    // Code keeps its marks; `subagentCardDetail` drops its backticks. A fence can hold a whole report,
+    // so it is no code here. The lines are joined by now: a heading mark can stand anywhere.
+    .replace(/`{2,}|(`[^`]*`)|\*+|(?<![\w#])#+(?=[\s…]|$)/g, "$1")
     .trim();
   return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
 }
