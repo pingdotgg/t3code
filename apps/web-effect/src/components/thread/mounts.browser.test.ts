@@ -12,10 +12,13 @@ import { expect as expectBrowser } from "vite-plus/test";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import * as Router from "effect/ui/Router";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 
 import { AppNoDeps, appHostLayer } from "../App.ts";
 import { AppRoute } from "../../routes.ts";
 import { findRangesIn } from "../../lib/findRuns.ts";
+import { citationPath } from "../../lib/markdown/citations.ts";
 import { resolveFindMath } from "../../lib/markdown/findMath.ts";
 import { thread } from "../../../testkit/FakeServer.ts";
 import * as Turns from "../../../testkit/fixtures/Turns.ts";
@@ -495,6 +498,72 @@ it.live(
           );
           expect([query, findRangesIn(scope, query, true).length]).toEqual([query, counted]);
         }
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.live(
+  "a quote from a published page jumps to the page and finishes there, as apps/web (#64466)",
+  () =>
+    Effect.gen(function* () {
+      const quote = htmlRenderCitation(
+        { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread-1") },
+        "page-1",
+        "Quarterly revenue",
+      );
+      const layer = makeBrowserApp({
+        url: citationPath(quote),
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Page" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...clampTurn,
+                  runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+                  visibleTurnItems: [
+                    ...clampTurn.visibleTurnItems,
+                    Turns.item(clampTurn.visibleTurnItems.length, {
+                      id: "page-1",
+                      type: "dynamic_tool",
+                      toolName: "mcp__t3-code__html_render",
+                      input: {},
+                      output: {
+                        htmlRender: { attachmentId: "report", title: "Report", height: 240 },
+                      },
+                    }),
+                  ],
+                },
+              },
+            },
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        // The app reads a quote to reveal from the window's own location.
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const before = location.href;
+            history.replaceState(history.state, "", citationPath(quote));
+            return before;
+          }),
+          (before) => Effect.sync(() => history.replaceState(history.state, "", before)),
+        );
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        yield* Effect.promise(() =>
+          expectBrowser
+            .poll(() => container.querySelector("[data-timeline-row='html-render']"), {
+              timeout: 20_000,
+            })
+            .not.toBe(null),
+        );
+        // The quote is in the frame, out of reach, so the jump ends at the page itself.
+        const revealing = () => container.querySelector("[data-thread-timeline] > span[hidden]");
+        yield* Effect.promise(() => expectBrowser.poll(revealing).toBe(null));
       }).pipe(Effect.provide(layer));
     }),
 );
