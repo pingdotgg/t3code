@@ -275,7 +275,8 @@ describe("deriveThreadTurnSubagents", () => {
         createdAt: at("2026-06-20T00:00:00.000Z"),
       },
     ] as unknown as ReadonlyArray<OrchestrationV2ThreadShell>;
-    const family = { currentThreadId: parentId, projection, shells, childShellsComplete: true };
+    const excludedChildIds = new Set([archivedId]);
+    const family = { currentThreadId: parentId, projection, shells, excludedChildIds };
 
     const sheetChildIds = deriveThreadSubagentsOverview(family).rows.map(
       (row) => row.childThreadId,
@@ -412,7 +413,7 @@ describe("deriveThreadSubagentsOverview", () => {
         currentThreadId: parentId,
         projection: { runs, subagents },
         shells,
-        childShellsComplete,
+        excludedChildIds: childShellsComplete ? new Set([archivedId]) : null,
       });
 
     const settled = derive(true);
