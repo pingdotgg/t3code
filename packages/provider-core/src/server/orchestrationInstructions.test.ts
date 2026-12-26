@@ -204,6 +204,19 @@ describe("T3 device instructions", () => {
       },
     });
     assert.equal(stripT3PromptInstructions(quotesEnvelope), `${wrappedAcp}\nWhat is this?`);
+    const pasted =
+      "<user_request>\nHi\n</user_request>\n\n<t3_code_instructions>\n## T3 Code interaction mode: default\nWhy is this present?\n</t3_code_instructions>";
+    const state = {
+      interactionMode: "default",
+      hasT3Mcp: false,
+      hasDeviceTools: false,
+      hasBrowserTools: false,
+    } as const;
+    for (const prompt of [pasted, wrappedAcp, instructionsFirst]) {
+      const followUp = t3AcpPromptWithInstructions({ prompt, state, previousState: state });
+      assert.equal(stripT3PromptInstructions(followUp), prompt);
+      assert.equal(stripT3PromptInstructions(`${followUp}\n${runtimeBlock}`), prompt);
+    }
     for (const own of [
       "<user_request>\nMine\n</user_request>\n\n<t3_code_instructions>\nMine too\n</t3_code_instructions>",
       `${wrappedAcp}\nWhat is this?</runtime_info>`,

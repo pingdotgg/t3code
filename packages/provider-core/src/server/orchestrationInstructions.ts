@@ -147,7 +147,11 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
-    input.previousState.toolExposure === input.state.toolExposure
+    input.previousState.toolExposure === input.state.toolExposure &&
+    // Sent bare, a pasted envelope would be unwrapped as T3's own when the agent replays it.
+    !(
+      T3_PROMPT_START.test(input.prompt) && stripT3PromptInstructions(input.prompt) !== input.prompt
+    )
   ) {
     return input.prompt;
   }
