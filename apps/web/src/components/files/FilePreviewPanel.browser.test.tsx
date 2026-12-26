@@ -612,6 +612,96 @@ describe("source file scroll", () => {
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
   });
 
+  it("returns a refreshed large file to where it was scrolled once a slow download reaches it", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const previewLines = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join("\n");
+    const fullContents = Array.from({ length: 2000 }, (_, i) => `line ${i + 1}`).join("\n");
+    const assetBaseUrl = "http://environment.test/api/assets/large-scroll.log";
+    state.assetUrl = {
+      _tag: "Success",
+      url: assetBaseUrl,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      waiting: false,
+    };
+    const heldDownloads: Array<PromiseWithResolvers<Response>> = [];
+    let assetFetchCount = 0;
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(assetBaseUrl)) {
+        assetFetchCount += 1;
+        if (assetFetchCount === 1) {
+          return Promise.resolve(new Response(fullContents, { status: 200 }));
+        }
+        const deferred = Promise.withResolvers<Response>();
+        heldDownloads.push(deferred);
+        return deferred.promise;
+      }
+      return originalFetch(input, init);
+    });
+    const largeThread = {
+      environmentId,
+      threadId: ThreadId.make("large-file-scroll-restore"),
+    };
+    state.file = {
+      relativePath: "large-scroll.log",
+      contents: previewLines,
+      byteLength: fullContents.length,
+      truncated: true,
+    };
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
+
+    await using screen = await render(
+      <div style={{ height: 400, display: "flex", flexDirection: "column" }}>
+        {filePreview("large-scroll.log", null, null, largeThread)}
+      </div>,
+    );
+    await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
+    scroller()!.scrollTop = 18_000;
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(18_000));
+
+    // The restore gives up sizing after 30 frames, well before a held download ends.
+    const refreshAndOutlastRestore = async (downloads: number) => {
+      const refreshButton = screen.getByRole("button", { name: "Refresh workspace files" });
+      {
+        using _timers = fakeTimers();
+        await act(async () => (refreshButton.element() as HTMLButtonElement).click());
+        await vi.advanceTimersByTimeAsync(1_000);
+      }
+      await vi.waitFor(() => expect(heldDownloads).toHaveLength(downloads));
+      await vi.waitFor(() => {
+        const height = scroller()?.scrollHeight ?? 0;
+        expect(height).toBeGreaterThan(0);
+        expect(height).toBeLessThan(10_000);
+      });
+    };
+    const finishDownload = async (index: number) => {
+      heldDownloads[index]!.resolve(new Response(fullContents, { status: 200 }));
+      await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
+    };
+
+    await refreshAndOutlastRestore(1);
+    await finishDownload(0);
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(18_000));
+
+    await refreshAndOutlastRestore(2);
+    const scrolled = Promise.withResolvers<Event>();
+    scroller()!.addEventListener("scroll", scrolled.resolve, { once: true });
+    scroller()!.scrollTop = 400;
+    await scrolled.promise;
+    await finishDownload(1);
+    {
+      using _timers = fakeTimers();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(scroller()?.scrollTop).toBe(400);
+  });
+
   it("returns a file opened from a line link to where it was scrolled after the panel remounts", async () => {
     using _settings = setup();
     const style = document.createElement("style");

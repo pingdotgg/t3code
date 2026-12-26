@@ -769,6 +769,10 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
+  /** False while the render shows only part of a file that is still downloading. */
+  complete: boolean;
+  /** A saved offset the partial file could not reach, kept until the reader scrolls. */
+  heldRestore: { top: number; clampedTop: number; release: () => void } | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
@@ -800,6 +804,8 @@ function useFileLineReveal(
       scrollTop: saved?.scrollTop ?? 0,
       scrollContainer: null,
       restoreFrameId: null,
+      complete: true,
+      heldRestore: null,
       revealedScrollTop: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
@@ -814,13 +820,43 @@ function useFileLineReveal(
         cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
       }
+      state.heldRestore?.release();
+    };
+
+    const restoreScroll = (scroller: HTMLElement, top: number, from: number, attempt: number) => {
+      state.restoreFrameId = requestAnimationFrame(() => {
+        state.restoreFrameId = null;
+        if (!scroller.isConnected || scroller.scrollTop !== from) return;
+        // Wait for the virtualizer to size the file so the offset is not clamped.
+        const fits = scroller.scrollHeight - scroller.clientHeight >= top;
+        if (!fits && attempt < REVEAL_MAX_ATTEMPTS) {
+          restoreScroll(scroller, top, from, attempt + 1);
+          return;
+        }
+        scroller.scrollTop = top;
+        if (fits || state.complete) return;
+        // The download has not reached the offset, so it was clamped; later text can reach it.
+        const clampedTop = scroller.scrollTop;
+        const release = () => {
+          scroller.removeEventListener("scroll", onScroll);
+          if (state.heldRestore === held) state.heldRestore = null;
+        };
+        const onScroll = () => {
+          if (scroller.scrollTop !== clampedTop) release();
+        };
+        const held = { top, clampedTop, release };
+        scroller.addEventListener("scroll", onScroll, { passive: true });
+        state.heldRestore = held;
+      });
     };
 
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
       // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending = state.restoreFrameId !== null;
+      const restorePending =
+        state.restoreFrameId !== null ||
+        (state.heldRestore !== null && scrollContainer?.scrollTop === state.heldRestore.clampedTop);
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
@@ -843,6 +879,7 @@ function useFileLineReveal(
 
     if (!(instance instanceof VirtualizedFile)) return;
 
+    state.complete = complete !== false;
     if (state.latestRequestId !== revealRequestId) {
       cancelPendingReveal();
       state.latestRequestId = revealRequestId;
@@ -857,21 +894,19 @@ function useFileLineReveal(
         savedScrollTop > 0 &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
-        const restoreScroll = (attempt: number) => {
-          state.restoreFrameId = requestAnimationFrame(() => {
-            state.restoreFrameId = null;
-            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
-            // Wait for the virtualizer to size the file so the offset is not clamped.
-            const fits =
-              scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
-            if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
-              scrollContainer.scrollTop = savedScrollTop;
-              return;
-            }
-            restoreScroll(attempt + 1);
-          });
-        };
-        restoreScroll(0);
+        restoreScroll(scrollContainer, savedScrollTop, 0, 0);
+      }
+    } else if (scrollContainer && state.heldRestore && state.restoreFrameId === null) {
+      const { top, clampedTop, release } = state.heldRestore;
+      if (scrollContainer.scrollTop !== clampedTop) {
+        release();
+      } else if (state.complete) {
+        // The whole file is here but may not be sized yet.
+        release();
+        restoreScroll(scrollContainer, top, clampedTop, 0);
+      } else if (scrollContainer.scrollHeight - scrollContainer.clientHeight >= top) {
+        release();
+        scrollContainer.scrollTop = top;
       }
     }
 
