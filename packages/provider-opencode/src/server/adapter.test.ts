@@ -1538,6 +1538,17 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             "part-read",
           ),
           ev.perm("read-permission", "root", { messageID: "late-asst", callID: "call-read" }),
+          {
+            type: "permission.asked",
+            properties: {
+              id: "mcp-permission",
+              sessionID: "root",
+              permission: "github_create_issue",
+              patterns: ["*"],
+              always: ["*"],
+              metadata: {},
+            },
+          },
           ev.text("part-text", "late-asst", "Tool results received", "root", {
             time: { start: 4 },
           }),
@@ -1572,6 +1583,10 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ["interrupted", "failed"],
         );
         assert.isTrue(harness.requests().some((r) => r.kind === "file-read"));
+        assert.deepEqual(
+          items.flatMap((i) => (i.type === "approval_request" ? [i.prompt] : [])),
+          ["/outside/*", "github_create_issue"],
+        );
         assert.deepInclude(items.filter((i) => i.type === "assistant_message").at(-1), {
           text: "Tool results received",
           status: "completed",
