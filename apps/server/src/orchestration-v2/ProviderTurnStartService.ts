@@ -88,6 +88,7 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffBudget,
+  handoffWindow,
   attachmentTokenAllowance,
   estimateTextTokens,
   contextUsageForHandoff,
@@ -2332,26 +2333,30 @@ export const layer: Layer.Layer<
               .filter((source) => source.status === "rolled_back")
               .map((source) => source.id),
           );
-          return yield* projectionStore.sumTurnStartHistory(input.threadId, (item) => {
-            const acceptedNatively =
-              item.providerThreadId === providerThread.id &&
-              item.runId !== null &&
-              (nativeInputRunIds.has(item.runId) ||
-                (legacyInputRunIds.has(item.runId) &&
-                  !isCovered(item) &&
-                  !legacyRecoveredRunIds.has(item.runId) &&
-                  !rolledBackRunIds.has(item.runId)));
-            if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
-              return 0;
-            const historical = historicalMessage(item);
-            const nativeAttachments =
-              item.type === "user_message" && acceptedNatively
-                ? attachmentTokenAllowance(item.attachments)
-                : 0;
-            return (
-              (historical === null ? 0 : estimateTextTokens(historical.text)) + nativeAttachments
-            );
-          });
+          return yield* projectionStore.sumTurnStartHistory(
+            input.threadId,
+            (item) => {
+              const acceptedNatively =
+                item.providerThreadId === providerThread.id &&
+                item.runId !== null &&
+                (nativeInputRunIds.has(item.runId) ||
+                  (legacyInputRunIds.has(item.runId) &&
+                    !isCovered(item) &&
+                    !legacyRecoveredRunIds.has(item.runId) &&
+                    !rolledBackRunIds.has(item.runId)));
+              if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
+                return 0;
+              const historical = historicalMessage(item);
+              const nativeAttachments =
+                item.type === "user_message" && acceptedNatively
+                  ? attachmentTokenAllowance(item.attachments)
+                  : 0;
+              return (
+                (historical === null ? 0 : estimateTextTokens(historical.text)) + nativeAttachments
+              );
+            },
+            handoffWindow({ providerThread: budgetProviderThread, modelContextWindow }),
+          );
         });
         const modelContextWindow =
           knownModelWindow ??
