@@ -22,6 +22,7 @@ import {
   formatInlineContextReference,
   producerIdFromComposerContextId,
   removeInlineContextReference,
+  type ComposerContextReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   replaceComposerContextReferences,
@@ -131,20 +132,23 @@ export interface HydratedQueuedEditContext {
   readonly terminalContexts: TerminalContextDraft[];
   readonly reviewComments: ReviewCommentContext[];
   readonly previewAnnotations: PreviewAnnotationPayload[];
-  readonly originalPreviewAnnotations: ReadonlyMap<
-    ComposerContextId,
-    PreviewAnnotationContextRecord
-  >;
+  /** By annotation id. The composer cannot change an annotation, so a save sends these as they were. */
+  readonly originalPreviewAnnotations: ReadonlyMap<string, PreviewAnnotationContextRecord>;
+  /** Older annotations count elements they hold no details for, which a draft cannot represent. */
+  readonly lossyAnnotationIds: ReadonlySet<string>;
   readonly rewrittenChips: ReadonlyMap<string, string>;
 }
 
-export function draftContextRecords(draft: {
-  readonly terminalContexts: ReadonlyArray<TerminalContextDraft>;
-  readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
-  readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
-  readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
-}): ReadonlyArray<ComposerContextRecord> {
+export function draftContextRecords(
+  draft: Pick<
+    HydratedQueuedEditContext,
+    | "terminalContexts"
+    | "reviewComments"
+    | "previewAnnotations"
+    | "threadContexts"
+    | "environmentContexts"
+  >,
+): ReadonlyArray<ComposerContextRecord> {
   return (
     buildMessageContext({
       terminalContexts: draft.terminalContexts,
@@ -156,36 +160,24 @@ export function draftContextRecords(draft: {
   );
 }
 
-const SELECTED_ELEMENTS_SUMMARY_PREFIX = /^(\d+ selected elements?)\b/;
-
-/** Preserves unrepresented element counts from older records while keeping region/drawing edits. */
-export function reconcilePreviewAnnotationTargetSummary(
-  rebuilt: PreviewAnnotationContextRecord,
-  original: PreviewAnnotationContextRecord,
-): string {
-  if ((rebuilt.elements?.length ?? 0) > 0 || original.targetSummary.length === 0) {
-    return rebuilt.targetSummary;
-  }
-  if (rebuilt.targetSummary.length === 0) {
-    return original.targetSummary;
-  }
-  const leadingElements = SELECTED_ELEMENTS_SUMMARY_PREFIX.exec(original.targetSummary)?.[1];
-  if (
-    leadingElements === undefined ||
-    SELECTED_ELEMENTS_SUMMARY_PREFIX.test(rebuilt.targetSummary)
-  ) {
-    return rebuilt.targetSummary;
-  }
-  return `${leadingElements}, ${rebuilt.targetSummary}`;
+/** Two context ids can fold to one draft id; the later record then takes an id of its own. */
+function withUniqueId<T extends { readonly id: string }>(
+  entry: T,
+  existing: ReadonlyArray<{ readonly id: string }>,
+  index: number,
+): T {
+  return existing.some(({ id }) => id === entry.id)
+    ? { ...entry, id: `${entry.id}-${index}` }
+    : entry;
 }
 
-export function previewAnnotationRoundTripsLosslessly(
-  record: PreviewAnnotationContextRecord,
-): boolean {
-  return (
-    previewAnnotationContextRecord(previewAnnotationFromRecord(record)).targetSummary ===
-    record.targetSummary
-  );
+function rewriteChips(text: string, chips: ReadonlyMap<string, string>): string {
+  return chips.size === 0
+    ? text
+    : replaceComposerContextReferences(
+        text,
+        (occurrence) => chips.get(occurrence.contextId) ?? occurrence.source,
+      );
 }
 
 export function hydrateQueuedEditContext(input: {
@@ -205,14 +197,18 @@ export function hydrateQueuedEditContext(input: {
   const terminalContexts: TerminalContextDraft[] = [];
   const reviewComments: ReviewCommentContext[] = [];
   const previewAnnotations: PreviewAnnotationPayload[] = [];
-  const originalPreviewAnnotations = new Map<ComposerContextId, PreviewAnnotationContextRecord>();
+  const originalPreviewAnnotations = new Map<string, PreviewAnnotationContextRecord>();
+  const lossyAnnotationIds = new Set<string>();
   const rewrittenChips = new Map<string, string>();
-  const nowIso = new Date().toISOString();
+  const pointChipAt = (record: ComposerContextRecord, reference: ComposerContextReference) => {
+    if (reference.contextId !== record.contextId) {
+      rewrittenChips.set(record.contextId, formatInlineContextReference(reference));
+    }
+  };
 
   for (const [index, candidate] of records.entries()) {
     const record = asKnownContextRecord(candidate);
-    if (!record) continue;
-    switch (record.kind) {
+    switch (record?.kind) {
       case "thread":
         threadContexts.push(record);
         break;
@@ -220,84 +216,65 @@ export function hydrateQueuedEditContext(input: {
         environmentContexts.push(record);
         break;
       case "terminal": {
-        if (record.terminalId.trim().length === 0 || record.terminalLabel.trim().length === 0) {
-          break;
-        }
         const imported = terminalContextDraftFromRecord(record, input.threadId);
-        const normalizedId = toComposerContextId(imported.id);
-        const baseDraft: TerminalContextDraft = { ...imported, id: normalizedId };
-        const duplicate = terminalContexts.find(
-          (entry) => terminalContextDedupKey(entry) === terminalContextDedupKey(baseDraft),
-        );
-        const draft =
-          duplicate ??
-          (terminalContexts.some((entry) => entry.id === baseDraft.id)
-            ? { ...baseDraft, id: toComposerContextId(`${baseDraft.id}-${index}`) }
-            : baseDraft);
-        if (!duplicate) terminalContexts.push(draft);
-        const reference = terminalContextReference(draft);
-        if (reference.contextId !== record.contextId) {
-          rewrittenChips.set(record.contextId, formatInlineContextReference(reference));
+        const dedupKey = terminalContextDedupKey(imported);
+        let context = terminalContexts.find((entry) => terminalContextDedupKey(entry) === dedupKey);
+        if (!context) {
+          context = withUniqueId(
+            { ...imported, id: toComposerContextId(imported.id) },
+            terminalContexts,
+            index,
+          );
+          terminalContexts.push(context);
         }
+        pointChipAt(record, terminalContextReference(context));
         break;
       }
       case "review-comment": {
-        const imported = reviewCommentFromRecord(record);
-        const comment = reviewComments.some((entry) => entry.id === imported.id)
-          ? { ...imported, id: `${imported.id}-${index}` }
-          : imported;
+        const comment = withUniqueId(reviewCommentFromRecord(record), reviewComments, index);
         reviewComments.push(comment);
-        const reference = reviewCommentContextReference(comment);
-        if (reference.contextId !== record.contextId) {
-          rewrittenChips.set(record.contextId, formatInlineContextReference(reference));
-        }
+        pointChipAt(record, reviewCommentContextReference(comment));
         break;
       }
       case "preview-annotation": {
-        const imported = previewAnnotationFromRecord(record);
-        const annotation = previewAnnotations.some((entry) => entry.id === imported.id)
-          ? { ...imported, id: `${imported.id}-${index}` }
-          : imported;
+        const annotation = withUniqueId(
+          previewAnnotationFromRecord(record),
+          previewAnnotations,
+          index,
+        );
         previewAnnotations.push(annotation);
-        const reference = previewAnnotationContextReference(annotation);
-        if (reference.contextId !== record.contextId) {
-          rewrittenChips.set(record.contextId, formatInlineContextReference(reference));
+        pointChipAt(record, previewAnnotationContextReference(annotation));
+        originalPreviewAnnotations.set(annotation.id, {
+          ...record,
+          contextId: previewAnnotationContextId(annotation.id),
+        });
+        if (previewAnnotationContextRecord(annotation).targetSummary !== record.targetSummary) {
+          lossyAnnotationIds.add(annotation.id);
         }
-        originalPreviewAnnotations.set(previewAnnotationContextId(annotation.id), record);
         break;
       }
       case "element": {
-        const baseId = producerIdFromComposerContextId("element", record.contextId);
-        const id = previewAnnotations.some((entry) => entry.id === baseId)
-          ? `${baseId}-element-${index}`
-          : baseId;
-        const annotation = elementContextToPreviewAnnotation(record, id, nowIso);
-        previewAnnotations.push(annotation);
-        rewrittenChips.set(
-          record.contextId,
-          formatInlineContextReference(previewAnnotationContextReference(annotation)),
+        const id = producerIdFromComposerContextId("element", record.contextId);
+        const annotation = withUniqueId(
+          elementContextToPreviewAnnotation(record, id, new Date().toISOString()),
+          previewAnnotations,
+          index,
         );
+        previewAnnotations.push(annotation);
+        pointChipAt(record, previewAnnotationContextReference(annotation));
         break;
       }
-      default:
-        break;
     }
   }
 
   const withoutReply = reply
     ? removeInlineContextReference(input.sentText, reply.contextId).prompt
     : input.sentText;
-  const rewrittenText =
-    rewrittenChips.size > 0
-      ? replaceComposerContextReferences(
-          withoutReply,
-          (occurrence) => rewrittenChips.get(occurrence.contextId) ?? occurrence.source,
-        )
-      : withoutReply;
-  const text = restoreTrailingTokenSpace(rewrittenText, collectComposerPromptInlineTokens);
-
   return {
-    text,
+    text: restoreTrailingTokenSpace(
+      rewriteChips(withoutReply, rewrittenChips),
+      collectComposerPromptInlineTokens,
+    ),
     reply,
     threadContexts,
     environmentContexts,
@@ -305,89 +282,54 @@ export function hydrateQueuedEditContext(input: {
     reviewComments,
     previewAnnotations,
     originalPreviewAnnotations,
+    lossyAnnotationIds,
     rewrittenChips,
   };
 }
 
+/**
+ * An edit saved by an app version that did not load these records holds only their chips. A save
+ * drops what the draft does not hold, so the records come back first, except those whose chip the
+ * user deleted.
+ */
 export function backfillResumedQueuedEditDraft(
   target: ComposerThreadTarget,
   hydrated: HydratedQueuedEditContext,
 ): void {
   const store = useComposerDraftStore.getState();
-  const savedDraft = store.getComposerDraft(target);
-  if (!savedDraft) return;
-  let prompt = savedDraft.prompt;
-  if (hydrated.rewrittenChips.size > 0) {
-    const rewritten = replaceComposerContextReferences(
-      prompt,
-      (occurrence) => hydrated.rewrittenChips.get(occurrence.contextId) ?? occurrence.source,
+  const draft = store.getComposerDraft(target);
+  if (!draft) return;
+  const prompt = rewriteChips(draft.prompt, hydrated.rewrittenChips);
+  if (prompt !== draft.prompt) store.setPrompt(target, prompt);
+  const chipIds = new Set<string>(collectInlineContextIds(prompt));
+  const missing = <T extends { readonly id: string }>(
+    loaded: ReadonlyArray<T>,
+    saved: ReadonlyArray<T>,
+    contextId: (entry: T) => string,
+  ) =>
+    loaded.filter(
+      (entry) => chipIds.has(contextId(entry)) && !saved.some(({ id }) => id === entry.id),
     );
-    if (rewritten !== prompt) {
-      store.setPrompt(target, rewritten);
-      prompt = rewritten;
-    }
-  }
-  const savedChipIds = new Set(collectInlineContextIds(prompt));
 
-  const missingThreads = hydrated.threadContexts.filter(
-    (record) =>
-      savedChipIds.has(record.contextId) &&
-      !savedDraft.threadContexts.some((existing) => existing.contextId === record.contextId),
+  const terminals = missing(
+    hydrated.terminalContexts,
+    draft.terminalContexts,
+    (context) => terminalContextReference(context).contextId,
   );
-  if (missingThreads.length > 0) {
-    store.setThreadContexts(target, [...savedDraft.threadContexts, ...missingThreads]);
+  if (terminals.length > 0) {
+    store.setTerminalContexts(target, [...draft.terminalContexts, ...terminals]);
   }
-
-  const missingEnvironments = hydrated.environmentContexts.filter(
-    (record) =>
-      savedChipIds.has(record.contextId) &&
-      !savedDraft.environmentContexts.some((existing) => existing.contextId === record.contextId),
+  const comments = missing(hydrated.reviewComments, draft.reviewComments, (comment) =>
+    reviewCommentContextId(comment.id),
   );
-  if (missingEnvironments.length > 0) {
-    store.setEnvironmentContexts(target, [
-      ...savedDraft.environmentContexts,
-      ...missingEnvironments,
-    ]);
+  if (comments.length > 0) {
+    store.setReviewComments(target, [...draft.reviewComments, ...comments]);
   }
-
-  let terminalChanged = false;
-  const hydratedTerminalsById = new Map(
-    hydrated.terminalContexts.map((context) => [context.id, context] as const),
+  const annotations = missing(hydrated.previewAnnotations, draft.previewAnnotations, (annotation) =>
+    previewAnnotationContextId(annotation.id),
   );
-  const nextTerminals = savedDraft.terminalContexts.map((existing) => {
-    if (existing.text.trim().length > 0) return existing;
-    const restored = hydratedTerminalsById.get(existing.id);
-    if (!restored || restored.text.trim().length === 0) return existing;
-    terminalChanged = true;
-    return { ...existing, text: restored.text };
-  });
-  for (const context of hydrated.terminalContexts) {
-    if (
-      savedChipIds.has(terminalContextReference(context).contextId) &&
-      !nextTerminals.some((existing) => existing.id === context.id)
-    ) {
-      nextTerminals.push(context);
-      terminalChanged = true;
-    }
-  }
-  if (terminalChanged) store.setTerminalContexts(target, nextTerminals);
-
-  const missingReviewComments = hydrated.reviewComments.filter(
-    (comment) =>
-      savedChipIds.has(reviewCommentContextId(comment.id)) &&
-      !savedDraft.reviewComments.some((existing) => existing.id === comment.id),
-  );
-  if (missingReviewComments.length > 0) {
-    store.setReviewComments(target, [...savedDraft.reviewComments, ...missingReviewComments]);
-  }
-
-  const missingAnnotations = hydrated.previewAnnotations.filter(
-    (annotation) =>
-      savedChipIds.has(previewAnnotationContextId(annotation.id)) &&
-      !savedDraft.previewAnnotations.some((existing) => existing.id === annotation.id),
-  );
-  if (missingAnnotations.length > 0) {
-    store.setPreviewAnnotations(target, [...savedDraft.previewAnnotations, ...missingAnnotations]);
+  if (annotations.length > 0) {
+    store.setPreviewAnnotations(target, [...draft.previewAnnotations, ...annotations]);
   }
 }
 

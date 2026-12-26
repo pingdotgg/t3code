@@ -7,6 +7,7 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
+  withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -17,10 +18,8 @@ import {
   type ChatAttachment,
 } from "@t3tools/contracts/chatAttachment";
 import type {
-  ComposerContextId,
   ComposerContextRecord,
   EnvironmentContextRecord,
-  PreviewAnnotationContextRecord,
   ResponseContextRecord,
   OrchestrationMessageContext,
   ThreadContextRecord,
@@ -52,12 +51,7 @@ import {
   releaseDraftAttachments,
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
-import {
-  asKnownContextRecord,
-  buildMessageContext,
-  isResponseContextRecord,
-  previewAnnotationContextId,
-} from "../../lib/composerContextRecords";
+import { asKnownContextRecord, buildMessageContext } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
   removeInlineContextReference,
@@ -90,9 +84,8 @@ import {
   hydrateQueuedEditContext,
   isQueuedFileAttachment,
   prepareQueuedEditAttachments,
-  previewAnnotationRoundTripsLosslessly,
-  reconcilePreviewAnnotationTargetSummary,
   recoverQueuedMessageEdit,
+  type HydratedQueuedEditContext,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
@@ -109,10 +102,8 @@ interface EditingQueuedRun {
   readonly context?: OrchestrationMessageContext | undefined;
   readonly originalReplyContextId?: ResponseContextRecord["contextId"] | undefined;
   readonly originalContextRecords: ReadonlyArray<ComposerContextRecord>;
-  readonly originalPreviewAnnotations: ReadonlyMap<
-    ComposerContextId,
-    PreviewAnnotationContextRecord
-  >;
+  readonly originalPreviewAnnotations: HydratedQueuedEditContext["originalPreviewAnnotations"];
+  readonly lossyAnnotationIds: HydratedQueuedEditContext["lossyAnnotationIds"];
 }
 
 // Keyed by the route thread, so an edit survives navigating away and back.
@@ -134,25 +125,25 @@ interface QueuedRunEditContent {
   readonly replyTo?: ResponseContextRecord | null;
 }
 
-const isDraftOwnedRecord = (record: ComposerContextRecord) => {
-  const known = asKnownContextRecord(record);
-  if (!known) return false;
-  return (
-    known.kind === "thread" ||
-    known.kind === "environment" ||
-    known.kind === "terminal" ||
-    known.kind === "review-comment" ||
-    known.kind === "preview-annotation" ||
-    known.kind === "element"
-  );
-};
-
+/** The edit draft holds these, so one that is no longer in it was removed by the user. */
 const isOwnedByEditDraft = (
   record: ComposerContextRecord,
   originalReplyContextId: ResponseContextRecord["contextId"] | undefined,
-) =>
-  isDraftOwnedRecord(record) ||
-  (isResponseContextRecord(record) && record.contextId === originalReplyContextId);
+) => {
+  switch (asKnownContextRecord(record)?.kind) {
+    case "thread":
+    case "environment":
+    case "terminal":
+    case "review-comment":
+    case "preview-annotation":
+    case "element":
+      return true;
+    case "response":
+      return record.contextId === originalReplyContextId;
+    default:
+      return false;
+  }
+};
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -203,17 +194,13 @@ async function submitQueuedRunEdit(input: {
     });
     if (input.draftChanged())
       return m(msg("Draft changed while preparing this message. Review it and save again."));
-    // The edit draft owns all inline context records and the active reply, so removing one drops it.
     const keptRecords = (editing.context?.records ?? []).filter(
       (record) =>
         !isOwnedByEditDraft(record, editing.originalReplyContextId) &&
         (!("attachmentId" in record) ||
           editing.existingAttachments.some((attachment) => attachment.id === record.attachmentId)),
     );
-    const keptImageContextIds = new Set(
-      keptRecords.flatMap((record) => (record.kind === "image" ? [record.contextId] : [])),
-    );
-    const builtRecords =
+    const draftRecords =
       buildMessageContext({
         terminalContexts: content.terminalContexts.filter(
           (context) => context.text.trim().length > 0,
@@ -228,31 +215,14 @@ async function submitQueuedRunEdit(input: {
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
         })),
       })?.records ?? [];
-    const newRecords = builtRecords.map((record) => {
+    const newRecords = draftRecords.map((record) => {
       const known = asKnownContextRecord(record);
-      if (known?.kind !== "preview-annotation") {
-        return record;
-      }
-      const original = editing.originalPreviewAnnotations.get(known.contextId);
+      if (known?.kind !== "preview-annotation") return record;
+      const original = editing.originalPreviewAnnotations.get(known.annotationId);
       if (!original) return record;
-      const screenshotContextId =
-        known.screenshotContextId === undefined &&
-        original.screenshotContextId !== undefined &&
-        keptImageContextIds.has(original.screenshotContextId)
-          ? original.screenshotContextId
-          : known.screenshotContextId;
-      const targetSummary = reconcilePreviewAnnotationTargetSummary(known, original);
-      if (
-        screenshotContextId === known.screenshotContextId &&
-        targetSummary === known.targetSummary
-      ) {
-        return record;
-      }
-      return {
-        ...known,
-        targetSummary,
-        ...(screenshotContextId !== undefined ? { screenshotContextId } : {}),
-      };
+      return known.screenshotContextId === undefined
+        ? original
+        : { ...original, screenshotContextId: known.screenshotContextId };
     });
     const result = await input.editQueuedRun({
       environmentId,
@@ -266,13 +236,13 @@ async function submitQueuedRunEdit(input: {
           attachments: uploads,
           context: {
             version: 1,
-            records: [
+            records: withoutRemovedScreenshots([
               ...new Map(
                 [...keptRecords, ...newRecords].map(
                   (record) => [record.contextId, record] as const,
                 ),
               ).values(),
-            ],
+            ]),
           },
         },
       },
@@ -336,22 +306,20 @@ export function useQueuedRunEdit(input: {
       : attachmentContextIdsForRecord(editing.context, attachment).filter((contextId) =>
           originalReferencedContextIds!.has(contextId),
         );
-  const hasUnrepresentablePreviewAnnotation = useComposerDraftStore((store) => {
-    if (editing === null || editing.originalPreviewAnnotations.size === 0) return false;
-    const editDraftId = queuedRunEditDraftId(routeThreadRef, editing.runId);
-    const annotations = store.draftsByThreadKey[editDraftId]?.previewAnnotations ?? [];
-    return annotations.some((annotation) => {
-      const original = editing.originalPreviewAnnotations.get(
-        previewAnnotationContextId(annotation.id),
-      );
-      return original !== undefined && !previewAnnotationRoundTripsLosslessly(original);
-    });
-  });
+  const holdsLossyAnnotation = useComposerDraftStore(
+    (store) =>
+      editing !== null &&
+      editing.lossyAnnotationIds.size > 0 &&
+      (store.draftsByThreadKey[
+        queuedRunEditDraftId(routeThreadRef, editing.runId)
+      ]?.previewAnnotations.some(({ id }) => editing.lossyAnnotationIds.has(id)) ??
+        false),
+  );
   // A stash entry holds only the draft, so it must hold everything a save would keep.
   const canMoveEditToStash =
     editing !== null &&
     editing.existingAttachments.length === 0 &&
-    !hasUnrepresentablePreviewAnnotation &&
+    !holdsLossyAnnotation &&
     (editing.context?.records ?? []).every(
       (record) =>
         isOwnedByEditDraft(record, editing.originalReplyContextId) || "attachmentId" in record,
@@ -435,17 +403,12 @@ export function useQueuedRunEdit(input: {
     } else {
       backfillResumedQueuedEditDraft(target, hydrated);
     }
+    // Loading a record can relabel its chip, so the untouched edit is what the draft now holds.
     const hydratedDraft = resume ? null : useComposerDraftStore.getState().getComposerDraft(target);
     const originalText = hydratedDraft?.prompt ?? hydrated.text;
     const originalContextRecords = draftContextRecords(hydratedDraft ?? hydrated);
     // Only the prompt was saved. As in the composer, a file goes with its last chip; an image stays.
-    const savedChipIds = resume
-      ? new Set(
-          collectInlineContextIds(
-            useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "",
-          ),
-        )
-      : null;
+    const savedChipIds = resume ? new Set(collectInlineContextIds(savedDraft?.prompt ?? "")) : null;
     const existingAttachments =
       savedChipIds === null
         ? request.attachments
@@ -472,6 +435,7 @@ export function useQueuedRunEdit(input: {
         originalReplyContextId: hydrated.reply?.contextId,
         originalContextRecords,
         originalPreviewAnnotations: hydrated.originalPreviewAnnotations,
+        lossyAnnotationIds: hydrated.lossyAnnotationIds,
       },
       {
         runs: makeQueuedRunsAtom({

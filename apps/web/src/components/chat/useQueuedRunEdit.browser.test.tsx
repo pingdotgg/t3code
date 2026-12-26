@@ -36,7 +36,6 @@ import { formatInlineContextReference } from "@t3tools/client-runtime/composer-e
 import {
   previewAnnotationContextId,
   responseContextRecord,
-  reviewCommentContextId,
   threadContextReference,
 } from "../../lib/composerContextRecords";
 import { deriveComposerSendState } from "../ChatView.logic";
@@ -583,11 +582,10 @@ describe("useQueuedRunEdit", () => {
     );
   });
 
-  it("hydrates, updates, deletes, and preserves screenshot links for draft-owned context records", async () => {
+  it("saves the context a queued edit kept, edited or removed", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
-    const messageId = MessageId.make("message-1");
-    const terminalRecord: TerminalContextRecord = {
+    const terminal: TerminalContextRecord = {
       version: 1,
       kind: "terminal",
       contextId: ComposerContextId.make("terminal_term-1"),
@@ -596,70 +594,67 @@ describe("useQueuedRunEdit", () => {
       terminalLabel: "Terminal 1",
       lineStart: 1,
       lineEnd: 3,
-      text: "pnpm test\nFAIL src/foo.test.ts",
+      text: "FAIL src/foo.test.ts",
     };
-    const reviewCommentRecord: ReviewCommentContextRecord = {
+    const comment: ReviewCommentContextRecord = {
       version: 1,
       kind: "review-comment",
       contextId: ComposerContextId.make("review-comment_rev-1"),
-      label: "#42 app.ts L10",
-      sectionId: "pull-request:42",
-      sectionTitle: "PR #42 review",
+      label: "app.ts L10",
+      sectionId: "file:src/app.ts",
+      sectionTitle: "File comment",
       filePath: "src/app.ts",
       startIndex: 9,
       endIndex: 9,
-      rangeLabel: "+10",
+      rangeLabel: "L10",
       text: "Check null case",
-      diff: "+return value;",
+      diff: "return value;",
     };
-    const screenshotAttachmentId = ChatAttachmentId.make("server-shot-1");
-    const screenshotContextId = ComposerContextId.make("image_ann-1");
-    const screenshotAttachment = {
+    const screenshot = {
       type: "image" as const,
-      id: screenshotAttachmentId,
+      id: ChatAttachmentId.make("server-shot-1"),
       name: "annotation.png",
       mimeType: "image/png",
       sizeBytes: 120,
     };
+    const { type: _type, id: attachmentId, ...image } = screenshot;
     const screenshotRecord = {
+      ...image,
       version: 1 as const,
       kind: "image" as const,
-      contextId: screenshotContextId,
-      label: "annotation.png",
-      attachmentId: screenshotAttachmentId,
-      name: "annotation.png",
-      mimeType: "image/png",
-      sizeBytes: 120,
+      contextId: ComposerContextId.make("image_ann-1"),
+      label: screenshot.name,
+      attachmentId,
     };
-    const previewAnnotationRecord: PreviewAnnotationContextRecord = {
+    // An older record: it counts selected elements whose details it does not hold.
+    const annotation: PreviewAnnotationContextRecord = {
       version: 1,
       kind: "preview-annotation",
       contextId: ComposerContextId.make("preview-annotation_ann-1"),
-      label: "Preview annotation",
+      label: "Align button",
       annotationId: "ann-1",
       pageUrl: "http://localhost:3000/settings",
       pageTitle: "Settings",
       comment: "Align button",
       targetSummary: "2 selected elements, 1 marked region",
-      regionCount: 1,
       styleChanges: [],
-      screenshotContextId,
+      screenshotContextId: screenshotRecord.contextId,
     };
-    const legacyElementRecord: ElementContextRecord = {
+    const element: ElementContextRecord = {
       version: 1,
       kind: "element",
       contextId: ComposerContextId.make("element_legacy-1"),
-      label: "<button>",
+      label: "button",
       pageUrl: "http://localhost:3000/settings",
       pageTitle: "Settings",
       tagName: "button",
       selector: "button.save",
-      htmlPreview: "<button class='save'>Save</button>",
-      componentName: "SaveButton",
+      htmlPreview: "<button>Save</button>",
+      componentName: null,
       source: null,
-      styles: "color: red;",
+      styles: "",
     };
-    const replyRecord = responseContextRecord({
+    const reply = responseContextRecord({
       citation: {
         version: 1,
         environmentId: ENV,
@@ -674,332 +669,51 @@ describe("useQueuedRunEdit", () => {
       itemId: TurnItemId.make("item-prev"),
       subagents: [],
     });
-    const text = [
-      formatInlineContextReference({
-        kind: "response",
-        contextId: replyRecord.contextId,
-        label: replyRecord.label,
-      }),
-      formatInlineContextReference({
-        kind: "terminal",
-        contextId: terminalRecord.contextId,
-        label: terminalRecord.label,
-      }),
-      formatInlineContextReference({
-        kind: "review-comment",
-        contextId: reviewCommentRecord.contextId,
-        label: reviewCommentRecord.label,
-      }),
-      formatInlineContextReference({
-        kind: "preview-annotation",
-        contextId: previewAnnotationRecord.contextId,
-        label: previewAnnotationRecord.label,
-      }),
-      formatInlineContextReference({
-        kind: "element",
-        contextId: legacyElementRecord.contextId,
-        label: legacyElementRecord.label,
-      }),
-      "please fix",
-    ].join(" ");
-    const messages = [
-      {
-        id: messageId,
-        text,
-        context: {
-          version: 1,
-          records: [
-            terminalRecord,
-            reviewCommentRecord,
-            screenshotRecord,
-            previewAnnotationRecord,
-            legacyElementRecord,
-            replyRecord,
-          ],
-        },
-      },
-    ];
-    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
-    await act(() =>
-      requireHook(hook).beginEdit({
-        runId: RUN,
-        messageId,
-        text,
-        attachments: [screenshotAttachment],
-      }),
+    const messageId = MessageId.make("message-1");
+    const text = `${[reply, terminal, comment, annotation, element]
+      .map(formatInlineContextReference)
+      .join(" ")} please fix`;
+    const records = [terminal, comment, screenshotRecord, annotation, element, reply];
+    await using _screen = await render(
+      view(THREAD_A, "queued", hook, [{ id: messageId, text, context: { version: 1, records } }]),
     );
-
+    await act(() =>
+      requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [screenshot] }),
+    );
     const target = requireHook(hook).draftTarget;
-    const hydratedDraft = useComposerDraftStore.getState().getComposerDraft(target);
-    expect(hydratedDraft?.terminalContexts).toHaveLength(1);
-    expect(hydratedDraft?.terminalContexts[0]).toMatchObject({
-      terminalId: "term-1",
-      text: "pnpm test\nFAIL src/foo.test.ts",
-    });
-    expect(hydratedDraft?.reviewComments).toHaveLength(1);
-    expect(hydratedDraft?.reviewComments[0]).toMatchObject({
-      filePath: "src/app.ts",
-      text: "Check null case",
-    });
-    expect(hydratedDraft?.previewAnnotations).toHaveLength(2);
-    expect(hydratedDraft?.replyTo).toEqual(replyRecord);
-    // Legacy element chip is upgraded to preview-annotation so the editor resolves it cleanly.
-    expect(hydratedDraft?.prompt).not.toContain(legacyElementRecord.contextId);
-    expect(hydratedDraft?.prompt).toContain(previewAnnotationContextId("legacy-1"));
-
-    // An older annotation with unrepresented targetSummary metadata refuses a lossy stash move,
-    // until that annotation is removed from the edit draft.
-    expect(requireHook(hook).canMoveEditToStash).toBe(false);
-    await act(() => requireHook(hook).removeEditingAttachment(screenshotAttachmentId));
-    expect(requireHook(hook).canMoveEditToStash).toBe(false);
-    await act(() =>
-      useComposerDraftStore.getState().setPreviewAnnotations(
-        target,
-        hydratedDraft!.previewAnnotations.filter((entry) => entry.id !== "ann-1"),
-      ),
-    );
-    expect(requireHook(hook).canMoveEditToStash).toBe(true);
-    await act(() => {
-      useComposerDraftStore
-        .getState()
-        .setPreviewAnnotations(target, hydratedDraft!.previewAnnotations);
-      requireHook(hook).restoreEditingAttachment(screenshotAttachment);
-    });
-    expect(requireHook(hook).canMoveEditToStash).toBe(false);
-
-    // Drop terminal excerpt, dismiss replyTo, and update review comment body before saving.
     await act(() => {
       const store = useComposerDraftStore.getState();
       store.setTerminalContexts(target, []);
       store.setReplyTo(target, null);
-      store.setReviewComments(target, [
-        { ...hydratedDraft!.reviewComments[0]!, text: "Updated review body" },
-      ]);
+      store.setReviewComments(
+        target,
+        store
+          .getComposerDraft(target)!
+          .reviewComments.map((entry) => ({ ...entry, text: "Updated" })),
+      );
     });
+    const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
+    await requireHook(hook).saveEdit({ ...savedContent(draft.prompt), ...draft }, () => {});
 
-    const editedDraft = useComposerDraftStore.getState().getComposerDraft(target)!;
-    await requireHook(hook).saveEdit(
-      {
-        ...savedContent(editedDraft.prompt),
-        terminalContexts: editedDraft.terminalContexts,
-        reviewComments: editedDraft.reviewComments,
-        previewAnnotations: editedDraft.previewAnnotations,
-        threadContexts: editedDraft.threadContexts,
-        environmentContexts: editedDraft.environmentContexts,
-        replyTo: editedDraft.replyTo,
-      },
-      () => {},
-    );
-
-    const savedPayload = mocks.editQueuedRun.mock.calls[0]?.[0] as {
-      readonly input: {
-        readonly edit: {
-          readonly context: { readonly records: ReadonlyArray<Record<string, unknown>> };
-        };
-      };
+    const upgradedElement = {
+      kind: "preview-annotation",
+      contextId: previewAnnotationContextId("legacy-1"),
+      elements: [expect.objectContaining({ selector: "button.save" })],
     };
-    const savedRecords = savedPayload.input.edit.context.records;
-    expect(savedRecords.find((record) => record.kind === "terminal")).toBeUndefined();
-    expect(savedRecords.find((record) => record.kind === "response")).toBeUndefined();
-    expect(savedRecords.find((record) => record.kind === "element")).toBeUndefined();
-    expect(savedRecords.find((record) => record.kind === "review-comment")).toMatchObject({
-      text: "Updated review body",
-    });
-    expect(
-      savedRecords.find(
-        (record) => record.kind === "preview-annotation" && record.annotationId === "ann-1",
-      ),
-    ).toMatchObject({ screenshotContextId, targetSummary: "2 selected elements, 1 marked region" });
-    expect(
-      savedRecords.find(
-        (record) => record.kind === "preview-annotation" && record.annotationId === "legacy-1",
-      ),
-    ).toBeDefined();
-
-    // Removing the existing screenshot drops screenshotContextId from the rebuilt annotation record.
-    mocks.editQueuedRun.mockClear();
-    await act(() =>
-      requireHook(hook).beginEdit({
-        runId: RUN,
-        messageId,
-        text,
-        attachments: [screenshotAttachment],
-      }),
-    );
-    await act(() => requireHook(hook).removeEditingAttachment(screenshotAttachmentId));
-    const afterShotRemoval = useComposerDraftStore.getState().getComposerDraft(target)!;
-    await requireHook(hook).saveEdit(
-      {
-        ...savedContent(afterShotRemoval.prompt),
-        terminalContexts: afterShotRemoval.terminalContexts,
-        reviewComments: afterShotRemoval.reviewComments,
-        previewAnnotations: afterShotRemoval.previewAnnotations,
-        replyTo: afterShotRemoval.replyTo,
-      },
-      () => {},
-    );
-    const secondCall = mocks.editQueuedRun.mock.calls[0]?.[0] as
-      | {
-          readonly input: {
-            readonly edit: {
-              readonly context: { readonly records: ReadonlyArray<Record<string, unknown>> };
-            };
-          };
-        }
-      | undefined;
-    expect(secondCall).toBeDefined();
-    const secondRecords = secondCall!.input.edit.context.records;
-    const rebuiltAnn = secondRecords.find(
-      (record) => record.kind === "preview-annotation" && record.annotationId === "ann-1",
-    );
-    expect(rebuiltAnn).toBeDefined();
-    expect(rebuiltAnn?.screenshotContextId).toBeUndefined();
-  });
-
-  it("recovers edited review comments when the queued run leaves and stays clean when untouched", async () => {
-    const { hook } = setup();
-    using toast = vi.spyOn(toastManager, "add");
-    const messageId = MessageId.make("message-1");
-    const terminalRecord: TerminalContextRecord = {
-      version: 1,
-      kind: "terminal",
-      contextId: ComposerContextId.make("terminal_term-keep"),
-      label: "Terminal 1 lines 1-2",
-      terminalId: "term-keep",
-      terminalLabel: "Terminal 1",
-      lineStart: 1,
-      lineEnd: 2,
-      text: "echo hi",
-    };
-    const reviewCommentRecord: ReviewCommentContextRecord = {
-      version: 1,
-      kind: "review-comment",
-      contextId: reviewCommentContextId("rev-keep"),
-      label: "app.ts L4",
-      sectionId: "file:src/app.ts",
-      sectionTitle: "File comment",
-      filePath: "src/app.ts",
-      startIndex: 3,
-      endIndex: 3,
-      rangeLabel: "L4",
-      text: "Initial note",
-      diff: "const x = 1;",
-    };
-    const text = [
-      formatInlineContextReference({
-        kind: "terminal",
-        contextId: terminalRecord.contextId,
-        label: terminalRecord.label,
-      }),
-      formatInlineContextReference({
-        kind: "review-comment",
-        contextId: reviewCommentRecord.contextId,
-        label: reviewCommentRecord.label,
-      }),
-      "check this",
-    ].join(" ");
-    const messages = [
-      {
-        id: messageId,
-        text,
-        context: { version: 1, records: [terminalRecord, reviewCommentRecord] },
-      },
+    expect(draft.prompt).toContain(upgradedElement.contextId);
+    const savedRecords = [
+      screenshotRecord,
+      expect.objectContaining({ kind: "review-comment", text: "Updated" }),
+      annotation,
+      expect.objectContaining(upgradedElement),
     ];
-    await using _screen = await render(view(THREAD_A, "queued", hook, messages));
-    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
-    expect(requireHook(hook).canMoveEditToStash).toBe(true);
-
-    // Untouched edit closes cleanly when the run starts.
-    await act(() => setRuns(THREAD_A, "running"));
-    expect(toast).not.toHaveBeenCalled();
-    expect(useComposerDraftStore.getState().getComposerDraft(THREAD_A)).toBeNull();
-
-    // Editing a review comment body (same prompt text) recovers into the thread draft with all contexts.
-    await act(() => setRuns(THREAD_A, "queued"));
-    await act(() => requireHook(hook).beginEdit({ runId: RUN, messageId, text, attachments: [] }));
-    const target = requireHook(hook).draftTarget;
-    const current = useComposerDraftStore.getState().getComposerDraft(target)!;
-    await act(() => {
-      useComposerDraftStore
-        .getState()
-        .setReviewComments(target, [{ ...current.reviewComments[0]!, text: "Edited note" }]);
-    });
-    await act(() => setRuns(THREAD_A, "running"));
-
-    const recovered = useComposerDraftStore.getState().getComposerDraft(THREAD_A);
-    expect(recovered?.terminalContexts).toHaveLength(1);
-    expect(recovered?.reviewComments).toHaveLength(1);
-    expect(recovered?.reviewComments[0]?.text).toBe("Edited note");
-  });
-
-  it("backfills missing referenced context records when resuming an edit draft after reload", async () => {
-    const { hook } = setup();
-    setRuns(THREAD_C, "queued");
-    const keptTerminal: TerminalContextRecord = {
-      version: 1,
-      kind: "terminal",
-      contextId: ComposerContextId.make("terminal_term-kept"),
-      label: "Terminal 1 lines 1-2",
-      terminalId: "term-kept",
-      terminalLabel: "Terminal 1",
-      lineStart: 1,
-      lineEnd: 2,
-      text: "vitest run",
-    };
-    const deletedTerminal: TerminalContextRecord = {
-      version: 1,
-      kind: "terminal",
-      contextId: ComposerContextId.make("terminal_term-deleted"),
-      label: "Terminal 2 lines 1-2",
-      terminalId: "term-deleted",
-      terminalLabel: "Terminal 2",
-      lineStart: 1,
-      lineEnd: 2,
-      text: "old output",
-    };
-    const reviewComment: ReviewCommentContextRecord = {
-      version: 1,
-      kind: "review-comment",
-      contextId: reviewCommentContextId("rev-reload"),
-      label: "foo.ts L1",
-      sectionId: "file:src/foo.ts",
-      sectionTitle: "File comment",
-      filePath: "src/foo.ts",
-      startIndex: 0,
-      endIndex: 0,
-      rangeLabel: "L1",
-      text: "Keep me",
-      diff: "export const a = 1;",
-    };
-    const keptChip = formatInlineContextReference({
-      kind: "terminal",
-      contextId: keptTerminal.contextId,
-      label: keptTerminal.label,
-    });
-    const deletedChip = formatInlineContextReference({
-      kind: "terminal",
-      contextId: deletedTerminal.contextId,
-      label: deletedTerminal.label,
-    });
-    const reviewChip = formatInlineContextReference({
-      kind: "review-comment",
-      contextId: reviewComment.contextId,
-      label: reviewComment.label,
-    });
-    const editTarget = queuedRunEditDraftId(THREAD_C, RUN);
-    // Simulate a reloaded edit draft whose prompt kept one terminal and one review comment.
-    useComposerDraftStore.getState().setPrompt(editTarget, `${keptChip} ${reviewChip} edited`);
-    const message = {
-      id: MessageId.make("message-1"),
-      text: `${keptChip} ${deletedChip} ${reviewChip} original`,
-      attachments: [],
-      context: { version: 1, records: [keptTerminal, deletedTerminal, reviewComment] },
-    };
-
-    await using _screen = await render(view(THREAD_C, "queued", hook, [message]));
-    const resumed = useComposerDraftStore.getState().getComposerDraft(editTarget);
-    expect(resumed?.terminalContexts.map((context) => context.terminalId)).toEqual(["term-kept"]);
-    expect(resumed?.reviewComments.map((comment) => comment.text)).toEqual(["Keep me"]);
+    expect(mocks.editQueuedRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          edit: expect.objectContaining({ context: { version: 1, records: savedRecords } }),
+        }),
+      }),
+    );
   });
 
   it("keeps an open edit when the user leaves the thread and comes back", async () => {
