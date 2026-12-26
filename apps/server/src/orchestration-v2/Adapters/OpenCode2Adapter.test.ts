@@ -4196,7 +4196,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps unfinished MCP removals when unloading times out during a late add", () =>
+  it.effect("retries only user MCP removals at shutdown after a late add outlasts unload", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
@@ -4224,10 +4224,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           status: 404,
           body: { _tag: "McpServerNotFoundError", server: control.server, message: "missing" },
         }),
-        ...req("mcp.remove", docs),
+        ...req("mcp.remove", docs, { status: 500, body: { message: "busy" } }),
         ...Array.from({ length: 5 }, () => req("mcp.list", location, dirResp([]))).flat(),
-        // Shutdown retries only the registration still unaccounted for at ten seconds.
-        ...req("mcp.remove", control),
+        // A replacement may already own the thread's T3 server when this scope closes.
+        ...req("mcp.remove", docs),
       ]);
       const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
       yield* TestClock.adjust("250 millis");

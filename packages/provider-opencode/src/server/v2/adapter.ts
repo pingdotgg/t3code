@@ -5634,8 +5634,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // Unload can time out while a late add is still being reconciled.
-    const pendingMcpRemovals = new Set<McpRegistration.Registration>();
+    // Only user servers survive unload for retry. A replacement may reuse the T3 server name.
+    const pendingUserMcpRemovals = new Set<McpRegistration.Registration>();
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -5644,7 +5644,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
-          ...pendingMcpRemovals,
+          ...pendingUserMcpRemovals,
         ],
         removeMcp,
         { concurrency: 8, discard: true },
@@ -7056,25 +7056,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        // Hand every registration to shutdown before the first wait. Keep credentials
-        // and startup fibers out of the retry set, and start every DELETE independently.
-        const registrations = state.mcp ? [state.mcp, ...state.userMcp] : state.userMcp;
-        const removals = registrations.map((mcp) => {
+        // Record user servers before the first wait: late-add polling can outlast unload.
+        const removals = state.userMcp.map((mcp) => {
           const retry = {
             name: mcp.name,
             directory: mcp.directory,
             unconfirmed: mcp.unconfirmed === true,
           };
-          pendingMcpRemovals.add(retry);
-          return { mcp, retry };
+          pendingUserMcpRemovals.add(retry);
+          return Effect.gen(function* () {
+            if (yield* removeMcp(mcp)) pendingUserMcpRemovals.delete(retry);
+          });
         });
-        yield* Effect.forEach(
-          removals,
-          Effect.fnUntraced(function* ({ mcp, retry }) {
-            if (yield* removeMcp(mcp)) pendingMcpRemovals.delete(retry);
-          }),
-          { concurrency: "unbounded", discard: true },
-        );
+        if (state.mcp !== undefined) removals.unshift(Effect.asVoid(removeMcp(state.mcp)));
+        yield* Effect.all(removals, { concurrency: "unbounded", discard: true });
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
