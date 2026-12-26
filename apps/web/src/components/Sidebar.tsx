@@ -1930,33 +1930,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const settledKeys = settledThreadKeysRef.current;
     const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
-    const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
-    const nextCardRefs =
-      currentIndex === -1
-        ? []
-        : [
-            ...orderedKeys.slice(currentIndex + 1),
-            ...(wrap ? orderedKeys.slice(0, currentIndex).toReversed() : []),
-          ].flatMap((key) => {
-            const thread = threadByKeyRef.current.get(key);
-            return thread &&
-              !settledKeys.has(key) &&
-              !snoozedKeys.has(key) &&
-              !coParkingKeys?.has(key)
-              ? [scopeThreadRef(thread.environmentId, thread.id)]
-              : [];
-          });
+    const currentKey = anchorKey ?? threadKey;
+    const currentIndex = orderedKeys.indexOf(currentKey);
+    // Only a snoozed row hands over to other snoozed rows, so the list stays in the Snoozed shelf.
+    const fromSnoozed = wrap && snoozedKeys.has(currentKey);
+    const listedRefs = (keys: readonly string[]) =>
+      keys.flatMap((key) => {
+        const thread = threadByKeyRef.current.get(key);
+        return thread &&
+          !settledKeys.has(key) &&
+          (fromSnoozed || !snoozedKeys.has(key)) &&
+          !coParkingKeys?.has(key)
+          ? [scopeThreadRef(thread.environmentId, thread.id)]
+          : [];
+      });
+    const refsBelow = currentIndex === -1 ? [] : listedRefs(orderedKeys.slice(currentIndex + 1));
+    const refsAbove =
+      wrap && currentIndex !== -1 ? listedRefs(orderedKeys.slice(0, currentIndex)) : [];
     return () => {
-      // Another client can delete, settle or snooze a candidate while the park is pending.
+      // Another client can delete, settle, wake or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
-      const nextRef = nextCardRefs.find((ref) => {
+      const isUnchanged = (ref: ScopedThreadRef) => {
         const thread = readThreadShell(ref);
         return (
           thread !== null &&
           thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, { now })
+          effectiveSnoozed(thread, { now }) === snoozedKeys.has(scopedThreadKey(ref))
         );
-      });
+      };
+      const nextRef = refsBelow.find(isUnchanged) ?? refsAbove.findLast(isUnchanged);
       if (nextRef) navigateToThread(nextRef);
       else if (shell) {
         void handleNewThread(
