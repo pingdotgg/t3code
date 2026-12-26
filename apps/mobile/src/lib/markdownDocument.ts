@@ -5,8 +5,8 @@ import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
 import {
   absoluteFilePathMatches,
-  inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  linksDrivePaths,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -535,7 +535,7 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
     }
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
-  const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
+  const drivePaths = linksDrivePaths(fileLink);
   return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths, true).length > 0 };
 }
 
@@ -564,7 +564,7 @@ function transformNativeMarkdown(
   const linkFiles =
     checks !== undefined && (checks.inlineCode || documentChecks?.inlineCode === true);
   const linkProseFiles = checks !== undefined && (checks.prose || documentChecks?.prose === true);
-  const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
+  const drivePaths = fileLink === undefined || linksDrivePaths(fileLink);
   if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
   // Without a tree an earlier pass already parsed, URL-only edits go through the shared rewriter,
   // which reparses only what a streaming reply added.

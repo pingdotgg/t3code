@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -29,6 +29,7 @@ import {
 import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
+import { createMissingInlineCodeFilesAtom } from "./missingInlineCodeFiles.ts";
 import { normalizeProjectPathForComparison, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 
 export type {
@@ -105,6 +106,8 @@ export function createProjectEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   options: {
     readonly projectAtom: (ref: ScopedProjectRef) => Atom.Atom<EnvironmentProject | null>;
+    /** Changes when the thread's agent may have changed files. */
+    readonly workspaceMutationIdAtom: (ref: ScopedThreadRef) => Atom.Atom<string | null>;
   },
 ) {
   const fileMetadata = createFileMetadataAtoms(runtime);
@@ -148,6 +151,10 @@ export function createProjectEnvironmentAtoms<R, E>(
   return {
     fileMetadata: fileMetadata.metadata,
     fileMetadataThread: fileMetadata.retainThread,
+    missingInlineCodeFiles: createMissingInlineCodeFilesAtom(
+      fileMetadata.metadata,
+      fileMetadata.createMissingRecheck(options.workspaceMutationIdAtom),
+    ),
     invalidateFileMetadata: createEnvironmentCommand(runtime, {
       label: "environment-data:filesystem:invalidate-metadata",
       execute: (input: { paths: ReadonlyArray<string> }, registry, environmentId) =>

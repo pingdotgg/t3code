@@ -9,6 +9,8 @@ import type {
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import { inlineCodeHostPath } from "@t3tools/shared/markdownLinks";
+import { hostFilePaths, normalizeFileMetadataPath } from "@t3tools/shared/path";
 import * as DateTime from "effect/DateTime";
 
 import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
@@ -204,4 +206,44 @@ export function findLatestTurnChangingFile<
     if (found.length > 0 || truncated) return null;
   }
   return null;
+}
+
+type ChangedFilesSummary = Pick<ThreadCheckpointSummary, "files"> & {
+  readonly repositories?: ReadonlyArray<Pick<TurnRepositoryChanges, "cwd" | "files">>;
+};
+
+const changedHostPathsBySummaries = new WeakMap<
+  ReadonlyArray<ChangedFilesSummary>,
+  { readonly cwd: string; readonly paths: ReadonlySet<string> }
+>();
+
+/**
+ * `missing` inline code less the files the thread changed. A file a turn deleted or moved keeps
+ * its link, whose menu opens the diff. Find in thread applies the same rule on the server.
+ */
+export function withoutChangedFiles(
+  missing: ReadonlySet<string>,
+  summaries: ReadonlyArray<ChangedFilesSummary>,
+  host: {
+    readonly cwd: string | undefined;
+    readonly homeDirectory: string | undefined;
+    readonly windowsDrivePaths: boolean | undefined;
+  },
+): ReadonlySet<string> {
+  const { cwd } = host;
+  if (missing.size === 0 || summaries.length === 0 || cwd === undefined) return missing;
+  let changed = changedHostPathsBySummaries.get(summaries);
+  if (changed?.cwd !== cwd) {
+    const paths = hostFilePaths(
+      summaries.flatMap(({ files, repositories = [] }) => [{ cwd, files }, ...repositories]),
+    );
+    changed = { cwd, paths };
+    changedHostPathsBySummaries.set(summaries, changed);
+  }
+  const { paths } = changed;
+  const kept = [...missing].filter((span) => {
+    const path = inlineCodeHostPath(span, host);
+    return path === null || !paths.has(normalizeFileMetadataPath(path));
+  });
+  return kept.length === missing.size ? missing : new Set(kept);
 }

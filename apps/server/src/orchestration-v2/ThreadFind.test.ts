@@ -1,5 +1,8 @@
 import { assert, it, describe } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
   EventId,
   MessageId,
   NodeId,
@@ -881,6 +884,69 @@ describe("V2 thread find", () => {
         ),
       ),
       Effect.provideService(HostProcess.Platform, "linux"),
+    ),
+  );
+
+  it.effect("matches paths to missing files as code, only for callers that may read files", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-find-files-" });
+      yield* fs.writeFileString(`${dir}/real.md`, "real");
+      yield* putItems([
+        item("files", 1, `Create \`${dir}/planned.md\` like \`${dir}/real.md\` and \`src/a.ts\`.`),
+      ]);
+      const count = (query: string, canReadFiles: boolean) =>
+        Effect.map(
+          projection.searchThread({ threadId, query, canReadFiles }),
+          (result) => result.totalMatches,
+        );
+      assert.equal(yield* count(`${dir}/planned.md`, false), 0);
+      assert.equal(yield* count(`${dir}/planned.md`, true), 1);
+      assert.equal(yield* count(`${dir}/real.md`, true), 0);
+      assert.equal(yield* count("src/a.ts", true), 0);
+
+      // Chat keeps the link of a file the thread deleted, so find counts its label.
+      const created = thread(threadId, projectId);
+      if (created.type !== "thread.created") return;
+      yield* commit([
+        {
+          ...created,
+          id: EventId.make("find:worktree"),
+          type: "thread.metadata-updated",
+          payload: { ...created.payload, worktreePath: dir },
+        },
+        {
+          id: EventId.make("find:checkpoint"),
+          threadId,
+          occurredAt: at(2),
+          type: "checkpoint.captured",
+          payload: {
+            id: CheckpointId.make("checkpoint:find"),
+            threadId,
+            scopeId: CheckpointScopeId.make("scope:find"),
+            runId,
+            nodeId: NodeId.make("node:find"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            ref: CheckpointRef.make("ref:find"),
+            status: "ready",
+            files: [{ path: "planned.md", kind: "deleted", additions: 0, deletions: 1 }],
+            capturedAt: at(2),
+          },
+        },
+      ]);
+      assert.equal(yield* count(`${dir}/planned.md`, true), 0);
+      assert.equal(yield* count("planned.md", true), 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-find-" })),
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
     ),
   );
 

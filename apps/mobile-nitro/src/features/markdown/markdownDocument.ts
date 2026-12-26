@@ -261,27 +261,45 @@ const foldLinkTargets = createMarkdownBlockFold(
   },
 );
 
+interface DocumentLinks {
+  /** The destinations of markdown links. */
+  readonly hrefs: ReadonlySet<string>;
+  /** `hrefs` and the linked inline code spans. */
+  readonly urls: ReadonlySet<string>;
+}
+
 /**
  * A reply's finished blocks keep their URLs, so while it streams each update scans only the
- * block still being written, and the set stays the same object until that block adds a URL.
+ * block still being written, and the result stays the same object until that block adds a URL.
  */
-function linkUrls(markdown: string): ReadonlySet<string> {
+function documentLinks(markdown: string): DocumentLinks {
   const blocks = foldLinkTargets(markdown);
   const tail = linkTargets(
     multilineFileLinks(blocks?.tail ?? markdown, INLINE_CODE_FILE_LINK_REGEX).markdown,
   );
-  if (blocks === null) return new Set([...tail.hrefs, ...tail.codeSpans]);
+  if (blocks === null) {
+    return { hrefs: new Set(tail.hrefs), urls: new Set([...tail.hrefs, ...tail.codeSpans]) };
+  }
   const { hrefs, urls } = blocks.finished;
   if (tail.hrefs.every((href) => hrefs.has(href)) && tail.codeSpans.every((span) => urls.has(span)))
-    return urls;
-  return new Set([...hrefs, ...tail.hrefs, ...urls, ...tail.codeSpans]);
+    return blocks.finished;
+  const allHrefs = new Set([...hrefs, ...tail.hrefs]);
+  return { hrefs: allHrefs, urls: new Set([...allHrefs, ...urls, ...tail.codeSpans]) };
 }
 
+const cachedDocumentLinks = cached(documentLinks);
+
 /** The URLs of the document's markdown links, linked inline code spans and bare file paths. */
-export const markdownLinkUrls = cached(linkUrls);
+export function markdownLinkUrls(markdown: string): ReadonlySet<string> {
+  return cachedDocumentLinks(markdown).urls;
+}
 
 const MAX_CACHED_LINK_ENTRIES = 2048;
-const fileLinksByColor = new Map<string, (markdown: string) => string>();
+const NO_MISSING_FILES: ReadonlySet<string> = new Set();
+const fileLinksByMissingFiles = new WeakMap<
+  ReadonlySet<string>,
+  Map<string, (markdown: string) => string>
+>();
 
 /** One `linksJson` entry, or "" when `url` is not a file link. */
 function fileLinkEntryJson(url: string, fileColor: string): string {
@@ -299,11 +317,20 @@ function fileLinkEntryJson(url: string, fileColor: string): string {
 }
 
 /**
- * The document's file links as pills of their file name and icon, like apps/mobile's
- * useEnrichedLinkVariants: the per-document `linksJson` of the native view. Source control host
- * links are style-wide variants (markdownStyle.ts), so they need nothing here.
+ * The document's file links as pills: the per-document `linksJson` of the native view. Source
+ * control host links are style-wide variants (markdownStyle.ts). Android links the inline code
+ * that has an entry here, so code in `missingFiles` gets one only if a markdown link needs it.
  */
-export function markdownLinksJson(markdown: string, fileColor: string): string {
+export function markdownLinksJson(
+  markdown: string,
+  fileColor: string,
+  missingFiles: ReadonlySet<string> = NO_MISSING_FILES,
+): string {
+  let fileLinksByColor = fileLinksByMissingFiles.get(missingFiles);
+  if (fileLinksByColor === undefined) {
+    fileLinksByColor = new Map();
+    fileLinksByMissingFiles.set(missingFiles, fileLinksByColor);
+  }
   let compute = fileLinksByColor.get(fileColor);
   if (compute === undefined) {
     const entryByUrl = new Map<string, string>();
@@ -316,15 +343,18 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
       }
       return entry;
     };
-    // A streaming reply's URLs are one set until its open block adds one.
-    const jsonByUrls = new WeakMap<ReadonlySet<string>, string>();
+    // A streaming reply's links are one object until its open block adds one.
+    const jsonByLinks = new WeakMap<DocumentLinks, string>();
     compute = cached((text) => {
-      const urls = markdownLinkUrls(text);
-      let json = jsonByUrls.get(urls);
+      const links = cachedDocumentLinks(text);
+      let json = jsonByLinks.get(links);
       if (json === undefined) {
-        const entries = Array.from(urls, entryJson).filter((entry) => entry !== "");
+        const entries = [...links.urls]
+          .filter((url) => links.hrefs.has(url) || !missingFiles.has(url.trim()))
+          .map(entryJson)
+          .filter((entry) => entry !== "");
         json = entries.length === 0 ? "" : `[${entries.join(",")}]`;
-        jsonByUrls.set(urls, json);
+        jsonByLinks.set(links, json);
       }
       return json;
     });

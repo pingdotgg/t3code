@@ -115,6 +115,7 @@ import {
   useThreadInspectorPreviewOpener,
 } from "./threadInspectorContext.ts";
 import { hasThreadLinks, useThreadLinkChips } from "./threadLinkChips.ts";
+import { useMissingInlineCodeFiles } from "./useMissingInlineCodeFiles.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
@@ -829,6 +830,7 @@ function InlineResolvedMarkdown(props: {
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths: boolean | undefined;
+  readonly missingFiles: ReadonlySet<string>;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
 }) {
@@ -876,6 +878,7 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
+        missingFiles={props.missingFiles}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
       />
@@ -987,6 +990,13 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [mentionTarget, openLink, navigation, threadRef],
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
+  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
+  const diffRef = useMemo(
+    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
+    [threadRef.environmentId, diffThreadId],
+  );
+  const missingFiles = useMissingInlineCodeFiles(diffRef, text, workspaceRoot);
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
@@ -1065,12 +1075,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const hasLinkMenus =
     !props.streaming &&
     (text.includes("](") || text.includes("/") || text.includes("`") || text.includes(":\\"));
-  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
-  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
-  const diffRef = useMemo(
-    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
-    [threadRef.environmentId, diffThreadId],
-  );
   // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
   const checkpoints = useOptionalAtomValue(
     hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,
@@ -1193,6 +1197,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={windowsDrivePaths}
+        missingFiles={missingFiles}
         onImagePress={onImagePress}
         renderImage={renderImage}
       />
@@ -1211,6 +1216,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       linksJson={props.linksJson}
       variant={props.variant}
       windowsDrivePaths={windowsDrivePaths}
+      missingFiles={missingFiles}
       onImagePress={onImagePress}
       renderImage={renderImage}
     />

@@ -290,6 +290,7 @@ export function FileMarkdownPreview(props: {
       renderImage={renderImage}
       resolveImageSource={resolveImageSource}
       onImagePress={onImagePress}
+      fileEnvironmentId={props.environmentId}
       textStyle={styles.nativeTextStyle}
     />
   );

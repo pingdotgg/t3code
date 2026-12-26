@@ -313,6 +313,21 @@ describe("markdownLinksJson", () => {
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
+  it("leaves files the host does not have as code, unless a markdown link names them", () => {
+    const missing = new Set(["/tmp/gone.md", "/tmp/linked.md"]);
+    const labels = (text: string) =>
+      JSON.parse(markdownLinksJson(text, "#0096af", missing) || "[]").map(
+        (entry: { pill: { label: string } }) => entry.pill.label,
+      );
+    expect(labels("Create `/tmp/gone.md` like `/tmp/real.md`.")).toEqual(["real.md"]);
+    expect(labels("Done.\n\nCreate `/tmp/gone.md`")).toEqual([]);
+    expect(labels("See [it](/tmp/linked.md) and `/tmp/gone.md`.")).toEqual(["linked.md"]);
+    // The same text for a host that has the file.
+    expect(markdownLinksJson("Create `/tmp/gone.md` like `/tmp/real.md`.", "#0096af")).toContain(
+      "gone.md",
+    );
+  });
+
   it("pills root file names with a line suffix, not URL schemes", () => {
     const entries = JSON.parse(
       markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),

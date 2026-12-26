@@ -23,6 +23,7 @@ import { Menu } from "../components/ui/Menu";
 import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
+import { useMissingInlineCodeFiles } from "./useMissingInlineCodeFiles";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
 import { attachComposerContextClipboard } from "../lib/composerContextClipboard";
@@ -267,15 +268,22 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { windowsDrivePaths, localFileLinks = true } = props;
+  const { windowsDrivePaths, fileEnvironmentId, fileThread, localFileLinks = true } = props;
+  const missingFiles = useMissingInlineCodeFiles(
+    localFileLinks ? (fileEnvironmentId ?? null) : null,
+    props.markdown,
+    fileThread,
+  );
   const { markdown, fileHrefs } = useMemo(
     () =>
       nativeMarkdown(props.markdown, {
-        fileLink: localFileLinks ? inlineCodeFileLinkRegexFor(windowsDrivePaths) : undefined,
+        fileLink: localFileLinks
+          ? inlineCodeFileLinkRegexFor(windowsDrivePaths, missingFiles)
+          : undefined,
         math: mathEnabled,
         fileEmbedLabel,
       }),
-    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, localFileLinks],
+    [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths, missingFiles, localFileLinks],
   );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {

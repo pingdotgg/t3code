@@ -252,6 +252,7 @@ import {
   type NativeMarkdownTextStyle,
   type SelectableMarkdownSkill,
 } from "../../native/SelectableMarkdownText";
+import type { MarkdownFileThread } from "../../native/SelectableMarkdownText.types";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Toast } from "../../components/ui/Toast";
@@ -1413,6 +1414,8 @@ interface MarkdownLinkHandlers {
   readonly fileEmbedLabel?: (href: string, standalone: boolean) => string | null;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;
   readonly windowsDrivePaths?: boolean;
+  readonly fileEnvironmentId?: EnvironmentId;
+  readonly fileThread?: MarkdownFileThread;
 }
 
 interface MarkdownStyleSets {
@@ -1503,6 +1506,17 @@ function useFileLinkCheckpoints(
   return atom === null ? undefined : checkpoints;
 }
 
+/** Inherited history (a side chat's parent) has its source thread's diffs. */
+function replyFileThread(
+  { fileThread }: MarkdownLinkHandlers,
+  environmentId: EnvironmentId,
+  reply: MarkdownLinkReply | undefined,
+): Pick<MarkdownLinkHandlers, "fileThread"> {
+  return fileThread && reply
+    ? { fileThread: { ...fileThread, ref: scopeThreadRef(environmentId, reply.sourceThreadId) } }
+    : {};
+}
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
@@ -1554,6 +1568,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const onImagePress = props.linkHandlers.onImagePress;
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
+    ...replyFileThread(props.linkHandlers, props.environmentId, props.reply),
     fileContextMenu: (href) => props.linkHandlers.fileContextMenu(href, checkpoints, props.reply),
     ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
     onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
@@ -3382,6 +3397,7 @@ function UserMessageContent(props: UserMessageContentProps) {
         text={text}
         linkHandlers={{
           ...props.linkHandlers,
+          ...replyFileThread(props.linkHandlers, props.environmentId, props.reply),
           onLinkPress,
           fileContextMenu: (href) => {
             const reference = parseComposerContextHref(href);
@@ -4268,8 +4284,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
     windowsDrivePaths,
+    fileEnvironmentId: props.environmentId,
     ...(detailRef
       ? {
+          fileThread: { ref: detailRef, workspaceRoot: props.workspaceRoot },
           checkpointSummariesAtom: (reply) =>
             environmentThreadDetails.checkpointSummariesAtom(ownerThreadRef(detailRef, reply)),
         }

@@ -16,6 +16,7 @@ import {
   AuthAccessStreamError,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
+  AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   EnvironmentAuthorizationError,
@@ -3789,13 +3790,23 @@ const layerWsRpc = (
             ),
           [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
             resolveSearchThreadInput(input).pipe(
-              Effect.flatMap((resolved) => threadManagement.searchThread(resolved)),
+              Effect.flatMap((resolved) =>
+                threadManagement.searchThread({
+                  ...resolved,
+                  canReadFiles: currentSession.scopes.includes(AuthFilesystemReadScope),
+                }),
+              ),
               Effect.mapError((cause) => new OrchestrationV2SearchThreadError({ cause })),
             ),
           [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: (input) =>
             Stream.unwrap(
               resolveSearchThreadInput(input).pipe(
-                Effect.map((resolved) => threadManagement.searchThreadStream(resolved)),
+                Effect.map((resolved) =>
+                  threadManagement.searchThreadStream({
+                    ...resolved,
+                    canReadFiles: currentSession.scopes.includes(AuthFilesystemReadScope),
+                  }),
+                ),
               ),
             ).pipe(Stream.mapError((cause) => new OrchestrationV2SearchThreadError({ cause }))),
           [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
