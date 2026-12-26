@@ -131,6 +131,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
     m,
   );
   const offersSend = workflow?.canPromoteToSteer === true || workflow?.canSendNow === true;
+  const promoteSkipsCompaction = workflow?.promoteSkipsCompaction === true;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // Closes the native sheet once the server-side queue empties after it had runs.
@@ -251,7 +252,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const canSteer =
           !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+          (!startsOwnTurn || promoteSkipsCompaction);
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
@@ -320,7 +321,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       ? [
                           {
                             id: "steer",
-                            title: m(msg("Send now")),
+                            title: promoteSkipsCompaction
+                              ? m(msg("Skip compaction and send"))
+                              : m(msg("Send now")),
                             systemImage: "arrow.up",
                             disabled: !canSend,
                             group: "",
@@ -381,7 +384,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     <Icon name="arrow.up" size={13} color={theme.primaryForeground} />
                     <Text fontSize={14} fontWeight="medium" color={theme.primaryForeground}>
-                      {m(msg("Send now"))}
+                      {promoteSkipsCompaction ? m(msg("Skip & send")) : m(msg("Send now"))}
                     </Text>
                   </View>
                 </Pressable>

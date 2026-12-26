@@ -4746,6 +4746,7 @@
   "a65ef296dab81f1b": [["count", "plural", { "one": ["Visa alla ", ["count"], " i kö"], "other": ["Visa alla ", ["count"], " i kö"] }]],
   "5d10a3131a8d5949": "Automatisering",
   "5582011065039481": "Agent",
+  "4bb75e6a9ef94b96": "Hoppa över komprimering och skicka",
   "d506b798402041ab": "Skicka nu",
   "0a390286be34ef82": "Sparar",
   "aa48b4d278b7fae5": "Redigeras i inmatningsfältet",

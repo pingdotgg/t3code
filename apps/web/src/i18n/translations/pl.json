@@ -5497,6 +5497,7 @@
   "a65ef296dab81f1b": [["count", "plural", { "few": ["Pokaż wszystkie ", ["count"], " w kolejce"], "many": ["Pokaż wszystkie ", ["count"], " w kolejce"], "one": ["Pokaż wszystkie ", ["count"], " w kolejce"], "other": ["Pokaż wszystkie ", ["count"], " w kolejce"] }]],
   "5d10a3131a8d5949": "Automatyzacja",
   "5582011065039481": "Agent",
+  "4bb75e6a9ef94b96": "Pomiń kompaktowanie i wyślij",
   "d506b798402041ab": "Wyślij teraz",
   "0a390286be34ef82": "Zapisywanie",
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",

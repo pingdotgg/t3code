@@ -4988,6 +4988,7 @@
   "a65ef296dab81f1b": [["count", "plural", { "one": ["Mostrar ", ["count"], " en cola"], "other": ["Mostrar los ", ["count"], " en cola"] }]],
   "5d10a3131a8d5949": "Automatización",
   "5582011065039481": "Agente",
+  "4bb75e6a9ef94b96": "Omitir compactación y enviar",
   "d506b798402041ab": "Enviar ahora",
   "0a390286be34ef82": "Guardando",
   "aa48b4d278b7fae5": "Editando en el cuadro de mensaje",
