@@ -785,4 +785,33 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       });
     }),
   );
+
+  it.effect("keeps the user's own profile settings on every launch", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const profile = yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory });
+      const settingsPath = path.join(profile.acpDirectory, "settings.json");
+      const permissions = { allow: ["command(git status)"], deny: ["command(rm)"] };
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({ auth: { type: "oauth-personal" }, permissions }),
+      );
+
+      yield* prepareAntigravityProfile({ profileDirectory: temporaryDirectory });
+      expect(decodeJson(yield* fs.readFileString(settingsPath))).toEqual({
+        auth: { type: "oauth-personal" },
+        permissions,
+      });
+
+      const broken = '{"permissions":{"deny":["command(rm)"]}';
+      yield* fs.writeFileString(settingsPath, broken);
+      const error = yield* prepareAntigravityProfile({
+        profileDirectory: temporaryDirectory,
+      }).pipe(Effect.flip);
+      expect(error.message).toContain(settingsPath);
+      expect(yield* fs.readFileString(settingsPath)).toBe(broken);
+    }),
+  );
 });
