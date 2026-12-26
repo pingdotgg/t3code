@@ -267,6 +267,7 @@ describe("composer rich text document model", () => {
     '@"docs/My File.md" and $my-skill please',
     "snake_case stays literal",
     "**bold** then @README.md then *italic*",
+    '"include": ["src/**/*", "tests/**/*"]',
   ])("round-trips %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
   });
