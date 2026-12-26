@@ -127,15 +127,19 @@ NodeTest.test("installs a complete build, without the publisher's private files"
 });
 
 NodeTest.test(
-  "the standard frontend stands in until the matching build is out, then it returns",
-  async () => {
+  "after an app update Better T3 stays on, and the matching build waits until the person is away",
+  async (test) => {
+    test.mock.timers.enable({ apis: ["Date"], now: 1_900_000_000_000 });
     publish(version, "one");
     await update(away);
     installApp(nextVersion());
-    await update(away);
-    NodeAssert.match(shown(), new RegExp(`standard ${version}`));
+    NodeAssert.match(await update(busy), /No Better T3 build/);
+    NodeAssert.match(shown(), /custom one/);
     publish(version, "two");
-    await update({ force: true });
+    test.mock.timers.tick(10 * 60_000);
+    NodeAssert.match(await update(busy), /waits/);
+    NodeAssert.match(shown(), /custom one/);
+    await update(away);
     NodeAssert.match(shown(), /custom two/);
     NodeAssert.equal(frontend.readMode(), "custom");
   },
@@ -153,13 +157,25 @@ NodeTest.test("someone who chose the standard frontend keeps it", async () => {
   NodeAssert.match(shown(), /custom two/);
 });
 
-NodeTest.test("going back to the old build by hand is not undone", async () => {
+NodeTest.test("a build that is already out installs right after the app updates", async () => {
+  publish(version, "one");
+  await update(away);
+  installApp(nextVersion());
+  publish(version, "two");
+  await update(busy);
+  NodeAssert.match(shown(), /custom two/);
+});
+
+NodeTest.test("the switch still reaches the standard frontend of the new app version", async () => {
   publish(version, "one");
   await update(away);
   installApp(nextVersion());
   await update(away);
-  frontend.use("custom");
+  frontend.toggle();
+  NodeAssert.match(shown(), new RegExp(`standard ${version}`));
   await update({ force: true });
+  NodeAssert.match(shown(), /standard/, "nothing switches back by itself");
+  frontend.toggle();
   NodeAssert.match(shown(), /custom one/);
 });
 
@@ -204,7 +220,7 @@ NodeTest.test(
     installApp(nextVersion());
     write(NodePath.join(published, releaseTag(version), "latest.json"), signed);
     NodeAssert.match(await update({ force: true }), /The build is for/);
-    NodeAssert.match(shown(), /standard/);
+    NodeAssert.match(shown(), /custom two/);
 
     const damaged = publish(version, "three");
     const archive = NodePath.join(damaged.out, damaged.release.archive.name);
@@ -212,11 +228,11 @@ NodeTest.test(
     bytes[100] = (bytes[100] ?? 0) ^ 1;
     NodeFS.writeFileSync(archive, bytes);
     NodeAssert.match(await update({ force: true }), /damaged/);
-    NodeAssert.match(shown(), /standard/);
+    NodeAssert.match(shown(), /custom two/);
   },
 );
 
-NodeTest.test("offline, the standard frontend still matches the app", async () => {
+NodeTest.test("offline, Better T3 stays on after an app update", async () => {
   publish(version, "one");
   await update(away);
   installApp(nextVersion());
@@ -226,7 +242,7 @@ NodeTest.test("offline, the standard frontend still matches the app", async () =
     NodeFS.readFileSync(config, "utf8").replace(releases, "http://127.0.0.1:1"),
   );
   NodeAssert.match(await update(away), /Couldn't update/);
-  NodeAssert.match(shown(), new RegExp(`standard ${version}`));
+  NodeAssert.match(shown(), /custom one/);
 });
 
 NodeTest.test("with automatic updates off, only the person's own command downloads", async () => {

@@ -24,7 +24,7 @@ export const STATE_DIR =
 export const FRONTEND_DIR = NodePath.join(STATE_DIR, "frontend");
 const BUILDS_DIR = NodePath.join(STATE_DIR, "builds");
 const MODE_FILE = NodePath.join(STATE_DIR, "mode");
-/** Present while the standard frontend only stands in until a matching custom build arrives. */
+/** Present while the standard frontend only stands in until the first custom build arrives. */
 export const RESUME_FILE = NodePath.join(STATE_DIR, "resume-custom");
 const STANDARD_VERSION_FILE = NodePath.join(STATE_DIR, "standard-version");
 const DEFAULT_APP = "/Applications/T3 Code (Nightly).app";

@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A plain Node module for the user's machine, outside the Effect runtime.
 /**
  * Keeps a downloaded Better T3 in step with the installed T3 Code app. When the app updates and no
- * matching build is out yet, the standard frontend stands in and the custom one returns by itself.
+ * matching build is out yet, the build in place stays on until it is. Only someone who has no build
+ * at all sees the standard frontend meanwhile.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -38,8 +39,6 @@ const IDLE_SECONDS = 120;
 const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024;
 
 const INSTALLED_FILE = NodePath.join(STATE_DIR, "installed.json");
-/** The app version the standard frontend already stepped in for: once each, then ⇧⌘F decides. */
-const STOOD_IN_FILE = NodePath.join(STATE_DIR, "stood-in-for");
 const AUTO_UPDATE_OFF_FILE = NodePath.join(STATE_DIR, "auto-update-off");
 const PUBLIC_KEY_FILE = NodePath.join(STATE_DIR, "release-key.pub");
 const SERVICE_DIR = NodePath.join(STATE_DIR, "service");
@@ -217,6 +216,8 @@ async function updateHelper(next: string) {
 let lastCheck: { readonly appVersion: string; readonly at: number } | undefined;
 /** Found, but waiting for the person to step away. */
 let waiting: Release | undefined;
+/** The app version already announced as needing a manual update. */
+let announced: string | undefined;
 
 /** Returns what happened, for the command line. */
 export async function update({
@@ -229,12 +230,12 @@ export async function update({
     if (appVersion === null) throw new Error("Can't read the version of T3 Code");
     refreshStandard();
 
-    const matches = () =>
-      readInstalled()?.appVersion === appVersion &&
-      NodeFS.existsSync(NodePath.join(locationOf("custom"), "index.html"));
+    const hasBuild = () => NodeFS.existsSync(NodePath.join(locationOf("custom"), "index.html"));
+    const matches = () => hasBuild() && readInstalled()?.appVersion === appVersion;
+    // The window has only just opened again after the app's own update.
+    const appChanged = lastCheck?.appVersion !== appVersion;
     let outcome = "Better T3 is up to date.";
-    const due =
-      force || lastCheck?.appVersion !== appVersion || Date.now() - lastCheck.at >= CHECK_MS;
+    const due = force || appChanged || Date.now() - (lastCheck?.at ?? 0) >= CHECK_MS;
     if (waiting?.appVersion !== appVersion) waiting = undefined;
     if ((due || waiting) && (force || autoUpdate())) {
       try {
@@ -248,7 +249,7 @@ export async function update({
           release !== null && (!matches() || release.sequence > (readInstalled()?.sequence ?? 0));
         if (release === null) outcome = `No Better T3 build for T3 Code ${appVersion} yet.`;
         if (newer) {
-          const reloads = matches() && readMode() === "custom";
+          const reloads = hasBuild() && readMode() === "custom" && (matches() || !appChanged);
           if (reloads && !force && !(await isAway())) {
             waiting = release;
             return "An update waits until you're away.";
@@ -267,16 +268,14 @@ export async function update({
 
     if (matches()) {
       if (NodeFS.existsSync(RESUME_FILE) && (force || (await isAway()))) use("custom");
-    } else if (readMode() === "custom" && readText(STOOD_IN_FILE) !== appVersion) {
+    } else if (readMode() === "custom" && !hasBuild()) {
       use("standard");
       NodeFS.writeFileSync(RESUME_FILE, "");
-      NodeFS.writeFileSync(STOOD_IN_FILE, `${appVersion}\n`);
       log(`The standard frontend stands in for ${appVersion}`);
-      notify(
-        autoUpdate()
-          ? "Better T3 for this T3 Code version isn't out yet. It returns by itself."
-          : "Better T3 needs an update for this T3 Code version. Run t3-frontend update.",
-      );
+    }
+    if (!matches() && !autoUpdate() && announced !== appVersion) {
+      announced = appVersion;
+      notify("T3 Code was updated. Run t3-frontend update to update Better T3 too.");
     }
     return outcome;
   } finally {
