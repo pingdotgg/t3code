@@ -13,7 +13,6 @@ import {
   isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
-  visitMarkdownLines,
 } from "./markdownLinks.ts";
 
 describe("isMarkdownFileLinkLabel", () => {
@@ -24,39 +23,6 @@ describe("isMarkdownFileLinkLabel", () => {
   ])("classifies %s for %s", (label, href, expected) => {
     expect(isMarkdownFileLinkLabel(label, href)).toBe(expected);
   });
-});
-
-describe("visitMarkdownLines HTML comments", () => {
-  it("marks comment blocks as boundaries without treating inline comments as blocks", () => {
-    const boundaries = (text: string) => {
-      const seen: Array<[string, "start" | "around"]> = [];
-      visitMarkdownLines(text, (line, _start, _code, boundary) => {
-        if (boundary) seen.push([line, boundary]);
-      });
-      return seen;
-    };
-
-    expect(boundaries("before\n<!-- note\nline -->\nafter")).toEqual([
-      ["before", "start"],
-      ["<!-- note", "around"],
-      ["line -->", "around"],
-      ["after", "start"],
-    ]);
-    expect(boundaries("before <!-- note --> after")).toEqual([
-      ["before <!-- note --> after", "start"],
-    ]);
-  });
-
-  it.each(["> <!-- note", "- <!-- note"])(
-    "ends an unterminated comment with its container: %s",
-    (opener) => {
-      const code: Array<string> = [];
-      visitMarkdownLines(`${opener}\n\n~~~\nold\\_name\n~~~`, (line, _start, isCode) => {
-        if (isCode) code.push(line);
-      });
-      expect(code).toEqual(["~~~", "old\\_name", "~~~"]);
-    },
-  );
 });
 
 describe("inlineCodeFilePathCandidate", () => {

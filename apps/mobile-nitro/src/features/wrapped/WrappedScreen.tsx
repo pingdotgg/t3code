@@ -28,6 +28,7 @@ import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { useWrapped } from "../../state/wrapped.ts";
+import { markWrappedOpened } from "../../state/wrappedNotice.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -147,6 +148,10 @@ export function WrappedScreen() {
   const connectable = useConnectableMachines(live);
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
+
+  useEffect(() => {
+    markWrappedOpened();
+  }, []);
 
   const isBusy = live.isPending || connectable.connectingIds.size > 0;
   const hasStory = playing !== null && playing.prompts >= WRAPPED_MIN_PROMPTS;
@@ -306,6 +311,9 @@ export function WrappedScreen() {
             {unread.length > 0 ? (
               <SlideButton label={m(msg("Reconnect"))} onPress={reconnect} />
             ) : null}
+            {live.isLoading && !isBusy && !isTooFew && live.report !== null ? (
+              <SlideButton label={m(msg("Start anyway"))} onPress={() => setPlaying(live.report)} />
+            ) : null}
             {isTooFew ? null : machines.length === 0 && connectable.machines.length > 0 ? (
               <SlideButton
                 label={m(msg("Connect all"))}
@@ -315,9 +323,9 @@ export function WrappedScreen() {
               />
             ) : (
               <SlideButton
-                label={isBusy ? m(msg("Reading your year…")) : m(msg("Start"))}
+                label={isBusy || live.isLoading ? m(msg("Reading your year…")) : m(msg("Start"))}
                 primary
-                disabled={isBusy || live.report === null}
+                disabled={isBusy || live.isLoading || live.report === null}
                 onPress={() => setPlaying(live.report)}
               />
             )}

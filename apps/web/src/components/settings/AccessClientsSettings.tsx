@@ -88,7 +88,7 @@ import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AccessScopeSummary, PairingLinkListRow } from "./AuthorizedClientsSettings";
 import { useBroadcastModeEnabled } from "../../hooks/useBroadcastMode";
-import { accessEnvironmentsAtom } from "./accessEnvironments";
+import { accessEnvironmentsAtom, refreshAccess } from "./accessEnvironments";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
@@ -245,11 +245,7 @@ export function AccessClientsSettings(props: {
                 size="xs"
                 variant="outline"
                 disabled={retrying}
-                onClick={() =>
-                  appAtomRegistry.refresh(
-                    authEnvironment.accessChanges({ environmentId, input: null }),
-                  )
-                }
+                onClick={() => refreshAccess(environmentId)}
               >
                 {retrying ? gt`Checking…` : gt`Try again`}
               </Button>
