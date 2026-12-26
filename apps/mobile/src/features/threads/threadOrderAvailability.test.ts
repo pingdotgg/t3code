@@ -65,13 +65,14 @@ const KEY_POOL = [
 
 function referenceAvailability(
   ordered: readonly OrderRow[],
-  allThreads: readonly OrderRow[],
+  allThreads: readonly OrderRow[] | undefined,
   writable: ReadonlySet<EnvironmentId>,
+  section: "pinned" | "active" = "pinned",
 ) {
   const planner = createThreadMovePlanner({
     ordered,
-    allThreads,
-    section: "pinned",
+    ...(allThreads === undefined ? {} : { allThreads }),
+    section,
     reorderableEnvironmentIds: writable,
   });
   const answers = new Map<string, { canMoveUp: boolean; canMoveDown: boolean }>();
@@ -85,7 +86,7 @@ function referenceAvailability(
   return answers;
 }
 
-function randomCase(rng: () => number) {
+function randomCase(rng: () => number, pinned = true) {
   const rowCount = 1 + Math.floor(rng() * 9);
   const rows: OrderRow[] = [];
   let group: OrderRow["group"];
@@ -97,17 +98,22 @@ function randomCase(rng: () => number) {
     const roll = rng();
     if (roll < 0.3) group = { id: `g${index}`, name: `Group ${index}` };
     else if (roll < 0.6) group = undefined;
-    const row = makeRow(id, environment, key, true);
+    const row = makeRow(id, environment, key, pinned);
     rows.push(group ? { ...row, group } : row);
   }
+  // Context may hold the listed rows, copies of them, or miss some.
+  const context = rows.flatMap((row) => {
+    const roll = rng();
+    return roll < 0.1 ? [] : roll < 0.2 ? [{ ...row }] : [row];
+  });
   const hidden: OrderRow[] = [];
   const hiddenCount = Math.floor(rng() * 4);
   for (let index = 0; index < hiddenCount; index += 1) {
     const key = KEY_POOL[Math.floor(rng() * KEY_POOL.length)] ?? null;
     const id = rng() < 0.4 ? `h:${index}` : `h${index}`;
-    hidden.push(makeRow(id, rng() < 0.75 ? "env-w" : "env-x", key, true));
+    hidden.push(makeRow(id, rng() < 0.75 ? "env-w" : "env-x", key, pinned));
   }
-  return { ordered: rows, allThreads: [...rows, ...hidden] };
+  return { ordered: rows, allThreads: rng() < 0.1 ? undefined : [...context, ...hidden] };
 }
 
 const WRITABLE = new Set<EnvironmentId>(["env-w" as EnvironmentId]);
@@ -116,19 +122,23 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
   it("agrees across randomized sections (keys, holes, non-writable rows, hidden keys, groups)", () => {
     for (let seed = 1; seed <= 4_000; seed += 1) {
       const rng = makeRng(seed);
-      const { ordered, allThreads } = randomCase(rng);
+      const section = seed % 4 === 0 ? "active" : "pinned";
+      const { ordered, allThreads } = randomCase(rng, section === "pinned");
       const batch = computeThreadMoveAvailability({
         ordered,
-        allThreads,
-        section: "pinned",
+        ...(allThreads === undefined ? {} : { allThreads }),
+        section,
         reorderableEnvironmentIds: WRITABLE,
       });
-      const reference = referenceAvailability(ordered, allThreads, WRITABLE);
+      const reference = referenceAvailability(ordered, allThreads, WRITABLE, section);
       for (const [id, answer] of reference) {
         expect(
           batch.get(id) ?? { canMoveUp: false, canMoveDown: false },
-          `seed ${seed} row ${id} ordered=${ordered
-            .map((row) => `${row.id}:${row.pinOrderKey ?? "-"}:${row.environmentId}`)
+          `seed ${seed} ${section} row ${id} ordered=${ordered
+            .map(
+              (row) =>
+                `${row.id}:${row.pinOrderKey ?? row.activeOrderKey ?? "-"}:${row.environmentId}`,
+            )
             .join(",")}`,
         ).toEqual(answer);
       }
