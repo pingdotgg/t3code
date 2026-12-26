@@ -529,38 +529,43 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
 
   private fun applyTokenSpans() {
     val editable = editor.text ?: return
-    editable.getSpans(
-      0,
-      editable.length,
-      ComposerChipSpan::class.java
-    ).forEach(editable::removeSpan)
-    tokens.forEach { token ->
-      if (token.start < 0 || token.end <= token.start || token.end > editable.length) return@forEach
-      val expectedSource = editable.substring(token.start, token.end)
-      if (expectedSource != token.source) return@forEach
+    val maximumWidth =
+      (editor.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+    val chips = tokens.filter { token ->
+      token.start >= 0 && token.end > token.start && token.end <= editable.length &&
+        editable.substring(token.start, token.end) == token.source
+    }.map { token ->
       T3ChipIcons.load(context, token.iconUri, redrawChipsWithIcon)
-      editable.setSpan(
-        ComposerChipSpan(
-          T3ContextChip(
-            content = T3ContextChip.Content(
-              label = token.label,
-              detail = token.detail,
-              iconUri = token.iconUri,
-              tintsIcon = token.tintsIcon
-            ),
-            fontSize = editor.textSize,
-            chipTypeface = chipTypeface,
-            color = T3ContextChip.color(token.accent, editor.currentTextColor),
-            maximumWidth = (
-              editor.width.takeIf {
-                it > 0
-              } ?: resources.displayMetrics.widthPixels
-              ).toFloat(),
-            density = resources.displayMetrics.density,
-          )
+      PlacedChip(
+        start = token.start,
+        end = token.end,
+        content = T3ContextChip.Content(
+          label = token.label,
+          detail = token.detail,
+          iconUri = token.iconUri,
+          tintsIcon = token.tintsIcon
         ),
-        token.start,
-        token.end,
+        fontSize = editor.textSize,
+        typeface = chipTypeface,
+        color = T3ContextChip.color(token.accent, editor.currentTextColor),
+        maximumWidth = maximumWidth,
+      )
+    }
+    val spans = editable.getSpans(0, editable.length, ComposerChipSpan::class.java)
+    // Selection echoes and typing beside a chip land here with the same chips. Replacing their
+    // spans would lay the text out again, under a selection the user may still be dragging.
+    val alreadyApplied = spans.size == chips.size && spans.all {
+      it.placed in chips &&
+        editable.getSpanStart(it) == it.placed.start &&
+        editable.getSpanEnd(it) == it.placed.end
+    }
+    if (alreadyApplied) return
+    spans.forEach(editable::removeSpan)
+    chips.forEach { chip ->
+      editable.setSpan(
+        ComposerChipSpan(chip, resources.displayMetrics.density),
+        chip.start,
+        chip.end,
         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
       )
     }
@@ -604,9 +609,28 @@ private data class ComposerToken(
   val end: Int
 )
 
+private data class PlacedChip(
+  val start: Int,
+  val end: Int,
+  val content: T3ContextChip.Content,
+  val fontSize: Float,
+  val typeface: Typeface,
+  val color: Int,
+  val maximumWidth: Float
+)
+
 private class ComposerChipSpan(
-  private val chip: T3ContextChip
+  val placed: PlacedChip,
+  density: Float
 ) : ReplacementSpan() {
+  private val chip = T3ContextChip(
+    content = placed.content,
+    fontSize = placed.fontSize,
+    chipTypeface = placed.typeface,
+    color = placed.color,
+    maximumWidth = placed.maximumWidth,
+    density = density,
+  )
   val iconUri get() = chip.iconUri
 
   override fun getSize(
