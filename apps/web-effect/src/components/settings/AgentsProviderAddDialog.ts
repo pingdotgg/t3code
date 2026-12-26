@@ -1,7 +1,7 @@
 import type * as Html from "effect/ui/html/Html";
 import { MULTIPLE_ACCOUNTS_FAQ_URL } from "@t3tools/client-runtime/new-provider";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { Check, ChevronDown, ChevronRight, Info } from "lucide";
+import { Check, ChevronRight, Info } from "lucide";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
@@ -17,7 +17,6 @@ import {
   Collapsible,
   Dialog,
   Input,
-  LinkButton,
   LucideIcon,
   Settings,
   RadioGroup,
@@ -28,7 +27,6 @@ import {
 } from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
-import { AccountRow, InstallRow, MachineRow } from "./AgentsProviderEditor.ts";
 import { CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
 import {
   ACP_REGISTRY_DRIVER,
@@ -37,9 +35,8 @@ import {
   AcpRegistryStep,
   AddAccentColorPicker,
   AddConfigFields,
+  acpRequiredError,
   addStepSummaries,
-  addWizardSteps,
-  savesBeforeLastStep,
 } from "./AgentsProviderAddSteps.ts";
 import {
   addDialogInstanceId,
@@ -357,77 +354,6 @@ const ChatGptAccountDialog = (
   });
 };
 
-/** apps/web's ProviderWizardAuthenticationStep: the new registry instance's sign-in. */
-const SignInStep = (
-  h: H,
-  m: M,
-  model: ProvidersSettingsModel,
-  environment: AgentsEnvironment,
-  instanceId: string,
-) => {
-  const row = buildProviderRows(environment).find((entry) => entry.instanceId === instanceId);
-  const state = row === undefined ? undefined : model.auth[row.instanceId];
-  const active =
-    state !== undefined &&
-    (state.phase === "starting" || state.phase === "waiting" || state.phase === "verifying");
-  const signedIn =
-    row?.live?.authStatus === "authenticated" ||
-    (row?.live?.authStatus === "unknown" && state?.phase === "succeeded");
-  const discovering = !signedIn && state?.methods === undefined && state?.message == null;
-  const canAuthenticate = (state?.methods?.length ?? 0) > 0;
-  return [
-    h.div
-      .attr("data-slot", "dialog-panel")
-      .class(`${PANEL_CLASS} min-h-72`)
-      .children(
-        AnimatedHeight.Root(h, {
-          children: [
-            // apps/web's ProviderSetupSection: installs the provider's CLI first when it is missing.
-            ...(row?.live?.canInstall === true
-              ? [
-                  MachineRow(h, m, row, environment.environmentLabel, false),
-                  InstallRow(h, m, row, model),
-                ]
-              : []),
-            row?.live && (canAuthenticate || signedIn)
-              ? AccountRow(h, m, row, model, environment.environmentLabel)
-              : Settings.Row(h, {
-                  title: m(msg("Account")),
-                  description: discovering
-                    ? m(msg("Discovering sign-in methods…"))
-                    : (state?.message ??
-                      m(
-                        msg(
-                          "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
-                        ),
-                      )),
-                  control: discovering
-                    ? Button(h, { variant: "outline", size: "sm", disabled: true }).children(
-                        m(msg("Sign in")),
-                      )
-                    : row?.live?.documentationUrl
-                      ? LinkButton(h, {
-                          href: row.live.documentationUrl,
-                          variant: "outline",
-                          size: "sm",
-                        }).children(m(msg("Open docs")))
-                      : undefined,
-                }),
-          ],
-        }),
-      ),
-    Dialog.Footer(h, { variant: "bare" }).children(
-      Button(h, {
-        size: "sm",
-        variant: signedIn ? "default" : "outline",
-        disabled: active,
-        onPress: Msg.PressedCancelAdd(),
-      }).children(signedIn ? m(msg("Done")) : m(msg("Skip for now"))),
-    ),
-  ];
-};
-
-// apps/web's WizardPanel: a tinted band between header and footer, and the only part that scrolls.
 /** apps/web's CodexAccountChoice: the Codex CLI, or T3 Code's own copy signed in to ChatGPT. */
 const CodexAccountChoice = (
   h: H,
@@ -493,29 +419,25 @@ const CodexAccountChoice = (
 const PANEL_CLASS =
   "min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5";
 
-/** apps/web: Enter in an Identity field moves on, or adds a registry agent. */
-const identityKeydown =
-  (model: ProvidersSettingsModel) =>
-  (event: {
-    readonly key: string;
-    readonly composing: boolean;
-    readonly repeat: boolean;
-    readonly alt: boolean;
-    readonly ctrl: boolean;
-    readonly meta: boolean;
-    readonly shift: boolean;
-  }) =>
-    event.key !== "Enter" ||
-    event.composing ||
-    event.repeat ||
-    event.alt ||
-    event.ctrl ||
-    event.meta ||
-    event.shift
-      ? undefined
-      : model.addDriver === ACP_REGISTRY_DRIVER
-        ? Msg.PressedCreateProvider()
-        : Msg.ChangedAddStep({ step: model.addStep + 1 });
+/** apps/web: Enter in a Details field adds the provider. */
+const identityKeys = (event: {
+  readonly key: string;
+  readonly composing: boolean;
+  readonly repeat: boolean;
+  readonly alt: boolean;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+  readonly shift: boolean;
+}) =>
+  event.key !== "Enter" ||
+  event.composing ||
+  event.repeat ||
+  event.alt ||
+  event.ctrl ||
+  event.meta ||
+  event.shift
+    ? undefined
+    : Msg.PressedCreateProvider();
 
 /** apps/web's selected-agent heading above the registry flow's Identity step. */
 const SelectedAgent = (h: H, m: M, agent: AgentsAcpAgent) => {
@@ -599,263 +521,194 @@ export const AddProviderDialog = (
   }
   const isAcp = model.addDriver === ACP_REGISTRY_DRIVER;
   const preparing = model.acpPreparing !== null;
-  const created = model.addCreatedInstanceId;
   const chatGptLocked = managedLocks(policy, "codex")?.configKeys.has("setupMode") === true;
   const driverLabel = definition?.label ?? model.addDriver;
-  const identityKeys = identityKeydown(model);
   // A policy that owns Codex's launch settings also rules out ChatGPT's own runtime.
   const choosesCodexAccount = model.addDriver === "codex" && !chatGptLocked;
   const usesChatGpt = choosesCodexAccount && model.addCodexAccount === "chatgpt";
-  const body =
-    created !== null
-      ? SignInStep(h, m, model, environment, created)
-      : [
-          h.div
-            .attr("data-slot", "dialog-panel")
-            .class(PANEL_CLASS, isAcp && step === 1 ? "min-h-72" : "")
-            .children(
-              AnimatedHeight.Root(h, {
-                children:
-                  step === 0
-                    ? [
-                        h.div.class("grid gap-2").children(
-                          h.div
-                            .attr("id", "add-instance-driver-label")
-                            .class("text-sm font-medium text-foreground")
-                            .children(m(msg({ context: "wizard step" })`Provider`)),
-                          ProviderOptionGrid(
-                            h,
-                            featured,
-                            model.addDriver,
-                            { labelledBy: "add-instance-driver-label" },
-                            preparing,
-                          ),
+  const body = [
+    h.div
+      .attr("data-slot", "dialog-panel")
+      .class(PANEL_CLASS, isAcp && step === 1 ? "min-h-72" : "")
+      .children(
+        AnimatedHeight.Root(h, {
+          children:
+            step === 0
+              ? [
+                  h.div.class("grid gap-2").children(
+                    h.div
+                      .attr("id", "add-instance-driver-label")
+                      .class("text-sm font-medium text-foreground")
+                      .children(m(msg({ context: "wizard step" })`Provider`)),
+                    ProviderOptionGrid(
+                      h,
+                      [...featured, ...more],
+                      model.addDriver,
+                      { labelledBy: "add-instance-driver-label" },
+                      preparing,
+                    ),
+                  ),
+                  acpAllowed
+                    ? AcpRegistryStep(h, m, model, environment, {
+                        canManage,
+                        agents: AsyncResult.isSuccess(acpResults) ? acpResults.value : null,
+                        refreshing: acpResults.waiting,
+                        error: Option.match(AsyncResult.error(acpResults), {
+                          onNone: () => null,
+                          onSome: settingsAgentsErrorText,
+                        }),
+                      })
+                    : null,
+                ]
+              : [
+                  isAcp && model.addAcpMode === null && model.addAcpAgent !== null
+                    ? SelectedAgent(h, m, model.addAcpAgent)
+                    : null,
+                  choosesCodexAccount
+                    ? CodexAccountChoice(h, m, model.addCodexAccount, environment)
+                    : null,
+                  MultipleAccountsNote(h, m, model.addDriver, environment),
+                  usesChatGpt
+                    ? null
+                    : h.div.class("grid gap-2").children(
+                        h.div.children(
+                          Settings.Row(h, {
+                            title: m(msg({ context: "noun, display name" })`Name`),
+                            control: Input(h, {
+                              value: model.addLabel,
+                              onUpdate: (value) => Msg.ChangedAddLabel({ value }),
+                              size: "sm",
+                              width: inputWidth,
+                            })
+                              .attr("type", "text")
+                              .attr("aria-label", m(msg({ context: "noun, display name" })`Name`))
+                              .attr("placeholder", m(msg("e.g. Work")))
+                              .attr("dir", "auto")
+                              .on("keydown", identityKeys, { preventDefault: true }),
+                          }),
+                          isAcp && model.addAcpMode !== null
+                            ? AcpManualStep(
+                                h,
+                                m,
+                                model,
+                                environment,
+                                definition,
+                                policy,
+                                model.addAttempted ? acpRequiredError(model, m) : null,
+                              )
+                            : null,
+                          Settings.Row(h, {
+                            title: m(msg("Accent color")),
+                            description: m(msg("Optional marker shown in the picker.")),
+                            controls: [
+                              AddAccentColorPicker(
+                                h,
+                                model.addLabel || driverLabel,
+                                model.addAccentColor,
+                              ),
+                            ],
+                          }),
                         ),
-                        more.length > 0 || acpAllowed
-                          ? Collapsible.Root(h, {
-                              key: "add-show-more",
-                              props: { open: model.addShowMore },
-                              onEmit: Collapsible.events(h, {
-                                onToggle: () => Msg.ToggledAddShowMore(),
-                              }),
-                              view: (fold) =>
-                                fold.root(h.div).children(
-                                  h.div.class("flex pt-2").children(
-                                    Button(h, {
-                                      variant: "ghost-muted",
-                                      size: "xs",
-                                      element: fold.trigger(h.button),
-                                    }).children(
-                                      model.addShowMore ? m(msg("Show less")) : m(msg("Show more")),
-                                      h.span
-                                        .class(
-                                          "inline-flex transition-transform",
-                                          model.addShowMore ? "rotate-180" : "",
-                                        )
-                                        .children(LucideIcon(h, ChevronDown)),
+                        Collapsible.Root(h, {
+                          key: "add-advanced",
+                          props: { open: model.addAdvancedOpen },
+                          onEmit: Collapsible.events(h, {
+                            onToggle: () => Msg.ToggledAddAdvanced(),
+                          }),
+                          view: (fold) =>
+                            fold.root(h.div.attr("data-advanced", "")).children(
+                              Button(h, {
+                                variant: "ghost",
+                                size: "sm",
+                                element: fold.trigger(h.button),
+                              })
+                                .class("w-fit")
+                                .children(
+                                  h.span
+                                    .attr("aria-hidden", "true")
+                                    .class(
+                                      "inline-flex transition-transform",
+                                      model.addAdvancedOpen ? "rotate-90" : "",
+                                    )
+                                    .children(LucideIcon(h, ChevronRight)),
+                                  m(
+                                    msg({
+                                      context: "section of optional provider settings",
+                                    })`Advanced`,
+                                  ),
+                                ),
+                              fold.panel(h.div.class("mt-2"))?.children(
+                                Settings.Row(h, {
+                                  title: m(msg("Instance ID")),
+                                  description: m(
+                                    msg(
+                                      "How settings files refer to this provider. It can't be changed later.",
                                     ),
                                   ),
-                                  fold.panel(h.div.class("space-y-4 pt-4"))?.children(
-                                    more.length > 0
-                                      ? ProviderOptionGrid(
-                                          h,
-                                          more,
-                                          model.addDriver,
-                                          { label: m(msg("More providers")) },
-                                          preparing,
-                                        )
-                                      : null,
-                                    acpAllowed
-                                      ? [
-                                          h.div
-                                            .class(
-                                              "flex items-center gap-3 text-xs text-muted-foreground",
-                                            )
-                                            .children(
-                                              h.div
-                                                .attr("aria-hidden", "true")
-                                                .class("flex-1 border-t border-border/70"),
-                                              h.span.children(
-                                                m(msg("Or choose from ACP Registry")),
-                                              ),
-                                              h.div
-                                                .attr("aria-hidden", "true")
-                                                .class("flex-1 border-t border-border/70"),
-                                            ),
-                                          isAcp && model.addAcpMode !== null
-                                            ? AcpManualStep(
-                                                h,
-                                                m,
-                                                model,
-                                                environment,
-                                                definition,
-                                                policy,
-                                              )
-                                            : AcpRegistryStep(h, m, model, environment, {
-                                                canManage,
-                                                agents: AsyncResult.isSuccess(acpResults)
-                                                  ? acpResults.value
-                                                  : null,
-                                                refreshing: acpResults.waiting,
-                                                error: Option.match(AsyncResult.error(acpResults), {
-                                                  onNone: () => null,
-                                                  onSome: settingsAgentsErrorText,
-                                                }),
-                                              }),
-                                        ]
-                                      : null,
-                                  ) ?? null,
-                                ),
-                            })
-                          : null,
-                      ]
-                    : [
-                        isAcp && model.addAcpMode === null && model.addAcpAgent !== null
-                          ? SelectedAgent(h, m, model.addAcpAgent)
-                          : null,
-                        choosesCodexAccount
-                          ? CodexAccountChoice(h, m, model.addCodexAccount, environment)
-                          : null,
-                        MultipleAccountsNote(h, m, model.addDriver, environment),
-                        usesChatGpt
-                          ? null
-                          : h.div.class("grid gap-2").children(
-                              h.div.children(
-                                Settings.Row(h, {
-                                  title: m(msg({ context: "noun, display name" })`Name`),
+                                  status:
+                                    instanceIdError === null
+                                      ? undefined
+                                      : h.span
+                                          .attr("role", "alert")
+                                          .class("text-destructive")
+                                          .children(instanceIdError),
                                   control: Input(h, {
-                                    value: model.addLabel,
-                                    onUpdate: (value) => Msg.ChangedAddLabel({ value }),
+                                    value: instanceId,
+                                    onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
                                     size: "sm",
                                     width: inputWidth,
+                                    invalid: instanceIdError !== null,
                                   })
                                     .attr("type", "text")
-                                    .attr(
-                                      "aria-label",
-                                      m(msg({ context: "noun, display name" })`Name`),
-                                    )
-                                    .attr("placeholder", m(msg("e.g. Work")))
-                                    .attr("dir", "auto")
+                                    .attr("dir", "ltr")
+                                    .attr("aria-label", m(msg("Instance ID")))
+                                    .attr("placeholder", `${model.addDriver}_work`)
                                     .on("keydown", identityKeys, { preventDefault: true }),
                                 }),
-                                Settings.Row(h, {
-                                  title: m(msg("Accent color")),
-                                  description: m(msg("Optional marker shown in the picker.")),
-                                  controls: [
-                                    AddAccentColorPicker(
+                                isAcp
+                                  ? null
+                                  : AddConfigFields(
                                       h,
-                                      model.addLabel || driverLabel,
-                                      model.addAccentColor,
+                                      m,
+                                      definition,
+                                      model.addConfig,
+                                      policy,
+                                      model.addAttempted,
+                                      environment,
                                     ),
-                                  ],
-                                }),
-                              ),
-                              Collapsible.Root(h, {
-                                key: "add-advanced",
-                                props: { open: model.addAdvancedOpen },
-                                onEmit: Collapsible.events(h, {
-                                  onToggle: () => Msg.ToggledAddAdvanced(),
-                                }),
-                                view: (fold) =>
-                                  fold.root(h.div.attr("data-advanced", "")).children(
-                                    Button(h, {
-                                      variant: "ghost",
-                                      size: "sm",
-                                      element: fold.trigger(h.button),
-                                    })
-                                      .class("w-fit")
-                                      .children(
-                                        h.span
-                                          .attr("aria-hidden", "true")
-                                          .class(
-                                            "inline-flex transition-transform",
-                                            model.addAdvancedOpen ? "rotate-90" : "",
-                                          )
-                                          .children(LucideIcon(h, ChevronRight)),
-                                        m(
-                                          msg({
-                                            context: "section of optional provider settings",
-                                          })`Advanced`,
-                                        ),
-                                      ),
-                                    fold.panel(h.div.class("mt-2"))?.children(
-                                      Settings.Row(h, {
-                                        title: m(msg("Instance ID")),
-                                        description: m(
-                                          msg(
-                                            "How settings files refer to this provider. It can't be changed later.",
-                                          ),
-                                        ),
-                                        status:
-                                          instanceIdError === null
-                                            ? undefined
-                                            : h.span
-                                                .attr("role", "alert")
-                                                .class("text-destructive")
-                                                .children(instanceIdError),
-                                        control: Input(h, {
-                                          value: instanceId,
-                                          onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
-                                          size: "sm",
-                                          width: inputWidth,
-                                          invalid: instanceIdError !== null,
-                                        })
-                                          .attr("type", "text")
-                                          .attr("dir", "ltr")
-                                          .attr("aria-label", m(msg("Instance ID")))
-                                          .attr("placeholder", `${model.addDriver}_work`)
-                                          .on("keydown", identityKeys, { preventDefault: true }),
-                                      }),
-                                      isAcp
-                                        ? null
-                                        : AddConfigFields(
-                                            h,
-                                            m,
-                                            definition,
-                                            model.addConfig,
-                                            policy,
-                                            model.addAttempted,
-                                            environment,
-                                          ),
-                                    ) ?? null,
-                                  ),
-                              }),
+                              ) ?? null,
                             ),
-                      ],
-              }),
-            ),
-          Dialog.Footer(h, { variant: "bare" }).children(
-            Button(h, {
-              variant: step === 0 ? "ghost-muted" : "outline",
+                        }),
+                      ),
+                ],
+        }),
+      ),
+    Dialog.Footer(h, { variant: "bare" }).children(
+      Button(h, {
+        variant: step === 0 ? "ghost-muted" : "outline",
+        size: "sm",
+        disabled: model.addSaving || preparing,
+        onPress: step === 0 ? Msg.PressedCancelAdd() : Msg.ChangedAddStep({ step: step - 1 }),
+      }).children(step === 0 ? m(msg("Cancel")) : m(msg("Back"))),
+      step === 0
+        ? Button(h, {
+            size: "sm",
+            disabled: preparing,
+            onPress: Msg.ChangedAddStep({ step: 1 }),
+          }).children(m(msg("Next")))
+        : usesChatGpt
+          ? Button(h, {
               size: "sm",
-              disabled: model.addSaving || preparing,
-              onPress: step === 0 ? Msg.PressedCancelAdd() : Msg.ChangedAddStep({ step: step - 1 }),
-            }).children(step === 0 ? m(msg("Cancel")) : m(msg("Back"))),
-            step === 0
-              ? Button(h, {
-                  size: "sm",
-                  disabled: preparing,
-                  onPress: Msg.ChangedAddStep({ step: 1 }),
-                }).children(m(msg("Next")))
-              : usesChatGpt
-                ? Button(h, {
-                    size: "sm",
-                    disabled: !canManage,
-                    onPress: Msg.PressedContinueWithChatGpt(),
-                  }).children(m(msg("Continue")))
-                : Button(h, {
-                    size: "sm",
-                    disabled: model.addSaving || !canManage,
-                    onPress: Msg.PressedCreateProvider(),
-                  }).children(
-                    model.addSaving
-                      ? m(msg("Adding…"))
-                      : savesBeforeLastStep(model)
-                        ? m(msg("Continue to sign-in"))
-                        : m(msg("Add provider")),
-                  ),
-          ),
-        ];
+              disabled: !canManage,
+              onPress: Msg.PressedContinueWithChatGpt(),
+            }).children(m(msg("Continue")))
+          : Button(h, {
+              size: "sm",
+              disabled: model.addSaving || !canManage,
+              onPress: Msg.PressedCreateProvider(),
+            }).children(model.addSaving ? m(msg("Adding…")) : m(msg("Add provider"))),
+    ),
+  ];
   return Dialog.Root(h, {
     key: "add-provider",
     props: { open: true },
@@ -874,11 +727,10 @@ export const AddProviderDialog = (
                 ),
               ),
               WizardSteps(h, m, {
-                steps: addWizardSteps(model).map((label) => m(label)),
+                steps: ADD_STEPS.map((label) => m(label)),
                 step,
                 summaries: addStepSummaries(model, driverLabel, m),
-                disabled:
-                  model.addSaving || preparing || (savesBeforeLastStep(model) && created !== null),
+                disabled: model.addSaving || preparing,
               }),
             ),
             body,

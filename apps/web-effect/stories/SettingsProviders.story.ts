@@ -73,9 +73,7 @@ it.effect(
       assert.isTrue(settings.providerRefreshes.at(-1)?.reloadSecrets);
 
       yield* play.click(HtmlLocator.role("button", { name: "Add provider" }));
-      yield* play.click(Locator.text("Show more", { exact: false }));
-      yield* play.expect(Locator.text("Or choose from ACP Registry", { exact: false })).toExist();
-      yield* play.click(Locator.text("Show less", { exact: false }));
+      yield* play.expect(HtmlLocator.role("heading", { name: "More agents" })).toExist();
       // apps/web's two steps: Codex, then its Details, which ask how it runs.
       yield* play.click(Locator.text("Next", { exact: false }));
       yield* play

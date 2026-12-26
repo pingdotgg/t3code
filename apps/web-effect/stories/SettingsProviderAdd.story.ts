@@ -50,8 +50,8 @@ it.effect(
       yield* play.expect(label).toHaveValue("Work");
       yield* play.click(footerButton("Back"));
 
-      yield* play.click(HtmlLocator.role("button", { name: "Show more" }));
-      yield* play.click(HtmlLocator.role("button", { name: "Local ACP command" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Set up manually" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Run a local command" }));
       yield* play.type(HtmlLocator.label("Executable"), "my-agent");
       yield* play.click(HtmlLocator.role("button", { name: "Add argument" }));
       yield* play.type(HtmlLocator.label("Argument 1"), "--acp");
@@ -60,7 +60,6 @@ it.effect(
       );
       yield* play.type(HtmlLocator.label("Environment variable name 1"), "API_KEY");
       yield* play.type(HtmlLocator.label("Environment variable value 1"), "fake-token-123");
-      yield* play.click(footerButton("Next"));
       yield* play.click(footerButton("Add provider"));
       const instance = Object.values(host.serverConfig.settings.providerInstances).find(
         (entry) => entry.driver === "acpRegistry",
@@ -75,31 +74,47 @@ it.effect(
 );
 
 it.effect(
-  "a registry agent goes through Details to its Sign in step, and the flow needs one first",
+  "More agents lists the registry under the providers; Choose opens an agent's Details and adding it opens its page, as apps/web (#65586)",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const host = (yield* PlayServers).primary.host;
       yield* play.click(addProvider);
-      yield* play.click(HtmlLocator.role("button", { name: "Show more" }));
-      yield* play.click(HtmlLocator.role("button", { name: "Enter manually" }));
-      yield* play.click(HtmlLocator.role("button", { name: "Search registry" }));
-      yield* play.click(footerButton("Next"));
-      yield* play
-        .expect(Locator.text("Select an ACP or configure one manually.", { exact: false }))
-        .toExist();
-      yield* play.expect(HtmlLocator.role("textbox", { name: "Name" })).toHaveCount(0);
-
+      yield* play.expect(HtmlLocator.role("heading", { name: "More agents" })).toExist();
+      yield* play.expect(Locator.text("Loading agents…", { exact: false })).toExist();
       // The registry search waits out its debounce.
       yield* TestClock.adjust("300 millis");
-      yield* play.click(HtmlLocator.role("button", { name: "Add Goose" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Choose Goose" }));
       yield* play.expect(HtmlLocator.role("textbox", { name: "Name" })).toHaveValue("Goose");
       yield* play.expect(Locator.text("v1.0.0 · npx", { exact: false })).toExist();
-      yield* play.click(footerButton("Continue to sign-in"));
+      yield* play.expect(Locator.text("Sign in", { exact: true })).toHaveCount(0);
+      yield* play.click(footerButton("Add provider"));
       assert.deepStrictEqual(
         host.serverConfig.settings.providerInstances[ProviderInstanceId.make("acpRegistry_goose")]
           ?.config,
         { agentId: "goose", distribution: "auto" },
       );
+      yield* play.expect(HtmlLocator.role("dialog", { name: "Add provider" })).toBeAbsent();
+      yield* play.expect(Locator.text("Goose added", { exact: false })).toExist();
     }).pipe(Effect.provide(providersApp)),
+);
+
+it.effect("a registry ID entered by hand is required before adding, as apps/web (#65586)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const host = (yield* PlayServers).primary.host;
+    yield* play.click(addProvider);
+    yield* play.click(HtmlLocator.role("button", { name: "Set up manually" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Enter a registry ID" }));
+    yield* play.type(HtmlLocator.role("textbox", { name: "Name" }), "Devin");
+    yield* play.click(footerButton("Add provider"));
+    yield* play
+      .expect(Locator.text("Enter the agent's ID as the ACP Registry lists it", { exact: false }))
+      .toExist();
+    assert.isFalse(
+      Object.values(host.serverConfig.settings.providerInstances).some(
+        (entry) => entry.driver === "acpRegistry",
+      ),
+    );
+  }).pipe(Effect.provide(providersApp)),
 );

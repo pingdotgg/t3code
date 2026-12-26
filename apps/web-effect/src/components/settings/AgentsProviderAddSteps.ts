@@ -3,7 +3,7 @@ import {
   isFirstClassAcpAgent,
 } from "@t3tools/client-runtime/acp-agents";
 import type * as Html from "effect/ui/html/Html";
-import { ExternalLink, Lock, LockOpen, Plus, Search, X } from "lucide";
+import { ChevronDown, ExternalLink, Lock, LockOpen, Plus, Search, X } from "lucide";
 import * as Redacted from "effect/Redacted";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -24,7 +24,9 @@ import {
   InputGroup,
   LinkButton,
   LucideIcon,
+  Menu,
   Settings,
+  Spinner,
   Switch,
   Textarea,
   Tooltip,
@@ -107,37 +109,30 @@ const textValue = (draft: Draft, key: string) => {
   return typeof raw === "string" ? raw.trim() : "";
 };
 
-/** apps/web: an ACP Registry instance needs a picked agent, an id typed by hand, or a local executable. */
+/** An agent from the registry needs one picked before its Details. */
 export function acpSelectionError(model: ProvidersSettingsModel, m: M): string | null {
-  if (model.addDriver !== ACP_REGISTRY_DRIVER) return null;
-  if (model.addAcpMode === "local") {
-    return textValue(model.addConfig, "commandPath").length > 0
+  return model.addDriver === ACP_REGISTRY_DRIVER &&
+    model.addAcpMode === null &&
+    model.addAcpAgent === null
+    ? m(msg("Choose an agent first."))
+    : null;
+}
+
+/** apps/web's requiredProblem: the field an agent set up by hand can't start without. */
+export function acpRequiredError(model: ProvidersSettingsModel, m: M): string | null {
+  if (model.addDriver !== ACP_REGISTRY_DRIVER || model.addAcpMode === null) return null;
+  return model.addAcpMode === "local"
+    ? textValue(model.addConfig, "commandPath").length > 0
       ? null
-      : m(msg("Executable is required."));
-  }
-  return (model.addAcpMode === null && model.addAcpAgent !== null) ||
-    (model.addAcpMode === "manual" && textValue(model.addConfig, "agentId").length > 0)
-    ? null
-    : m(msg("Select an ACP or configure one manually."));
+      : m(msg("Enter the command that starts the agent."))
+    : textValue(model.addConfig, "agentId").length > 0
+      ? null
+      : m(msg`Enter the agent's ID as the ACP Registry lists it, such as ${{ example: "devin" }}.`);
 }
 
 const PROVIDER_STEP = msg({ context: "wizard step" })`Provider`;
 const DETAILS_STEP = msg({ context: "wizard step" })`Details`;
 export const ADD_STEPS = [PROVIDER_STEP, DETAILS_STEP];
-const ACP_REGISTRY_STEPS = [PROVIDER_STEP, DETAILS_STEP, msg({ context: "wizard step" })`Sign in`];
-const LOCAL_ACP_STEPS = [PROVIDER_STEP, DETAILS_STEP];
-
-/** apps/web's three wizards: a driver's Config, a registry agent's Sign in, or a local ACP's two steps. */
-export const addWizardSteps = (model: ProvidersSettingsModel) =>
-  model.addDriver !== ACP_REGISTRY_DRIVER
-    ? ADD_STEPS
-    : model.addAcpMode === "local"
-      ? LOCAL_ACP_STEPS
-      : ACP_REGISTRY_STEPS;
-
-/** The registry flow saves on leaving Identity and signs in afterwards, instead of a Config step. */
-export const savesBeforeLastStep = (model: ProvidersSettingsModel) =>
-  model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode !== "local";
 
 export type AddWizardNavigation =
   | { readonly kind: "navigate"; readonly step: number }
@@ -168,14 +163,12 @@ export function addStepSummaries(
   m: M,
 ): ReadonlyArray<string | null> {
   if (model.addDriver !== ACP_REGISTRY_DRIVER) return [driverLabel, null];
-  const agentId = textValue(model.addConfig, "agentId");
   return [
     model.addAcpMode === "local"
-      ? m(msg("Local ACP command"))
-      : model.addAcpMode === null
-        ? (model.addAcpAgent?.name ?? null)
-        : agentId || null,
-    null,
+      ? m(msg("Local command"))
+      : model.addAcpMode === "manual"
+        ? m(msg("Registry ID"))
+        : (model.addAcpAgent?.name ?? null),
     null,
   ];
 }
@@ -350,7 +343,7 @@ const AgentIcon = (h: H, agent: AgentsAcpAgent) => {
         .class("size-6 shrink-0 rounded-md");
 };
 
-/** apps/web's AcpRegistrySearchStep. */
+/** apps/web's AcpRegistrySearchStep: "More agents", under the provider tiles. */
 export const AcpRegistryStep = (
   h: H,
   m: M,
@@ -366,164 +359,231 @@ export const AcpRegistryStep = (
   const results = search.agents?.filter((agent) => !isFirstClassAcpAgent(agent)) ?? null;
   const busy = model.acpPreparing !== null;
   const initial = results === null && search.error === null;
-  const problem = model.acpPrepareError ?? search.error;
-  return h.section.class("grid gap-3").children(
-    h.h3.class("sr-only").children(m(msg("Choose an agent"))),
-    h.div.class("flex flex-wrap items-center gap-2").children(
-      InputGroup.Root(h, { size: "sm" })
-        .class("min-w-40 flex-1")
-        .children(
-          InputGroup.Addon(h).children(LucideIcon(h, Search, { size: 16 })),
-          InputGroup.Input(h, {
-            value: model.acpQuery,
-            onUpdate: (value) =>
-              Msg.ChangedAcpQuery({ value: value.slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH) }),
-            disabled: busy,
-          })
-            .attr("type", "text")
-            .attr("role", "searchbox")
-            .attr("maxlength", String(ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH))
-            .attr("aria-label", m(msg("Search ACP Registry")))
-            .attr("placeholder", m(msg("Search agents…")))
-            .attr("enterkeyhint", "search")
-            // Escape clears the query first.
-            .on(
-              "keydown",
-              ({ key, composing }) =>
-                key === "Escape" && !composing && model.acpQuery !== ""
-                  ? Msg.ChangedAcpQuery({ value: "" })
-                  : undefined,
-              { preventDefault: true },
-            ),
+  return h.section
+    .class("grid gap-3")
+    .attr("aria-labelledby", "acp-registry-search-heading")
+    .children(
+      h.div.class("flex items-start justify-between gap-3").children(
+        h.div.class("min-w-0").children(
+          h.h3
+            .attr("id", "acp-registry-search-heading")
+            .class("text-sm font-medium text-foreground")
+            .children(m(msg("More agents"))),
+          h.p
+            .class("mt-0.5 text-xs text-muted-foreground")
+            .children(m(msg("Agents from the ACP Registry, an open list of coding agents."))),
         ),
-      Button(h, {
-        variant: "ghost-muted",
-        size: "sm",
-        disabled: busy,
-        onPress: Msg.PressedAcpManual(),
-      }).children(m(msg("Enter manually"))),
-      Button(h, {
-        variant: "outline",
-        size: "sm",
-        disabled: busy,
-        onPress: Msg.PressedAcpLocal(),
-      }).children(m(msg("Local ACP command"))),
-    ),
-    h.div
-      .attr("role", "status")
-      .class("sr-only")
-      .children(
-        initial
-          ? m(msg("Searching the ACP Registry."))
-          : search.refreshing && results !== null
-            ? m(msg("Refreshing ACP Registry results."))
-            : results === null
-              ? ""
-              : m(
-                  msg`${plural({ count: results.length }, { one: part`${{ count: results.length }} compatible agent found.`, other: part`${{ count: results.length }} compatible agents found.` })}`,
-                ),
+        Menu.Root(h, {
+          key: "acp-manual-setup",
+          props: {
+            open: model.addManualMenuOpen,
+            items: [
+              { value: "local", label: m(msg("Run a local command")) },
+              { value: "manual", label: m(msg("Enter a registry ID")) },
+            ],
+            side: "bottom",
+            align: "end",
+          },
+          onEmit: Menu.events(h, {
+            onOpen: () => Msg.ToggledAcpManualMenu({ open: true }),
+            onClose: () => Msg.ToggledAcpManualMenu({ open: false }),
+            onPick: (value) =>
+              value === "local"
+                ? Msg.PressedAcpLocal()
+                : value === "manual"
+                  ? Msg.PressedAcpManual()
+                  : undefined,
+          }),
+          view: (menu) =>
+            h.div.class("contents").children(
+              Button(h, {
+                variant: "outline",
+                size: "sm",
+                disabled: busy,
+                element: menu.trigger({ element: h.button }),
+              }).children(m(msg("Set up manually")), LucideIcon(h, ChevronDown, { size: 14 })),
+              Menu.Popup(h, menu).children(
+                Menu.Item(h, menu, { value: "local" })
+                  .key("local")
+                  .children(m(msg("Run a local command"))),
+                Menu.Item(h, menu, { value: "manual" })
+                  .key("manual")
+                  .children(m(msg("Enter a registry ID"))),
+              ),
+            ),
+        }),
       ),
-    problem === null
-      ? null
-      : Alert(h, { variant: "error" })
-          .attr("role", "status")
-          .attr("aria-live", "polite")
-          .children(AlertDescription(h).children(problem)),
-    initial
-      ? h.div
-          .class("flex min-h-20 items-center justify-center text-sm text-muted-foreground")
-          .children(m(msg("Searching the registry...")))
-      : null,
-    results === null
-      ? null
-      : results.length === 0
-        ? h.div
-            .class(
-              "flex min-h-28 flex-col items-center justify-center rounded-2xl border border-dashed px-4 text-center",
-            )
-            .children(
-              h.p.class("text-sm font-medium").children(m(msg("No compatible agents found"))),
-              h.p
-                .class("mt-1 text-xs text-muted-foreground")
-                .children(m(msg("Try a broader search."))),
-            )
-        : h.div.class("max-h-64 overflow-y-auto pr-2.5").children(
-            results.map((agent) => {
-              const added = isConfiguredAcpRegistryAgent(environment.providerInstances, agent.id);
-              const preparing = model.acpPreparing === agent.id;
-              const binary = agent.distribution === "binary";
-              const aboutUrl = agent.website || agent.repository;
-              return h.article
-                .key(agent.id)
-                .class("flex min-w-0 items-center justify-between gap-3 py-2.5")
-                .children(
-                  h.div
-                    .class("flex min-w-0 flex-1 items-center gap-3")
-                    .children(
-                      AgentIcon(h, agent),
-                      h.div
-                        .class("min-w-0 flex-1")
-                        .children(
-                          h.h4
-                            .attr("dir", "auto")
-                            .class("min-w-0 truncate text-sm font-medium text-foreground")
-                            .children(agent.name),
-                          agent.description
-                            ? h.p
-                                .attr("dir", "auto")
-                                .class("mt-0.5 truncate text-xs text-muted-foreground")
-                                .children(agent.description)
-                            : null,
-                        ),
-                    ),
-                  h.div.class("flex shrink-0 items-center gap-1.5").children(
-                    aboutUrl
-                      ? Tooltip.Trigger(h, {
-                          key: `acp-about:${agent.id}`,
-                          label: m(msg`About ${{ name: agent.name }}`),
-                          render: (trigger) =>
-                            trigger(
-                              LinkButton(h, {
-                                href: aboutUrl,
-                                variant: "ghost-muted",
-                                size: "icon-xs",
-                              }),
-                            )
-                              .attr("aria-label", m(msg`About ${{ name: agent.name }}`))
-                              .children(LucideIcon(h, ExternalLink, { size: 14 })),
-                        })
-                      : null,
-                    Button(h, {
-                      variant: preparing ? "secondary" : "outline",
-                      size: "xs",
-                      disabled: busy || added || !search.canManage,
-                      onPress: Msg.PressedAddAcpAgent({ agent }),
-                    })
-                      .attr(
-                        "aria-label",
-                        added
-                          ? m(msg`Already added ${{ name: agent.name }}`)
-                          : preparing
-                            ? binary
-                              ? m(msg`Downloading ${{ name: agent.name }}`)
-                              : m(msg`Preparing ${{ name: agent.name }}`)
-                            : m(msg`Add ${{ name: agent.name }}`),
-                      )
-                      .children(
-                        added
-                          ? m(msg("Added"))
-                          : preparing
-                            ? binary
-                              ? m(msg("Downloading"))
-                              : m(msg("Preparing"))
-                            : m(msg({ context: "verb, adds an agent" })`Add`),
-                      ),
-                  ),
-                );
-            }),
+      InputGroup.Root(h, { size: "sm" }).children(
+        InputGroup.Addon(h).children(LucideIcon(h, Search, { size: 16 })),
+        InputGroup.Input(h, {
+          value: model.acpQuery,
+          onUpdate: (value) =>
+            Msg.ChangedAcpQuery({ value: value.slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH) }),
+          disabled: busy,
+        })
+          .attr("type", "text")
+          .attr("role", "searchbox")
+          .attr("maxlength", String(ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH))
+          .attr("aria-label", m(msg("Search ACP Registry")))
+          .attr("placeholder", m(msg("Search agents…")))
+          .attr("enterkeyhint", "search")
+          // Escape clears the query first.
+          .on(
+            "keydown",
+            ({ key, composing }) =>
+              key === "Escape" && !composing && model.acpQuery !== ""
+                ? Msg.ChangedAcpQuery({ value: "" })
+                : undefined,
+            { preventDefault: true },
           ),
-    model.addAttempted ? SelectionError(h, m, model, "mt-2") : null,
-  );
+      ),
+      h.div
+        .attr("role", "status")
+        .class("sr-only")
+        .children(
+          initial
+            ? m(msg("Searching the ACP Registry."))
+            : search.refreshing && results !== null
+              ? m(msg("Refreshing ACP Registry results."))
+              : results === null
+                ? ""
+                : m(
+                    msg`${plural({ count: results.length }, { one: part`${{ count: results.length }} compatible agent found.`, other: part`${{ count: results.length }} compatible agents found.` })}`,
+                  ),
+        ),
+      search.error === null
+        ? null
+        : Alert(h, { variant: "error" })
+            .attr("role", "status")
+            .attr("aria-live", "polite")
+            .children(AlertDescription(h).children(search.error)),
+      initial
+        ? h.div
+            .class("flex min-h-28 items-center justify-center gap-2 text-sm text-muted-foreground")
+            .children(
+              h.span.attr("aria-hidden", "true").class("inline-flex").children(Spinner(h)),
+              m(msg("Loading agents…")),
+            )
+        : null,
+      results === null
+        ? null
+        : results.length === 0
+          ? h.div
+              .class(
+                "flex min-h-28 flex-col items-center justify-center rounded-2xl border border-dashed px-4 text-center",
+              )
+              .children(
+                h.p.class("text-sm font-medium").children(m(msg("No compatible agents found"))),
+                h.p
+                  .class("mt-1 text-xs text-muted-foreground")
+                  .children(m(msg("Try a broader search."))),
+              )
+          : h.div.children(
+              results.map((agent) =>
+                AgentRow(h, m, agent, {
+                  added: isConfiguredAcpRegistryAgent(environment.providerInstances, agent.id),
+                  preparing: model.acpPreparing === agent.id,
+                  canAdd: search.canManage && !busy,
+                  error:
+                    model.acpPrepareError?.agentId === agent.id
+                      ? model.acpPrepareError.message
+                      : null,
+                }),
+              ),
+            ),
+      model.addAttempted ? SelectionError(h, m, model, "mt-2") : null,
+    );
+};
+
+/** apps/web's AcpRegistryAgentRow. */
+const AgentRow = (
+  h: H,
+  m: M,
+  agent: AgentsAcpAgent,
+  state: {
+    readonly added: boolean;
+    readonly preparing: boolean;
+    readonly canAdd: boolean;
+    readonly error: string | null;
+  },
+) => {
+  const binary = agent.distribution === "binary";
+  const aboutUrl = agent.website || agent.repository;
+  return h.article
+    .key(agent.id)
+    .class("min-w-0 py-2.5")
+    .children(
+      h.div.class("flex min-w-0 items-center justify-between gap-3").children(
+        h.div
+          .class("grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3")
+          .children(
+            AgentIcon(h, agent),
+            h.h4
+              .attr("dir", "auto")
+              .class("min-w-0 truncate text-sm font-medium text-foreground")
+              .children(agent.name),
+            agent.description
+              ? h.p
+                  .attr("dir", "auto")
+                  .class("col-start-2 mt-0.5 truncate text-xs text-muted-foreground")
+                  .children(agent.description)
+              : null,
+          ),
+        h.div.class("flex shrink-0 items-center gap-1.5").children(
+          aboutUrl
+            ? Tooltip.Trigger(h, {
+                key: `acp-about:${agent.id}`,
+                label: m(msg`About ${{ name: agent.name }}`),
+                render: (trigger) =>
+                  trigger(
+                    LinkButton(h, {
+                      href: aboutUrl,
+                      variant: "ghost-muted",
+                      size: "icon-sm",
+                    }),
+                  )
+                    .attr("aria-label", m(msg`About ${{ name: agent.name }}`))
+                    .children(LucideIcon(h, ExternalLink, { size: 14 })),
+              })
+            : null,
+          state.added
+            ? h.span
+                .class("px-2 text-xs text-muted-foreground")
+                .children(m(msg({ context: "provider is already set up" })`Added`))
+            : Button(h, {
+                variant: "outline",
+                size: "sm",
+                disabled: !state.canAdd,
+                onPress: Msg.PressedAddAcpAgent({ agent }),
+              })
+                .attr(
+                  "aria-label",
+                  state.preparing
+                    ? binary
+                      ? m(msg`Downloading ${{ name: agent.name }}`)
+                      : m(msg`Preparing ${{ name: agent.name }}`)
+                    : m(msg`Choose ${{ name: agent.name }}`),
+                )
+                .children(
+                  state.preparing
+                    ? [
+                        h.span
+                          .attr("aria-hidden", "true")
+                          .class("inline-flex")
+                          .children(Spinner(h, { size: 12 })),
+                        binary ? m(msg("Downloading…")) : m(msg("Preparing…")),
+                      ]
+                    : m(msg({ context: "verb, picks an agent" })`Choose`),
+                ),
+        ),
+      ),
+      state.error === null
+        ? null
+        : h.p
+            .attr("role", "alert")
+            .class("mt-1 ps-9 text-xs text-destructive")
+            .children(state.error),
+    );
 };
 
 const SelectionError = (h: H, m: M, model: ProvidersSettingsModel, spacing: string) => {
@@ -533,7 +593,7 @@ const SelectionError = (h: H, m: M, model: ProvidersSettingsModel, spacing: stri
     : h.p.attr("role", "alert").class(spacing, "text-2xs text-destructive").children(error);
 };
 
-/** apps/web's manual ACP form: a registry id or a local executable, typed by hand. */
+/** apps/web's Details for an agent set up by hand: its registry ID or its local command. */
 export const AcpManualStep = (
   h: H,
   m: M,
@@ -541,36 +601,19 @@ export const AcpManualStep = (
   environment: AgentsEnvironment,
   definition: ProviderClientDefinition | undefined,
   policy: ManagedPolicySummary | null,
+  requiredError: string | null,
 ) => {
   const local = model.addAcpMode === "local";
-  return h.div.class("grid gap-4").children(
-    h.div.class("flex items-start justify-between gap-3").children(
-      h.div.children(
-        h.h3
-          .class("text-sm font-medium text-foreground")
-          .children(local ? m(msg("Local ACP command")) : m(msg("Enter manually"))),
-        h.p
-          .class("mt-0.5 text-xs text-muted-foreground")
-          .children(
-            local
-              ? m(
-                  msg`Run an installed ACP executable on ${{ environment: environment.environmentLabel }}.`,
-                )
-              : m(msg("Enter an official registry ID and any local executable or auth override.")),
-          ),
-      ),
-      Button(h, {
-        variant: "ghost",
-        size: "xs",
-        onPress: Msg.PressedAcpSearchRegistry(),
-      }).children(m(msg("Search registry"))),
-    ),
-    h.div.children(
-      AddConfigFields(h, m, definition, model.addConfig, policy, model.addAttempted, environment),
-      local ? LocalArguments(h, m, model.addCommandArgs) : null,
-      local ? LocalVariables(h, m, model.addVariables, environment) : null,
-    ),
-    model.addAttempted ? SelectionError(h, m, model, "") : null,
+  return h.div.children(
+    AddConfigFields(h, m, definition, model.addConfig, policy, model.addAttempted, environment),
+    requiredError === null
+      ? null
+      : h.p
+          .attr("role", "alert")
+          .class("px-3 pb-3 text-xs text-destructive sm:px-4")
+          .children(requiredError),
+    local ? LocalArguments(h, m, model.addCommandArgs) : null,
+    local ? LocalVariables(h, m, model.addVariables, environment) : null,
   );
 };
 

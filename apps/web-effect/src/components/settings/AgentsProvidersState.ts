@@ -91,7 +91,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   /** The add dialog's wizard step: provider, identity, config. */
   addStep: Schema.Number,
   addInstanceId: Schema.NullOr(Schema.String),
-  addShowMore: Schema.Boolean,
+  /** The registry's "Set up manually" menu. */
+  addManualMenuOpen: Schema.Boolean,
   addAttempted: Schema.Boolean,
   /** The new instance's accent color, "" for none. */
   addAccentColor: Schema.String,
@@ -108,8 +109,6 @@ export const ProvidersSettingsModel = Schema.Struct({
   addAdvancedOpen: Schema.Boolean,
   /** How a new Codex runs: the Codex CLI, or T3 Code's own copy signed in to ChatGPT. */
   addCodexAccount: Schema.Literals(["cli", "chatgpt"]),
-  /** The registry instance just created; the wizard's Sign in step runs its sign-in. */
-  addCreatedInstanceId: Schema.NullOr(ProviderInstanceId),
   /** A local ACP command's launch arguments, one per row. */
   addCommandArgs: Schema.Array(Schema.String),
   /** A local ACP command's environment; `restore` blanks sensitive values. */
@@ -130,7 +129,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   acpQuery: Schema.String,
   acpPreparing: Schema.NullOr(Schema.String),
   /** Why the registry agent picked last could not be prepared. */
-  acpPrepareError: Schema.NullOr(Schema.String),
+  /** The agent whose preparing failed, shown under its row. */
+  acpPrepareError: Schema.NullOr(Schema.Struct({ agentId: Schema.String, message: Schema.String })),
   removal: Schema.NullOr(Removal),
   /** apps/web asks before signing out, since that stops threads that share the sign-in. */
   confirmSignOut: ConfirmDialog.State(
@@ -298,8 +298,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   },
   PressedAcpManual: {},
   PressedAcpLocal: {},
-  PressedAcpSearchRegistry: {},
-  ToggledAddShowMore: {},
+  ToggledAcpManualMenu: { open: Schema.Boolean },
   ToggledAddAdvanced: {},
   ChangedAddCodexAccount: { value: Schema.Literals(["cli", "chatgpt"]) },
   PressedContinueWithChatGpt: {},
