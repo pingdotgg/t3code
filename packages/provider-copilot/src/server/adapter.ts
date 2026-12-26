@@ -526,14 +526,28 @@ function knownCommand(known: ReadonlyArray<string>, name: string): string | unde
 
 const SUPPRESS_INIT = /^\s*\/init\s+suppress\s*$/iu;
 
-const initSuppressFailure = (operation: "sessions.save" | "commands.invoke") => (cause: unknown) =>
-  isCopilotSdkError(cause) && cause.reason !== "request_failed"
-    ? cause
-    : new CopilotSdkError({
+const initSuppressCall = <A>(
+  operation: "sessions.save" | "commands.invoke",
+  call: () => Promise<A>,
+) =>
+  copilotCall(operation, call).pipe(
+    Effect.timeout(OPEN_TIMEOUT),
+    Effect.mapError((cause) => {
+      // The CLI is already running. ENOENT here can refer to a session or settings file.
+      if (
+        cause._tag === "CopilotSdkError" &&
+        cause.reason !== "request_failed" &&
+        cause.reason !== "not_installed"
+      ) {
+        return cause;
+      }
+      return new CopilotSdkError({
         operation,
         reason: operation === "sessions.save" ? "init_suppress_save" : "init_suppress_unconfirmed",
         cause,
       });
+    }),
+  );
 
 /**
  * A skill or one of Copilot's commands is a prompt only its runtime can write out, so it is asked to.
@@ -2682,16 +2696,11 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         if (turnInput.onPromptOffer !== undefined) yield* turnInput.onPromptOffer;
         // Save first so an interrupted save leaves the preference untouched.
         if (suppressInit && state.needsSave) {
-          yield* copilotCall("sessions.save", () => client.saveSession(state.nativeId)).pipe(
-            Effect.timeout(OPEN_TIMEOUT),
-            Effect.mapError(initSuppressFailure("sessions.save")),
-          );
+          yield* initSuppressCall("sessions.save", () => client.saveSession(state.nativeId));
           state.needsSave = false;
         }
         const reply = suppressInit
-          ? yield* copilotCall("commands.invoke", () => session.suppressInitSuggestion()).pipe(
-              Effect.mapError(initSuppressFailure("commands.invoke")),
-            )
+          ? yield* initSuppressCall("commands.invoke", () => session.suppressInitSuggestion())
           : undefined;
         state.turn = turn;
         if (prompt !== undefined) {

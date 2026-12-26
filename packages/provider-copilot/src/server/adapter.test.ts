@@ -899,7 +899,7 @@ describe("CopilotAdapter", () => {
           });
           const save = vi
             .spyOn(copilot.client, "saveSession")
-            .mockRejectedValueOnce(new Error("Disk full"));
+            .mockRejectedValueOnce(new Error("ENOENT: no such file or directory"));
           const failure = yield* Effect.flip(
             fresh.startTurn("/init suppress", {
               runtimePolicy: { runtimeMode: "full-access" },
