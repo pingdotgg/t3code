@@ -1212,14 +1212,30 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
   const find = screen.getByRole("searchbox", { name: "Find in file" });
   await expect.element(find).toHaveFocus();
+  const marked = () => document.querySelector("[data-file-find-highlights]");
+  // Whitespace-only queries do not start a search, paint space highlights, or show a count.
+  await userEvent.keyboard("   ");
+  expect(screen.container.querySelector('[role="status"]')).toBeNull();
+  expect(marked()).toBeNull();
+  expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+  await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
   // The first match starts in bold text and ends outside it.
-  await userEvent.keyboard("quartermaster");
+  await find.fill("quartermaster");
   await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("status")).toHaveTextContent("2/2");
   // The match styles in index.css apply only under this marker.
-  const marked = () => document.querySelector("[data-file-find-highlights]");
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
+  // Non-empty queries with surrounding spaces still match bounded words, while clearing to spaces stops searching.
+  await find.fill(" quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
+  await find.fill(" ");
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+  expect(marked()).toBeNull();
+  expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+  await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+  await find.fill("quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
   // Finding again from a step button must not make that soon-unmounted button the return target.
   await userEvent.click(screen.getByRole("button", { name: "Next match" }));
   await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
