@@ -851,6 +851,30 @@ fragment ReviewerCandidatesFields on PullRequest {
   }
 }
 
+# GitHub refuses a review request to a team without access to the repository, and the REST list of
+# a repository's teams needs admin, so each team's repositories are searched for this one by name.
+# `query` matches loosely; the exact repository is picked out from the results.
+query ReviewerTeams($owner: String!, $name: String!, $query: String) {
+  organization(login: $owner) {
+    teams(first: 100, query: $query) {
+      pageInfo {
+        hasNextPage
+      }
+      nodes {
+        slug
+        combinedSlug
+        name
+        avatarUrl
+        repositories(query: $name, first: 100) {
+          nodes {
+            nameWithOwner
+          }
+        }
+      }
+    }
+  }
+}
+
 query LabelCandidates($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     labels(first: 100, orderBy: { field: NAME, direction: ASC }) {

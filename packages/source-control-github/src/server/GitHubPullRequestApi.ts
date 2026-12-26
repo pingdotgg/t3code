@@ -138,6 +138,7 @@ import {
   toPullRequestWatchFingerprint,
   toReviewDismissalsPage,
   toReviewerCandidates,
+  toReviewerTeams,
   toReviewThreadCommentsPage,
   toLaterReviewThreadPage,
   toReviewThreadPage,
@@ -3383,12 +3384,25 @@ export const make = Effect.gen(function* () {
         const { owner, name } = parseRepositorySelector(input.repository);
         const operation = "listReviewerCandidates";
         const legacy = yield* isLegacy(input.host);
-        const variables = { owner, name, number: input.number, query: input.query ?? null };
-        return yield* (
-          legacy ? client.ReviewerCandidatesLegacy(variables) : client.ReviewerCandidates(variables)
+        const target = { ...input, operation, allowReserve: true };
+        const query = input.query ?? null;
+        const variables = { owner, name, number: input.number, query };
+        return yield* Effect.all(
+          [
+            (legacy
+              ? client.ReviewerCandidatesLegacy(variables)
+              : client.ReviewerCandidates(variables)
+            ).pipe(graphql(target)),
+            client.ReviewerTeams({ owner, name, query }).pipe(
+              graphql(target),
+              Effect.map((result) => toReviewerTeams(result, `${owner}/${name}`)),
+              // Teams need `read:org` and an organization owner; people are still worth listing.
+              Effect.orElseSucceed(() => null),
+            ),
+          ],
+          { concurrency: "unbounded" },
         ).pipe(
-          graphql({ ...input, operation, allowReserve: true }),
-          Effect.map((result) => toReviewerCandidates(result, input.query)),
+          Effect.map(([people, teams]) => toReviewerCandidates(people, input.query, teams)),
           Effect.flatMap(found({ ...input, operation })),
         );
       },
