@@ -22,14 +22,6 @@ type UpdateRequiredProvider = Pick<
   "driver" | "updateRequiredModels" | "versionAdvisory"
 >;
 
-/** A remembered, default or seeded model that needs an update gives way; a pick or custom model stays. */
-export const modelNeedsProviderUpdate = (
-  provider: Pick<ServerProvider, "models" | "updateRequiredModels"> | undefined,
-  slug: string,
-) =>
-  provider?.updateRequiredModels?.some((model) => model.slug === slug) === true &&
-  !provider.models.some((model) => model.slug === slug);
-
 function matchingUpdateRequiredModels(provider: UpdateRequiredProvider, searchQuery: string) {
   const query = foldSearchText(searchQuery.trim());
   return (provider.updateRequiredModels ?? []).filter(

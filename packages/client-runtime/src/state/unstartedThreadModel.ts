@@ -1,8 +1,8 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { modelNeedsProviderUpdate } from "@t3tools/shared/listedModels";
 
-import { modelNeedsProviderUpdate } from "../providerUpdateRequiredModels.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { isProviderCheckPending } from "./providerInstanceDisplay.ts";
 
