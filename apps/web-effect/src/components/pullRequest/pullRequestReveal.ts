@@ -4,13 +4,16 @@ import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
   pullRequestDiffPathMatches,
+  resolvePullRequestAnchorRange,
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
+import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestComment, PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type { CodeTopLine } from "./codeViewTop.ts";
 import type { DetailTab } from "./pullRequestRef.ts";
 
 /** apps/web's linkedTab: the tab a link into a pull request opens, or null for none. */
@@ -63,6 +66,43 @@ export function revealedDiffPath(
   const anchor = parsePullRequestAnchor(url);
   if (anchor?.kind !== "diff") return null;
   return paths.find((path) => pullRequestDiffPathMatches(anchor.digest, path)) ?? null;
+}
+
+// apps/web's isRemovedLine: whether the patch removes `oldLine`.
+const removesLine = (patch: string, oldLine: number) => {
+  let next: number | null = null;
+  for (const text of patch.split("\n")) {
+    const hunk = /^@@ -(\d+)/.exec(text);
+    if (hunk) next = Number(hunk[1]);
+    else if (next === null || text.startsWith("+") || text.startsWith("\\")) continue;
+    else if (text.startsWith("-") && next === oldLine) return true;
+    else next++;
+  }
+  return false;
+};
+
+/** The first line a diff link's range names in its file, with that file's patch. */
+export function revealedDiffLine(
+  url: string | null | undefined,
+  patch: string,
+): CodeTopLine | null {
+  const anchor = parsePullRequestAnchor(url);
+  if (anchor?.kind !== "diff" || anchor.range === null) return null;
+  const range = resolvePullRequestAnchorRange(anchor.range, (line) => removesLine(patch, line));
+  return { lineNumber: range.start, side: range.side === "left" ? "deletions" : "additions" };
+}
+
+/** apps/web's reviewThreadDiffFocus as the Code tab's line: none for an outdated thread. */
+export function reviewThreadLine(
+  thread: Pick<PullRequestReviewThread, "line" | "side" | "isOutdated">,
+): CodeTopLine | undefined {
+  const focus = reviewThreadDiffFocus(thread);
+  return (
+    focus && {
+      lineNumber: focus.start,
+      side: focus.side === "old" ? "deletions" : "additions",
+    }
+  );
 }
 
 /** The Summary section a link names: its checks, or its description and a heading in it. */
