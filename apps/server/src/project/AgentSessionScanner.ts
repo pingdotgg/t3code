@@ -293,7 +293,7 @@ export type AgentSessionRecentThread =
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
       readonly source: AgentSessionImportSource;
-      /** The root's linked worktree the session ran in, or null when it ran in the root. */
+      /** A linked worktree or assigned secondary folder. Null uses the project root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
     }
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
@@ -2023,19 +2023,41 @@ export const make = Effect.gen(function* () {
     return rootsByThread;
   });
 
-  const isMovableScratchPath = (resolved: string) =>
-    isScratchPath(resolved) && !isT3OwnedPath(resolved);
-
-  // Only chats left in a scratch folder, such as Codex's, take their project's root; T3's own stay excluded.
-  const projectCwd = Effect.fnUntraced(function* (
+  // Scratch chats move entirely. A chat in an exact secondary root changes project only,
+  // so resuming it must keep that folder even when it is another project's main root.
+  const codexProjectAssignment = Effect.fnUntraced(function* (
     cwd: string,
     projectRoots: ReadonlyArray<string> | undefined,
+    explicitRoots: ReadonlySet<string>,
+    checkedFolders?: Map<string, boolean>,
   ) {
-    if (projectRoots === undefined) return cwd;
-    const resolved = path.resolve(expandHomePath(cwd, homeDir));
-    if (!isMovableScratchPath(resolved)) return cwd;
-    const realCwd = yield* realPathOf(resolved);
-    return isT3OwnedPath(realCwd, realT3Dirs) ? cwd : projectRoots[0]!;
+    if (projectRoots === undefined) return;
+    const [primary, ...secondary] = projectRoots;
+    if (primary === undefined) return;
+    const root = expandHomePath(primary, homeDir);
+    const expanded = expandHomePath(cwd, homeDir);
+    if (!path.isAbsolute(root) || !path.isAbsolute(expanded)) return;
+    const resolved = path.resolve(expanded);
+    if (isT3OwnedPath(resolved)) return;
+    if (isScratchPath(resolved)) {
+      if (isT3OwnedPath(yield* realPathOf(resolved), realT3Dirs)) return;
+      return { root, workingFolder: null };
+    }
+    if (secondary.length === 0 || path.relative(root, resolved) === "") return;
+    const matches = secondary.some((folder) => {
+      const candidate = expandHomePath(folder, homeDir);
+      return path.isAbsolute(candidate) && path.relative(candidate, resolved) === "";
+    });
+    if (!matches) return;
+    // Cache during discovery only. Recheck both directories when reading the import snapshot.
+    for (const directory of [resolved, path.resolve(root)]) {
+      const usable =
+        checkedFolders?.get(directory) ??
+        Option.isSome(yield* projectDirectoryStats(directory, explicitRoots));
+      checkedFolders?.set(directory, usable);
+      if (!usable) return;
+    }
+    return { root, workingFolder: resolved };
   });
 
   const discoverCodexTranscripts = Effect.fn("AgentSessionScanner.discoverCodexTranscripts")(
@@ -2174,6 +2196,7 @@ export const make = Effect.gen(function* () {
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
+    explicitRoots: ReadonlySet<string>,
     budget: MetadataReadBudget,
     importedByFile: ReadonlyMap<
       string,
@@ -2191,21 +2214,13 @@ export const make = Effect.gen(function* () {
       }
     >();
 
+    const checkedFolders = new Map<string, boolean>();
     const desktopRootsByHome = new Map<string, ReadonlyMap<string, ReadonlyArray<string>>>();
-    // Read only once a scratch chat has no other project, so most scans never open Desktop's state.
-    const withDesktopProjectRoots = Effect.fnUntraced(function* (
-      transcript: TranscriptCandidate,
-      cwd: string,
-    ) {
+    // Desktop may own an assignment even when threads.project_id is null. Read its store once per home.
+    const withDesktopProjectRoots = Effect.fnUntraced(function* (transcript: TranscriptCandidate) {
+      if (source !== "codex" || transcript.projectRoots !== undefined) return transcript;
       const threadId = codexThreadId(transcript.filePath);
-      if (
-        source !== "codex" ||
-        transcript.projectRoots !== undefined ||
-        threadId === undefined ||
-        !isMovableScratchPath(path.resolve(expandHomePath(cwd, homeDir)))
-      ) {
-        return transcript;
-      }
+      if (threadId === undefined) return transcript;
       const desktopRoots =
         desktopRootsByHome.get(transcript.homePath) ??
         (yield* readCodexDesktopProjectRoots(transcript.homePath));
@@ -2227,8 +2242,14 @@ export const make = Effect.gen(function* () {
             sameTranscriptIdentity(imported.source, candidate.identity),
         )?.cwd ?? (yield* readCwd(source, candidate, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
-      const transcript = yield* withDesktopProjectRoots(candidate, rolloutCwd);
-      const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
+      const transcript = yield* withDesktopProjectRoots(candidate);
+      const assignment = yield* codexProjectAssignment(
+        rolloutCwd,
+        transcript.projectRoots,
+        explicitRoots,
+        checkedFolders,
+      );
+      const cwd = assignment?.root ?? rolloutCwd;
       const key = `${transcript.providerInstanceId}\0${cwd}`;
       const existing = byOwnerAndCwd.get(key);
       if (existing) {
@@ -2353,7 +2374,9 @@ export const make = Effect.gen(function* () {
     return bySource;
   });
 
-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* (
+    explicitRoots: ReadonlySet<string>,
+  ) {
     const homesBySource = yield* resolveHomes();
     const runtimeRows = yield* runtimes
       .list()
@@ -2436,6 +2459,7 @@ export const make = Effect.gen(function* () {
       const candidates = yield* groupTranscriptsByCwd(
         source,
         selectedTranscripts,
+        explicitRoots,
         metadataBudget,
         importedByFile,
       );
@@ -2457,7 +2481,7 @@ export const make = Effect.gen(function* () {
 
   const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
     const { projects: importedProjects, roots: explicitRoots } = yield* listProjects();
-    cachedCandidates = yield* collectCandidates();
+    cachedCandidates = yield* collectCandidates(explicitRoots);
     const { candidates: raw, truncated } = cachedCandidates;
 
     const merged = new Map<
@@ -2575,7 +2599,7 @@ export const make = Effect.gen(function* () {
     const cached = cachedCandidates;
     let candidates: RawCandidate[];
     if (cached === null || cached.metadataTruncated) {
-      cachedCandidates = yield* collectCandidates();
+      cachedCandidates = yield* collectCandidates(explicitRoots);
       candidates = cachedCandidates.candidates;
     } else {
       const homes = yield* resolveHomes();
@@ -2825,17 +2849,23 @@ export const make = Effect.gen(function* () {
           if (Option.isNone(snapshot.cwd)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
-          const expandedCwd = expandHomePath(
-            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
-            homeDir,
+          const assignment = yield* codexProjectAssignment(
+            snapshot.cwd.value,
+            transcript.projectRoots,
+            explicitRoots,
           );
+          const expandedCwd = expandHomePath(assignment?.root ?? snapshot.cwd.value, homeDir);
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
             return Option.some<AgentSessionRecentThread>({
               _tag: "Skipped",
               reason: "outside-project",
             });
           }
-          const worktree = yield* rootWorktree(path.resolve(expandedCwd));
+          const folder = assignment?.workingFolder;
+          const worktree =
+            folder && !(yield* belongsToRoot(folder))
+              ? { path: folder, branch: null }
+              : yield* rootWorktree(folder ?? path.resolve(expandedCwd));
 
           const historyBase =
             candidate.source === "codex"
