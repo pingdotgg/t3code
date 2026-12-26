@@ -11,9 +11,6 @@
     "./server/AcpRegistrySupport": "./src/server/AcpRegistrySupport.ts",
     "./server/AcpRegistryRuntimeCoordinator": "./src/server/AcpRegistryRuntimeCoordinator.ts"
   },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-  },
   "dependencies": {
     "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",
