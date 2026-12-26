@@ -1,0 +1,112 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "0888b67d-54c6-41af-b9e2-9038bf71d27f",
+  "prevIds": ["d6bfc09f-e879-4d70-8adc-6969ed1bfa7f"],
+  "footprints": [
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts",
+        "idx_relay_delivery_attempts_source_job"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_source_job",
+        "n|idx|public.idx_relay_delivery_attempts_source_job",
+        "e|idx|public.idx_relay_delivery_attempts_source_job",
+        "n|rel|public.idx_relay_delivery_attempts_source_job"
+      ],
+      "reads": [
+        "n|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "e|col|public.relay_delivery_attempts.source_job_id"
+      ],
+      "sharedWrites": ["e|uniqueness|public.relay_delivery_attempts.source_job_id"]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts",
+        "idx_relay_delivery_attempts_created"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_created",
+        "n|idx|public.idx_relay_delivery_attempts_created",
+        "e|idx|public.idx_relay_delivery_attempts_created",
+        "n|rel|public.idx_relay_delivery_attempts_created"
+      ],
+      "reads": [
+        "e|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "e|col|public.relay_delivery_attempts.created_at"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "relay_delivery_attempts",
+        "idx_relay_delivery_attempts_user"
+      ],
+      "writes": [
+        "s|idx|public.idx_relay_delivery_attempts_user",
+        "n|idx|public.idx_relay_delivery_attempts_user",
+        "e|idx|public.idx_relay_delivery_attempts_user",
+        "n|rel|public.idx_relay_delivery_attempts_user"
+      ],
+      "reads": [
+        "e|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "e|col|public.relay_delivery_attempts.user_id"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "alter_pk",
+      "statementTarget": ["table", "public", "relay_delivery_attempts"],
+      "writes": ["s|pk|public.relay_delivery_attempts"],
+      "reads": [
+        "n|tbl|public.relay_delivery_attempts",
+        "n|sch|public",
+        "n|col|public.relay_delivery_attempts.source_job_id"
+      ],
+      "sharedWrites": ["e|uniqueness|public.relay_delivery_attempts.id"],
+      "sqlHash": "b5929bae00eef5c9"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_relay_delivery_attempts_source_job\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_relay_delivery_attempts_created\"]"
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"idx_relay_delivery_attempts_user\"]"
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"relay_delivery_attempts\",\"source_job_id\"]",
+      "set": {
+        "notNull": true
+      }
+    },
+    {
+      "op": "alter",
+      "key": "pks\u0000[\"public\",\"relay_delivery_attempts\",\"relay_delivery_attempts_pkey\"]",
+      "set": {
+        "columns": ["source_job_id"]
+      }
+    }
+  ]
+}
