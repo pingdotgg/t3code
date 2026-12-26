@@ -310,6 +310,13 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const command = yield* commandIn({ home, platform: "win32" }, noSpawn, store);
       yield* command.install;
       expect(native.path).toBe(`C:\\Tools;${launcherDir}`);
+      const bashLauncher = path.join(launcherDir, "t3");
+      const script = yield* fs.readFileString(bashLauncher);
+      expect(script.startsWith("#!/bin/sh\n")).toBe(true);
+      expect(script).toContain("T3CODE_DESKTOP_CLI_LAUNCHER=1");
+      yield* fs.writeFileString(bashLauncher, "my own t3");
+      yield* command.install;
+      expect(yield* fs.readFileString(bashLauncher)).toBe("my own t3");
       yield* command.uninstall;
       expect(native.path).toBe("C:\\Tools");
 
