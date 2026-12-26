@@ -35,7 +35,7 @@ import type { AntigravityInstallationError } from "./AntigravityInstallation.ts"
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 
-const PROBE_TIMEOUT_MS = 30_000;
+const PROBE_TIMEOUT_MS = 120_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
