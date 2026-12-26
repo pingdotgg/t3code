@@ -762,8 +762,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.forkScoped,
   );
 
-  // Runs a skipped interval's work once a client returns. The interval above keeps its schedule:
-  // a check can answer from a cache, and restarting from one would postpone the next real read.
+  // Runs a skipped interval's work once a client returns, then restarts the interval above.
+  // It never answers from the usage cache: restarting from an old reading would outlive the interval.
   yield* Effect.forever(
     Effect.gen(function* () {
       yield* Queue.take(skippedIntervals);
@@ -775,11 +775,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         Effect.gen(function* () {
           if (!(yield* Ref.getAndSet(overdueRef, false))) return;
           const recheckPending = yield* Ref.getAndSet(recheckPendingRef, false);
+          yield* input.invalidateUsageCache ?? Effect.void;
           yield* refreshOnInterval(!recheckPending);
+          yield* Queue.offer(refreshIntervalChanges, undefined);
         }),
       );
-      // The interval may be asleep for longer than a failed check should wait for its recheck.
-      if (yield* Ref.get(recheckPendingRef)) yield* Queue.offer(refreshIntervalChanges, undefined);
     }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>), Effect.forkScoped);
 

@@ -175,7 +175,7 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
 // Each hub read makes management calls for every account, so minute-long health checks read it less often.
 const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
 // Lets a returning client load first.
-const CATCH_UP_DELAY = "15 seconds";
+const CATCH_UP_DELAY_MS = 15_000;
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -412,16 +412,21 @@ export const make = Effect.gen(function* () {
     ),
   ).pipe(Effect.forkScoped);
 
-  // Runs a skipped interval's work once a client returns. The interval above keeps its schedule:
-  // a hub reading under its minimum age is reused, and restarting from it would postpone the next read.
+  // Runs a skipped interval's work once a client returns, then restarts the interval above. It waits
+  // until every hub may be read again: a reused reading would outlive the restarted interval.
   yield* Effect.forever(
     Effect.gen(function* () {
       yield* Queue.take(skippedIntervals);
       yield* backgroundPolicy.awaitForegroundClient;
-      yield* Effect.sleep(CATCH_UP_DELAY);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const hubWaits = (yield* Ref.get(stateRef))
+        .filter((source) => source.kind === "cliproxy")
+        .map((source) => Date.parse(source.checkedAt) + HUB_AUTOMATIC_READ_INTERVAL_MS - now);
+      yield* Effect.sleep(Math.max(CATCH_UP_DELAY_MS, ...hubWaits));
       if (!Duration.isPositive(yield* interval)) return;
       if (!(yield* Ref.get(overdueRef)) || !(yield* shouldRefreshOnInterval)) return;
       yield* automaticRefresh;
+      yield* Queue.offer(intervalChanges, undefined);
     }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 

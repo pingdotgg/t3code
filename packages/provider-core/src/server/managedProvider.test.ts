@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -237,7 +238,9 @@ describe("makeManagedServerProvider", () => {
         Effect.andThen(Queue.offer(foregroundReports, undefined)),
       );
       yield* Effect.gen(function* () {
+        // Counts real probes: like Claude's, a check within five minutes of one reuses its usage.
         const checkCalls = yield* Ref.make(0);
+        const cachedAt = yield* Ref.make<number | null>(null);
         const initialCheckDone = yield* Deferred.make<void>();
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
@@ -246,14 +249,17 @@ describe("makeManagedServerProvider", () => {
           haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
           refreshOnInterval: () => true,
           initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.updateAndGet(checkCalls, (count) => count + 1).pipe(
-            Effect.tap((count) =>
-              count === 1
-                ? Deferred.succeed(initialCheckDone, undefined).pipe(Effect.ignore)
-                : Effect.void,
-            ),
-            Effect.as(refreshedSnapshot),
-          ),
+          checkProvider: Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const cached = yield* Ref.get(cachedAt);
+            if (cached === null || now - cached >= 300_000) {
+              yield* Ref.set(cachedAt, now);
+              yield* Ref.update(checkCalls, (count) => count + 1);
+            }
+            yield* Deferred.succeed(initialCheckDone, undefined);
+            return refreshedSnapshot;
+          }),
+          invalidateUsageCache: Ref.set(cachedAt, null),
           checkUsageLimits: Effect.succeed({
             source: "codexAppServer",
             checkedAt: "2026-04-10T00:00:05.000Z",
@@ -269,8 +275,10 @@ describe("makeManagedServerProvider", () => {
         yield* clientReturns;
         yield* TestClock.adjust("15 seconds");
         assert.strictEqual(yield* Ref.get(checkCalls), 2);
-        // Catching up does not move the next interval, due at minute 15.
-        yield* TestClock.adjust("165 seconds");
+        // The next real probe is one interval after the catch-up, not hidden behind its cache.
+        yield* TestClock.adjust("299 seconds");
+        assert.strictEqual(yield* Ref.get(checkCalls), 2);
+        yield* TestClock.adjust("1 second");
         assert.strictEqual(yield* Ref.get(checkCalls), 3);
 
         // A manual refresh while nobody was in the foreground leaves nothing overdue.
@@ -281,9 +289,10 @@ describe("makeManagedServerProvider", () => {
         yield* TestClock.adjust("15 seconds");
         assert.strictEqual(yield* Ref.get(checkCalls), 4);
 
-        // A usage-only refresh does not stand in for the full check that is overdue.
+        // A usage-only refresh does not stand in for the full check that is overdue, and a cached
+        // reading does not answer the catch-up.
         yield* clientLeaves;
-        yield* TestClock.adjust("5 minutes");
+        yield* TestClock.adjust("255 seconds");
         yield* provider.refreshUsage!();
         yield* clientReturns;
         yield* TestClock.adjust("15 seconds");

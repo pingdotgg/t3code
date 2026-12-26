@@ -221,6 +221,7 @@ const countingQuotaClient = (kind: "http" | "cliproxy" = "http") => {
         request,
         Response.json({
           version: 1,
+          files: [],
           accounts: [
             {
               id: "account",
@@ -266,24 +267,39 @@ const reportForegroundClient = Effect.gen(function* () {
   );
 });
 
-it.effect("a catch-up that reuses a hub reading does not postpone the next scheduled read", () => {
+it.effect("a hub catch-up keeps the minimum age and the next read an interval away", () => {
   const { reads, layer } = countingQuotaClient("cliproxy");
   return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
+    const readings = yield* Queue.unbounded<void>();
     yield* sources.streamChanges.pipe(
       Stream.filter((rows) => rows.length > 0),
-      Stream.runHead,
+      Stream.runForEach(() => Queue.offer(readings, undefined)),
+      Effect.forkScoped,
     );
+    yield* Queue.take(readings);
     yield* TestClock.adjust("4 minutes");
     yield* sources.refresh;
-    const readsAtMinuteFour = reads.count;
+    yield* Queue.take(readings);
+    expect(reads.count).toBe(2);
+
+    // Skipped at minute 5; the reading from minute 4 may be replaced from minute 9.
     yield* TestClock.adjust("275 seconds");
     yield* reportForegroundClient;
-    yield* TestClock.adjust("15 seconds");
-    expect(reads.count).toBe(readsAtMinuteFour);
-    yield* TestClock.adjust("70 seconds");
-    expect(reads.count).toBeGreaterThan(readsAtMinuteFour);
-  }).pipe(Effect.provide(layer));
+    yield* TestClock.adjust("24 seconds");
+    expect(reads.count).toBe(2);
+    yield* TestClock.adjust("1 second");
+    expect(reads.count).toBe(3);
+    yield* Queue.take(readings);
+
+    // The original tick at minute 10 would reuse that reading and leave it until minute 15.
+    yield* TestClock.adjust("4 minutes");
+    yield* reportForegroundClient;
+    yield* TestClock.adjust("59 seconds");
+    expect(reads.count).toBe(3);
+    yield* TestClock.adjust("1 second");
+    expect(reads.count).toBe(4);
+  }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
 it.effect("reads a source skipped without foreground demand soon after a client returns", () => {
