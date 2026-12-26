@@ -82,8 +82,13 @@ function inhibitorCommand(
       };
     case "linux":
       return {
-        command: "systemd-inhibit",
+        command: "sh",
         args: [
+          "-c",
+          // systemd 257+ lets polkit ask for a password unless told not to. Older versions never ask
+          // and exit on the unknown option.
+          'case "$(systemd-inhibit --help 2>/dev/null)" in *--no-ask-password*) set -- --no-ask-password "$@" ;; esac; exec systemd-inhibit "$@"',
+          "sh",
           "--what=sleep",
           "--who=T3 Code",
           "--why=Agents are working",
@@ -148,6 +153,9 @@ const retryWithBackoff =
       // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
       Effect.retry(backoff),
     );
+
+// systemd-inhibit prints these when polkit refuses the lock; every other failure is worth a retry.
+const POLKIT_DENIAL = /^Failed to inhibit: (?:Access denied|Interactive authentication required)/m;
 
 class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
@@ -306,6 +314,7 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
+    const denialLogged = yield* Ref.make(false);
     const holdSubprocess = Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(command.command, command.args, {
@@ -337,10 +346,16 @@ export const layer = Layer.effectDiscard(
         Effect.forkScoped,
       );
       const exitCode = yield* child.exitCode;
-      return yield* new KeepAwakeInhibitorExited({
-        exitCode: Number(exitCode),
-        stderr: (yield* Fiber.join(stderr)).trim(),
-      });
+      const reason = (yield* Fiber.join(stderr)).trim();
+      if (POLKIT_DENIAL.test(reason)) {
+        // Not an error, so it is not retried. The next stretch of work asks once more, because a
+        // desktop login or a new polkit rule can allow it without a restart.
+        if (yield* Ref.getAndSet(denialLogged, true)) return;
+        return yield* Effect.logWarning(
+          "keep-awake is on, but this system does not let T3 Code block sleep without a password, so it can sleep while agents work. Add a polkit rule that allows org.freedesktop.login1.inhibit-block-sleep for this user, or turn off Keep awake while agents work. T3 Code checks again the next time agents start working.",
+        );
+      }
+      return yield* new KeepAwakeInhibitorExited({ exitCode: Number(exitCode), stderr: reason });
     }).pipe(Effect.scoped);
     const holdOnce = Effect.gen(function* () {
       if (platform === "win32") {
