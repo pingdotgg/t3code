@@ -104,6 +104,12 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         const configured = yield* resolve({ PI_SELF_UPDATE_COMMAND: "my-updater" });
         assert.deepEqual(configured.update?.args, ["update", "--self"]);
 
+        yield* fileSystem.writeFileString(
+          binaryPath,
+          `#!/bin/sh\nexport PI_SELF_UPDATE_COMMAND="my-updater"\nexec node ${cli} "$@"\n`,
+        );
+        assert.deepEqual((yield* resolve()).update?.args, ["update", "--self"]);
+
         // Pi can update npm's global root, and asks Yarn where its global folder is.
         let installDir = root;
         for (const globalDir of [path.join(root, "lib"), path.join(root, "yarn", "tools")]) {

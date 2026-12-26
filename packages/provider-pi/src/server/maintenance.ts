@@ -84,22 +84,21 @@ const inspectLauncher = Effect.fn("PiMaintenance.inspectLauncher")(function* (co
 const MAYBE_GLOBAL_PATH =
   /\/(?:lib\/node_modules|\.?pnpm|\.?yarn|install\/global\/node_modules)\//i;
 
-/** Whether a launcher script runs a project's npm install of Pi, which Pi refuses to update. */
+/** `exec node <path> "$@"`, with or without `exec`, `node` and quotes. */
+const PLAIN_LAUNCH =
+  /^[ \t]*(?:exec[ \t]+)?(?:(?:\/usr\/bin\/env[ \t]+)?["']?(?:\/[^\s"']+\/)?node["']?[ \t]+)?(?:"(\/[^"$`\\]+)"|'(\/[^']+)'|(\/[^\s"'$`\\;&|]+))[ \t]+"?\$@"?[ \t]*$/;
+
+/**
+ * Whether a launcher script only runs a project's npm install of Pi, which Pi refuses to update.
+ * Any other command could configure Pi's self-update, so such a script is left alone.
+ */
 const launchesProjectNpmInstall = Effect.fn("PiMaintenance.launchesProjectNpmInstall")(function* (
   script: string,
 ) {
-  const targets = script
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("#"))
-    .flatMap((line) => [...line.matchAll(/"(\/[^"]+)"|'(\/[^']+)'|(?<!\S)(\/[^\s"';&|]+)/g)])
-    .map((match) => match[1] ?? match[2] ?? match[3] ?? "")
-    .filter(
-      (target) =>
-        target.includes(`/node_modules/${NPM_PACKAGE_NAME}/`) ||
-        target.endsWith("/node_modules/.bin/pi"),
-    );
-  const target = targets[0];
-  if (target === undefined || targets.some((path) => MAYBE_GLOBAL_PATH.test(path))) return false;
+  const commands = script.split("\n").filter((line) => !/^\s*(?:#.*|set [-+\w ]+)?$/.test(line));
+  const match = commands.length === 1 ? PLAIN_LAUNCH.exec(commands[0] ?? "") : null;
+  const target = match?.[1] ?? match?.[2] ?? match?.[3];
+  if (!target?.includes("/node_modules/") || MAYBE_GLOBAL_PATH.test(target)) return false;
   const fileSystem = yield* FileSystem.FileSystem;
   // A pnpm global folder is only recognizable by the `.pnpm` store its packages link to.
   const real = yield* fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => ""));
