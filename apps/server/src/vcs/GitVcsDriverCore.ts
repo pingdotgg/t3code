@@ -1633,79 +1633,24 @@ const windowsLongPathConfigEnv = (
 ): NodeJS.ProcessEnv =>
   platform === "win32" ? gitConfigEnv(env, "core.longpaths", "true", platform) : {};
 
-const STATUS_FETCH_SSH_OPTION = "-o AddKeysToAgent=no";
-const POSIX_ENV_ASSIGNMENT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const SHELL_CONTROL_CHARS = ";|&<>()`\n\r";
+// Leading `NAME=value` words, then the executable word. Anything the shell would expand to
+// unknown text or treat as an operator does not match.
+const SHELL_WORD = /(?:[^\s'"\\$`;|&<>()#]|'[^']*'|"(?:[^"\\$`]|\\.|\$(?=\w))*"|\\.|\$(?=\w))/
+  .source;
+const SSH_COMMAND_EXECUTABLE = new RegExp(
+  `^\\s*(?:[A-Za-z_]\\w*=${SHELL_WORD}*\\s+)*(?![A-Za-z_]\\w*=)(${SHELL_WORD}+)(?=\\s|$)`,
+);
 
-const isOpenSshVariant = (variant: string | undefined) =>
-  /^(|auto|ssh)$/.test(variant?.trim().toLowerCase() ?? "");
-
-const isOpenSshExecutable = (executable: string, platform: NodeJS.Platform) => {
-  const lower = executable.toLowerCase();
-  const base = lower
-    .split(platform === "win32" || lower.endsWith("\\ssh.exe") ? /[/\\]/ : "/")
-    .at(-1);
-  return base === "ssh" || base === "ssh.exe";
-};
-
-// OpenSSH honors the first matching -o option, so splice -o AddKeysToAgent=no right after the
-// executable token to override AddKeysToAgent=yes without altering non-OpenSSH or compound commands.
-const disableAddKeysToAgentInSshCommand = (command: string, platform: NodeJS.Platform) => {
-  let index = 0;
-  let executableEnd: number | undefined;
-
-  while (index < command.length) {
-    while (command[index] === " " || command[index] === "\t") index += 1;
-    if (index >= command.length) break;
-    if (command[index] === "#") return command;
-
-    const wordStart = index;
-    let value = "";
-    let isEnvAssignment = false;
-    let hasExpansion = false;
-    let inDoubleQuote = false;
-
-    while (index < command.length) {
-      const char = command[index]!;
-      if (!inDoubleQuote && (char === " " || char === "\t")) break;
-      if (!inDoubleQuote ? SHELL_CONTROL_CHARS.includes(char) : char === "`") return command;
-      if (!inDoubleQuote && char === "'") {
-        const close = command.indexOf("'", index + 1);
-        if (close < 0) return command;
-        value += command.slice(index + 1, close);
-        index = close + 1;
-      } else if (char === '"') {
-        inDoubleQuote = !inDoubleQuote;
-        index += 1;
-      } else if (char === "\\") {
-        const next = command[index + 1];
-        if (next === undefined || next === "\n" || next === "\r") return command;
-        value += inDoubleQuote && !'"\\$`'.includes(next) ? `\\${next}` : next;
-        index += 2;
-      } else {
-        if (char === "$") {
-          const next = command[index + 1];
-          if (next === "(" || next === "{" || (!inDoubleQuote && next === "'")) return command;
-          hasExpansion = true;
-        } else if (!inDoubleQuote && char === "=" && !isEnvAssignment) {
-          isEnvAssignment = POSIX_ENV_ASSIGNMENT_NAME.test(command.slice(wordStart, index));
-        }
-        value += char;
-        index += 1;
-      }
-    }
-
-    if (inDoubleQuote) return command;
-    if (executableEnd === undefined) {
-      if (isEnvAssignment) continue;
-      if (hasExpansion || !isOpenSshExecutable(value, platform)) return command;
-      executableEnd = index;
-    }
+// `AddKeysToAgent yes` makes every poll offer the key to the agent, and gpg-agent answers with its
+// own passphrase dialog. OpenSSH keeps the first value it sees, so the option goes before the rest.
+const withoutAgentKeyStorage = (command: string, variant: string | undefined) => {
+  if (/^(?:plink|putty|tortoiseplink|simple)$/.test(variant ?? "")) return command;
+  const match = SSH_COMMAND_EXECUTABLE.exec(command);
+  if (!match || !/(?:^|\/)ssh(?:\.exe)?$|\\ssh\.exe$/i.test(match[1]!.replace(/['"]/g, ""))) {
+    return command;
   }
-
-  return executableEnd === undefined
-    ? command
-    : `${command.slice(0, executableEnd)} ${STATUS_FETCH_SSH_OPTION}${command.slice(executableEnd)}`;
+  const end = match[0].length;
+  return `${command.slice(0, end)} -o AddKeysToAgent=no${command.slice(end)}`;
 };
 
 export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
@@ -2889,15 +2834,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const fallback = /^[\w./:+-]+$/.test(executable)
       ? executable
       : `'${executable.replaceAll("'", "'\\''")}'`;
-    const sshCommand = !isOpenSshVariant(variant)
-      ? (command ?? fallback)
-      : command !== undefined
-        ? disableAddKeysToAgentInSshCommand(command, hostPlatform)
-        : isOpenSshExecutable(executable, hostPlatform)
-          ? `${fallback} ${STATUS_FETCH_SSH_OPTION}`
-          : fallback;
     return {
-      ...override("GIT_SSH_COMMAND", sshCommand),
+      ...override("GIT_SSH_COMMAND", withoutAgentKeyStorage(command ?? fallback, variant)),
       ...override("GIT_SSH_VARIANT", variant ?? "auto"),
     };
   });
