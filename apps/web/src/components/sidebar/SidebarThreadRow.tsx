@@ -1756,7 +1756,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     return tokens
       .map((token) => ({ token, node: nodeFor(token) }))
       .filter((item) => item.node !== null)
-      .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
+      .map(({ token, node }) =>
+        props.preview ? (
+          <span
+            key={token.key}
+            data-preview-detail={token.key}
+            className="contents [&>*]:cursor-pointer [&>*:hover]:rounded-sm [&>*:hover]:bg-primary/15"
+          >
+            {node}
+          </span>
+        ) : (
+          <Fragment key={token.key}>{node}</Fragment>
+        ),
+      );
   };
   const titleLine =
     (["top", "middle", "bottom"] as const).find((line) =>
@@ -2257,6 +2269,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 )}
               >
                 <span
+                  data-preview-detail={props.preview && timeInStatusSlot ? "time" : undefined}
                   className={cn(
                     // With no controls to swap in, the label stays put and hover cannot reflow the title.
                     !hasStatusSlotControls

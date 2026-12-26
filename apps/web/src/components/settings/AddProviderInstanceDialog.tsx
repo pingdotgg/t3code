@@ -57,6 +57,7 @@ import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { providerClients } from "./providerDriverMeta";
 import { ProviderEnvironmentSection } from "./ProviderEnvironmentSection";
+import { ProviderTitleIcon } from "./ProviderInstanceParts";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { useSecretSources } from "./SecretSourceInput";
@@ -517,6 +518,25 @@ export function AddProviderInstanceDialog({
           <>
             <WizardHeader
               title={step === 0 ? gt`Add provider` : gt`Add ${{ provider: choiceName }}`}
+              identity={
+                step === 0 ? undefined : (
+                  // The dialog's title says the same to a screen reader.
+                  <div aria-hidden className="flex min-w-0 items-center gap-3">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border/60">
+                      <ProviderTitleIcon
+                        instance={{
+                          driver,
+                          config: draft.config,
+                          ...(draft.accentColor ? { accentColor: draft.accentColor } : {}),
+                        }}
+                      />
+                    </span>
+                    <span dir="auto" className="min-w-0 truncate text-lg font-semibold">
+                      {gt`Add ${{ provider: choiceName }}`}
+                    </span>
+                  </div>
+                )
+              }
               description={
                 place === null ? undefined : (
                   <T>
@@ -563,16 +583,11 @@ export function AddProviderInstanceDialog({
               >
                 {choice.kind === "agent" ? (
                   <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p dir="auto" className="truncate text-sm font-medium text-foreground">
-                        {choice.agent.name}
-                      </p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        <T>
-                          Version <Var>{choice.agent.version}</Var>
-                        </T>
-                      </p>
-                    </div>
+                    <p className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      <T>
+                        Version <Var>{choice.agent.version}</Var>
+                      </T>
+                    </p>
                     <AgentLinks agent={choice.agent} />
                   </div>
                 ) : null}
@@ -647,99 +662,111 @@ export function AddProviderInstanceDialog({
                       </div>
                     ) : null}
 
-                    <Collapsible
-                      data-advanced
-                      open={advancedOpen}
-                      onOpenChange={(next) => setAdvancedOpen(next)}
-                    >
-                      <CollapsibleTrigger
-                        render={<Button size="sm" variant="ghost" className="-ms-3 w-fit" />}
+                    <div className="border-t border-border/60 pt-3">
+                      <Collapsible
+                        data-advanced
+                        open={advancedOpen}
+                        onOpenChange={(next) => setAdvancedOpen(next)}
                       >
-                        <ChevronRightIcon
-                          aria-hidden
-                          className={cn("transition-transform", advancedOpen && "rotate-90")}
-                        />
-                        {gt({ context: "section of optional provider settings" })`Advanced`}
-                      </CollapsibleTrigger>
-                      {/* WizardPanel already animates its height, so the fold opens without its own. */}
-                      <CollapsiblePanel animate={false} keepMounted>
-                        <SettingsGroup className="mt-2">
-                          <SettingsRow
-                            title={
-                              <label htmlFor="add-provider-instance-id">
-                                <T>Instance ID</T>
-                              </label>
-                            }
-                            description={
-                              <span id="add-provider-instance-id-description">
-                                <T>
-                                  How settings files refer to this provider. It can't be changed
-                                  later.
-                                </T>
-                              </span>
-                            }
-                            status={
-                              shownIdProblem ? (
-                                <span
-                                  id="add-provider-instance-id-error"
-                                  role="alert"
-                                  className="text-destructive"
-                                >
-                                  {shownIdProblem}
-                                </span>
-                              ) : undefined
-                            }
-                            control={
-                              <Input
-                                dir="ltr"
-                                id="add-provider-instance-id"
-                                aria-describedby={
-                                  shownIdProblem
-                                    ? "add-provider-instance-id-description add-provider-instance-id-error"
-                                    : "add-provider-instance-id-description"
-                                }
-                                aria-invalid={shownIdProblem !== null}
-                                size="sm"
-                                className="w-full @min-[32rem]/settings-row:w-52"
-                                spellCheck={false}
-                                value={instanceId}
-                                onChange={(event) =>
-                                  updateDraft({ instanceIdOverride: event.target.value })
-                                }
-                              />
-                            }
+                        <CollapsibleTrigger
+                          aria-describedby={`${formId}-advanced-help`}
+                          className="flex cursor-pointer items-center gap-1.5 rounded-sm text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          {gt({ context: "section of optional provider settings" })`Advanced`}
+                          <ChevronRightIcon
+                            aria-hidden
+                            className={cn(
+                              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                              advancedOpen && "rotate-90",
+                            )}
                           />
-                          {choice.kind === "provider" &&
-                          deriveProviderSettingsFields(definition, undefined, m).length > 0 ? (
-                            <ProviderSettingsForm
-                              definition={definition}
-                              value={draft.config}
-                              idPrefix={`add-provider-${key}`}
-                              onChange={setConfig}
-                              managed={managedFields}
-                              environmentId={environmentId}
+                        </CollapsibleTrigger>
+                        <p
+                          id={`${formId}-advanced-help`}
+                          className="mt-0.5 text-xs text-muted-foreground"
+                        >
+                          <T>Optional. The defaults work for most setups.</T>
+                        </p>
+                        {/* WizardPanel already animates its height, so the fold opens without its own. */}
+                        <CollapsiblePanel animate={false} keepMounted>
+                          <SettingsGroup className="mt-2">
+                            <SettingsRow
+                              title={
+                                <label htmlFor="add-provider-instance-id">
+                                  <T>Instance ID</T>
+                                </label>
+                              }
+                              description={
+                                <span id="add-provider-instance-id-description">
+                                  <T>
+                                    How settings files refer to this provider. It can't be changed
+                                    later.
+                                  </T>
+                                </span>
+                              }
+                              status={
+                                shownIdProblem ? (
+                                  <span
+                                    id="add-provider-instance-id-error"
+                                    role="alert"
+                                    className="text-destructive"
+                                  >
+                                    {shownIdProblem}
+                                  </span>
+                                ) : undefined
+                              }
+                              control={
+                                <Input
+                                  dir="ltr"
+                                  id="add-provider-instance-id"
+                                  aria-describedby={
+                                    shownIdProblem
+                                      ? "add-provider-instance-id-description add-provider-instance-id-error"
+                                      : "add-provider-instance-id-description"
+                                  }
+                                  aria-invalid={shownIdProblem !== null}
+                                  size="sm"
+                                  className="w-full @min-[32rem]/settings-row:w-52"
+                                  spellCheck={false}
+                                  value={instanceId}
+                                  onChange={(event) =>
+                                    updateDraft({ instanceIdOverride: event.target.value })
+                                  }
+                                />
+                              }
                             />
-                          ) : null}
-                          {choice.kind === "agentId" ? (
-                            <ProviderSettingsForm
-                              definition={ACP_ID_ADVANCED_FORM}
-                              value={draft.config}
-                              idPrefix={`add-provider-${key}`}
-                              onChange={setConfig}
-                              environmentId={environmentId}
-                            />
-                          ) : null}
-                          {choice.kind === "command" ? (
-                            <ProviderEnvironmentSection
-                              environment={draft.environment}
-                              onChange={(environment) => updateDraft({ environment })}
-                              secretSources={secretSources}
-                              environmentId={environmentId}
-                            />
-                          ) : null}
-                        </SettingsGroup>
-                      </CollapsiblePanel>
-                    </Collapsible>
+                            {choice.kind === "provider" &&
+                            deriveProviderSettingsFields(definition, undefined, m).length > 0 ? (
+                              <ProviderSettingsForm
+                                definition={definition}
+                                value={draft.config}
+                                idPrefix={`add-provider-${key}`}
+                                onChange={setConfig}
+                                managed={managedFields}
+                                environmentId={environmentId}
+                              />
+                            ) : null}
+                            {choice.kind === "agentId" ? (
+                              <ProviderSettingsForm
+                                definition={ACP_ID_ADVANCED_FORM}
+                                value={draft.config}
+                                idPrefix={`add-provider-${key}`}
+                                onChange={setConfig}
+                                environmentId={environmentId}
+                              />
+                            ) : null}
+                            {choice.kind === "command" ? (
+                              <ProviderEnvironmentSection
+                                environment={draft.environment}
+                                onChange={(environment) => updateDraft({ environment })}
+                                secretSources={secretSources}
+                                environmentId={environmentId}
+                              />
+                            ) : null}
+                          </SettingsGroup>
+                        </CollapsiblePanel>
+                      </Collapsible>
+                    </div>
                   </>
                 )}
               </form>

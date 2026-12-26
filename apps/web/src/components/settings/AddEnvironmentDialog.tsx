@@ -480,90 +480,91 @@ export function AddEnvironmentDialog({
   );
   const renderSshFields = () => (
     <div className="space-y-4">
-      <div className="space-y-3">
-        <div className="block">
-          <label
-            htmlFor="saved-backend-ssh-host"
-            className="mb-1.5 block text-xs font-medium text-foreground"
-          >
-            <T>SSH host or alias</T>
-          </label>
-          <Autocomplete
-            items={filteredDiscoveredSshHosts}
-            itemToStringValue={sshHostSuggestionValue}
-            mode="none"
-            openOnInputClick
-            open={sshHostSuggestionsOpen}
-            onOpenChange={setSshHostSuggestionsOpen}
-            onItemHighlighted={(target) => {
-              highlightedSshHostRef.current = target;
-            }}
-            value={savedBackendSshHost}
-            onValueChange={(value, eventDetails) => {
-              setSavedBackendSshHost(value);
-              if (eventDetails.reason !== "item-press") return;
+      <div className="block">
+        <label
+          htmlFor="saved-backend-ssh-host"
+          className="mb-1.5 block text-xs font-medium text-foreground"
+        >
+          <T>SSH host or alias</T>
+        </label>
+        <Autocomplete
+          items={filteredDiscoveredSshHosts}
+          itemToStringValue={sshHostSuggestionValue}
+          mode="none"
+          openOnInputClick
+          open={sshHostSuggestionsOpen}
+          onOpenChange={setSshHostSuggestionsOpen}
+          onItemHighlighted={(target) => {
+            highlightedSshHostRef.current = target;
+          }}
+          value={savedBackendSshHost}
+          onValueChange={(value, eventDetails) => {
+            setSavedBackendSshHost(value);
+            if (eventDetails.reason !== "item-press") return;
 
-              const target = filteredDiscoveredSshHosts.find(
-                (host) => sshHostSuggestionValue(host) === value,
-              );
-              if (target) void handleSelectSshHostSuggestion(target);
-            }}
-          >
-            <AutocompleteInput
-              id="saved-backend-ssh-host"
-              onKeyDown={handleSavedBackendSshHostKeyDown}
-              placeholder={gt`Search hosts or type devbox`}
-              disabled={isAddingSavedBackend}
-              spellCheck={false}
-            />
-            {hasSshHostSuggestionContent ? (
-              <AutocompletePopup>
-                {isLoadingDiscoveredSshHosts ? (
-                  <div className="px-3 py-2 text-xs text-muted-foreground">
-                    <T>Loading hosts…</T>
-                  </div>
-                ) : filteredDiscoveredSshHosts.length > 0 ? (
-                  <AutocompleteList scrollAreaClassName="max-h-72">
-                    {filteredDiscoveredSshHosts.map((target, index) => {
-                      const address = formatDesktopSshTarget(target);
-                      const shortcutCommand = index < 9 ? threadJumpCommandForIndex(index) : null;
-                      const shortcutLabel = shortcutCommand
-                        ? shortcutLabelForCommand(keybindings, shortcutCommand, navigator.platform)
-                        : null;
-                      return (
-                        <AutocompleteItem
-                          key={`${target.alias}:${target.hostname}:${target.port ?? ""}`}
-                          value={target}
-                          className="h-8 min-h-8 whitespace-nowrap"
-                        >
-                          <span className="min-w-0 truncate text-sm font-medium">
-                            {target.alias}
+            const target = filteredDiscoveredSshHosts.find(
+              (host) => sshHostSuggestionValue(host) === value,
+            );
+            if (target) void handleSelectSshHostSuggestion(target);
+          }}
+        >
+          <AutocompleteInput
+            id="saved-backend-ssh-host"
+            onKeyDown={handleSavedBackendSshHostKeyDown}
+            placeholder={gt`Search hosts or type devbox`}
+            disabled={isAddingSavedBackend}
+            spellCheck={false}
+          />
+          {hasSshHostSuggestionContent ? (
+            <AutocompletePopup>
+              {isLoadingDiscoveredSshHosts ? (
+                <div className="px-3 py-2 text-xs text-muted-foreground">
+                  <T>Loading hosts…</T>
+                </div>
+              ) : filteredDiscoveredSshHosts.length > 0 ? (
+                <AutocompleteList scrollAreaClassName="max-h-72">
+                  {filteredDiscoveredSshHosts.map((target, index) => {
+                    const address = formatDesktopSshTarget(target);
+                    const shortcutCommand = index < 9 ? threadJumpCommandForIndex(index) : null;
+                    const shortcutLabel = shortcutCommand
+                      ? shortcutLabelForCommand(keybindings, shortcutCommand, navigator.platform)
+                      : null;
+                    return (
+                      <AutocompleteItem
+                        key={`${target.alias}:${target.hostname}:${target.port ?? ""}`}
+                        value={target}
+                        className="h-8 min-h-8 whitespace-nowrap"
+                      >
+                        <span className="min-w-0 truncate text-sm font-medium">{target.alias}</span>
+                        {address !== target.alias ? (
+                          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                            {address}
                           </span>
-                          {address !== target.alias ? (
-                            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                              {address}
-                            </span>
-                          ) : (
-                            <span className="flex-1" />
-                          )}
-                          {shortcutLabel ? (
-                            <CommandShortcut className="shrink-0">{shortcutLabel}</CommandShortcut>
-                          ) : null}
-                        </AutocompleteItem>
-                      );
-                    })}
-                  </AutocompleteList>
-                ) : (
-                  <AutocompleteEmpty className="break-all">
-                    <T>
-                      No hosts match "<Var>{savedBackendSshHost.trim()}</Var>".
-                    </T>
-                  </AutocompleteEmpty>
-                )}
-              </AutocompletePopup>
-            ) : null}
-          </Autocomplete>
-        </div>
+                        ) : (
+                          <span className="flex-1" />
+                        )}
+                        {shortcutLabel ? (
+                          <CommandShortcut className="shrink-0">{shortcutLabel}</CommandShortcut>
+                        ) : null}
+                      </AutocompleteItem>
+                    );
+                  })}
+                </AutocompleteList>
+              ) : (
+                <AutocompleteEmpty className="break-all">
+                  <T>
+                    No hosts match "<Var>{savedBackendSshHost.trim()}</Var>".
+                  </T>
+                </AutocompleteEmpty>
+              )}
+            </AutocompletePopup>
+          ) : null}
+        </Autocomplete>
+      </div>
+      <div className="space-y-3 border-t border-foreground/10 pt-4">
+        <p className="text-xs text-muted-foreground">
+          <T>Optional. Leave empty to use your SSH config.</T>
+        </p>
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem]">
           <label className="block">
             <span className="mb-1.5 block text-xs font-medium text-foreground">
@@ -608,41 +609,48 @@ export function AddEnvironmentDialog({
               ? gt`Add a route to ${{ environment: routeTarget.label }}`
               : prefill
                 ? gt`Connect to ${{ environment: prefill.label }}`
-                : gt`Add Environment`}
+                : gt`Add environment`}
           </DialogTitle>
           <DialogDescription>
             {routeTarget
               ? gt`Pair this machine again over another address, such as its Tailscale name.`
               : prefill
                 ? gt`Create a pairing code on ${{ environment: prefill.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                : gt`Create a pairing link on the other machine, then enter it here.`}
+                : savedBackendMode === "ssh"
+                  ? gt`Connect to a machine you can already reach over SSH.`
+                  : gt`Create a pairing link on the other machine, then enter it here.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="space-y-4">
+          <div className="space-y-5">
             {desktopBridge ? (
-              <ChoiceTileGroup
-                label={gt`How to connect`}
-                value={savedBackendMode}
-                disabled={isAddingSavedBackend}
-                onValueChange={(mode) => {
-                  onErrorChange(null);
-                  setSavedBackendMode(mode);
-                }}
-              >
-                <ChoiceTile
-                  value="remote"
-                  icon={<LinkIcon aria-hidden />}
-                  title={gt`Remote link`}
-                  detail={gt`A host and a pairing code.`}
-                />
-                <ChoiceTile
-                  value="ssh"
-                  icon={<TerminalIcon aria-hidden />}
-                  title={SSH_PROTOCOL_NAME}
-                  detail={gt`Your SSH config, agent and tunnels.`}
-                />
-              </ChoiceTileGroup>
+              <div className="space-y-2">
+                <p aria-hidden className="text-sm font-medium text-foreground">
+                  <T>How to connect</T>
+                </p>
+                <ChoiceTileGroup
+                  label={gt`How to connect`}
+                  value={savedBackendMode}
+                  disabled={isAddingSavedBackend}
+                  onValueChange={(mode) => {
+                    onErrorChange(null);
+                    setSavedBackendMode(mode);
+                  }}
+                >
+                  <ChoiceTile
+                    value="remote"
+                    icon={<LinkIcon aria-hidden />}
+                    title={gt`Remote link`}
+                    detail={gt`A host and a pairing code.`}
+                  />
+                  <ChoiceTile
+                    value="ssh"
+                    icon={<TerminalIcon aria-hidden />}
+                    title={SSH_PROTOCOL_NAME}
+                    detail={gt`Your SSH config, agent and tunnels.`}
+                  />
+                </ChoiceTileGroup>
+              </div>
             ) : null}
             <AnimatedHeight>
               {savedBackendMode === "ssh" ? renderSshFields() : renderRemoteModeBody()}

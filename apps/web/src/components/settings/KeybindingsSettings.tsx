@@ -52,6 +52,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -700,7 +701,10 @@ function WhenClauseControl({
   value,
   variables,
   onSave,
+  variant = "inline",
 }: {
+  /** `field` always looks editable, for a form. */
+  variant?: "inline" | "field";
   editLabel: string;
   value: KeybindingWhenNode | undefined;
   variables: ReadonlyArray<WhenVariableOption>;
@@ -722,18 +726,25 @@ function WhenClauseControl({
     >
       <PopoverTrigger
         render={
-          <button
-            type="button"
-            className="group/when -mx-1.5 inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:text-foreground"
-          />
+          variant === "field" ? (
+            <SelectButton size="sm" />
+          ) : (
+            <button
+              type="button"
+              className="group/when -mx-1.5 inline-flex h-6 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:text-foreground"
+            />
+          )
         }
+        className={variant === "field" ? "w-full" : undefined}
         aria-label={editLabel}
       >
         <span className="truncate">{words}</span>
-        <ChevronDownIcon
-          aria-hidden
-          className="size-3 shrink-0 opacity-0 transition-opacity group-hover/when:opacity-100 group-focus-visible/when:opacity-100 group-data-popup-open/when:opacity-100"
-        />
+        {variant === "inline" ? (
+          <ChevronDownIcon
+            aria-hidden
+            className="size-3 shrink-0 opacity-0 transition-opacity group-hover/when:opacity-100 group-focus-visible/when:opacity-100 group-data-popup-open/when:opacity-100"
+          />
+        ) : null}
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6}>
         <WhenExpressionBuilder
@@ -1279,9 +1290,12 @@ function AddKeybindingDialog({
           <DialogTitle>
             <T>Add keybinding</T>
           </DialogTitle>
+          <DialogDescription>
+            <T>Choose a command, then press the keys that should run it.</T>
+          </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="grid gap-4">
+          <div className="grid gap-5">
             <div className="grid gap-1.5">
               <Label render={<span />}>
                 <T>Command</T>
@@ -1297,7 +1311,7 @@ function AddKeybindingDialog({
               <Label render={<span />}>
                 <T>Shortcut</T>
               </Label>
-              <div className="flex h-8 max-w-52 items-center">
+              <div className="flex min-h-14 items-center justify-center rounded-lg border border-foreground/10 bg-foreground/[0.03] px-3 py-2">
                 {key === null && !isListening ? (
                   <Button size="sm" variant="outline" onClick={() => setIsListening(true)}>
                     <T>Record shortcut</T>
@@ -1322,12 +1336,13 @@ function AddKeybindingDialog({
                 </ShortcutProblem>
               ) : null}
             </div>
-            <div className="grid gap-1.5">
+            <div className="grid gap-1.5 border-t border-foreground/10 pt-4">
               <Label render={<span />}>
                 <T>When it works</T>
               </Label>
-              <div className="flex">
+              <div className="flex min-w-0">
                 <WhenClauseControl
+                  variant="field"
                   editLabel={gt`Edit when clause for new keybinding`}
                   value={when}
                   variables={variables}
@@ -1337,7 +1352,7 @@ function AddKeybindingDialog({
             </div>
           </div>
         </DialogPanel>
-        <DialogFooter variant="bare">
+        <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             <T>Cancel</T>
           </Button>

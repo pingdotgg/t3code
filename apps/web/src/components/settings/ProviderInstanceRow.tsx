@@ -7,6 +7,7 @@ import type {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useMessages } from "gt-react";
 
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { InlineCodeText } from "./InlineCodeText";
 import {
@@ -52,19 +53,17 @@ export function ProviderInstanceRow({
   const step = enabled ? providerSetupStep(provider) : null;
   const { run } = version;
   const headline = version.progress ?? summary.headline;
-  // An account's own name need not say which provider it is, and only a plan says it as well.
+  // An account's own name need not say which provider it is.
   const brand = providerClients.get(instance.driver)?.label;
-  const showsBrand = brand !== undefined && summary.account === undefined && !name.includes(brand);
+  const showsBrand = brand !== undefined && !name.includes(brand);
   const reason =
     version.progress !== null || step !== null
       ? null
       : (version.problem ?? (tone === "warning" || tone === "danger" ? summary.detail : null));
-  const detail = [
-    headline,
-    ...(showsBrand ? [brand] : []),
+  const facts = [
     ...(run !== null && versionLabel ? [versionLabel] : []),
     ...(reason === null ? [] : [reason]),
-  ].join(", ");
+  ];
 
   return (
     <SettingsItem
@@ -72,8 +71,25 @@ export function ProviderInstanceRow({
       icon={<ProviderTitleIcon instance={instance} />}
       name={name}
       muted={!enabled}
-      status={{ tone }}
-      detail={<InlineCodeText>{detail}</InlineCodeText>}
+      badge={
+        showsBrand ? (
+          <Badge variant="secondary" size="sm">
+            {brand}
+          </Badge>
+        ) : null
+      }
+      // The switch already says a provider is off, so only one in use has a status.
+      status={enabled ? { tone } : undefined}
+      detail={
+        enabled ? (
+          <>
+            <span className="text-foreground/80">
+              <InlineCodeText>{headline}</InlineCodeText>
+            </span>
+            {facts.length > 0 ? <InlineCodeText>{`, ${facts.join(", ")}`}</InlineCodeText> : null}
+          </>
+        ) : undefined
+      }
       onOpen={onOpen}
       actions={
         <>

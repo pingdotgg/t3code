@@ -890,7 +890,7 @@ export function SettingsPageContainer({
       >
         <WorkspacePageContainer
           width={width}
-          className={cn("gap-7 @lg/settings-page:gap-10", className)}
+          className={cn("gap-6 @lg/settings-page:gap-8", className)}
         >
           <SettingsPageHead action={action} />
           {banner}

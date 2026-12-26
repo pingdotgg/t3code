@@ -41,7 +41,11 @@ import {
 } from "../ui/menu";
 import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
+import {
+  resolveSettingsScope,
+  type ResolvedSettingsScope,
+  type SettingsScopeSearch,
+} from "./settingsScope";
 import {
   ALL_CHECKOUTS_VALUE,
   ALL_ENVIRONMENTS_VALUE,
@@ -111,7 +115,32 @@ export function SettingsScopePicker() {
       <ProjectScopeMenu {...props} />
       <EnvironmentScopeMenu {...props} />
       <CheckoutScopeMenu {...props} />
+      <ScopeEffect kind={scope.scope.kind} singleEnvironment={scope.singleEnvironment} />
     </ScopeGroup>
+  );
+}
+
+/** What a narrowed scope means for the values on the page. */
+function ScopeEffect({
+  kind,
+  singleEnvironment,
+}: {
+  readonly kind: ResolvedSettingsScope["kind"];
+  readonly singleEnvironment: boolean;
+}) {
+  const pathname = useRenderedSettingsPathname();
+  const projectScoped = kind === "project" || kind === "checkout";
+  // Keybindings have no project values.
+  if (projectScoped && pathname === "/settings/keybindings") return null;
+  if (!projectScoped && (kind !== "environment" || singleEnvironment)) return null;
+  return (
+    <span className="min-w-0 ps-1 text-xs text-muted-foreground">
+      {projectScoped ? (
+        <T>Project values replace environment values.</T>
+      ) : (
+        <T>Other environments keep their own values.</T>
+      )}
+    </span>
   );
 }
 
@@ -141,7 +170,7 @@ export function SettingsEnvironmentPicker({
 
 function ScopeGroup({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1">
+    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-1">
       <span className="shrink-0 pe-1 text-xs text-muted-foreground">{label}</span>
       {children}
     </div>
@@ -235,6 +264,7 @@ function ScopeOptionLabel({
 
 function ScopeMenu({
   ariaLabel,
+  axisLabel,
   icon,
   label,
   value,
@@ -245,6 +275,8 @@ function ScopeMenu({
   onChange,
 }: {
   ariaLabel: string;
+  /** Names the axis once it is narrowed, when the label is only a name. */
+  axisLabel: string;
   icon: ReactNode;
   label: string;
   value: string;
@@ -266,15 +298,20 @@ function ScopeMenu({
     ? shortcutLabelForCommand(keybindings, "thread.pin")
     : null;
   const useCombobox = optionValues.length > 6;
+  const narrowed = allOption !== null && value !== allOption.value;
+  const inherited = allOption !== null && !narrowed;
   const Trigger = useCombobox ? ComboboxTrigger : MenuTrigger;
   const trigger = (
     <Trigger
       aria-label={`${ariaLabel}: ${label}`}
-      render={<Button variant="ghost" size="xs" />}
+      render={<Button variant={inherited ? "ghost-muted" : "outline"} size="xs" />}
       // A percentage max-width is ignored when sizing the wrapping group, so the group would
       // reserve the full label width. A fixed cap plus shrink keeps narrow rows inside the page.
       className="min-w-0 max-w-80 shrink"
     >
+      {narrowed ? (
+        <span className="shrink-0 font-normal text-muted-foreground">{axisLabel}</span>
+      ) : null}
       {icon}
       <span className="min-w-0 truncate" dir={textDirection(label)}>
         {label}
@@ -522,6 +559,7 @@ function EnvironmentScopeMenu({
   return (
     <ScopeMenu
       ariaLabel={gt`Environment scope`}
+      axisLabel={gt`Environment`}
       icon={
         selected ? (
           <EnvironmentMachineIcon
@@ -592,6 +630,7 @@ function CheckoutScopeMenu({ value, groups, onChange }: SettingsScopeMenuProps) 
   return (
     <ScopeMenu
       ariaLabel={gt`Checkout scope`}
+      axisLabel={gt`Checkout`}
       icon={<FolderIcon aria-hidden className="size-3.5 shrink-0" />}
       label={
         selected
@@ -630,6 +669,7 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   return (
     <ScopeMenu
       ariaLabel={gt`Project scope`}
+      axisLabel={gt`Project`}
       icon={selected ? <ProjectFavicon project={selected} className="size-3.5 shrink-0" /> : null}
       label={selected?.displayName ?? (value.project ? gt`Unavailable project` : gt`All projects`)}
       value={projectAxisValue(value)}

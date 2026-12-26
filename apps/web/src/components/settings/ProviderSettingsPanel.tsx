@@ -741,7 +741,46 @@ export function EnvironmentProviderSettings({
     const enablement = enablementOf(row);
     return heldPlacements.get(row.instanceId) ?? (enablement.enabled || enablement.mixed);
   };
-  const listedRows = [...rows.filter(isListedOn), ...rows.filter((row) => !isListedOn(row))];
+  const onRows = rows.filter(isListedOn);
+  const offRows = rows.filter((row) => !isListedOn(row));
+  const listEntry = (row: ProviderInstanceRowModel) => (
+    <ProviderInstanceListEntry
+      key={row.instanceId}
+      environmentId={environmentId}
+      row={row}
+      readOnly={readOnly}
+      liveProvider={serverProviders.find((candidate) => candidate.instanceId === row.instanceId)}
+      isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
+      projectOverride={projectOverrideOf(row)}
+      actions={actions}
+      onOpen={() => {
+        rememberList();
+        onOpenInstance(row.instanceId);
+      }}
+      onSwitch={() =>
+        setHeldPlacements((current) =>
+          current.has(row.instanceId)
+            ? current
+            : new Map(current).set(row.instanceId, isListedOn(row)),
+        )
+      }
+    />
+  );
+  // One keyed list, so a row that changes group keeps the save it has under way.
+  const listed = [
+    ...(onRows.length > 0
+      ? [<ProviderGroupLabel key="group:on">{gt`Turned on`}</ProviderGroupLabel>]
+      : []),
+    ...onRows.map(listEntry),
+    ...(offRows.length > 0
+      ? [
+          <ProviderGroupLabel key="group:off" spaced={onRows.length > 0}>
+            {gt`Turned off`}
+          </ProviderGroupLabel>,
+        ]
+      : []),
+    ...offRows.map(listEntry),
+  ];
 
   return (
     <>
@@ -757,37 +796,22 @@ export function EnvironmentProviderSettings({
           }
         />
       ) : null}
-      <SettingsSection {...searchableSetting("providers")} hideTitle>
+      <SettingsSection {...searchableSetting("providers")} hideTitle variant="plain">
         {rows.length === 0 ? (
-          <SettingsEmpty>
+          <SettingsEmpty
+            action={
+              readOnly ? null : (
+                <Button size="sm" variant="outline" onClick={() => onAddOpenChange(true)}>
+                  <PlusIcon />
+                  <T>Add provider</T>
+                </Button>
+              )
+            }
+          >
             <T>No providers yet. Add one to start working with an agent.</T>
           </SettingsEmpty>
         ) : null}
-        {listedRows.map((row) => (
-          <ProviderInstanceListEntry
-            key={row.instanceId}
-            environmentId={environmentId}
-            row={row}
-            readOnly={readOnly}
-            liveProvider={serverProviders.find(
-              (candidate) => candidate.instanceId === row.instanceId,
-            )}
-            isUpdateDispatching={updatingProviderInstanceIds.has(row.instanceId)}
-            projectOverride={projectOverrideOf(row)}
-            actions={actions}
-            onOpen={() => {
-              rememberList();
-              onOpenInstance(row.instanceId);
-            }}
-            onSwitch={() =>
-              setHeldPlacements((current) =>
-                current.has(row.instanceId)
-                  ? current
-                  : new Map(current).set(row.instanceId, isListedOn(row)),
-              )
-            }
-          />
-        ))}
+        {listed}
       </SettingsSection>
 
       <SettingsSection title={gt`Status and updates`}>
@@ -970,6 +994,26 @@ export function EnvironmentProviderSettings({
         />
       ) : null}
     </>
+  );
+}
+
+function ProviderGroupLabel({
+  spaced = false,
+  children,
+}: {
+  /** Below another group. */
+  readonly spaced?: boolean;
+  readonly children: string;
+}) {
+  return (
+    <p
+      className={cn(
+        "border-b border-border/60 pb-2 text-xs font-medium text-muted-foreground",
+        spaced && "mt-6",
+      )}
+    >
+      {children}
+    </p>
   );
 }
 

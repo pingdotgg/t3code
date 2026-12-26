@@ -382,6 +382,11 @@ export function ProviderInstanceDetail({
     className: readOnly ? "opacity-50 select-none" : undefined,
   };
 
+  const driverLabel = driverOption?.label;
+  const headBadges = [
+    ...(driverLabel && !name.includes(driverLabel) ? [driverLabel] : []),
+    ...(driverOption?.badgeLabel ? [driverOption.badgeLabel] : []),
+  ];
   const appearanceTitle = readsUsage ? gt`Name and usage` : gt`Name and color`;
 
   return (
@@ -389,22 +394,24 @@ export function ProviderInstanceDetail({
       <div className="flex flex-col gap-5">
         <SettingsDetailHead
           icon={
-            <span className={SETTINGS_DETAIL_ICON_CLASS_NAME}>
+            <span className={cn(SETTINGS_DETAIL_ICON_CLASS_NAME, !enabled && "opacity-50")}>
               <ProviderTitleIcon instance={instance} large />
             </span>
           }
           name={
-            driverOption?.badgeLabel ? (
-              <div className="flex min-w-0 items-center gap-2">
+            headBadges.length > 0 ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <h1
                   dir="auto"
-                  className="text-xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere] @lg/settings-page:text-2xl"
+                  className="min-w-0 text-xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere] @lg/settings-page:text-2xl"
                 >
                   {name}
                 </h1>
-                <Badge variant="secondary" size="sm" className="shrink-0">
-                  {driverOption.badgeLabel}
-                </Badge>
+                {headBadges.map((label) => (
+                  <Badge key={label} variant="secondary" size="sm">
+                    {label}
+                  </Badge>
+                ))}
               </div>
             ) : (
               name
@@ -414,7 +421,9 @@ export function ProviderInstanceDetail({
             <>
               <SettingsStatusDot tone={tone} />
               <div aria-live="polite" className="min-w-0 [overflow-wrap:anywhere]">
-                <span>{progress ?? summary.headline}</span>
+                <span className={enabled ? "font-medium text-foreground" : undefined}>
+                  {progress ?? summary.headline}
+                </span>
                 {!accountRows && email && enabled && provider?.auth.status === "authenticated" ? (
                   <>
                     <span aria-hidden>, </span>
@@ -763,10 +772,11 @@ export function ProviderInstanceDetail({
         collapsible
         open={advancedOpen}
         onOpenChange={setAdvancedOpen}
+        description={gt`Command, folders and environment variables`}
         summary={
           changedAdvanced.length > 0
             ? gt`Changed: ${{ settings: changedAdvanced.join(", ") }}`
-            : gt`Command, folders and environment variables`
+            : undefined
         }
       >
         {managedRuntime || hasLaunchFields ? (

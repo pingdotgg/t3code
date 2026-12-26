@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, part, plural, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, CircleAlertIcon } from "lucide-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { ArrowLeftIcon, ChevronRightIcon, CircleAlertIcon } from "lucide-react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 
 import { SidebarChromeHeader } from "../sidebar/SidebarChrome";
 import { isElectron } from "../../env";
@@ -62,7 +62,9 @@ export function SettingsSidebarNav({
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
   const label = gt`Settings sections`;
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set(["app", "threads"]));
 
+  const [collapsedPath, setCollapsedPath] = useState<string | null>(null);
   const openSection = (to: SettingsPath) => {
     onNavigate?.();
     void navigate({ to, hash: "", replace: true, hashScrollIntoView: false });
@@ -74,42 +76,65 @@ export function SettingsSidebarNav({
       className="flex min-h-0 flex-1 flex-col text-sidebar-foreground outline-none"
     >
       <SettingsSearch pathname={pathname} autoFocus={autoFocusSearch} onNavigate={onNavigate}>
-        <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+        <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-1">
           <SettingsAttention onNavigate={onNavigate} />
-          {navGroups.map((group) => (
-            <div key={group.id} className="flex flex-col gap-1">
-              <h3
-                id={`settings-nav-${group.id}`}
-                className="px-(--sidebar-row-content-inset) text-xs font-medium text-sidebar-muted-foreground"
-              >
-                {m(group.heading)}
-              </h3>
-              {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
-              <div role="group" aria-labelledby={`settings-nav-${group.id}`}>
-                <SidebarMenu>
-                  {group.paths.map((to) => {
-                    const Icon = SETTINGS_SECTION_ICONS[to];
-                    const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                    return (
-                      <SidebarMenuItem key={to}>
-                        <SidebarMenuButton
-                          data-settings-section={to}
-                          aria-current={isActive ? "page" : undefined}
-                          isActive={isActive}
-                          onPointerEnter={() => preloadSection(to)}
-                          onFocus={() => preloadSection(to)}
-                          onClick={() => openSection(to)}
-                        >
-                          <Icon />
-                          <span className="truncate">{m(SETTINGS_NAV_LABELS[to])}</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    );
-                  })}
-                </SidebarMenu>
+          {navGroups.map((group) => {
+            const active = group.paths.some(
+              (path) => activePath === path || activePath.startsWith(path + "/"),
+            );
+            const open = active ? collapsedPath !== activePath : expanded.has(group.id);
+            return (
+              <div key={group.id} className="flex flex-col gap-0.5">
+                <h3 id={`settings-nav-${group.id}`}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => {
+                      if (active) setCollapsedPath(open ? activePath : null);
+                      setExpanded((current) => {
+                        const next = new Set(current);
+                        if (open) next.delete(group.id);
+                        else next.add(group.id);
+                        return next;
+                      });
+                    }}
+                    className="group flex min-h-7 w-full items-center justify-between rounded-md px-(--sidebar-row-content-inset) text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer"
+                  >
+                    {m(group.heading)}
+                    <ChevronRightIcon
+                      aria-hidden
+                      className={open ? "size-3.5 rotate-90 opacity-50" : "size-3.5"}
+                    />
+                  </button>
+                </h3>
+                {open ? (
+                  <div role="group" aria-labelledby={`settings-nav-${group.id}`}>
+                    <SidebarMenu>
+                      {group.paths.map((to) => {
+                        const Icon = SETTINGS_SECTION_ICONS[to];
+                        const isActive = activePath === to || activePath.startsWith(`${to}/`);
+                        return (
+                          <SidebarMenuItem key={to}>
+                            <SidebarMenuButton
+                              data-settings-section={to}
+                              aria-current={isActive ? "page" : undefined}
+                              isActive={isActive}
+                              onPointerEnter={() => preloadSection(to)}
+                              onFocus={() => preloadSection(to)}
+                              onClick={() => openSection(to)}
+                            >
+                              <Icon />
+                              <span className="truncate">{m(SETTINGS_NAV_LABELS[to])}</span>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        );
+                      })}
+                    </SidebarMenu>
+                  </div>
+                ) : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </SettingsSearch>
       <SidebarFooter>
