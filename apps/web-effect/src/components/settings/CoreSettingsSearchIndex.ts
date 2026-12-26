@@ -452,6 +452,11 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("speech voice translate english auto detect")],
   },
   {
+    id: "speech-translate-to-english",
+    title: msg("Translate to English"),
+    to: "voice",
+  },
+  {
     id: "speech-dictionary",
     title: msg("Dictionary"),
     to: "voice",
@@ -526,7 +531,11 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "speech-hardware",
     title: msg("Transcription hardware and model unloading"),
     to: "voice",
-    searchTerms: [msg("speech voice stt advanced gpu cpu acceleration memory unload idle")],
+    searchTerms: [
+      msg("Unload model"),
+      msg("Model memory"),
+      msg("speech voice stt advanced gpu cpu acceleration memory unload idle"),
+    ],
   },
   {
     id: "speech-streaming",

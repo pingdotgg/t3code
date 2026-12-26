@@ -1679,6 +1679,7 @@ function ModelLanguageRows(h: CoreFormH, context: CoreFormContext, status: CoreS
     }),
     status.supportsTranslation
       ? DeviceRow(h, devicePreferenceLock(context.props, m), {
+          id: "speech-translate-to-english",
           title: m(msg("Translate to English")),
           description: m(msg("Speak any language and get English text.")),
           control: Switch(h, {
@@ -1731,6 +1732,8 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                 !(speechStatus !== null || cloudProvider !== null || destination === "device") &&
                   "speech-language",
                 !onEnvironment && "speech-models",
+                !(onEnvironment && speechStatus?.supportsTranslation === true) &&
+                  "speech-translate-to-english",
                 !(onEnvironment && speechStatus !== null) && "speech-hardware",
                 !(onEnvironment && speechStatus !== null) && "speech-streaming",
                 !onEnvironment && "transcription-test",
@@ -2145,6 +2148,7 @@ export const VoiceSettings = makeCoreSettingsForm({
         "voice-microphone",
         "microphone-test",
         "dictation-shortcut-mode",
+        "speech-translate-to-english",
         "speech-silence-filtering",
         "remove-filler-words",
         "speech-streaming",
