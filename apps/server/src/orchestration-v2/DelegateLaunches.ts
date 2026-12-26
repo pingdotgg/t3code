@@ -13,7 +13,12 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  isOpenCodeGoWindow,
+  usesOpenCodeGoQuota,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -160,7 +165,7 @@ interface Job {
   ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
-  readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
+  readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
   readonly auth: ServerProvider["auth"] | undefined;
@@ -249,6 +254,16 @@ function reconcileQuota(
               ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
               : candidate.id === model.id,
           );
+    // A Go allowance is tracked separately in modelResets. Its probe cannot clear
+    // an independent deadline reported by the provider without a known scope.
+    if (
+      model === undefined &&
+      provider.driver === "opencode" &&
+      !window &&
+      hold.reset > now &&
+      usageLimits.windows.some(isOpenCodeGoWindow)
+    )
+      continue;
     // A workspace lists its Go plan and all budgets. A gateway needs an explicit refill.
     if (model !== undefined && !window && !workspace) continue;
     if (confirmed) confirmedAt = Date.parse(usageLimits.checkedAt);
@@ -322,7 +337,9 @@ function modelBlocked({ modelResets }: Account, model: string | undefined) {
         .some(
           ({ model: window }) =>
             typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
+            (isOpenCodeGoWindow(window)
+              ? usesOpenCodeGoQuota(model)
+              : (window.modelIds?.includes(model) ?? windowLimitsModel(window, model))),
         ))
   );
 }
@@ -578,7 +595,9 @@ const make = Effect.gen(function* () {
       if (!usageLimits) continue;
       for (const window of usageLimits.windows) {
         if (window.usedPercent < 100 || modelResets.has(window.id)) continue;
-        const budget = provider.driver === "opencode" && (window.modelIds || window.providerIds);
+        const budget =
+          provider.driver === "opencode" &&
+          (window.modelIds || window.providerIds || isOpenCodeGoWindow(window));
         if (!budget && windowLimitsModel(window, null)) continue;
         // Claude can publish a rejected window before the terminal identifies
         // the model. Match both the family and reset before using older evidence.

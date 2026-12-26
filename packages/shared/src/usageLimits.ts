@@ -51,8 +51,26 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
-// Free Go models draw no Go quota. Most carry a `-free` suffix; these do not.
-const FREE_OPENCODE_GO_MODELS = new Set(["opencode-go/beam-contributor"]);
+// A "-free" suffix alone does not establish that a model is outside the Go allowance.
+const FREE_OPENCODE_GO_MODELS = new Set([
+  "opencode-go/beam-contributor",
+  "opencode-go/iceman-contributor-free",
+  "opencode-go/subq-savant-1.4-free",
+]);
+
+export function usesOpenCodeGoQuota(model: string) {
+  return model.startsWith("opencode-go/") && !FREE_OPENCODE_GO_MODELS.has(model);
+}
+
+export function isOpenCodeGoWindow(
+  window: Pick<ServerProviderUsageWindow, "id" | "modelIds" | "providerIds">,
+) {
+  return (
+    !window.modelIds &&
+    !window.providerIds &&
+    (window.id === "go_rolling" || window.id === "go_weekly" || window.id === "go_monthly")
+  );
+}
 
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
@@ -84,6 +102,8 @@ export function exhaustedUsageWindow(
       .filter((window) => !window.modelIds && !window.providerIds)
       .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
     switch (provider?.driver) {
+      case "opencode":
+        return limits.find((window) => !isOpenCodeGoWindow(window));
       case "claudeAgent": {
         // Extra spend is a fallback when the subscription includes rolling allowances.
         const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
@@ -134,11 +154,8 @@ export function exhaustedUsageWindow(
       });
     }
     case "opencode": {
-      const usesGoQuota =
-        model.startsWith("opencode-go/") &&
-        !model.endsWith("-free") &&
-        !FREE_OPENCODE_GO_MODELS.has(model);
-      return exhausted.find((window) => !window.id.startsWith("go_") || usesGoQuota);
+      const usesGoQuota = usesOpenCodeGoQuota(model);
+      return exhausted.find((window) => !isOpenCodeGoWindow(window) || usesGoQuota);
     }
     default:
       return exhausted[0];
