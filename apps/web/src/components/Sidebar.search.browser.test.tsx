@@ -32,12 +32,15 @@ const storageKey = "t3code:thread-search-history:v1";
 
 // Mounts the whole app on the second thread with `history` as the saved recent searches.
 // Each test mounts its own app: one long flow overran the per-test timeout on slow CI runners.
-async function openSearchApp(history: ReadonlyArray<string> = []) {
+async function openSearchApp(
+  history: ReadonlyArray<string> = [],
+  options?: Parameters<typeof installFakeEnvironment>[1],
+) {
   await using stack = new AsyncDisposableStack();
   const searchHistory = useSearchQueryHistoryStore.getState();
   searchHistory.clear();
   for (const query of history) searchHistory.remember(query);
-  stack.use(installFakeEnvironment([first, second]));
+  stack.use(installFakeEnvironment([first, second], options));
   stack.use(
     vi
       .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
@@ -80,6 +83,24 @@ it("keeps the search query and results after opening a result", async () => {
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
   });
   expect(useSearchQueryHistoryStore.getState().queries[0]).toBe("search-second");
+});
+
+it("finds threads by the project group's name their rows show", async () => {
+  const { app, search, results } = await openSearchApp([], {
+    repositoryIdentity: {
+      canonicalKey: "github.com/acme/render",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/acme/render.git",
+      },
+      name: "render",
+      displayName: "acme/render",
+    },
+  });
+  await using _app = app;
+  await userEvent.fill(search, "acme");
+  await expect.element(results.getByRole("option")).toHaveLength(2);
 });
 
 it("reopens and clears recent searches", async () => {
