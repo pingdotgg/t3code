@@ -729,8 +729,8 @@ function withSecretValue(
       ),
     );
   }
-  const field = row.definition?.environmentFields?.find((entry) => entry.name === key);
-  return withEnvironmentField(row.instance, { name: key, sensitive: field?.sensitive }, value);
+  const sensitive = row.definition?.signInKey?.name === key ? true : undefined;
+  return withEnvironmentField(row.instance, { name: key, sensitive }, value);
 }
 
 function overridePatch(
@@ -1905,13 +1905,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     ChangedEnvironmentField: ($, { instanceId, name, value }) =>
       withRow($, instanceId, (row) => {
         if (value.trim().length === 0) return $.model;
-        const field = row.definition?.environmentFields?.find((entry) => entry.name === name);
-        return $.run(
-          upsert(
-            row,
-            withEnvironmentField(row.instance, { name, sensitive: field?.sensitive }, value),
-          ),
-        );
+        const sensitive = row.definition?.signInKey?.name === name ? true : undefined;
+        return $.run(upsert(row, withEnvironmentField(row.instance, { name, sensitive }, value)));
       }),
     PressedClearEnvironmentField: ($, { instanceId, name }) =>
       withRow($, instanceId, (row) =>
@@ -2017,7 +2012,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         }
         if (
           variables.some((variable) => variable.name === name) ||
-          row.definition?.environmentFields?.some((field) => field.name === name)
+          row.definition?.signInKey?.name === name
         ) {
           return $.evolve({
             error: messagesFor($.reads.i18n.locale)(msg`${{ name }} is already set.`),

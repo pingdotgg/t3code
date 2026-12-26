@@ -83,7 +83,7 @@ import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { type ClientSettings, VoiceMicrophoneEntry } from "@t3tools/contracts/settings";
 import { type ServerConfig, type ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
 import { chooseSetupSpeechModel, voiceMessageDuration } from "@t3tools/shared/speech";
-import { appendCodexArtifactTemplateUsePrompt } from "@t3tools/shared/codexArtifactTemplates";
+import { codexArtifactTemplatePromptToAppend } from "@t3tools/shared/codexArtifactTemplates";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -9568,8 +9568,11 @@ export const ComposerNoDeps = ComposerDef.make({
         .emit(handled);
     },
     ReceivedArtifactTemplateRequest: ($, { seq, template }) => {
-      const next = appendCodexArtifactTemplateUsePrompt($.model.draft, template);
-      const step = next === $.model.draft ? $ : writeDraft($, next, next.length);
+      const prompt = codexArtifactTemplatePromptToAppend($.model.draft, template);
+      const draft = $.model.draft;
+      // apps/web's insertTextAtEnd with ensureLeadingBoundary.
+      const next = prompt === null ? null : `${draft}${/(^|\s)$/.test(draft) ? "" : " "}${prompt}`;
+      const step = next === null ? $ : writeDraft($, next, next.length);
       return step.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq }));
     },
     ReceivedPendingFileDrops: ($) => {

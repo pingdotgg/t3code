@@ -508,9 +508,13 @@ export function withEnvironment(
 const isVariableNameSchema = Schema.is(ProviderInstanceEnvironmentVariableName);
 export const isVariableName = (name: string) => isVariableNameSchema(name.trim());
 
-/** Variables the Variables editor shows: every one not claimed by a per-driver field. */
+// The driver's sign-in key has its own row, so the Variables editor leaves it out.
+const signInKeyNames = (row: AgentsProviderRow): ReadonlySet<string> =>
+  new Set(row.definition?.signInKey === undefined ? [] : [row.definition.signInKey.name]);
+
+/** Variables the Variables editor shows: every one not claimed by a driver's sign-in key. */
 export function genericVariables(row: AgentsProviderRow): ReadonlyArray<AgentsVariable> {
-  const claimed = new Set((row.definition?.environmentFields ?? []).map((field) => field.name));
+  const claimed = signInKeyNames(row);
   return (row.instance.environment ?? []).filter((variable) => !claimed.has(variable.name));
 }
 
@@ -518,7 +522,7 @@ export function withGenericVariables(
   row: AgentsProviderRow,
   variables: ReadonlyArray<AgentsVariable>,
 ): ProviderInstanceConfig {
-  const claimed = new Set((row.definition?.environmentFields ?? []).map((field) => field.name));
+  const claimed = signInKeyNames(row);
   const fieldVariables = (row.instance.environment ?? []).filter((variable) =>
     claimed.has(variable.name),
   );

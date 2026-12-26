@@ -286,7 +286,10 @@ export const MountHtmlRender = Mount.makeStream(
             // Older published pages only send a height.
             const key = heightKey(size.width ?? node.getBoundingClientRect().width);
             if (key !== undefined) rememberRenderHeight(key, size.height);
-            node.style.height = `${followHeight(size.height, event.timeStamp)}px`;
+            // A paused height can land after the frame is gone.
+            followHeight(size.height, frame.clientWidth, (height) => {
+              if (node.isConnected) node.style.height = `${height}px`;
+            });
             reveal();
             return;
           }

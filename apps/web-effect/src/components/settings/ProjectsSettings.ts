@@ -556,6 +556,7 @@ export const ProjectsSettings = Html.component({
             members,
             groupMemberCount: group.members.length,
             hasOtherMembers: false,
+            checkouts: group.members,
             displayName: group.displayName,
             threads: shells.flatMap((shell) =>
               shell.threads.map((thread) => ({

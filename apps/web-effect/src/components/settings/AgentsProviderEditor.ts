@@ -1,5 +1,6 @@
 import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
 import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
+import { signInKeyText } from "@t3tools/client-runtime/provider-instance-settings";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { localeOf } from "../../i18n/messages.ts";
@@ -313,7 +314,7 @@ const CommandArguments = (h: H, m: M, row: AgentsProviderRow, locks: AgentsManag
   });
 };
 
-/** The driver's named environment fields, such as an API key. */
+/** The key the driver can use in place of a sign-in, such as an API key. Always a secret. */
 export const EnvironmentFields = (
   h: H,
   m: M,
@@ -321,66 +322,45 @@ export const EnvironmentFields = (
   environment: AgentsEnvironment,
   model: ProvidersSettingsModel,
   locks: AgentsManagedLocks | null,
-) =>
-  (row.definition?.environmentFields ?? []).map((field) => {
-    const variable = row.instance.environment?.find((entry) => entry.name === field.name);
-    const locked =
-      locks?.wholeEnvironment === true || locks?.environmentNames.has(field.name) === true;
-    const instanceId = row.instanceId;
-    return h.div.key(field.name).children(
-      field.sensitive === false
-        ? Settings.Row(h, {
-            title: field.label,
-            description: field.description,
-            status: locked ? locks!.reason : undefined,
-            control: h.div.class("flex items-center gap-2").children(
-              CommitInput(h, m, {
-                label: field.label,
-                value: typeof variable?.value === "string" ? variable.value : "",
-                placeholder: field.placeholder,
-                disabled: locked,
-                onCommit: (value) =>
-                  Msg.ChangedEnvironmentField({ instanceId, name: field.name, value }),
-              }),
-              variable
-                ? ClearButton(
-                    h,
-                    m,
-                    field.label,
-                    Msg.PressedClearEnvironmentField({ instanceId, name: field.name }),
-                    locked,
-                  )
-                : null,
-            ),
-          })
-        : Settings.Row(h, {
-            title: field.label,
-            description: field.description,
-            status: locked ? locks!.reason : undefined,
-            controls: [
-              SecretSourceControl(h, m, {
-                slot: secretSlot(instanceId, "environment", field.name),
-                label: field.label,
-                value: variable?.value,
-                configured:
-                  variable?.valueRedacted === true ||
-                  (typeof variable?.value === "string" && variable.value.length > 0),
-                placeholder: field.placeholder,
-                environment,
-                references: true,
-                disabled: locked,
-                onValue: (value) =>
-                  Msg.ChangedEnvironmentField({ instanceId, name: field.name, value }),
-                onSecret: (secret) =>
-                  Msg.ChangedSecret({ instanceId, target: "environment", key: field.name, secret }),
-                onClear: variable
-                  ? Msg.PressedClearEnvironmentField({ instanceId, name: field.name })
-                  : null,
-              }),
-            ],
+) => {
+  const key = row.definition?.signInKey;
+  if (key === undefined) return [];
+  const field = signInKeyText(key, m);
+  const variable = row.instance.environment?.find((entry) => entry.name === field.name);
+  const locked =
+    locks?.wholeEnvironment === true || locks?.environmentNames.has(field.name) === true;
+  const instanceId = row.instanceId;
+  return [
+    h.div.key(field.name).children(
+      Settings.Row(h, {
+        title: field.label,
+        description: field.description,
+        status: locked ? locks!.reason : undefined,
+        controls: [
+          SecretSourceControl(h, m, {
+            slot: secretSlot(instanceId, "environment", field.name),
+            label: field.label,
+            value: variable?.value,
+            configured:
+              variable?.valueRedacted === true ||
+              (typeof variable?.value === "string" && variable.value.length > 0),
+            placeholder: field.placeholder,
+            environment,
+            references: true,
+            disabled: locked,
+            onValue: (value) =>
+              Msg.ChangedEnvironmentField({ instanceId, name: field.name, value }),
+            onSecret: (secret) =>
+              Msg.ChangedSecret({ instanceId, target: "environment", key: field.name, secret }),
+            onClear: variable
+              ? Msg.PressedClearEnvironmentField({ instanceId, name: field.name })
+              : null,
           }),
-    );
-  });
+        ],
+      }),
+    ),
+  ];
+};
 
 export const VariablesEditor = (
   h: H,

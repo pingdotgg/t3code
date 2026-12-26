@@ -493,10 +493,7 @@ export const make = Effect.gen(function* () {
             encoded.value,
             (stored) =>
               wanted() &&
-              storedThreadIsOlderThan(
-                isPackedThread(stored) ? stored.head : stored,
-                snapshot.snapshotSequence,
-              ),
+              storedThreadIsOlderThan(isPackedThread(stored) ? stored.head : stored, snapshot),
           ),
         );
         if (wrote) knownThreadKeys?.add(key);
