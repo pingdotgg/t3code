@@ -431,8 +431,11 @@ mod tests {
 
     #[test]
     fn unix_launchers_escape_single_quotes() {
-        let target =
-            Target { node: "/usr/bin/node".into(), entry: Some("/opt/it's/bin.mjs".into()), home: "/home/me/.t3".into() };
+        let target = Target {
+            node: "/usr/bin/node".into(),
+            entry: Some("/opt/it's/bin.mjs".into()),
+            home: "/home/me/.t3".into(),
+        };
         let text = render(&target, Path::new("/home/me/.t3/bin/t3"), false);
         assert!(text.contains(r#"exec "$app" '/opt/it'"'"'s/bin.mjs' "$@""#));
         assert!(text.contains("export T3CODE_HOME=\"${T3CODE_HOME:-$home}\""));

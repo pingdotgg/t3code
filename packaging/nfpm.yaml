@@ -1,0 +1,64 @@
+# Template: packaging/build-packages.sh substitutes @VERSION@, @STAGE_DIR@ and @ROOT@.
+name: t3code-v2
+arch: amd64
+platform: linux
+version: "@VERSION@"
+release: "1"
+section: devel
+priority: optional
+maintainer: Ebrahim Ahmed <127055352+EbrahimAhmedDev@users.noreply.github.com>
+vendor: T3 Code v2 contributors
+homepage: https://github.com/EbrahimAhmedDev/t3code
+license: MIT AND AGPL-3.0-only
+description: |
+  T3 Code v2: native Rust desktop client and server for coding agents.
+  A resource-frugal rebuild of T3 Code (GPUI client + t3code-server) with the
+  same features and wire contracts, without Electron or Node.
+contents:
+  - src: "@STAGE_DIR@/t3-desktop"
+    dst: /usr/bin/t3-desktop
+    file_info:
+      mode: 0755
+  - src: "@STAGE_DIR@/t3code-server"
+    dst: /usr/bin/t3code-server
+    file_info:
+      mode: 0755
+  - src: "@ROOT@/packaging/com.t3tools.t3code.gpui.desktop"
+    dst: /usr/share/applications/com.t3tools.t3code.gpui.desktop
+    file_info:
+      mode: 0644
+  - src: "@ROOT@/packaging/com.t3tools.t3code.gpui.png"
+    dst: /usr/share/icons/hicolor/256x256/apps/com.t3tools.t3code.gpui.png
+    file_info:
+      mode: 0644
+  - src: "@ROOT@/LICENSE"
+    dst: /usr/share/doc/t3code-v2/LICENSE
+  - src: "@ROOT@/server-rs/LICENSE"
+    dst: /usr/share/doc/t3code-v2/LICENSE-AGPL-3.0
+  - src: "@ROOT@/server-rs/COMPONENT-LICENSES.md"
+    dst: /usr/share/doc/t3code-v2/COMPONENT-LICENSES.md
+overrides:
+  deb:
+    depends:
+      - libgtk-3-0
+      - libwebkit2gtk-4.1-0
+      - libxkbcommon-x11-0
+      - libxcb1
+      - libegl1
+      - libgbm1
+      - libpipewire-0.3-0
+      - libasound2
+      - libfontconfig1
+      - libvulkan1
+  rpm:
+    depends:
+      - gtk3
+      - webkit2gtk4.1
+      - libxkbcommon-x11
+      - libxcb
+      - mesa-libEGL
+      - mesa-libgbm
+      - pipewire-libs
+      - alsa-lib
+      - fontconfig
+      - vulkan-loader

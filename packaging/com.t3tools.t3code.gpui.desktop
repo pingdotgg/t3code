@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=T3 Code v2
+GenericName=Coding Agent Client
+Comment=Native Rust client for coding agents (T3 Code v2)
+Exec=t3-desktop %U
+Icon=com.t3tools.t3code.gpui
+Terminal=false
+Categories=Development;IDE;
+Keywords=agent;code;ai;t3;
+StartupNotify=true
+StartupWMClass=com.t3tools.t3code.gpui

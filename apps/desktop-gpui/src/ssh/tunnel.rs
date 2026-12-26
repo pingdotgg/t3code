@@ -104,15 +104,13 @@ impl Runner {
     }
 }
 
-/// This app's version: release packaging sets `T3CODE_APP_VERSION`; a source build runs the
-/// server next to it, whose version names the matching release archive.
+/// This app's version: release packaging sets `T3CODE_APP_VERSION`; a source build uses this
+/// crate's own version.
 pub fn app_version() -> String {
     if let Some(version) = option_env!("T3CODE_APP_VERSION") {
         return version.to_owned();
     }
-    let package: serde_json::Value =
-        serde_json::from_str(include_str!("../../../server/package.json")).unwrap_or_default();
-    package["version"].as_str().unwrap_or_default().to_owned()
+    env!("CARGO_PKG_VERSION").to_owned()
 }
 
 /// `EXACT_ARCHIVE_VERSION`: one exact `SemVer` version, since it names a directory the runner replaces.

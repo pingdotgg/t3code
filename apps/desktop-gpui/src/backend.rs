@@ -193,12 +193,16 @@ pub struct LaunchConfig {
 }
 
 impl LaunchConfig {
-    /// `T3_SERVER_BIN` selects a native server binary; otherwise `T3_NODE_BIN`, `T3_SERVER_ENTRY`
-    /// and `T3CODE_HOME` override the Node defaults.
+    /// `T3_SERVER_BIN` selects a native server binary; otherwise a server binary installed next
+    /// to this executable is used; otherwise `T3_NODE_BIN`, `T3_SERVER_ENTRY` and `T3CODE_HOME`
+    /// override the Node defaults.
     pub fn from_env() -> Result<Self> {
         let home = crate::settings::t3_home().context("no home directory; set T3CODE_HOME")?;
         if let Some(bin) = std::env::var_os("T3_SERVER_BIN") {
             return Ok(Self { node: PathBuf::from(bin), server_entry: None, home, cwd: user_home()? });
+        }
+        if let Some(bin) = bundled_server_binary() {
+            return Ok(Self { node: bin, server_entry: None, home, cwd: user_home()? });
         }
         let node = std::env::var_os("T3_NODE_BIN").map_or_else(|| "node".into(), PathBuf::from);
         // Electron runs the server in the user's home when packaged and in the repo root
@@ -209,6 +213,15 @@ impl LaunchConfig {
         };
         Ok(Self { node, server_entry: Some(server_entry), home, cwd })
     }
+}
+
+/// A self-contained server installed beside this executable (`t3code-server`, or `t3code`).
+fn bundled_server_binary() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let names: &[&str] =
+        if cfg!(windows) { &["t3code-server.exe", "t3code.exe"] } else { &["t3code-server", "t3code"] };
+    names.iter().map(|name| dir.join(name)).find(|path| path.is_file())
 }
 
 fn repo_root() -> PathBuf {
@@ -282,8 +295,7 @@ pub async fn launch(config: LaunchConfig) -> Result<(Endpoint, LocalServer)> {
         Some(entry) => format!("{} {}", config.node.display(), entry.display()),
         None => config.node.display().to_string(),
     };
-    let mut server =
-        LocalServer::new(command.spawn().with_context(|| format!("start {started}"))?);
+    let mut server = LocalServer::new(command.spawn().with_context(|| format!("start {started}"))?);
 
     // Network access and Tailscale Serve, as `DesktopServerExposure` starts the server; the
     // client still talks to it over loopback.
