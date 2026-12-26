@@ -516,7 +516,8 @@ interface ServerTab {
     readonly timer: ReturnType<typeof setTimeout>;
   } | null;
 
-  recordingStart: Promise<Recording> | null;
+  /** Agent starts still queued or running, so a stop sent meanwhile waits its turn. */
+  pendingRecordingStarts: number;
   captureLock: Promise<void>;
   capturing: number;
 
@@ -651,6 +652,12 @@ const make = Effect.gen(function* () {
     string,
     { readonly agentId: string | null; promise?: Promise<ServerTab> }
   >();
+
+  /** Recording starts still finding their tab, which takes a while when its page is reopening. */
+  const startsFindingTab = new Set<{
+    readonly request: PreviewAutomationRequest;
+    readonly found: Promise<ServerTab>;
+  }>();
 
   const closedPendingTabs = new Set<string>();
   const adoptedPages = new Map<
@@ -1391,7 +1398,7 @@ const make = Effect.gen(function* () {
       crashedUrl,
       closing: false,
       recording: null,
-      recordingStart: null,
+      pendingRecordingStarts: 0,
       initialNavigation: null,
       pendingInitialRequestUrl: null,
       navigationGeneration: 0,
@@ -2578,8 +2585,9 @@ const make = Effect.gen(function* () {
     if (data !== undefined && changes === tab.desktopViewportChanges) return [data, width] as const;
   };
 
-  const startRecording = (tab: ServerTab): Promise<Recording> => {
-    const started = withCaptureLock(tab, async () => {
+  const startRecording = (tab: ServerTab, signal: AbortSignal): Promise<Recording> =>
+    withCaptureLock(tab, async () => {
+      signal.throwIfAborted();
       if (tab.recording?.crashed) {
         await retireRecording(tab, tab.recording);
         throw recorderCrashed("during the recording");
@@ -2665,6 +2673,7 @@ const make = Effect.gen(function* () {
         await opened.send("Page.startScreencast", RECORDING_SCREENCAST);
         if (tab.closing) throw new Error("The tab closed while the recording started.");
         if (encoderCrashed) throw recorderCrashed("while the recording started");
+        signal.throwIfAborted();
         recording = {
           encoder,
           session: opened,
@@ -2681,12 +2690,7 @@ const make = Effect.gen(function* () {
         await session?.detach().catch(Function.constVoid);
         throw encoderCrashed ? recorderCrashed("while the recording started") : cause;
       }
-    }).finally(() => {
-      if (tab.recordingStart === started) tab.recordingStart = null;
     });
-    tab.recordingStart = started;
-    return started;
-  };
 
   // Like viewers, recordings queue a restart behind any unanswered stop even
   // after the snapshot stops waiting for that session.
@@ -3004,6 +3008,7 @@ const make = Effect.gen(function* () {
   const runOperation = async (
     request: PreviewAutomationRequest,
     deadlineMs: number,
+    signal: AbortSignal,
   ): Promise<unknown> => {
     const input = request.input;
     switch (request.operation) {
@@ -3175,11 +3180,18 @@ const make = Effect.gen(function* () {
               "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
             reason: "tabRequired",
           });
+        // A start that came first joins its tab's queue before this stop looks for it.
+        const earlierStarts = [...startsFindingTab].filter(
+          (start) =>
+            start.request.agentSessionId === request.agentSessionId &&
+            (!request.tabIdExplicit || start.request.tabId === request.tabId),
+        );
+        for (const start of earlierStarts) await start.found.catch(Function.constVoid);
         const recordings = [...tabs.values()].filter(
           (candidate) =>
             candidate.threadId === request.threadId &&
             candidate.control.agentMayAct(request.agentSessionId ?? "") &&
-            (candidate.recording || candidate.recordingStart),
+            (candidate.recording || candidate.pendingRecordingStarts > 0),
         );
         const targetTabId =
           request.tabId ?? latestThreadTab(request.threadId, request.agentSessionId)?.tabId;
@@ -3197,7 +3209,15 @@ const make = Effect.gen(function* () {
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
-    const tab = await requireTab(request);
+    const found = requireTab(request);
+    const start = { request, found };
+    if (request.operation === "recordingStart") startsFindingTab.add(start);
+    let tab: ServerTab;
+    try {
+      tab = await found;
+    } finally {
+      startsFindingTab.delete(start);
+    }
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)
@@ -3240,10 +3260,10 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs);
+        return executeTabOperation(tab, request, deadlineMs, signal);
       });
     }
-    return tab.control.agent(
+    const acting = tab.control.agent(
       agentSessionId,
       async () => {
         if (tab.dialog)
@@ -3256,7 +3276,7 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          return await executeTabOperation(tab, request, deadlineMs, signal);
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3265,12 +3285,18 @@ const make = Effect.gen(function* () {
       },
       deadlineMs,
     );
+    if (request.operation !== "recordingStart") return acting;
+    tab.pendingRecordingStarts += 1;
+    return acting.finally(() => {
+      tab.pendingRecordingStarts -= 1;
+    });
   };
 
   const executeTabOperation = async (
     tab: ServerTab,
     request: PreviewAutomationRequest,
     deadlineMs: number,
+    signal: AbortSignal,
   ) => {
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
     // that wakes up, counts against it.
@@ -3431,20 +3457,45 @@ const make = Effect.gen(function* () {
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
       case "recordingStart": {
-        const recording = await startRecording(tab);
+        const recording = await startRecording(tab, signal);
         return { tabId: tab.tabId, recording: true, startedAt: recording.startedAt };
       }
     }
   };
 
-  const handleRequest = (connectionId: string, request: PreviewAutomationRequest) =>
-    Effect.tryPromise({
-      try: () =>
-        runOperation(request, performance.now() + request.timeoutMs).finally(() =>
-          markUsed(request),
-        ),
+  const handleRequest = (connectionId: string, request: PreviewAutomationRequest) => {
+    let answer: unknown;
+    const perform = Effect.tryPromise({
+      try: async (signal) => {
+        try {
+          answer = await runOperation(request, performance.now() + request.timeoutMs, signal);
+          return answer;
+        } finally {
+          markUsed(request);
+        }
+      },
       catch: ServerBrowserPage.toOperationError,
-    }).pipe(
+    });
+    const outcome =
+      request.operation === "recordingStart"
+        ? perform.pipe(
+            // Running out of time aborts the start's signal, so it cannot record later.
+            Effect.timeoutOrElse({
+              duration: request.timeoutMs,
+              orElse: () =>
+                answer === undefined
+                  ? Effect.fail(
+                      new ServerBrowserPage.ServerBrowserOperationError({
+                        tag: "PreviewAutomationTimeoutError",
+                        message: "The recording start timed out.",
+                        detail: { reason: "The start was cancelled and will not record." },
+                      }),
+                    )
+                  : Effect.succeed(answer),
+            }),
+          )
+        : perform;
+    return outcome.pipe(
       Effect.match({
         onSuccess: (result) => ({ ok: true as const, result }),
         onFailure: (error) => ({
@@ -3466,6 +3517,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.ignore,
     );
+  };
 
   const mirrorManagerEvent = (event: PreviewEvent) =>
     Effect.promise(async () => {
