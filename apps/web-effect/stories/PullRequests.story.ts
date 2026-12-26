@@ -642,6 +642,43 @@ it.effect(
 );
 
 it.effect(
+  "a list a host could not answer says so rather than that there are no pull requests, as apps/web (#64857)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Could not load pull requests")).toExist();
+      yield* play
+        .expect(Locator.text("codething-mvp: o/r could not be reached.", { exact: false }))
+        .toExist();
+      yield* play.expect(Locator.text("No pull requests")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/pull-requests",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              pullRequests: {
+                hosted: [],
+                listErrors: [
+                  {
+                    projectId: ProjectId.make("proj-1"),
+                    projectTitle: "codething-mvp",
+                    message: "o/r could not be reached.",
+                  },
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "a search a host refused says it could not finish rather than that nothing matches, as apps/web (#64080)",
   () =>
     Effect.gen(function* () {

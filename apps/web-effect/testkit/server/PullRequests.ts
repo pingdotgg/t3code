@@ -34,6 +34,8 @@ export interface PullRequestsOptions {
   readonly holdActivity?: boolean;
   /** The projects whose hosts refused a search, for every search (a query) the list sends. */
   readonly searchErrors?: ReadonlyArray<PullRequestListProjectError>;
+  /** The projects whose hosts could not be reached, for every list read, searched or not. */
+  readonly listErrors?: ReadonlyArray<PullRequestListProjectError>;
   /**
    * Rows per list page, as a host reads them; unset answers every row in one page. A query is
    * matched within the page read, as the server does for hosts that do not search themselves.
@@ -138,7 +140,10 @@ export const install = (
               .toLowerCase()
               .includes(q),
         ),
-      errors: q === undefined ? [] : (options.searchErrors ?? []),
+      errors: [
+        ...(options.listErrors ?? []),
+        ...(q === undefined ? [] : (options.searchErrors ?? [])),
+      ],
       truncated,
       nextCursors: truncated ? { [PAGE_CURSOR]: String(end) } : {},
     });
