@@ -5,9 +5,6 @@
   "exports": {
     "./server/driver": "./src/server/driver.ts"
   },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
-  },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
     "@t3tools/source-control-core": "workspace:*",

@@ -172,7 +172,7 @@ export function projectChangeRequestUrl(
   // `org/project/_git/web`), so the project's own repository uses its full key. A host
   // mounted under a path prefix names it with that prefix, which only its webUrl carries.
   const ownRepository =
-    sourceControlClients.repositorySelector(identity) === repository ||
+    sourceControlClients.repositorySelector(identity)?.toLowerCase() === repository.toLowerCase() ||
     webUrlRepositoryPath(identity.webUrl) === trimmedRepositoryPath(repository);
   return sourceControlClients.get(identity.provider).changeRequestUrl({
     host,
