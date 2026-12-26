@@ -792,6 +792,8 @@ export interface ProviderAdapterRollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterRollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  /** Whether files are restored next, which background work left running could overwrite. */
+  readonly restoreFiles?: boolean;
 }
 
 export interface ProviderAdapterForkThreadInput {
@@ -1198,6 +1200,7 @@ export class ProviderAdapter extends Context.Service<
     /**
      * True when `steerTurn` on the provider thread's running turn would decline this text, so
      * promoting it can only run it next. Runs inside a command decision, so it must not do I/O.
+     * `text` is the expanded prompt `steerTurn` would receive, not the stored message.
      */
     readonly needsOwnTurn?: (input: {
       readonly text: string;

@@ -4735,6 +4735,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ((tool.name === "shell" && tool.input["background"] !== true) ||
                   (tool.name === "execute" && part.state.metadata["background"] === true));
               if (part.state.status === "completed") {
+                // recoverShells runs first and cannot tell which call launched the shell.
+                const shellId = stringField(part.state.metadata, "shellID");
+                const moved =
+                  tool.movedForSteer === true && shellId !== undefined
+                    ? shells.get(shellId)
+                    : undefined;
+                if (moved !== undefined) {
+                  moved.awaited = true;
+                  yield* syncRosterAncestors(state);
+                }
                 yield* emitTool(state, turn, part.id, "completed", {
                   output: textOf(part.state.content),
                   files: part.state.content.flatMap((content) =>

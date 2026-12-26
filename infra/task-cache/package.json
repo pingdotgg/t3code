@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir .",
     "smoke": "node scripts/smoke.ts",
     "deploy": "alchemy deploy --stage prod",
     "writers": "node scripts/manage.ts"
