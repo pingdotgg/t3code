@@ -164,7 +164,8 @@ function OpenContentSearchDialog(props: {
   const matches = search.matches;
   const [results, setResults] = useState(() => ({ matches, selection: createSearchSelection() }));
   if (results.matches !== matches) {
-    setResults({ matches, selection: createSearchSelection() });
+    // An updater, because React Compiler caches a call without arguments made during render.
+    setResults(() => ({ matches, selection: createSearchSelection() }));
     setVisibleCount(VISIBLE_MATCH_WINDOW);
   }
   const { selection } = results;
