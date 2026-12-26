@@ -1751,8 +1751,13 @@ function deriveFeedFoldRetainedAssistantIds(
       const entry = group.entries[index];
       if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
     }
-    for (const id of selectSupersededTurnFoldUpdateIds(replies)) retained.delete(id);
-    for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
+    const superseded = foldBackgroundUpdates
+      ? selectSupersededTurnFoldUpdateIds(replies)
+      : undefined;
+    for (const id of superseded ?? []) retained.delete(id);
+    for (const id of selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)) {
+      retained.add(id);
+    }
   }
   return retained;
 }

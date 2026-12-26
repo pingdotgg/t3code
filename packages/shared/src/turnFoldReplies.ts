@@ -202,8 +202,8 @@ function isBriefUpdate(reply: AssistantReply): boolean {
 }
 
 /**
- * Brief replies from wake runs that a later run's reply replaced. The first reply after a prompt
- * or steer never counts, even when a wake had to deliver it. Progress notes replace nothing until
+ * Brief replies from wake runs that a later run's reply replaced. The first reply after a prompt,
+ * steer or answered question never counts, even when a wake had to deliver it. Progress notes replace nothing until
  * their run ends, so the update a user steered after reading stays.
  */
 export function selectSupersededTurnFoldUpdateIds(
@@ -226,7 +226,7 @@ export function selectSupersededTurnFoldUpdateIds(
     if (entry.kind === "background-wake") {
       endRun();
       inWakeRun = answered;
-    } else if (entry.kind === "steer") {
+    } else if (entry.kind === "steer" || entry.kind === "question-answer") {
       answered = inWakeRun = replied = false;
       runUpdates = [];
       earlierUpdates = [];
@@ -247,21 +247,21 @@ export function selectSupersededTurnFoldUpdateIds(
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
  * responded to, the answer a wake followed, and the answer a short sign-off
- * followed.
+ * followed. `superseded` holds the background updates that may fold.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
   onUnread?: TurnFoldUnreadHandler,
+  superseded: ReadonlySet<string> = new Set(),
 ): ReadonlySet<string> {
   const retained = new Set<string>();
-  const superseded = selectSupersededTurnFoldUpdateIds(entries);
   let runReplyIndex = -1;
   for (const [index, entry] of entries.entries()) {
     if (isAsyncAssistantReply(entry)) {
       retained.add(entry.id);
       continue;
     }
-    if (entry.kind === "assistant") runReplyIndex = index;
+    if (entry.kind === "assistant" && entry.phase !== "commentary") runReplyIndex = index;
     if (entry.kind === "question-answer") {
       const reply = replyBefore(
         entries,
@@ -272,6 +272,7 @@ export function selectRetainedTurnFoldAssistantIds(
       if (reply !== null && reply.phase !== "commentary") retained.add(reply.id);
     }
     if (entry.kind === "steer") {
+      runReplyIndex = -1;
       let crossedPause = false;
       const reply = replyBefore(entries, index, (skipped) => {
         if (isAsyncAssistantReply(skipped)) return true;
@@ -300,13 +301,7 @@ export function selectRetainedTurnFoldAssistantIds(
       const reply = entries[runReplyIndex];
       const answer = answerBeforeSignOff(entries, runReplyIndex, onUnread);
       if (answer !== null && !superseded.has(answer.id)) retained.add(answer.id);
-      if (
-        reply?.kind === "assistant" &&
-        reply.phase !== "commentary" &&
-        !superseded.has(reply.id)
-      ) {
-        retained.add(reply.id);
-      }
+      if (reply?.kind === "assistant" && !superseded.has(reply.id)) retained.add(reply.id);
       runReplyIndex = -1;
     }
   }

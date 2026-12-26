@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldUpdateIds,
   selectTurnFoldSteerAnswerIds,
   type TurnFoldReplyEntry,
 } from "./turnFoldReplies.ts";
@@ -34,7 +35,11 @@ describe("turnFoldReplies", () => {
       text,
     });
     const retained = (...entries: TurnFoldReplyEntry[]) => [
-      ...selectRetainedTurnFoldAssistantIds(entries),
+      ...selectRetainedTurnFoldAssistantIds(
+        entries,
+        undefined,
+        selectSupersededTurnFoldUpdateIds(entries),
+      ),
     ];
     const answer = reply("answer", "Do not deploy.");
     const update = reply("update");
@@ -61,6 +66,17 @@ describe("turnFoldReplies", () => {
       "answer",
       "steered",
     ]);
+    // So does answering a question.
+    const qa = { kind: "question-answer" } as const;
+    expect(retained(answer, wake, update, qa, reply("decided"), wake, final)).toEqual([
+      "answer",
+      "update",
+      "decided",
+    ]);
+    // A progress note neither takes the answer's place nor outlives a steer.
+    const note = { ...progress, phase: "commentary" } as const;
+    expect(retained(answer, note, wake, final)).toEqual(["answer"]);
+    expect(retained(progress, { kind: "work" }, steer, { kind: "work" }, wake, final)).toEqual([]);
     // The prompt's run said nothing, so the first update is its answer.
     expect(retained({ kind: "work" }, wake, update, wake, final)).toEqual(["update"]);
   });

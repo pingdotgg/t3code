@@ -1396,8 +1396,13 @@ function deriveFoldRetainedAssistantEntryIds(
       const reply = entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry);
       if (reply !== null) replies.push(reply);
     }
-    for (const id of selectSupersededTurnFoldUpdateIds(replies)) retained.delete(id);
-    for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
+    const superseded = foldBackgroundUpdates
+      ? selectSupersededTurnFoldUpdateIds(replies)
+      : undefined;
+    for (const id of superseded ?? []) retained.delete(id);
+    for (const id of selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)) {
+      retained.add(id);
+    }
   }
   return retained;
 }
