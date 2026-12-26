@@ -368,8 +368,8 @@ private final class T3EnvironmentProxy {
     var proxy = ProxyConfiguration(
       socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: proxyPort)!)
     )
-    // Only the stand-in host belongs to the environment; everything else loads directly.
-    proxy.matchDomains = [T3Loopback.standInHost]
+    // Only the stand-in hosts belong to the environment; everything else loads directly.
+    proxy.matchDomains = T3Loopback.standIns.map(\.standIn)
     proxy.allowFailover = false
     store.proxyConfigurations = [proxy]
     dataStore = store
@@ -443,11 +443,15 @@ private struct WeakTunnelView {
 }
 
 /// Real iPhones never send loopback addresses to a webview's proxy (the simulator does), so the
-/// view loads them under a stand-in host the proxy does carry, and shows `localhost` instead.
-/// It is as long as `localhost`, so the proxy can swap the two in plain HTTP without
-/// changing a message's length.
+/// view loads them under a stand-in host the proxy does carry, and shows the real one instead.
+/// `127.0.0.1` has its own stand-in because servers tell it from `localhost` by the Host header;
+/// every other loopback form loads as `localhost`. Each stand-in is as long as its host, so the
+/// proxy can swap the two in plain HTTP without changing a message's length.
 enum T3Loopback {
-  static let standInHost = "t3lo.test"
+  static let standIns = [
+    (host: "localhost", standIn: "t3lo.test"),
+    (host: "127.0.0.1", standIn: "t3ip.test"),
+  ]
 
   static func isLoopbackHost(_ host: String) -> Bool {
     let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -459,12 +463,14 @@ enum T3Loopback {
 
   static func standIn(_ url: URL) -> URL {
     guard let host = url.host(percentEncoded: false), isLoopbackHost(host) else { return url }
-    return replacingHost(url, with: standInHost)
+    let standIn = standIns.first { $0.host == host }?.standIn ?? standIns[0].standIn
+    return replacingHost(url, with: standIn)
   }
 
   static func shown(_ url: URL) -> URL {
-    guard url.host(percentEncoded: false)?.lowercased() == standInHost else { return url }
-    return replacingHost(url, with: "localhost")
+    let host = url.host(percentEncoded: false)?.lowercased()
+    guard let shown = standIns.first(where: { $0.standIn == host })?.host else { return url }
+    return replacingHost(url, with: shown)
   }
 
   private static func replacingHost(_ url: URL, with host: String) -> URL {

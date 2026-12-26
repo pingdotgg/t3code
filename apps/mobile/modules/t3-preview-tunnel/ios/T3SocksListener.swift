@@ -98,7 +98,7 @@ private func socksReply(_ code: UInt8) -> Data { Data([5, code, 0, 1, 0, 0, 0, 0
 private func isLoopbackName(_ name: String) -> Bool {
   let name = name.lowercased()
   if name == "localhost" || name.hasSuffix(".localhost") { return true }
-  if name == T3Loopback.standInHost { return true }
+  if T3Loopback.standIns.contains(where: { $0.standIn == name }) { return true }
   if let address = IPv4Address(name) { return address.rawValue.first == 127 }
   if let address = IPv6Address(name) { return address.isLoopback }
   return false
@@ -144,9 +144,9 @@ private final class T3SocksConnection {
   private var greeted = false
   private var tunnel: URLSessionWebSocketTask?
   private var closed = false
-  // Plain HTTP only: the page names the stand-in host, the environment's servers expect localhost.
-  private var toServer = T3HostSwap(from: T3Loopback.standInHost, to: "localhost")
-  private var toPage = T3HostSwap(from: "localhost", to: T3Loopback.standInHost)
+  // Plain HTTP only: the page names a stand-in host, the environment's servers expect the real one.
+  private var toServer = T3HostSwap(T3Loopback.standIns.map { (from: $0.standIn, to: $0.host) })
+  private var toPage = T3HostSwap(T3Loopback.standIns.map { (from: $0.host, to: $0.standIn) })
 
   init(
     connection: NWConnection,
@@ -327,19 +327,20 @@ private final class T3SocksConnection {
   }
 }
 
-/// Swaps one string for another of the same length within each chunk. Holding back a partial
+/// Swaps each string for another of the same length within each chunk. Holding back a partial
 /// match could stall a reply ending in its first letters, so one split across chunks is missed;
 /// the Host header always arrives whole.
 struct T3HostSwap {
-  private let from: [UInt8]
-  private let to: [UInt8]
+  private let pairs: [(from: [UInt8], to: [UInt8], isAddress: Bool)]
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
-  init(from: String, to: String) {
-    self.from = Array(from.utf8)
-    self.to = Array(to.utf8)
-    precondition(self.from.count == self.to.count, "a swap must keep message lengths")
+  init(_ pairs: [(from: String, to: String)]) {
+    self.pairs = pairs.map { pair in
+      let (from, to) = (Array(pair.from.utf8), Array(pair.to.utf8))
+      precondition(!from.isEmpty && from.count == to.count, "a swap must keep message lengths")
+      return (from, to, Self.isAddressByte(from[from.count - 1]))
+    }
   }
 
   mutating func decide(_ enabled: Bool) {
@@ -350,15 +351,26 @@ struct T3HostSwap {
   func apply(_ data: Data) -> Data {
     var bytes = [UInt8](data)
     var index = 0
-    while index + from.count <= bytes.count {
-      if bytes[index..<(index + from.count)].elementsEqual(from) {
-        bytes.replaceSubrange(index..<(index + from.count), with: to)
-        index += from.count
-      } else {
-        index += 1
+    scan: while index < bytes.count {
+      for pair in pairs where bytes[index] == pair.from[0] {
+        let end = index + pair.from.count
+        guard end <= bytes.count, bytes[index..<end].elementsEqual(pair.from) else { continue }
+        // Inside a longer address or name (127.0.0.10, 127.0.0.1.nip.io) it is another host.
+        if pair.isAddress,
+          (index > 0 && Self.isAddressByte(bytes[index - 1]))
+            || (end < bytes.count && Self.isAddressByte(bytes[end]))
+        { continue }
+        bytes.replaceSubrange(index..<end, with: pair.to)
+        index = end
+        continue scan
       }
+      index += 1
     }
     return Data(bytes)
+  }
+
+  private static func isAddressByte(_ byte: UInt8) -> Bool {
+    byte == UInt8(ascii: ".") || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
   }
 }
 
