@@ -4419,6 +4419,47 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #64644 an idle release dropped a guard skill's hooks, so blocked commands ran
+  it.effect("holds skill hooks only for the process that ran a skill with its own hooks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-hooks-" });
+      const hooks = "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks: []\n";
+      for (const [name, frontmatter] of [
+        ["plain", ""],
+        ["forked", `context: fork\n${hooks}`],
+        ["guard", hooks],
+      ] as const) {
+        const dir = path.join(homePath, "skills", name);
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(dir, "SKILL.md"),
+          `---\nname: ${name}\n${frontmatter}---\nReply ready.\n`,
+        );
+      }
+      const h = yield* makeClaudeHarness({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+        runtimePolicy: { cwd: homePath },
+        modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION,
+      });
+      for (const [prompt, held] of [
+        ["$plain", false],
+        ["$forked", false],
+        ["/guard", true],
+        ["Thanks", true],
+      ] as const) {
+        yield* h.startTurn(prompt);
+        yield* h.finishTurn();
+        // Claude keeps the hooks it loaded, whatever happens to the file afterwards.
+        if (held) yield* fs.remove(path.join(homePath, "skills"), { recursive: true, force: true });
+        assert.equal(yield* h.runtime.holdsSkillHooks!, held, prompt);
+      }
+      // Hooks are not work: they must not keep the thread from settling or detaching.
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("sends a leading path as literal text without disabling slash commands", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
