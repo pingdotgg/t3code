@@ -1299,10 +1299,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
     let replaying: Wake | undefined;
 
+    const hasRunningShell = (state: ThreadState) =>
+      [...shells.values()].some((shell) => shell.state === state && shell.running);
+
     const owesWork = (state: ThreadState) =>
       state.pendingScriptDiscovery !== undefined ||
       state.scriptJobs.size > 0 ||
-      [...shells.values()].some((shell) => shell.state === state && shell.running) ||
+      hasRunningShell(state) ||
       [...state.imageJobs.values()].some((job) => job.status === "running") ||
       state.wakes.length > 0 ||
       state.reports.size > 0 ||
@@ -6362,6 +6365,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Idle release must wait for background children and held wakes after parent settlement.
       hasPendingBackgroundWork: Effect.sync(() =>
         [...threads.values()].some((state) => owesWork(state) || state.leftovers.size > 0),
+      ),
+      // Shells launched on a T3-owned server die if T3 stops it; an external server outlives us.
+      hasProcessBoundBackgroundWork: Effect.sync(
+        () => !connection.external && [...threads.values()].some(hasRunningShell),
       ),
       hasPendingBackgroundWorkForThread: (providerThread) =>
         Effect.sync(() => {

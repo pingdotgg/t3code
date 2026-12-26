@@ -1051,6 +1051,47 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([false, true] as const)(
+    "[#66080] reports process-bound background work for a running shell only on a managed server (external=%s)",
+    (external) =>
+      Effect.gen(function* () {
+        const shellID = "sh_process_bound";
+        const gate = makeProviderReplayGate(["shell-exit"]);
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "echo retained", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID },
+            ),
+            ...shellOut("retained\n", 9),
+            execOk(),
+            ev("shell.exited", { id: shellID, exit: 0, status: "exited" }, "shell-exit"),
+            ...shellOut("", 9),
+          ],
+          { external, replayGate: gate },
+        );
+        assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.awaitTerminal();
+        const pt = thread.currentProviderThread();
+        assert.isTrue(yield* session.hasPendingBackgroundWork!);
+        assert.equal(yield* session.hasProcessBoundBackgroundWork!, !external);
+        const seen = new Set(harness.events());
+        gate.release("shell-exit");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
+        );
+        assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
+        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
+      }),
+  );
+
   it.effect("stops running turns on an external server when the session closes", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([...promptSeq(), ...interruptSeq()], {

@@ -946,6 +946,13 @@ export interface ProviderAdapterSessionRuntime {
    */
   readonly backgroundTasksEndWithProcess?: true;
   /**
+   * Whether the session currently holds background work that ends with its process, for a
+   * provider whose work is only sometimes process-bound (such as shells on a T3-owned server).
+   * Only the idle-pin cap reads this: releasing the session still keeps its task roster unless
+   * `backgroundTasksEndWithProcess` is also set.
+   */
+  readonly hasProcessBoundBackgroundWork?: Effect.Effect<boolean>;
+  /**
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
    * resume the conversation, and T3 sees the background work and dev servers it started.
