@@ -957,7 +957,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Response streaming"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("output token paragraph buffered wait turn legacy")],
+    searchTerms: [msg("Text generation"), msg("output token paragraph buffered wait turn legacy")],
   },
   {
     id: "hide-whitespace-changes",
@@ -1173,6 +1173,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Text generation"),
       msg(
         "tab complete autocomplete completion predict next prompt message claude codex ghost text",
       ),
@@ -1183,7 +1184,10 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread title instructions"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
+    searchTerms: [
+      msg("Text generation"),
+      msg("generated thread titles prompt custom style naming rename regenerate"),
+    ],
   },
   {
     id: "app-version",
