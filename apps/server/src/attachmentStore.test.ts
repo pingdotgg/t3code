@@ -9,7 +9,7 @@ import { extractedTextPath } from "./attachmentPaths.ts";
 import {
   chatAttachmentStableKey,
   createAttachmentId,
-  createDeterministicAttachmentId,
+  createDeterministicPendingAttachmentId,
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
@@ -18,29 +18,32 @@ import {
 
 describe("attachmentStore", () => {
   it("derives stable attachment ids for idempotent message retries", () => {
-    const first = createDeterministicAttachmentId("thread-1", "message-1:0");
-    const retry = createDeterministicAttachmentId("thread-1", "message-1:0");
-    const next = createDeterministicAttachmentId("thread-1", "message-1:1");
+    const first = createDeterministicPendingAttachmentId("thread-1", "message-1:0", ".png");
+    const retry = createDeterministicPendingAttachmentId("thread-1", "message-1:0", ".png");
+    const next = createDeterministicPendingAttachmentId("thread-1", "message-1:1", ".png");
 
     expect(first).toBe(retry);
     expect(next).not.toBe(first);
-    expect(first && parseThreadSegmentFromAttachmentId(first)).toBe("thread-1");
+    expect(parseThreadSegmentFromAttachmentId(first)).toBe("pending");
   });
 
   it("gives a queued edit's new image its own id instead of an earlier image's", () => {
     const imageA = new Uint8Array([1, 2, 3]);
     const imageB = new Uint8Array([4, 5, 6]);
-    const sent = createDeterministicAttachmentId(
+    const sent = createDeterministicPendingAttachmentId(
       "thread-1",
       chatAttachmentStableKey("message-1", 0, imageA),
+      ".png",
     );
-    const retried = createDeterministicAttachmentId(
+    const retried = createDeterministicPendingAttachmentId(
       "thread-1",
       chatAttachmentStableKey("message-1", 0, imageA),
+      ".png",
     );
-    const edited = createDeterministicAttachmentId(
+    const edited = createDeterministicPendingAttachmentId(
       "thread-1",
       chatAttachmentStableKey("message-1", 0, imageB),
+      ".png",
     );
 
     expect(retried).toBe(sent);

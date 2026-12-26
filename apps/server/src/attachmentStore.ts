@@ -32,7 +32,7 @@ const ATTACHMENT_ID_PATTERN = new RegExp(
 const THREAD_UUID_PATTERN = new RegExp(`^${ATTACHMENT_ID_UUID_PATTERN}$`);
 
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
-export const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
 
 export function toSafeThreadAttachmentSegment(threadId: string): string | null {
@@ -97,18 +97,21 @@ export function createAttachmentId(threadId: string, extension?: string): string
   return `${threadSegment}-${NodeCrypto.randomUUID()}${attachmentIdExtensionSuffix(extension)}`;
 }
 
-export function createDeterministicAttachmentId(
+/**
+ * The id `assets.persistChatAttachments` saves an inline image under. It is a pending upload, so
+ * an accepted message claims its own copy and an unused image expires with the other uploads.
+ */
+export function createDeterministicPendingAttachmentId(
   threadId: string,
   stableKey: string,
-): string | null {
-  const threadSegment = toSafeThreadAttachmentSegment(threadId);
-  if (!threadSegment) return null;
+  extension: string,
+): string {
   const hash = NodeCrypto.createHash("sha256")
     .update(JSON.stringify([threadId, stableKey]))
     .digest("hex")
     .slice(0, 32);
   const uuid = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20)}`;
-  return `${threadSegment}-${uuid}`;
+  return `${PENDING_ATTACHMENT_THREAD_SEGMENT}-${uuid}${attachmentIdExtensionSuffix(extension)}`;
 }
 
 /** Retries keep ids; changed bytes must get new ids because clients cache images by id. */

@@ -19,6 +19,11 @@ import * as Stream from "effect/Stream";
 
 import { docxFixture, docxParagraph } from "../../testkit/docxFixture.ts";
 import { extractedTextPath } from "../attachmentPaths.ts";
+import {
+  chatAttachmentStableKey,
+  createDeterministicPendingAttachmentId,
+  sweepStalePendingAttachments,
+} from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -233,6 +238,52 @@ describe("AttachmentUpload", () => {
 
       expect(yield* fileSystem.exists(pendingPath)).toBe(false);
       expect(yield* fileSystem.exists(claimedPath)).toBe(true);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps an accepted inline image when its saved original expires", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+      const bytes = new Uint8Array([1, 2, 3, 4]);
+      const save = Effect.fn("test.save")(function* (messageId: string) {
+        const id = createDeterministicPendingAttachmentId(
+          "thread-1",
+          chatAttachmentStableKey(messageId, 0, bytes),
+          ".png",
+        );
+        const saved = path.join(attachmentsDir, `${id}.png`);
+        yield* fileSystem.writeFile(saved, bytes);
+        return { id, saved };
+      });
+      const sent = yield* save("message-sent");
+      const abandoned = yield* save("message-abandoned");
+      // The server accepts a saved image in any thread and long after it was saved.
+      const claimed = yield* claimPendingAttachments({
+        threadId: "thread-2",
+        attachments: [
+          {
+            type: "image",
+            id: ChatAttachmentId.make(sent.id),
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: bytes.length,
+          },
+        ],
+      });
+      const [accepted] = claimed.claimedPaths;
+
+      const nowMs = Date.parse("2026-12-01T00:00:00.000Z");
+      const savedAt = nowMs / 1000 - 40 * 24 * 60 * 60;
+      for (const file of [sent.saved, abandoned.saved, accepted!]) {
+        yield* fileSystem.utimes(file, savedAt, savedAt);
+      }
+      expect(sweepStalePendingAttachments({ attachmentsDir, nowMs })).toEqual({ deleted: 2 });
+      expect(yield* fileSystem.exists(abandoned.saved)).toBe(false);
+      expect(yield* fileSystem.exists(sent.saved)).toBe(false);
+      expect(yield* fileSystem.readFile(accepted!)).toEqual(Buffer.from(bytes));
     }).pipe(Effect.provide(layerTest)),
   );
 

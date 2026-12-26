@@ -291,11 +291,10 @@ import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
   attachmentRelativePath,
   chatAttachmentStableKey,
-  createDeterministicAttachmentId,
+  createDeterministicPendingAttachmentId,
 } from "./attachmentStore.ts";
-import { parseBase64DataUrl } from "./imageMime.ts";
+import { inferImageExtension, parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
-import * as UnusedChatAttachments from "./assets/UnusedChatAttachments.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
@@ -1094,34 +1093,30 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
           message: `Attachment ${attachment.name} size does not match its payload.`,
         });
       }
-      const rawId = createDeterministicAttachmentId(
-        input.threadId,
-        chatAttachmentStableKey(input.messageId, index, bytes),
-      );
-      if (rawId === null) {
-        return yield* new PersistChatAttachmentsError({
-          message: "Could not allocate an attachment identifier.",
-        });
-      }
       const persisted = {
         type: "image" as const,
-        id: ChatAttachmentId.make(rawId),
+        id: ChatAttachmentId.make(
+          createDeterministicPendingAttachmentId(
+            input.threadId,
+            chatAttachmentStableKey(input.messageId, index, bytes),
+            inferImageExtension({ mimeType: attachment.mimeType, fileName: attachment.name }),
+          ),
+        ),
         name: attachment.name,
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
       };
-      const fileName = attachmentRelativePath(persisted)!;
-      // Failing here must not fail the save: the image is then kept as before.
-      yield* UnusedChatAttachments.trackSavedChatAttachment(fileName).pipe(Effect.ignore);
-      yield* fileSystem.writeFile(path.join(config.attachmentsDir, fileName), bytes).pipe(
-        Effect.mapError(
-          (cause) =>
-            new PersistChatAttachmentsError({
-              message: `Could not persist attachment ${attachment.name}.`,
-              cause,
-            }),
-        ),
-      );
+      yield* fileSystem
+        .writeFile(path.join(config.attachmentsDir, attachmentRelativePath(persisted)!), bytes)
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new PersistChatAttachmentsError({
+                message: `Could not persist attachment ${attachment.name}.`,
+                cause,
+              }),
+          ),
+        );
       return persisted;
     }),
     { concurrency: 2 },
