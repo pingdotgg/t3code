@@ -1202,10 +1202,11 @@ export const make = Effect.gen(function* () {
           Effect.catchTags({
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
-                yield* recoverFailedInstall(error.message);
+                const cause = describeUpdateErrorCause(error.cause);
+                yield* recoverFailedInstall(`${error.message} ${cause}`);
                 yield* logUpdaterError(error.message, {
                   errorTag: error._tag,
-                  cause: describeUpdateErrorCause(error.cause),
+                  cause,
                   channel: error.channel,
                   isSilent: error.isSilent,
                   isForceRunAfter: error.isForceRunAfter,
@@ -1478,10 +1479,11 @@ export const make = Effect.gen(function* () {
       cause,
     });
     if (Option.isSome(activeAction) && activeAction.value === "install") {
-      yield* recoverFailedInstall(error.message);
+      const reason = describeUpdateErrorCause(error.cause);
+      yield* recoverFailedInstall(`${error.message} ${reason}`);
       yield* logUpdaterError(error.message, {
         errorTag: error._tag,
-        cause: describeUpdateErrorCause(error.cause),
+        cause: reason,
         operation: error.operation,
       });
       return;
