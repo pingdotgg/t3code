@@ -56,6 +56,7 @@ export const settledThreadRecord = (
     ...thread,
     settledOverride: "settled",
     settledAt: alreadySettled ? thread.settledAt : (settledAt ?? now),
+    lastResultAt: null,
     // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
     limitRecovery: thread.limitRecovery
       ? { ...thread.limitRecovery, autoResume: false, snooze: false }
@@ -264,6 +265,7 @@ export const forkedThreadRecord = (input: {
     autoSettleDisabledAt: null,
     // A guest link belongs to the thread it was made for.
     guestShare: null,
+    lastResultAt: null,
     lastVisitedAt: null,
     // A fork is a new thread; it does not inherit how often the source was opened.
     opens: null,

@@ -55,10 +55,10 @@ catalog:
   "@effect/openapi-generator": 4.2.0
   "@effect/platform-bun": 4.2.0
   "@effect/platform-node": 4.2.0
-  "@effect/platform-node-shared": 4.2.0
+  "@effect/platform-node-shared": 4.2.2
   "@effect/sql-pg": 4.2.0
   "@effect/sql-sqlite-do": 4.2.0
-  "@effect/ui-devtools": 4.2.0
+  "@effect/ui-devtools": 4.2.2
   "@effect/vitest": 4.2.0
   "@electron-webauthn/macos": 1.3.1
   "@formatjs/intl-displaynames": 6.8.13
@@ -85,7 +85,7 @@ catalog:
   alchemy: 2.0.0-beta.88
   canvas-confetti: 1.9.4
   culori: ^4.0.2
-  effect: 4.2.0
+  effect: 4.2.2
   electron-webauthn: 1.3.1
   jose: 6.2.2
   jsonc-parser: 3.3.1
@@ -331,7 +331,7 @@ patchedDependencies:
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
   # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
   # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
-  "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
+  "@effect/platform-node-shared@4.2.2": patches/@effect__platform-node-shared@4.2.2.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
@@ -345,7 +345,7 @@ patchedDependencies:
   # The MCP Events extension (SEP-3415) on effect/ai, and on effect/ui/kit's toasts: `instant` add/close,
   # a free `data` field, swipe state in the parts, timers that resume with what they had left, and
   # `pauseWhenHidden: false` to pause on window blur only, as Base UI. Until Effect ships them.
-  effect@4.2.0: patches/effect@4.2.0.patch
+  effect@4.2.2: patches/effect@4.2.2.patch
   # A browser test's first tester socket can close before opening on a busy runner; the
   # reconnect then opens but the tester keeps waiting on the dead attempt and fails after 60s.
   # https://github.com/vitest-dev/vitest/issues/10166
@@ -373,6 +373,9 @@ patchedDependencies:
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
   # The SDK spawns the CLI itself. The hook reports that process, so an agent scope can hold and reap it.
   "@microsoft/copilot-sdk@2.0.16": patches/@microsoft__copilot-sdk@2.0.16.patch
+  # Small compressed messages skip libuv's thread pool, so slow file reads no longer hold up
+  # pings and other short RPC messages.
+  ws@8.22.0: patches/ws@8.22.0.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.
@@ -433,12 +436,12 @@ minimumReleaseAgeExclude:
   - "@effect/graphql-generator@4.2.0"
   - "@effect/openapi-generator@4.2.0"
   - "@effect/platform-bun@4.2.0"
-  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node-shared@4.2.2"
   - "@effect/platform-node@4.2.0"
   - "@effect/sql-pg@4.2.0"
   - "@effect/sql-sqlite-do@4.2.0"
   - "@effect/vitest@4.2.0"
-  - effect@4.2.0
+  - effect@4.2.2
   - "@voidzero-dev/vite-plus-core@8.4.0"
   - "@voidzero-dev/vite-plus-darwin-arm64@1.9.0"
   - "@voidzero-dev/vite-plus-darwin-x64@1.9.0"
