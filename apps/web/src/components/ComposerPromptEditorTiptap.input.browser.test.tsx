@@ -1169,6 +1169,7 @@ it.each([
 
 it.each([
   ["* a\n* [x] b", "- a\n* [x] b"],
+  ["* [x] b\n* c", "* [x] b\n- c"],
   ["* a\n* - -", "- a\n* - -"],
 ])("keeps pasted marker when normalizing %j would change item type", async (pasted, items) => {
   await using screen = await mountEditor("- test\n- \n- test");
@@ -1188,6 +1189,7 @@ it.each([
   const serialized = serializeEditorDoc(editor.state.doc).value;
   expect(serialized).toBe(`- test\n${items}\n- test`);
   const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
+  expect(editor.state.doc.toString()).toBe(rebuilt.toString());
   const types: string[] = [];
   rebuilt.descendants((node) => {
     if (node.isBlock && node.type.name !== "paragraph") types.push(node.type.name);

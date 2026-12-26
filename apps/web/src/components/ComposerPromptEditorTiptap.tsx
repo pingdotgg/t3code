@@ -1723,12 +1723,15 @@ function ComposerPromptEditorTiptapInner(
                 // Open edges join the first item to the caret's item and the last to the rest of it.
                 const $at = tr.selection.$from;
                 const listPos = $at.before(-2);
+                const itemIndex = $at.index(-2);
                 const list = tr.doc.type.schema.nodeFromJSON(pastedList);
                 tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
                 if (list.type.name === "orderedList") {
                   // Number pasted items too: a wider marker (`10.`) moves their nested items.
                   const marker = String($at.node(-1).attrs.marker);
-                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
+                  renumberFollowingItems(tr, listPos, itemIndex, marker);
+                } else if (list.type.name === "bulletList") {
+                  splitBulletListByMarker(tr, listPos, itemIndex, list.firstChild?.attrs.marker);
                 }
                 return true;
               }
@@ -2958,6 +2961,54 @@ function keepsBulletItemType(
     ],
   });
   return buildTiptapContent(serializeEditorDoc(probe).value, () => null)[0]?.type === "bulletList";
+}
+
+/** Split a bulletList when a retained source marker keeps an item from re-parsing as a task or rule. */
+function splitBulletListByMarker(
+  tr: Transaction,
+  listPos: number,
+  headIndex: number,
+  headMarker: unknown,
+): void {
+  let listNode = tr.doc.nodeAt(listPos);
+  if (listNode?.type.name !== "bulletList") return;
+  if (typeof headMarker === "string" && headIndex < listNode.childCount) {
+    let headPos = listPos + 1;
+    for (let i = 0; i < headIndex; i += 1) headPos += listNode.child(i).nodeSize;
+    const headItem = listNode.child(headIndex);
+    if (headItem.attrs.marker !== headMarker) {
+      tr.setNodeMarkup(headPos, undefined, { ...headItem.attrs, marker: headMarker });
+      listNode = tr.doc.nodeAt(listPos);
+      if (!listNode) return;
+    }
+  }
+  const runs: ProseMirrorNode[][] = [];
+  listNode.forEach((child) => {
+    const last = runs.at(-1);
+    if (last && last[0]!.attrs.marker === child.attrs.marker) last.push(child);
+    else runs.push([child]);
+  });
+  if (runs.length <= 1) return;
+  const targetOffset = tr.selection.from - listPos;
+  let origOffset = 1;
+  let newOffset = 1;
+  let mappedFrom = tr.selection.from;
+  for (const [runIndex, run] of runs.entries()) {
+    if (runIndex > 0) newOffset += 2;
+    for (const child of run) {
+      if (targetOffset >= origOffset && targetOffset <= origOffset + child.nodeSize) {
+        mappedFrom = listPos + newOffset + (targetOffset - origOffset);
+      }
+      origOffset += child.nodeSize;
+      newOffset += child.nodeSize;
+    }
+  }
+  tr.replaceWith(
+    listPos,
+    listPos + listNode.nodeSize,
+    runs.map((items) => listNode.copy(Fragment.from(items))),
+  );
+  tr.setSelection(TextSelection.create(tr.doc, mappedFrom));
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
