@@ -7,6 +7,7 @@
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./access-matrix": "./src/accessMatrix.ts",
     "./access-settings": "./src/accessSettings.ts",
+    "./skipped-threads": "./src/skippedThreads.ts",
     "./scoped-switch": "./src/scopedSwitch.ts",
     "./machine-symbols": "./src/machineSymbols.ts",
     "./scoped-choice": "./src/scopedChoice.ts",

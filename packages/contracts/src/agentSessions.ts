@@ -72,9 +72,23 @@ export class AgentSessionImportProjectChangedError extends Schema.TaggedError<Ag
   }
 }
 
+/** Skipped sessions per reason. Clients drop reasons they do not know, so the sum can be below `skippedCount`. */
+export const AgentSessionSkipCounts = Schema.Struct({
+  limit: Schema.optionalKey(NonNegativeInt),
+  unreadable: Schema.optionalKey(NonNegativeInt),
+  "outside-project": Schema.optionalKey(NonNegativeInt),
+  "nothing-to-import": Schema.optionalKey(NonNegativeInt),
+  "thread-diverged": Schema.optionalKey(NonNegativeInt),
+  "thread-deleting": Schema.optionalKey(NonNegativeInt),
+  failed: Schema.optionalKey(NonNegativeInt),
+});
+export type AgentSessionSkipCounts = typeof AgentSessionSkipCounts.Type;
+
 export const AgentSessionImportResult = Schema.Struct({
   importedCount: NonNegativeInt,
   skippedCount: NonNegativeInt,
+  // Absent when nothing was skipped, and from servers that only send the total.
+  skippedByReason: Schema.optionalKey(AgentSessionSkipCounts),
 });
 export type AgentSessionImportResult = typeof AgentSessionImportResult.Type;
 

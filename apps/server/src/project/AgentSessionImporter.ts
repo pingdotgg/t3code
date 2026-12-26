@@ -5,6 +5,7 @@ import {
   AgentSessionSource,
   type AgentSessionImportInput,
   type AgentSessionImportResult,
+  type AgentSessionSkipCounts,
 } from "@t3tools/contracts/agentSessions";
 import { EventId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_MODEL, DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
@@ -48,9 +49,7 @@ const CLAUDE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type ImportOutcome = "imported" | "existing" | "thread-diverged" | "thread-deleting" | "failed";
-type ImportSkipReason =
-  | AgentSessionScanner.AgentSessionSkipReason
-  | Exclude<ImportOutcome, "imported" | "existing">;
+type ImportSkipReason = keyof AgentSessionSkipCounts;
 
 class AgentSessionUnresumableSessionError extends Schema.TaggedError<AgentSessionUnresumableSessionError>()(
   "AgentSessionUnresumableSessionError",
@@ -238,10 +237,10 @@ const make = Effect.gen(function* () {
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
-    const skipped = new Map<ImportSkipReason, number>();
+    const skippedByReason: { [Reason in ImportSkipReason]?: number } = {};
     const skip = (reason: ImportSkipReason) => {
       skippedCount += 1;
-      skipped.set(reason, (skipped.get(reason) ?? 0) + 1);
+      skippedByReason[reason] = (skippedByReason[reason] ?? 0) + 1;
     };
 
     yield* Stream.runForEach(outcomes, (outcome) =>
@@ -537,8 +536,9 @@ const make = Effect.gen(function* () {
     if (skippedCount > 0) {
       yield* Effect.logWarning("Skipped agent sessions during import", {
         projectId: input.projectId,
-        skipped: Object.fromEntries(skipped),
+        skipped: skippedByReason,
       });
+      return { importedCount, skippedCount, skippedByReason } satisfies AgentSessionImportResult;
     }
 
     return { importedCount, skippedCount } satisfies AgentSessionImportResult;

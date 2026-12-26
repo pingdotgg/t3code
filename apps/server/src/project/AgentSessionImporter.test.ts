@@ -525,7 +525,11 @@ it.effect(
       const threadId = importId(source);
       const importer = yield* makeImporter([source]);
       yield* sql`CREATE TEMP TRIGGER fail_import BEFORE INSERT ON orchestration_events WHEN NEW.event_type = 'message.updated' BEGIN SELECT RAISE(ABORT, 'test publication failure'); END`;
-      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 1 });
+      expect(yield* importer.run).toEqual({
+        importedCount: 0,
+        skippedCount: 1,
+        skippedByReason: { failed: 1 },
+      });
       expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual([]);
       expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
       expect(yield* runtimes.list()).toEqual([]);
@@ -533,7 +537,11 @@ it.effect(
       yield* sql`DROP TRIGGER fail_import`;
 
       yield* sql`CREATE TEMP TRIGGER fail_runtime BEFORE INSERT ON provider_session_runtime BEGIN SELECT RAISE(ABORT, 'test runtime failure'); END`;
-      expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 1 });
+      expect(yield* importer.run).toEqual({
+        importedCount: 0,
+        skippedCount: 1,
+        skippedByReason: { failed: 1 },
+      });
       const committed = yield* events.read({ threadId }).pipe(Stream.runCollect);
       expect(committed).toHaveLength(6);
       expect(importer.published).toHaveLength(6);
@@ -580,9 +588,15 @@ it.effect("counts only new threads when re-importing cached and recovered transc
       { _tag: "Duplicate", source: duplicate },
       fresh,
       { _tag: "Skipped", reason: "limit" },
+      { _tag: "Skipped", reason: "unreadable" },
+      { _tag: "Skipped", reason: "limit" },
     ]);
 
-    expect(yield* repeated.run).toEqual({ importedCount: 1, skippedCount: 1 });
+    expect(yield* repeated.run).toEqual({
+      importedCount: 1,
+      skippedCount: 3,
+      skippedByReason: { limit: 2, unreadable: 1 },
+    });
     expect(yield* events.read({ threadId: importId(recovered) }).pipe(Stream.runCollect)).toEqual(
       before,
     );
@@ -767,7 +781,10 @@ it.effect("re-import leaves an import thread that has runs at its stored message
       { role: "assistant", text: "Native continuation", createdAt: timestamp },
     );
 
-    expect(yield* (yield* makeImporter([continued])).run).toMatchObject({ skippedCount: 1 });
+    expect(yield* (yield* makeImporter([continued])).run).toMatchObject({
+      skippedCount: 1,
+      skippedByReason: { "thread-diverged": 1 },
+    });
     expect(
       (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
         (message) => message.text,

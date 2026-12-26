@@ -259,6 +259,46 @@
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i zachowane w prywatności",
   "383ec0d25615ca90": ["Użyj odwołania 1Password, na przykład ", ["example"], "."],
+  "395b62044afba83d": [["count", "plural", { "few": [["count"], " wątki pominięto z powodu limitu importu."], "many": [["count"], " wątków pominięto z powodu limitu importu."], "one": [["count"], " wątek pominięto z powodu limitu importu."], "other": [["count"], " wątku pominięto z powodu limitu importu."] }]],
+  "57f822610f4712ca": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Nie udało się odczytać ", ["count"], " wątków. Spróbuj zaimportować je ponownie."],
+        "many": ["Nie udało się odczytać ", ["count"], " wątków. Spróbuj zaimportować je ponownie."],
+        "one": ["Nie udało się odczytać ", ["count"], " wątku. Spróbuj zaimportować go ponownie."],
+        "other": ["Nie udało się odczytać ", ["count"], " wątków. Spróbuj zaimportować je ponownie."]
+      }
+    ]
+  ],
+  "3513452df853e325": [["count", "plural", { "few": [["count"], " wątki należą do innego folderu projektu."], "many": [["count"], " wątków należy do innego folderu projektu."], "one": [["count"], " wątek należy do innego folderu projektu."], "other": [["count"], " wątku należy do innego folderu projektu."] }]],
+  "c57c0116de5932d3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątki nie zawierają rozmowy, którą można zaimportować."],
+        "many": [["count"], " wątków nie zawiera rozmowy, którą można zaimportować."],
+        "one": [["count"], " wątek nie zawiera rozmowy, którą można zaimportować."],
+        "other": [["count"], " wątku nie zawiera rozmowy, którą można zaimportować."]
+      }
+    ]
+  ],
+  "96bbe60594038bd9": [
+    [
+      "count",
+      "plural",
+      { "few": [["count"], " wątki są już w T3 Code z innymi wiadomościami."], "many": [["count"], " wątków jest już w T3 Code z innymi wiadomościami."], "one": [["count"], " wątek jest już w T3 Code z innymi wiadomościami."], "other": [["count"], " wątku jest już w T3 Code z innymi wiadomościami."] }
+    ]
+  ],
+  "55a1487c88ad2b5c": [
+    [
+      "count",
+      "plural",
+      { "few": [["count"], " wątki są nadal usuwane. Spróbuj ponownie później."], "many": [["count"], " wątków jest nadal usuwanych. Spróbuj ponownie później."], "one": [["count"], " wątek jest nadal usuwany. Spróbuj ponownie później."], "other": [["count"], " wątku jest nadal usuwane. Spróbuj ponownie później."] }
+    ]
+  ],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
