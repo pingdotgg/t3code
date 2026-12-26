@@ -438,6 +438,8 @@ export interface SupportedProject {
   readonly credentialScope: string;
 }
 
+type UnscopedSupportedProject = Omit<SupportedProject, "credentialScope">;
+
 interface IndexedProjectRepo {
   readonly key: string;
   readonly host: string;
@@ -445,10 +447,10 @@ interface IndexedProjectRepo {
   readonly canonicalKey: string | null;
 }
 
-interface WorkspaceProjects {
+interface UnscopedWorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
-  readonly supported: ReadonlyArray<SupportedProject>;
+  readonly supported: ReadonlyArray<UnscopedSupportedProject>;
   readonly unimplemented: ReadonlyMap<
     string,
     { readonly kind: SourceControlProviderKind; readonly projectCount: number }
@@ -459,10 +461,15 @@ interface WorkspaceProjects {
   readonly reposByProjectId: ReadonlyMap<ProjectId, ReadonlyArray<IndexedProjectRepo>>;
 }
 
+interface WorkspaceProjects extends Omit<UnscopedWorkspaceProjects, "supported"> {
+  readonly supported: ReadonlyArray<SupportedProject>;
+}
+
 // Inherited by fibers forked inside the scope, so it is closed, not just dropped, when the scope ends.
 const sharedProjectReads = Context.Reference<{
   open: boolean;
-  readonly reads: Map<string, Effect.Effect<WorkspaceProjects, PullRequestError>>;
+  readonly reads: Map<string, Effect.Effect<UnscopedWorkspaceProjects, PullRequestError>>;
+  readonly scopes: Map<string, Effect.Effect<string>>;
 } | null>("t3/PullRequestService/sharedProjectReads", { defaultValue: () => null });
 
 interface RepositoryBatch {
@@ -1123,9 +1130,9 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((resolved) => new Map(resolved)));
   });
 
-  const listWorkspaceProjects = (
+  const listUnscopedWorkspaceProjects = (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
-  ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
+  ): Effect.Effect<UnscopedWorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter);
       const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
@@ -1142,15 +1149,27 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const listWorkspaceProjects = (
+    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+  ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
+    listUnscopedWorkspaceProjects(filter).pipe(
+      Effect.flatMap((workspace) =>
+        Effect.forEach(workspace.supported, withCredentialScope, {
+          concurrency: REPOSITORY_CONCURRENCY,
+        }).pipe(Effect.map((supported): WorkspaceProjects => ({ ...workspace, supported }))),
+      ),
+    );
+
   const withSharedProjectReads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.suspend(() => {
-      const shared = { open: true, reads: new Map() };
+      const shared = { open: true, reads: new Map(), scopes: new Map() };
       return effect.pipe(
         Effect.provideService(sharedProjectReads, shared),
         Effect.ensuring(
           Effect.sync(() => {
             shared.open = false;
             shared.reads.clear();
+            shared.scopes.clear();
           }),
         ),
       );
@@ -1223,16 +1242,33 @@ const make = Effect.gen(function* () {
   });
 
   const withCredentialScope = (
-    project: Omit<SupportedProject, "credentialScope">,
-  ): Effect.Effect<SupportedProject> =>
-    (
-      project.api.credentialScope?.({ host: project.host, repository: project.repository }) ??
-      Effect.succeed("")
-    ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
+    project: UnscopedSupportedProject,
+  ): Effect.Effect<SupportedProject> => {
+    const lookup = project.api.credentialScope;
+    if (lookup === undefined) return Effect.succeed({ ...project, credentialScope: "" });
+    const readScope = () => lookup({ host: project.host, repository: project.repository });
+    const scope = Effect.flatMap(sharedProjectReads, (shared) => {
+      if (shared === null || !shared.open) return readScope();
+      const key = JSON.stringify([project.kind, project.host, project.repository.toLowerCase()]);
+      const existing = shared.scopes.get(key);
+      if (existing !== undefined) return existing;
+      return Effect.cached(
+        readScope().pipe(Effect.tapCause(() => Effect.sync(() => shared.scopes.delete(key)))),
+      ).pipe(
+        Effect.flatMap((cached) => {
+          const winner = shared.scopes.get(key);
+          if (winner !== undefined) return winner;
+          shared.scopes.set(key, cached);
+          return cached;
+        }),
+      );
+    });
+    return scope.pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
+  };
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
-  ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
+  ): Effect.fn.Return<UnscopedWorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
     const rawShells = yield* (
@@ -1423,9 +1459,7 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
-      supported: yield* Effect.forEach(supported, withCredentialScope, {
-        concurrency: REPOSITORY_CONCURRENCY,
-      }),
+      supported,
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
@@ -1435,9 +1469,11 @@ const make = Effect.gen(function* () {
   });
 
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
-    listWorkspaceProjects({ projectId: ref.projectId }).pipe(
-      Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
+  const requireUnscopedProject = (
+    ref: PullRequestRef,
+  ): Effect.Effect<UnscopedSupportedProject, PullRequestError> =>
+    listUnscopedWorkspaceProjects({ projectId: ref.projectId }).pipe(
+      Effect.flatMap(({ supported }): Effect.Effect<UnscopedSupportedProject, PullRequestError> => {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
@@ -1463,7 +1499,7 @@ const make = Effect.gen(function* () {
         // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)
         // can differ from the browser URL's host. Compare the complete repository identity
         // before narrowing those checkouts by host.
-        return listWorkspaceProjects(
+        return listUnscopedWorkspaceProjects(
           sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
         ).pipe(
           Effect.flatMap(({ supported }) => {
@@ -1495,7 +1531,7 @@ const make = Effect.gen(function* () {
                     ),
                   );
                   if (Option.isSome(selected)) {
-                    return yield* withCredentialScope({
+                    return {
                       cursorKey: listCursorKey(host, repository),
                       project: selected.value,
                       api: withRateLimitBackoff(api, host, rateLimits),
@@ -1506,7 +1542,7 @@ const make = Effect.gen(function* () {
                         `https://${host}/${repository}`,
                       ),
                       repositoryKey: null,
-                    });
+                    };
                   }
                 }
                 const owner =
@@ -1527,48 +1563,59 @@ const make = Effect.gen(function* () {
                 return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
               });
             }
-            return route.repositoryKey !== null ||
-              route.repository.toLowerCase() === repository.toLowerCase()
-              ? Effect.succeed(route)
-              : withCredentialScope({
-                  ...route,
-                  repository,
-                  remote: sourceControlDefinitions.repositoryKeyFromRemote(
-                    `https://${host}/${repository}`,
-                  ),
-                });
+            return Effect.succeed(
+              route.repositoryKey !== null ||
+                route.repository.toLowerCase() === repository.toLowerCase()
+                ? route
+                : {
+                    ...route,
+                    repository,
+                    remote: sourceControlDefinitions.repositoryKeyFromRemote(
+                      `https://${host}/${repository}`,
+                    ),
+                  },
+            );
           }),
         );
       }),
     );
 
-  const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
+  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+    requireUnscopedProject(ref).pipe(Effect.flatMap(withCredentialScope));
+
+  const toCanonicalRef = <I extends PullRequestRef>(
+    input: I,
+    project: UnscopedSupportedProject,
+  ) => ({
+    ...input,
+    projectId: project.project.id,
+    host: project.host,
+    repository: project.repository,
+  });
+
+  const resolveCanonicalRef = Effect.fn("PullRequestService.resolveCanonicalRef")(function* <
     I extends PullRequestRef,
   >(input: I) {
     const project = yield* requireProject(input);
-    return {
-      project,
-      ref: {
-        ...input,
-        projectId: project.project.id,
-        host: project.host,
-        repository: project.repository,
-      },
-    };
+    return { project, ref: toCanonicalRef(input, project) };
   });
 
-  const canonicalRef = <I extends PullRequestRef>(input: I) =>
-    resolveCanonicalRef(input).pipe(Effect.map(({ ref }) => ref));
+  const canonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
+    I extends PullRequestRef,
+  >(input: I) {
+    const project = yield* requireUnscopedProject(input);
+    return toCanonicalRef(input, project);
+  });
 
   // A failed read keeps the tools: their calls report the failure.
   const servesProject: PullRequestService["Service"]["servesProject"] = (projectId) =>
-    listWorkspaceProjects({ projectId }).pipe(
+    listUnscopedWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ supported }) => supported.length > 0),
       Effect.orElseSucceed(() => true),
     );
 
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
-    listWorkspaceProjects({ projectId }).pipe(
+    listUnscopedWorkspaceProjects({ projectId }).pipe(
       Effect.map(({ projects, supported }) => {
         const root = projects.find((project) => project.id === projectId);
         // One of several tracked repositories is no default for a pull request named by number.
@@ -2304,7 +2351,7 @@ const make = Effect.gen(function* () {
     "PullRequestService.routingIdentity",
   )(function* (input) {
     const host = input.host.toLowerCase();
-    const { supported } = yield* listWorkspaceProjects({ host });
+    const { supported } = yield* listUnscopedWorkspaceProjects({ host });
     const project = supported.find((candidate) => candidate.api.getRoutingIdentity !== undefined);
     const api = project === undefined ? null : yield* registry.get(project.api.kind);
     if (project === undefined || api?.getRoutingIdentity === undefined) {
@@ -3494,14 +3541,14 @@ const make = Effect.gen(function* () {
     const supported = (yield* Effect.forEach(
       new Set(input.refs.map((ref) => ref.projectId)),
       (projectId) =>
-        listWorkspaceProjects({ projectId }).pipe(Effect.map((read) => read.supported)),
+        listUnscopedWorkspaceProjects({ projectId }).pipe(Effect.map((read) => read.supported)),
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
     // A multi-repository project supports several repositories under one id, and can track a
     // same-named repository on more than one host; a ref without a host comes from an older client.
     const wanted = new Map<
       string,
-      { readonly project: SupportedProject; readonly number: number }
+      { readonly project: UnscopedSupportedProject; readonly number: number }
     >();
     for (const ref of input.refs) {
       const repository = ref.repository.trim().toLowerCase();
@@ -3518,12 +3565,21 @@ const make = Effect.gen(function* () {
         number: ref.number,
       });
     }
+    const scopedProjects = new Map<UnscopedSupportedProject, SupportedProject>(
+      yield* Effect.forEach(
+        [...new Set([...wanted.values()].map((entry) => entry.project))],
+        (project) =>
+          withCredentialScope(project).pipe(Effect.map((scoped) => [project, scoped] as const)),
+        { concurrency: REPOSITORY_CONCURRENCY },
+      ),
+    );
     const byAccount = new Map<string, Array<{ project: SupportedProject; number: number }>>();
     for (const entry of wanted.values()) {
-      const key = credentialKey(entry.project.host, entry.project.credentialScope);
+      const project = scopedProjects.get(entry.project)!;
+      const key = credentialKey(project.host, project.credentialScope);
       const held = byAccount.get(key);
-      if (held === undefined) byAccount.set(key, [entry]);
-      else held.push(entry);
+      if (held === undefined) byAccount.set(key, [{ project, number: entry.number }]);
+      else held.push({ project, number: entry.number });
     }
     const stats = yield* Effect.forEach(
       [...byAccount.values()],
@@ -4973,7 +5029,7 @@ const make = Effect.gen(function* () {
       if (options?.knownRepository !== undefined) {
         recordIndexedRepository(options.knownRepository);
       } else {
-        const single = yield* listWorkspaceProjects({ projectId }).pipe(
+        const single = yield* listUnscopedWorkspaceProjects({ projectId }).pipe(
           Effect.orElseSucceed(() => null),
         );
         for (const repo of single?.reposByProjectId.get(projectId) ?? []) {
