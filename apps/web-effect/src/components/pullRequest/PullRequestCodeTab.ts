@@ -45,6 +45,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import {
   type DiffThreadAnnotation,
   RenderAnnotatedReviewDiff,
+  estimateHeight,
   RenderSlottedReviewDiff,
   DiffsContainer,
   diffAnnotationSlot,
@@ -1697,6 +1698,8 @@ export const PullRequestCodeTab = Html.component({
       const conversation = h.props.conversation;
       // apps/web's component-managed annotations: each line's conversations are ordinary cards,
       // projected into the slot Pierre leaves under the line.
+      const diffOf = (file: PullRequestFile) =>
+        ignoreWhitespace ? hideWhitespaceChanges(file.patch) : file.patch;
       const SlottedDiff = (
         file: PullRequestFile,
         state: NonNullable<PullRequestCodeTabProps["conversation"]>,
@@ -1714,13 +1717,15 @@ export const PullRequestCodeTab = Html.component({
             }),
           ).values(),
         ];
+        const diffStr = diffOf(file);
         return DiffsContainer(h)
           .key(`diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`)
           .class("block")
+          .style({ minHeight: `${estimateHeight(diffStr)}px` })
           .onMount(
             RenderSlottedReviewDiff({
               fileName: file.path,
-              diffStr: ignoreWhitespace ? hideWhitespaceChanges(file.patch) : file.patch,
+              diffStr,
               theme: h.props.theme,
               diffStyle: layout === "split" ? "split" : "unified",
               wrap,
@@ -1993,6 +1998,7 @@ export const PullRequestCodeTab = Html.component({
         const isViewed = viewed.has(file.path);
         const draft = model.draft?.path === file.path ? model.draft : null;
         const shownPath = file.previousPath ? `${file.previousPath} → ${file.path}` : file.path;
+        const diffStr = diffOf(file);
         return h.section.attr("aria-label", file.path).children(
           h.div
             .attr("data-diffs-header", "")
@@ -2068,12 +2074,13 @@ export const PullRequestCodeTab = Html.component({
                         .key(
                           `diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`,
                         )
+                        // From the first layout: the list measures a file before its mount runs,
+                        // and a header-only file would pull the window back up after a jump.
+                        .style({ minHeight: `${estimateHeight(diffStr)}px` })
                         .onMount(
                           RenderAnnotatedReviewDiff({
                             fileName: file.path,
-                            diffStr: ignoreWhitespace
-                              ? hideWhitespaceChanges(file.patch)
-                              : file.patch,
+                            diffStr,
                             theme: h.props.theme,
                             diffStyle: layout === "split" ? "split" : "unified",
                             wrap,

@@ -526,7 +526,7 @@ export const toLineRange = (range: {
 });
 
 /** Estimated height so unrendered diffs keep the scrollbar stable. */
-const estimateHeight = (text: string) => {
+export const estimateHeight = (text: string) => {
   let lines = 1;
   for (let index = 0; index < text.length; index += 1) {
     if (text.charCodeAt(index) === 10) lines += 1;
