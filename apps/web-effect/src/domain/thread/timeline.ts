@@ -753,6 +753,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
       Schema.Struct({
         key: Schema.String,
         label: Schema.String,
+        /** Read from the agent's own words: "(optional)" would count towards the interface language. */
+        labelDirection: Schema.optional(Schema.Literals(["ltr", "rtl"])),
         placeholder: Schema.String,
         secret: Schema.Boolean,
       }),

@@ -277,3 +277,34 @@ it.effect("a secret request answers with a reference to the user's 1Password vau
     ),
   ),
 );
+
+it.effect("a secret request in Hebrew reads right to left, its fields too (#64851)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play
+      .expect(Locator.and(Locator.tag("p"), Locator.text("כניסה למאגר")))
+      .toHaveAttribute("dir", "rtl");
+    yield* play
+      .expect(Locator.and(Locator.tag("p"), Locator.text("כדי למשוך את התמונה.")))
+      .toHaveAttribute("dir", "rtl");
+    yield* play
+      .expect(Locator.and(Locator.tag("label"), Locator.text("סיסמה", { exact: false })))
+      .toHaveAttribute("dir", "rtl");
+  }).pipe(
+    Effect.provide(
+      appWith([
+        Turns.item(4, {
+          id: "secret-hebrew",
+          type: "secret_request",
+          label: "כניסה למאגר",
+          reason: "כדי למשוך את התמונה.",
+          fields: [
+            { name: "user", label: "משתמש", secret: false },
+            { name: "pass", label: "סיסמה", secret: true },
+          ],
+          secretStatus: "pending",
+        }),
+      ]),
+    ),
+  ),
+);
