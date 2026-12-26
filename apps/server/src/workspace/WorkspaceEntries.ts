@@ -23,6 +23,7 @@ import type {
   ProjectSearchEntriesInput,
   ProjectSearchEntriesResult,
 } from "@t3tools/contracts/project";
+import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
@@ -376,7 +377,7 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
+  const searchLiteralPath: WorkspaceEntries["Service"]["search"] = Effect.fnUntraced(
     function* (input) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
@@ -398,6 +399,18 @@ export const make = Effect.gen(function* () {
         entries: entries.slice(0, input.limit),
         truncated: result.truncated || entries.length > input.limit,
       };
+    },
+  );
+
+  const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
+    function* (input) {
+      const result = yield* searchLiteralPath(input);
+      if (result.entries.length > 0 || input.kind === "directory") return result;
+      // fff understands file:line:column, but links and nested worktrees are matched separately.
+      // Try the literal name first because a colon can be part of a filename.
+      const position = splitFilePathPosition(input.query.trim());
+      if (!position.line || !position.path) return result;
+      return yield* searchLiteralPath({ ...input, query: position.path });
     },
   );
 
