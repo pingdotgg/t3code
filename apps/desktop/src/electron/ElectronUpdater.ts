@@ -52,6 +52,11 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
+// Set while pkexec runs. It keeps the user's uid until the password is accepted and then runs dpkg
+// as root in the same process, so a signal can stop the prompt but never dpkg.
+let stopPkexecPrompt: (() => boolean) | undefined;
+let installCancelled = false;
+
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
@@ -70,11 +75,23 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
   return new Promise<void>((resolve, reject) => {
-    const child = NodeChildProcess.spawn(cmd, args, {
+    const child = NodeChildProcess.spawn(`exec ${cmd}`, args, {
       env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
       shell: true,
       stdio: ["ignore", "ignore", "pipe"],
     });
+    if (cmd === "pkexec") {
+      stopPkexecPrompt = () => {
+        try {
+          return process.kill(child.pid!, "SIGTERM");
+        } catch {
+          return false;
+        }
+      };
+      child.once("exit", () => {
+        stopPkexecPrompt = undefined;
+      });
+    }
     let stderr = "";
     child.stderr?.on("data", (chunk) => {
       stderr += String(chunk);
@@ -114,7 +131,7 @@ const installDebInBackground = async (
   updater.quitAndInstallCalled = true;
   try {
     await runWithSudoInBackground(updater, install!).catch((error) => {
-      if (install![0] !== "dpkg") throw error;
+      if (install![0] !== "dpkg" || installCancelled) throw error;
       updater._logger.warn(String(error instanceof Error ? error.message : error));
       updater._logger.warn(
         "dpkg installation failed, trying to fix broken dependencies with apt-get",
@@ -123,6 +140,7 @@ const installDebInBackground = async (
     });
   } finally {
     updater.quitAndInstallCalled = false;
+    installCancelled = false;
   }
   // The package is installed; let electron-updater's own quitAndInstall relaunch and quit.
   updater.doInstall = function ({ isForceRunAfter }) {
@@ -193,6 +211,8 @@ export class ElectronUpdater extends Context.Service<
     ) => Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
+    /** Stops a .deb install still waiting for the password. False once dpkg may be running. */
+    readonly cancelInstall: Effect.Effect<boolean>;
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
@@ -354,6 +374,10 @@ export const make = ElectronUpdater.of({
     });
   }),
   prepareInstall: prepareInstall(),
+  cancelInstall: Effect.sync(() => {
+    if (stopPkexecPrompt?.()) installCancelled = true;
+    return installCancelled;
+  }),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({
     isSilent,
     isForceRunAfter,
