@@ -144,6 +144,7 @@ import {
   parseGoalCommand,
   OrchestrationV2ProviderGoal,
   isDelegatedAppThread,
+  ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderFailure,
@@ -489,6 +490,7 @@ const CLAUDE_BOOT_TIMEOUT = "5 minutes";
 // Claude can consume a subagent result before the launching turn ends, leaving
 // its notification with no native wake turn to answer the continuation.
 const CLAUDE_WAKE_TURN_START_DEADLINE = "2 minutes";
+const CLAUDE_POOL_UNAVAILABLE_HOLD_MS = 60_000;
 // Claude Code flushes transcript writes every 100 ms, so a workflow member's
 // reply can land after the progress frame that settles it. Its transcript
 // stays the source of its answer this long after it settles.
@@ -3080,6 +3082,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onPromptSubmit?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -3260,7 +3263,10 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.onStop !== undefined ||
+    input.onPromptSubmit !== undefined
       ? {
           hooks: {
             ...(deviceInstructions || browserInstructions
@@ -3282,6 +3288,17 @@ export function makeClaudeQueryOptions(input: {
                 }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onPromptSubmit === undefined
+              ? {}
+              : {
+                  UserPromptSubmit: [
+                    {
+                      hooks: [input.onPromptSubmit],
+                      // In seconds, and longer than the hold: Claude goes ahead when a hook times out.
+                      timeout: (2 * CLAUDE_POOL_UNAVAILABLE_HOLD_MS) / 1_000,
+                    },
+                  ],
+                }),
           },
         }
       : {}),
@@ -6035,6 +6052,25 @@ const isClaudeBlockedAssistantRateLimit = Schema.is(
   }),
 );
 
+const isClaudeApiError503 = Schema.is(Schema.Struct({ api_error_status: Schema.Literal(503) }));
+
+/**
+ * CLIProxyAPI's answer when every pooled account is unavailable. When the last account was refused
+ * for its key, Claude Code replaces that text with its own sign-in message; Anthropic itself refuses
+ * a key with 401 or 403, so a 503 labelled that way is still the gateway's.
+ */
+function isClaudePoolUnavailable(message: SDKAssistantMessage): boolean {
+  return (
+    isClaudeApiError503(message) &&
+    (message.error === "authentication_failed" ||
+      message.message.content.some(
+        (block) =>
+          block.type === "text" &&
+          block.text.startsWith("API Error: 503 auth_unavailable: no auth available"),
+      ))
+  );
+}
+
 function claudeUsageLimitResetAt(resetsAt: unknown): string | null {
   const resetMs = typeof resetsAt === "number" ? resetsAt * 1000 : NaN;
   return Number.isFinite(resetMs) && resetMs > 0 && resetMs < 8.64e15
@@ -6450,6 +6486,7 @@ interface ActiveClaudeTurnContext {
   readonly ignoredTaskIds: Set<string>;
   readonly announcedUsageLimits: Set<string>;
   authenticationFailureMessage: string | undefined;
+  poolUnavailable: boolean;
   readonly rejectedRateLimitTypes: Set<string>;
   readonly rateLimitResetTimes: Map<string, string | null>;
   latestAssistantRateLimit: {
@@ -7738,6 +7775,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const lastProviderThreadByNativeThread = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThread>(),
         );
+        // Set while background results wait for the gateway's pool; a prompt from T3 ends the wait.
+        let poolHold: {
+          readonly until: number;
+          readonly released: Deferred.Deferred<void>;
+        } | null = null;
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
         // The title T3 last applied to each native session, so a turn renames it only when the
         // thread title changed. A native `/rename` T3 never applied survives later turns.
@@ -13526,6 +13568,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             });
             return;
           }
+          // Before routing: an idle wake's frames wait in a buffer while Claude submits its next one.
+          if (
+            message.type === "assistant" &&
+            message.parent_tool_use_id === null &&
+            isClaudePoolUnavailable(message)
+          ) {
+            poolHold = {
+              until: DateTime.toEpochMillis(yield* DateTime.now) + CLAUDE_POOL_UNAVAILABLE_HOLD_MS,
+              released: poolHold?.released ?? (yield* Deferred.make<void>()),
+            };
+          }
           // Track before routing: idle-wake Monitors report tasks before replaying their tool calls.
           yield* trackClaudeMonitorCalls(message);
           yield* trackClaudeScheduledWakeup(liveQuery.nativeThreadId, message);
@@ -14254,6 +14307,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 context.nativeMessageCursor = message.uuid;
                 context.resumableEntryUuid = message.uuid;
               }
+              context.poolUnavailable = isClaudePoolUnavailable(message);
               context.latestAssistantRateLimit =
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
@@ -15494,7 +15548,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
-                : resultFailure;
+                : resultFailure !== null && context.poolUnavailable
+                  ? { ...resultFailure, code: ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE }
+                  : resultFailure;
             const status = interrupted
               ? "interrupted"
               : limitedCompaction !== null
@@ -16744,6 +16800,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
+          // Claude sends a background result by itself, before T3 has a run to hold, so while the
+          // pool is unavailable its request waits here. Results that arrive meanwhile queue behind it.
+          const onPromptSubmit: HookCallback = (hookInput, _toolUseId, { signal }) =>
+            poolHold === null ||
+            hookInput.hook_event_name !== "UserPromptSubmit" ||
+            !hookInput.prompt.startsWith("<task-notification>")
+              ? Promise.resolve({})
+              : runPromise(
+                  Effect.gen(function* () {
+                    const hold = poolHold;
+                    const turn = yield* Ref.get(activeTurn);
+                    // Claude takes prompts in order, so holding here would hold that turn's prompt too.
+                    if (
+                      hold === null ||
+                      (turn !== null && !isClaudeProviderContinuationTurn(turn.input))
+                    )
+                      return {};
+                    const now = DateTime.toEpochMillis(yield* DateTime.now);
+                    yield* Deferred.await(hold.released).pipe(
+                      Effect.raceFirst(awaitAbort(signal)),
+                      Effect.timeoutOption(Math.max(0, hold.until - now)),
+                    );
+                    return {};
+                  }),
+                );
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
             readOnlySandbox:
@@ -17088,6 +17169,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            onPromptSubmit,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -17689,6 +17771,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ignoredTaskIds: new Set(),
               announcedUsageLimits: new Set(),
               authenticationFailureMessage: undefined,
+              poolUnavailable: false,
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
               latestAssistantRateLimit: null,
@@ -17732,6 +17815,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
               yield* Ref.set(activeTurn, context);
+              if (promptUuid !== null && poolHold !== null) {
+                yield* Deferred.succeed(poolHold.released, undefined);
+                poolHold = null;
+              }
               const attached = yield* Ref.modify(queryContext, (current) => {
                 if (
                   current?.query !== querySession.query ||

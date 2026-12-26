@@ -3,6 +3,7 @@ import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -591,6 +592,8 @@ export function continuationStartRetryDelayMs(
 }
 
 const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
+// Together these outlast the 30 minutes a gateway commonly cools an account down for.
+const DELEGATED_DELIVERY_POOL_RETRY_DELAYS_MS = [60_000, 120_000, 300_000, 600_000, 900_000];
 
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
@@ -615,7 +618,10 @@ export function delegatedDeliveryFailedBeforePrompt(
   );
 }
 
-/** Backoff and remaining retryable tasks for a delegated completion wake that failed before its prompt landed. */
+/**
+ * Backoff and remaining retryable tasks for a delegated completion wake that failed before its
+ * prompt landed, or that an unavailable account pool refused.
+ */
 export function delegatedDeliveryStartRetry(
   deliveryRun: OrchestrationV2Run,
   parentRunId: RunId,
@@ -631,7 +637,15 @@ export function delegatedDeliveryStartRetry(
     readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
   },
 ): DelegatedDeliveryStartRetryPlan | undefined {
-  if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
+  const refusedByPool = (run: OrchestrationV2Run) =>
+    latestRootProviderFailure(run, projection.turnItems)?.code ===
+    ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE;
+  const poolUnavailable = refusedByPool(deliveryRun);
+  const failedToDeliver = poolUnavailable
+    ? refusedByPool
+    : (run: OrchestrationV2Run) =>
+        delegatedDeliveryFailedBeforePrompt(run, projection.providerTurns);
+  if (!failedToDeliver(deliveryRun)) return;
   // These fail the same way however often they start.
   const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
   if (
@@ -649,23 +663,21 @@ export function delegatedDeliveryStartRetry(
   }
   const failedStartsByTaskId = new Map<NodeId, number>();
   for (const candidate of projection.runs) {
-    if (
-      candidate.ordinal > deliveryRun.ordinal ||
-      !delegatedDeliveryFailedBeforePrompt(candidate, projection.providerTurns)
-    ) {
-      continue;
-    }
+    if (candidate.ordinal > deliveryRun.ordinal || !failedToDeliver(candidate)) continue;
     const taskIds = messageTaskIdsById.get(candidate.userMessageId);
     if (taskIds === undefined) continue;
     for (const taskId of taskIds) {
       failedStartsByTaskId.set(taskId, (failedStartsByTaskId.get(taskId) ?? 0) + 1);
     }
   }
+  const retryDelaysMs = poolUnavailable
+    ? DELEGATED_DELIVERY_POOL_RETRY_DELAYS_MS
+    : DELEGATED_DELIVERY_START_RETRY_DELAYS_MS;
   const retryTaskIds = new Set<NodeId>();
   let delayMs = 0;
   for (const taskId of deliveryTaskIds) {
     const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
-    const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
+    const taskDelay = retryDelaysMs[failedStarts - 1];
     if (taskDelay === undefined) continue;
     retryTaskIds.add(taskId);
     if (taskDelay > delayMs) delayMs = taskDelay;

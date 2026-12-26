@@ -151,6 +151,7 @@ export const ClaudeSdkFrames = {
       readonly sessionId?: string;
       readonly parentToolUseId?: string | null;
       readonly apiErrorParams?: unknown;
+      readonly apiErrorStatus?: number;
     } = {},
   ): SDKMessage => {
     const uuid = o.uuid ?? nextFrameUuid();
@@ -169,6 +170,7 @@ export const ClaudeSdkFrames = {
       parent_tool_use_id: o.parentToolUseId ?? null,
       error,
       api_error_params: o.apiErrorParams,
+      api_error_status: o.apiErrorStatus,
       uuid,
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
     });

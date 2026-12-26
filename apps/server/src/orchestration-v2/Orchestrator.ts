@@ -19080,7 +19080,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               {
                 messageRoles: ["user"],
                 turnItemTypes: ["error"],
-                turnItemRunIds: [runId],
               },
             ),
           )

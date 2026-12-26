@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -725,6 +726,53 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           const task = p.subagents[0];
           assert.isDefined(task);
           assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66166] keeps delegated results pending while the provider's account pool is unavailable",
+    () => {
+      const parent = Thread.ref("pool-parent");
+      const first = Thread.ref("pool-first");
+      const second = Thread.ref("pool-second");
+      const poolStory = Story.make({ name: "delegated-pool-unavailable" });
+      const refuse = Provider.turnFailed(parent, {
+        message: "no auth available",
+        code: ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
+      });
+      return poolStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Lint", { as: first, completionWake: "always" })),
+        Story.turnStarts(first, /Lint/),
+        Story.when(Thread.delegate(parent, "Build", { as: second, completionWake: "always" })),
+        Story.turnStarts(second, /Build/),
+        Story.emit(refuse),
+
+        // Neither result starts a run right after the refusal; one wake then carries both.
+        Story.emit(Provider.assistantMessage(first, "LINT_PASSED")),
+        Story.emit(Provider.turnCompleted(first)),
+        Story.advance("30 seconds"),
+        Story.emit(Provider.assistantMessage(second, "BUILD_PASSED")),
+        Story.emit(Provider.turnCompleted(second)),
+        Story.runs(parent, ["failed"]),
+        Story.advance("30 seconds"),
+        Story.turnStarts(parent, /LINT_PASSED[\s\S]*BUILD_PASSED/),
+
+        // A refused wake does not use up the results.
+        Story.emit(refuse),
+        Story.advance("59 seconds"),
+        Story.runs(parent, ["failed", "failed"]),
+        Story.advance("1 second"),
+        Story.turnStarts(parent, /LINT_PASSED[\s\S]*BUILD_PASSED/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["failed", "failed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.deepEqual(
+            p.subagents.map((task) => task.completionDelivery?.state),
+            ["delivered", "delivered"],
+          );
         }),
       );
     },

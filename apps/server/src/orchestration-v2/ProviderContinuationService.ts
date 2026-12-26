@@ -1,9 +1,11 @@
 import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
+import {
+  ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -15,6 +17,10 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -22,6 +28,7 @@ import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./Notificati
 import { forkParked } from "../serverActivation.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
+const POOL_UNAVAILABLE_HOLD_MS = 60_000;
 
 // The provider already has a buffered wake's text, so the stored copy can be cut to fit a message.
 function bufferedWakeText(text: string): string {
@@ -166,6 +173,36 @@ export const layer = Layer.effectDiscard(
       );
     });
 
+    /** How long a result still waits because the thread's latest run found the provider's pool unavailable. */
+    const poolUnavailableHoldMs = Effect.fn("ProviderContinuationService.poolUnavailableHoldMs")(
+      function* (threadId: ThreadId) {
+        const { thread, runs } = yield* threads.getThreadRecords(threadId, ["runs"], {
+          runStatuses: ["queued"],
+          includeLatestExecutedRun: true,
+        });
+        const latest = latestExecutedRun(runs);
+        if (
+          latest?.status !== "failed" ||
+          latest.completedAt === null ||
+          latest.providerInstanceId !== thread.modelSelection.instanceId
+        )
+          return 0;
+        const remainingMs =
+          DateTime.toEpochMillis(latest.completedAt) +
+          POOL_UNAVAILABLE_HOLD_MS -
+          DateTime.toEpochMillis(yield* DateTime.now);
+        if (remainingMs <= 0) return 0;
+        const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemRunIds: [latest.id],
+        });
+        return latestRootProviderFailure(latest, turnItems)?.code ===
+          ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE
+          ? remainingMs
+          : 0;
+      },
+    );
+
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
         // The interrupted turn is already cancelled, so a result sent now would start in its place.
@@ -192,8 +229,11 @@ export const layer = Layer.effectDiscard(
             return;
           }
           if (delayedRetryKeys.has(retryKey)) return;
-          const delayMs = request.delayMs;
-          if (delayMs !== undefined && delayMs > 0) {
+          const delayMs = Math.max(
+            request.delayMs ?? 0,
+            yield* poolUnavailableHoldMs(request.threadId),
+          );
+          if (delayMs > 0) {
             delayedRetryKeys.add(retryKey);
             const { delayMs: _delay, ...readyRequest } = request;
             // dispatchContinuation re-checks the delivery when the request comes back.

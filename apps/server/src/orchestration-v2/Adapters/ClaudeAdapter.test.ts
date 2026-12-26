@@ -44,6 +44,7 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
@@ -9680,6 +9681,67 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.include(assistantTexts(), "Scheduled answer.");
         assert.lengthOf(h.continuationRequests, 2);
         assert.deepInclude(h.publishedRoster()[0], { taskId, kind: "monitor", awaited: true });
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { error: "server_error", text: "API Error: 503 auth_unavailable: no auth available (x)" },
+    { error: "authentication_failed", text: "Invalid API key · Fix external API key" },
+  ] as const)(
+    "[#66166] holds Claude's own background wakes while the gateway pool is unavailable ($error)",
+    ({ error, text }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        const submit = (prompt: string) =>
+          Effect.forEach(
+            (h.claude.latestOptions()?.hooks?.UserPromptSubmit ?? []).flatMap((m) => m.hooks),
+            (hook) =>
+              Effect.promise((signal) =>
+                hook(
+                  {
+                    hook_event_name: "UserPromptSubmit",
+                    session_id: NATIVE_SESSION,
+                    transcript_path: "/tmp/transcript.jsonl",
+                    cwd: "/tmp",
+                    prompt,
+                  },
+                  undefined,
+                  { signal },
+                ),
+              ),
+          ).pipe(Effect.forkScoped({ startImmediately: true }));
+        const wake = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>";
+        const failTurn = Effect.fnUntraced(function* (ordinal: number) {
+          yield* h.startTurn("Go on.", { providerTurnOrdinal: ordinal });
+          yield* h.claude.emit(F.assistantError(error, { text, apiErrorStatus: 503 }));
+          yield* h.claude.emit(
+            F.result({
+              result: text,
+              isError: true,
+              terminalReason: "api_error",
+              apiErrorStatus: 503,
+            }),
+          );
+          const terminal = yield* h.awaitTerminal(ordinal);
+          assert.equal(
+            terminal.status === "failed" ? terminal.failure.code : null,
+            ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE,
+          );
+        });
+
+        yield* failTurn(1);
+        const timed = yield* submit(wake);
+        yield* TestClock.adjust("59 seconds");
+        assert.isUndefined(timed.pollUnsafe());
+        yield* TestClock.adjust("1 second");
+        yield* Fiber.join(timed);
+
+        // Claude reads prompts in order, so a new turn must not wait behind a held wake.
+        yield* failTurn(2);
+        const released = yield* submit(wake);
+        assert.isUndefined(released.pollUnsafe());
+        yield* h.startTurn("Try again.", { providerTurnOrdinal: 3 });
+        yield* Fiber.join(released);
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
