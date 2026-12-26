@@ -42,6 +42,7 @@ const idleState: RelayClientInstallDialogState = { status: "idle" };
 let state: RelayClientInstallDialogState = idleState;
 let resolveConfirmation: ((confirmed: boolean) => void) | null = null;
 const listeners = new Set<() => void>();
+const cancelListeners = new Set<() => void>();
 
 function publish(next: RelayClientInstallDialogState) {
   state = next;
@@ -102,6 +103,23 @@ export function reportRelayClientInstallProgress(event: RelayClientInstallProgre
     return;
   }
   publish({ ...state, stage: event.stage });
+}
+
+// Activation is an atomic rename; there is nothing left to cancel.
+export function cancelRelayClientInstall(): void {
+  if (state.status !== "installing" || state.stage === "activating") {
+    return;
+  }
+  for (const listener of cancelListeners) {
+    listener();
+  }
+}
+
+export function onRelayClientInstallCancel(listener: () => void): () => void {
+  cancelListeners.add(listener);
+  return () => {
+    cancelListeners.delete(listener);
+  };
 }
 
 export function finishRelayClientInstall(): void {
