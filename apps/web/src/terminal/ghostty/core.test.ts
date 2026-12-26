@@ -14,7 +14,7 @@ import {
   writeTerminalOutputUpdate,
 } from "../../components/ThreadTerminalDrawer";
 import { GHOSTTY_CELL_WIDE, GhosttyTerminalCore } from "@t3tools/terminal-ghostty/core";
-import { loadGhosttyRuntime } from "@t3tools/terminal-ghostty/runtime";
+import { GhosttyRuntime } from "@t3tools/terminal-ghostty/runtime";
 import { terminalNavigationShortcutData } from "../../keybindings";
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 
@@ -148,23 +148,47 @@ describe("GhosttyTerminalCore snapshots", () => {
     { code: "Backquote", key: "`", ctrlKey: true, expected: "\x00" },
     { mode: "\x1b[>1u", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[96;5u" },
     { mode: "\x1b[>4;2m", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[27;5;96~" },
+    { code: "KeyI", key: "i", ctrlKey: true, expected: "\t" },
+    { code: "BracketLeft", key: "[", ctrlKey: true, expected: "\x1b" },
+    { code: "Digit2", key: "@", ctrlKey: true, shiftKey: true, expected: "\x00" },
+    { code: "KeyM", key: "M", ctrlKey: true, capsLock: true, expected: "\r" },
+    {
+      code: "KeyM",
+      key: "m",
+      ctrlKey: true,
+      shiftKey: true,
+      capsLock: true,
+      expected: "\x1b[109;5u",
+    },
+    { code: "KeyM", key: "m", ctrlKey: true, metaKey: true, expected: "\x1b[109;5u" },
     { code: "KeyA", key: "𐐀", expected: "𐐀" },
     { code: "", key: "Unidentified", expected: "" },
   ])(
     "encodes key $key with physical code '$code'",
-    async ({ mode = "", code, key, ctrlKey = false, numLock = false, expected }) => {
+    async ({
+      mode = "",
+      code,
+      key,
+      ctrlKey = false,
+      shiftKey = false,
+      metaKey = false,
+      capsLock = false,
+      numLock = false,
+      expected,
+    }) => {
       const core = await createCore();
       core.write(mode);
       const event = {
         code,
         key,
         repeat: false,
-        shiftKey: false,
+        shiftKey,
         ctrlKey,
         altKey: false,
-        metaKey: false,
+        metaKey,
         isComposing: false,
-        getModifierState: (modifier: string) => modifier === "NumLock" && numLock,
+        getModifierState: (modifier: string) =>
+          (modifier === "NumLock" && numLock) || (modifier === "CapsLock" && capsLock),
       } as unknown as KeyboardEvent;
 
       expect(core.encodeKey(event)).toBe(expected);
@@ -195,7 +219,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     const core = await createCore();
     core.write("abcdefghijkl日本\r\nlast");
     core.selectAll();
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     using call = vi.spyOn(runtime, "call");
     expect(core.selectionText()).toBe("abcdefghijkl日本\nlast");
     expect(core.selectionText({ unwrap: false })).toBe("abcdefghijkl\n日本\nlast");
@@ -210,7 +234,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     const core = await createCore();
     const log = "日本 👋\r\n".repeat(1_200) + "end";
     core.write(log);
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     core.selectAll();
     expect(core.selectionText()).toBe(log.replaceAll("\r\n", "\n"));
     runtime.memory.grow(1);
@@ -315,9 +339,9 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.encodeKey(keyA, "release")).toBe("\x1b[97;1:3u");
   });
 
-  it("preserves styles, wide cells, and selection after shared memory grows", async () => {
+  it("preserves styles, wide cells, and selection after WebAssembly memory grows", async () => {
     const core = await createCore();
-    const runtime = await loadGhosttyRuntime();
+    const runtime = core["runtime"];
     const grapheme = `e${"\u0301".repeat(64)}`;
     core.write(`\x1b[1;3;4;8;9;53;38;2;123;45;67;48;2;9;8;7m${grapheme}\x1b[0m界🙂`);
     const cells = core.snapshot().rowData[0]!.cells;
@@ -359,11 +383,13 @@ describe("GhosttyTerminalCore snapshots", () => {
   });
 
   it("reads unstyled cells in bulk and decodes only styled, wide, erased and selected cells", async () => {
-    const runtime = await loadGhosttyRuntime();
-    const fn = runtime.fn.bind(runtime);
+    const { fn } = GhosttyRuntime.prototype;
     let decodedCells = 0;
-    using _fn = vi.spyOn(runtime, "fn").mockImplementation((name) => {
-      const call = fn(name);
+    using _fn = vi.spyOn(GhosttyRuntime.prototype, "fn").mockImplementation(function (
+      this: GhosttyRuntime,
+      name,
+    ) {
+      const call = fn.call(this, name);
       if (name !== "ghostty_render_state_row_cells_get_multi") return call;
       return (...args) => {
         decodedCells += 1;
@@ -410,11 +436,13 @@ describe("GhosttyTerminalCore snapshots", () => {
   });
 
   it("decodes each styled ASCII run once and matches the per-cell iterator", async () => {
-    const runtime = await loadGhosttyRuntime();
-    const fn = runtime.fn.bind(runtime);
+    const { fn } = GhosttyRuntime.prototype;
     let decodedCells = 0;
-    using _fn = vi.spyOn(runtime, "fn").mockImplementation((name) => {
-      const call = fn(name);
+    using _fn = vi.spyOn(GhosttyRuntime.prototype, "fn").mockImplementation(function (
+      this: GhosttyRuntime,
+      name,
+    ) {
+      const call = fn.call(this, name);
       if (name !== "ghostty_render_state_row_cells_get_multi") return call;
       return (...args) => {
         decodedCells += 1;

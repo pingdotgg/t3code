@@ -8,6 +8,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -19,7 +20,7 @@ import {
   type IssueTrackerConnectInput,
   type IssueTrackerConnection,
   type IssueTrackerConnectionList,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import {
   isStandaloneIssueTracker,
   type IssueTrackerCredential,
@@ -203,31 +204,80 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const isUnreadableSecretError = (error: ServerSecretStore.SecretStoreError): boolean =>
+    error._tag === "SecretStoreReadError" &&
+    PlatformError.isPlatformError(error.cause) &&
+    error.cause.reason._tag === "PermissionDenied";
+
   const disconnect = Effect.fn("IssueTrackerConnections.disconnect")(function* (
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
   ) {
     const secretName = issueTrackerSecretName(api.kind, accountId);
-    const previous = yield* secrets.get(secretName).pipe(Effect.catch(() => Effect.succeedNone));
-    yield* secrets
+    const previous = yield* secrets.get(secretName).pipe(
+      Effect.catchIf(isUnreadableSecretError, () => Effect.succeed(null)),
+      Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+    );
+    const removeSecret = secrets
       .remove(secretName)
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
     // Bindings to an account nobody is signed into would only produce errors in every listing.
-    yield* bindings.removeAccount({ tracker: api.kind, accountId }).pipe(
-      Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
-      Effect.tapCause((bindingCause) => {
-        if (Option.isNone(previous)) return Effect.void;
-        const restoreFailed = secretFailure(
-          api.kind,
-          "Could not clear project bindings or restore the credential. Reconnect this account.",
+    const clearBindings = (keepAccount = false) =>
+      bindings
+        .removeAccount({ tracker: api.kind, accountId, keepAccount })
+        .pipe(
+          Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
         );
-        return secrets
-          .set(secretName, previous.value)
-          .pipe(
-            Effect.mapError((error) => restoreFailed(new AggregateError([bindingCause, error]))),
+    if (previous === null) {
+      // An unreadable credential cannot be restored, so clear bindings before removing it.
+      // Keep an added account row until secret removal succeeds so a failed remove stays retryable.
+      const savedBindings = yield* bindings.list().pipe(
+        Effect.map((all) =>
+          [...all].filter(
+            ([, binding]) =>
+              binding.tracker === api.kind && (binding.accountId ?? null) === accountId,
+          ),
+        ),
+        Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
+      );
+      yield* clearBindings(true);
+      yield* removeSecret.pipe(
+        Effect.tapCause((removeCause) => {
+          if (savedBindings.length === 0) return Effect.void;
+          const restoreFailed = secretFailure(
+            api.kind,
+            "Could not remove the credential or restore project bindings.",
           );
-      }),
-    );
+          return Effect.gen(function* () {
+            const updatedAt = DateTime.formatIso(yield* DateTime.now);
+            for (const [projectId, binding] of savedBindings) {
+              yield* bindings.set({ projectId, binding, updatedAt });
+            }
+          }).pipe(
+            Effect.mapError((error) => restoreFailed(new AggregateError([removeCause, error]))),
+          );
+        }),
+      );
+      if (accountId !== null) {
+        yield* clearBindings();
+      }
+    } else {
+      yield* removeSecret;
+      yield* clearBindings().pipe(
+        Effect.tapCause((bindingCause) => {
+          if (Option.isNone(previous)) return Effect.void;
+          const restoreFailed = secretFailure(
+            api.kind,
+            "Could not clear project bindings or restore the credential. Reconnect this account.",
+          );
+          return secrets
+            .set(secretName, previous.value)
+            .pipe(
+              Effect.mapError((error) => restoreFailed(new AggregateError([bindingCause, error]))),
+            );
+        }),
+      );
+    }
     if (accountId === null) {
       primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
     }

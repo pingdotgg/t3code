@@ -1,5 +1,5 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
@@ -8,6 +8,7 @@ import {
   assertUserMessagesInclude,
   backgroundNotifications,
   projectionFor,
+  runTexts,
 } from "../shared.ts";
 import { CLAUDE_BACKGROUND_MONITOR_WAKE_PROMPT } from "./input.ts";
 
@@ -64,12 +65,8 @@ export function assertClaudeBackgroundMonitorWakeOutput(
   ]);
 
   const [rootRun, wakeRun] = projection.runs;
-  const assistantTexts = (runId: string | undefined) =>
-    projection.turnItems.flatMap((item) =>
-      item.runId === runId && item.type === "assistant_message" ? [item.text.trim()] : [],
-    );
-  assert.deepEqual(assistantTexts(rootRun?.id), ["STARTED"]);
-  assert.deepEqual(assistantTexts(wakeRun?.id), ["WAKE_DONE"]);
+  assert.deepEqual(runTexts(projection, rootRun?.id), ["STARTED"]);
+  assert.deepEqual(runTexts(projection, wakeRun?.id), ["WAKE_DONE"]);
 
   assert.lengthOf(projection.subagents, 0);
 }

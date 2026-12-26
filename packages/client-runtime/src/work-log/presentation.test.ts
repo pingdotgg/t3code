@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mSource, type M } from "gt-i18n";
 
@@ -68,6 +70,17 @@ describe("liveThoughtLine", () => {
     ["Search `**/foo/**` and `2**3` next.", "Search **/foo/** and 2**3 next."],
     ["Check **the `**/*.ts` glob** in dist/** now.", "Check the **/*.ts glob in dist/** now."],
   ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
+  it.each([
+    ["**First**\n\nBody.\n\n**Second**\n\nMore.\n\n**Third**\n", "Third"],
+    ["**First**\r\n\r\nBody.\r\n\r\n**Second**\r\n", "Second"],
+    ["**First**\n\n**Note:**", "First"],
+    ["**First**\n\n```md\n**Not a heading**\n```\n", "First"],
+    ["**First**\n\n````\n```\n**Still code**\n````\n\n**Second**\n", "Second"],
+    ["**First**\n\n```inline```\n\n**Second**\n", "Second"],
+  ])("follows the latest completed heading outside fenced code in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 
@@ -169,6 +182,29 @@ describe("resolveWorkEntryToolPresentation", () => {
       toolData: { output: { taskId: "child", status: "failed", summary: "command not found" } },
     };
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
+  });
+  it.each(["merged", "closed"])("does not claim a watch on a pull request already %s", (state) => {
+    const input = { url: "https://github.com/pingdotgg/t3code/pull/12" };
+    // Clients only receive the compact form of a tool's output.
+    const watchCall = (output: Record<string, unknown>) =>
+      resolveWorkEntryToolPresentation({
+        label: "mcp__t3-code__watch_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput(output) },
+      })?.displayName;
+    expect(watchCall({ watching: true })).toBe("Watching PR #12");
+    expect(watchCall({ watching: false, state })).not.toMatch(/^Watching/);
+    const group = summarizeToolGroup([
+      {
+        id: "watch",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        label: "mcp__t3-code__watch_pull_request",
+        tone: "tool",
+        toolLifecycleStatus: "completed",
+        toolData: { input, output: compactDynamicToolOutput({ watching: false, state }) },
+      },
+    ]);
+    expect(group.summary).toBe("Did not watch 1 pull request");
   });
   it.each(["mcp__t3-code__preview_click", "T3-code.preview_click"])(
     "recognizes browser tool names across providers: %s",

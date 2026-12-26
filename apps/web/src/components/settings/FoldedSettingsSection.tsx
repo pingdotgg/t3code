@@ -12,7 +12,6 @@ export function FoldedSettingsSection({
   summary,
   control,
   headerPlacement = "inside",
-  collapsedContent,
   children,
 }: {
   readonly id: string;
@@ -20,8 +19,6 @@ export function FoldedSettingsSection({
   readonly summary?: string | null;
   readonly control?: ReactNode;
   readonly headerPlacement?: "inside" | "outside";
-  /** Shown under the header only while folded. */
-  readonly collapsedContent?: ReactNode;
   readonly children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -90,9 +87,6 @@ export function FoldedSettingsSection({
             <div className="ms-auto flex max-w-full items-center py-1.5">{control}</div>
           ) : null}
         </div>
-        {!open && collapsedContent ? (
-          <div className="border-t border-border/50 empty:hidden">{collapsedContent}</div>
-        ) : null}
         <CollapsiblePanel>
           <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">
             {children}

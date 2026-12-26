@@ -1,11 +1,12 @@
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -46,6 +47,24 @@ export function oldestHistorySeam(
 ): ThreadHistoryGapSeam | undefined {
   const first = items.find((row) => row.item.type !== "run_interrupt_request");
   return first && { seamItemId: first.sourceItemId, ordinal: first.item.ordinal };
+}
+
+export type CutOffRun = Pick<OrchestrationV2Run, "id" | "startedAt">;
+
+/** The finished run the loaded history starts inside. Its loaded rows cannot tell when it began. */
+export function cutOffRun(
+  first: OrchestrationV2TurnItem | undefined,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+): CutOffRun | undefined {
+  // A prompt, a wake's notification and a folded run's anchor are the start of their run.
+  return first === undefined || first.type === "notification" || first.deferredWork !== undefined
+    ? undefined
+    : runs.find(
+        (run) =>
+          run.id === first.runId &&
+          run.completedAt !== null &&
+          (first.type !== "user_message" || first.messageId !== run.userMessageId),
+      );
 }
 
 /** Whether `cursor` still loads rows the timeline lacks: its top, or one of its gaps. */
@@ -210,7 +229,15 @@ export function mergeOlderHistoryIntoProjection(
   const rolledBackRuns = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
-  const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
+  // Hidden items can be outside the visible window. Only the page and its anchor need lookups.
+  const requestedIds =
+    keyOf === sourceItemKey ? requestedKeys : new Set(olderItems.map(sourceItemKey));
+  const turnItemIndex = new Map<string, number>();
+  const turnItems = projection.turnItems.slice();
+  for (let index = 0; index < turnItems.length; index++) {
+    const id = turnItems[index]!.id;
+    if (requestedIds.has(id) || id === anchor?.item.id) turnItemIndex.set(id, index);
+  }
   const pageKeys = new Set<string>();
   const page: ThreadHistoryRow[] = [];
   const earlierWork =
@@ -235,7 +262,8 @@ export function mergeOlderHistoryIntoProjection(
     const held = currentAt !== undefined;
     let row = held ? projection.visibleTurnItems[currentAt]! : pageRow;
     if (!held && (row.visibility === "local" || row.sourceThreadId === projection.thread.id)) {
-      const currentItem = turnItemById.get(String(row.sourceItemId));
+      const index = turnItemIndex.get(row.sourceItemId);
+      const currentItem = index === undefined ? undefined : turnItems[index];
       // Hidden live items stay hidden. Snapshots also retain interrupt requests and
       // pending request cards outside the visible window; their history page shows them.
       if (currentItem !== undefined) {
@@ -260,9 +288,11 @@ export function mergeOlderHistoryIntoProjection(
     page.push(earlierWork ? { ...row, ...earlierWork } : row);
     if (
       (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
-      !turnItemById.has(String(row.sourceItemId))
-    )
-      turnItemById.set(String(row.sourceItemId), row.item);
+      !turnItemIndex.has(row.sourceItemId)
+    ) {
+      turnItemIndex.set(row.sourceItemId, turnItems.length);
+      turnItems.push(row.item);
+    }
   }
   if (page.length === 0 && work === undefined) return projection;
   let visible: OrchestrationV2ProjectedTurnItem[];
@@ -294,7 +324,11 @@ export function mergeOlderHistoryIntoProjection(
       ...ordered,
       ...projection.visibleTurnItems.slice(end),
     ];
-    if (anchor.visibility === "local") turnItemById.set(String(updated.item.id), updated.item);
+    if (anchor.visibility === "local") {
+      const index = turnItemIndex.get(updated.item.id);
+      if (index === undefined) turnItems.push(updated.item);
+      else turnItems[index] = updated.item;
+    }
   } else {
     visible = detached
       ? placeByOrdinal(projection.visibleTurnItems, page, keyOf, currentIndex)
@@ -311,7 +345,7 @@ export function mergeOlderHistoryIntoProjection(
     return projection;
   return {
     ...projection,
-    turnItems: [...turnItemById.values()],
+    turnItems,
     visibleTurnItems: renumberVisible(visible),
   };
 }
@@ -321,8 +355,9 @@ export function mergeOlderSubagentsIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderSubagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
 ): OrchestrationV2ThreadProjection {
+  if (!olderSubagents?.length) return projection;
   const held = new Set(projection.subagents.map((agent) => agent.id));
-  const added = olderSubagents?.filter((agent) => !held.has(agent.id)) ?? [];
+  const added = olderSubagents.filter((agent) => !held.has(agent.id));
   if (added.length === 0) return projection;
   return { ...projection, subagents: [...added, ...projection.subagents] };
 }

@@ -292,14 +292,6 @@ export const BrowserSessionGetSessionError = Schema.Union([
 ]);
 export type BrowserSessionGetSessionError = typeof BrowserSessionGetSessionError.Type;
 
-export const BrowserSessionError = Schema.Union([
-  BrowserSessionPartitionDerivationError,
-  BrowserSessionCreationError,
-  BrowserSessionStorageClearError,
-  BrowserSessionCacheClearError,
-]);
-export type BrowserSessionError = typeof BrowserSessionError.Type;
-
 export class BrowserSession extends Context.Service<
   BrowserSession,
   {

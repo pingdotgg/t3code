@@ -1,4 +1,4 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
 type AssistantMessagePhase = Extract<
@@ -29,6 +29,8 @@ export type TurnFoldReplyEntry =
   | {
       readonly kind: "work";
       readonly toolName?: string | undefined;
+      /** A task's own row. A follow-up to a finished task adds one after the turn's answer. */
+      readonly subagent?: true;
       /**
        * The caller has not read this row's tool name, or whether it is workspace preparation
        * (which drops the entry). The rules report it through `onUnread` when either could
@@ -98,6 +100,7 @@ export function turnItemFoldReplyEntry(
   if (item !== undefined && INTERACTIVE_REQUEST_TYPES.has(item.type)) {
     return { kind: "interactive-pause" };
   }
+  if (item?.type === "subagent") return { kind: "work", subagent: true };
   return {
     kind: "work",
     toolName: item?.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
@@ -180,7 +183,7 @@ function replyBefore(
 }
 
 /** A reply long enough to be an answer rather than narration between tool calls. */
-function isSubstantiveReply(reply: AssistantReply): boolean {
+export function isSubstantiveReply(reply: { readonly text: string }): boolean {
   const text = reply.text.trim();
   return text.length >= 120 && !isShortInterimNarration(text);
 }
@@ -225,7 +228,12 @@ export function selectRetainedTurnFoldAssistantIds(
       if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
     }
     if (entry.kind === "wake") {
-      const reply = replyBefore(entries, index, isAsyncAssistantReply);
+      const reply = replyBefore(
+        entries,
+        index,
+        (skipped) =>
+          isAsyncAssistantReply(skipped) || (skipped.kind === "work" && skipped.subagent === true),
+      );
       if (reply !== null && reply.phase !== "commentary" && isSubstantiveReply(reply)) {
         retained.add(reply.id);
       }

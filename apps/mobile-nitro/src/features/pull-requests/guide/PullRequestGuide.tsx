@@ -1,5 +1,5 @@
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
-import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
+import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 

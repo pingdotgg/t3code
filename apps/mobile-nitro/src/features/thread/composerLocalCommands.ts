@@ -23,21 +23,17 @@ import {
   sideChatHasStarted,
   sideChatTurnKey,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  CommandId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type RuntimeMode,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { stripAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useNavigation } from "nitro-ui-navigation";
 import { msg } from "gt-i18n";
 
@@ -76,7 +72,7 @@ export function useComposerLocalCommands(
     hasThread ? environmentThreadShells.threadShellAtom(threadRef) : NO_SHELL,
   );
   const worktreePending = useAtomValue(
-    hasThread ? environmentThreadDetails.threadAtom(threadRef) : NO_SHELL,
+    hasThread ? environmentThreadDetails.threadOutlineAtom(threadRef) : NO_SHELL,
     (thread) =>
       thread
         ? orchestrationV2WorktreePending(

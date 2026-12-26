@@ -1,11 +1,10 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   IssueListEntry,
   IssueListResult,
   IssueTrackerKind,
   IssueTrackerSummary,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -243,15 +242,16 @@ describe("issueFilterScopes", () => {
 });
 
 describe("groupIssues", () => {
+  const github = {
+    tracker: "github",
+    host: "github.com",
+    projectCount: 1,
+    capabilities: { labels: true, assignees: true },
+    configured: true,
+    detail: null,
+  } as IssueTrackerSummary;
+
   it("lists an issue once when two environments hold the same repository", () => {
-    const github = {
-      tracker: "github",
-      host: "github.com",
-      projectCount: 1,
-      capabilities: { labels: true, assignees: true },
-      configured: true,
-      detail: null,
-    } as IssueTrackerSummary;
     const page = answer({
       trackers: [github],
       entries: [entry({ key: "1" }), entry({ key: "2" })],
@@ -271,5 +271,34 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+  });
+
+  it("takes from a saved list only what no other environment has answered", () => {
+    const own = { scope: "acme/own", url: "https://github.com/acme/own/issues/5" };
+    const saved = {
+      ...answer({
+        trackers: [github],
+        entries: [
+          entry({ key: "1", title: "Old title" }),
+          entry({ key: "2", title: "Closed since" }),
+          entry({ key: "5", ...own }),
+        ],
+      }),
+      saved: true,
+    };
+    const { projectId, tracker, host, scope } = entry({ key: "1" });
+    const fresh = answer({
+      trackers: [github],
+      entries: [entry({ key: "1" })],
+      scopes: [{ projectId, tracker, host, scope }],
+    });
+    const answers = [
+      [environmentId, saved],
+      ["env-2" as EnvironmentId, fresh],
+    ] as const;
+    const held = holdIssuePages(answers, new Map());
+    const [group] = groupIssues(held, "", []);
+    expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
+    expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
   });
 });

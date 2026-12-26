@@ -23,20 +23,22 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type LinkedPrompt,
   type PromptLinkPullRequest,
   type PromptLinkRepository,
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { Atom, type AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import { getMessages, msg, type M } from "gt-react-native";
 
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
 import { composerPullRequests } from "../../state/pull-requests";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -425,7 +427,7 @@ async function resolveLink(linkSearch: string) {
     ),
     repository,
   );
-  const project = projects[0];
+  const project = projects[0] && readNewThreadProject(projects[0]);
   if (project) {
     const { pullRequest } = request;
     void (async () => {

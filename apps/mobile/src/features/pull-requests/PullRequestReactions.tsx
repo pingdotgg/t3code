@@ -13,8 +13,8 @@ import type {
   PullRequestComment,
   PullRequestReaction,
   PullRequestReactionContent,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -46,13 +46,7 @@ export function ReactionPills(props: {
   if (values.size !== pending.size) setPending(values);
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    const saved = await togglePullRequestReaction(
-      content,
-      reacted,
-      props.reactions,
-      props.onReact,
-      setPending,
-    );
+    const saved = await togglePullRequestReaction(content, reacted, props.onReact, setPending);
     if (!saved) {
       Dialog.alert(gt`Couldn't save the reaction`, gt`Try again in a moment.`);
       return;

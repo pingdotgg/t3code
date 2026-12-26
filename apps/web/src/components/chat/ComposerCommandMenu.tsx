@@ -4,17 +4,12 @@ import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ProjectEntry,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type PullRequestContextMetadata,
-  type ScopedThreadRef,
-  type ServerProviderSkill,
-  type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProjectEntry } from "@t3tools/contracts/project";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import {
   BlocksIcon,
   FolderIcon,
@@ -412,13 +407,16 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             render={
               <span
                 ref={descriptionRef}
+                dir={props.item.type === "path" ? "ltr" : "auto"}
                 className="min-w-0 flex-1 truncate text-left text-secondary-label text-xs"
               />
             }
           >
             {props.item.description}
           </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
+          <TooltipPopup dir={props.item.type === "path" ? "ltr" : undefined}>
+            {props.item.description}
+          </TooltipPopup>
         </Tooltip>
         {skillSourceKind ? (
           <SkillSourceBadge

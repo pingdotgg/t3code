@@ -337,4 +337,61 @@ if (process.env.AGENT_DEVICE_DAEMON_BASE_URL) process.exit(2);`,
       expect(yield* entries).toEqual([path.basename(file)]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "stops agent-device and reports its signal when the launcher is terminated",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-signals-" });
+        const entryPath = path.join(dir, "cli.mjs");
+        yield* fs.writeFileString(
+          entryPath,
+          "console.log(process.pid); setInterval(() => {}, 10_000);",
+        );
+        const cmd = yield* bindAgentDeviceLauncher({
+          entryPath,
+          stateDir: dir,
+          session: "t3-signals",
+          targetArgs: ["--config", "/h.json", "--session", "t3-signals"],
+        });
+        const launcher = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeChildProcess.spawn(
+              process.execPath,
+              [path.join(path.dirname(cmd), "agent-device-launcher.mjs"), "snapshot"],
+              { stdio: ["ignore", "pipe", "ignore"] },
+            ),
+          ),
+          (launcher) => Effect.sync(() => launcher.kill("SIGKILL")),
+        );
+        const exited = new Promise((resolve) =>
+          launcher.once("exit", (code, signal) => resolve({ code, signal })),
+        );
+        const childPid = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<number>((resolve) =>
+                launcher.stdout.once("data", (chunk: Buffer) => resolve(Number(chunk.toString()))),
+              ),
+          ),
+          // Without forwarding, the child would outlive the test.
+          (pid) =>
+            Effect.sync(() => {
+              try {
+                process.kill(pid, "SIGKILL");
+              } catch {}
+            }),
+        );
+        launcher.kill("SIGTERM");
+        expect(yield* Effect.promise(() => exited)).toEqual({ code: null, signal: "SIGTERM" });
+        expect(() => process.kill(childPid, 0)).toThrow();
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.IsExecutable, false),
+        Effect.provideService(HostProcess.ExecutablePath, process.execPath),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+  );
 });

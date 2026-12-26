@@ -401,6 +401,61 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
+  // Forgejo computes a pull request's diff statistics on every read of it.
+  it.effect("takes linked pull requests from timeline rows that already describe them", () =>
+    Effect.gen(function* () {
+      const row = (
+        number: number,
+        title: string,
+        state: string,
+        merged: boolean,
+        draft: boolean,
+      ) => ({
+        id: number,
+        type: "pull_ref",
+        user: { login: "theo" },
+        created_at: "2026-07-02T01:00:00Z",
+        ref_issue: {
+          number,
+          title,
+          state,
+          html_url: `https://forgejo.test:3000/acme/web/pulls/${number}`,
+          repository: { full_name: "acme/web" },
+          pull_request: { merged, draft },
+        },
+      });
+      const rows = [
+        row(50, "fix: open", "open", false, false),
+        row(51, "WIP: fix: draft", "open", false, true),
+        row(52, "fix: closed", "closed", false, false),
+        row(53, "fix: merged", "closed", true, false),
+      ];
+      const pullReads: string[] = [];
+      const api = yield* tracker((input) => {
+        const pull = /^repos\/acme\/web\/pulls\/(\d+)$/.exec(input.path);
+        if (pull) {
+          pullReads.push(input.path);
+          const { ref_issue } = rows.find((entry) => entry.id === Number(pull[1]))!;
+          return { stdout: encode({ ...ref_issue, ...ref_issue.pull_request }) };
+        }
+        if (input.path.startsWith("repos/acme/web/issues/42/timeline?")) {
+          return { stdout: input.path.endsWith("page=1") ? encode(rows) : "[]" };
+        }
+        return answer(input.path);
+      });
+      const issue = yield* api.getIssue(TARGET);
+      expect(
+        issue.linkedPullRequests.map((pull) => [pull.number, pull.title, pull.state, pull.isDraft]),
+      ).toEqual([
+        [50, "fix: open", "open", false],
+        [51, "WIP: fix: draft", "open", true],
+        [52, "fix: closed", "closed", false],
+        [53, "fix: merged", "merged", false],
+      ]);
+      expect(pullReads).toEqual([]);
+    }),
+  );
+
   it.effect("opens on the newest comments and walks older pages back to the first", () =>
     Effect.gen(function* () {
       for (const [count, sizes] of [

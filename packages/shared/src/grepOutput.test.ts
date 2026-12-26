@@ -139,6 +139,18 @@ describe("parseGrepOutput", () => {
     ]);
   });
 
+  it("keeps files named like a summary and skips punctuated summaries", () => {
+    expect(parseGrepOutput("Found 2 files.txt:3:needle", ".")).toEqual([
+      { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("Found 2 files.txt\n3:needle", ".")).toEqual([
+      { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("Found 2 matches.\n123:4:hello", ".")).toEqual([
+      { fileName: "123", line: 4, preview: "hello" },
+    ]);
+  });
+
   it.each([
     ["a file list", "/repo/a.ts\n/repo/b.ts"],
     ["no matches", "No files found"],

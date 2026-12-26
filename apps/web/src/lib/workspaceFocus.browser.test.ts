@@ -41,6 +41,24 @@ function conversationScroller(height: number) {
   return timeline;
 }
 
+/** After a garbage collection, a pop-out's event recreates the root as its own window's class. */
+function moveToPopoutRealm(root: ShadowRoot) {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const view = frame.contentWindow as Window & typeof globalThis;
+  Object.setPrototypeOf(root, view.ShadowRoot.prototype);
+  return { [Symbol.dispose]: () => frame.remove() };
+}
+
+/** Markup parsed from HTML in a pop-out is made by the pop-out's window. */
+function moveElementToPopoutRealm(element: HTMLPreElement) {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const view = frame.contentWindow as Window & typeof globalThis;
+  Object.setPrototypeOf(element, view.HTMLPreElement.prototype);
+  return { [Symbol.dispose]: () => frame.remove() };
+}
+
 describe("workspace area focus", () => {
   it("cycles in workspace order in both directions, independent of DOM order", () => {
     using fixture = setup();
@@ -60,6 +78,56 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(sidebar.button);
     fixture.controller.move(-1);
     expect(document.activeElement).toBe(panel.button);
+  });
+
+  it("returns to an editor whose shadow root belongs to a pop-out's window", () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const editor = document.createElement("div");
+    editor.contentEditable = "true";
+    editor.textContent = "const a = 1;";
+    const host = document.createElement("div");
+    panel.element.append(host);
+    const root = host.attachShadow({ mode: "open" });
+    root.append(editor);
+    using _popout = moveToPopoutRealm(root);
+
+    editor.focus();
+    fixture.controller.move(-1);
+    expect(document.activeElement).toBe(composer.button);
+    fixture.controller.move(1);
+    expect(host.shadowRoot!.activeElement).toBe(editor);
+  });
+
+  it("returns to a code block parsed from HTML in a pop-out", () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const conversation = fixture.area("conversation", 1);
+    const timeline = conversationScroller(100);
+    timeline.innerHTML = '<pre tabindex="0">const a = 1;</pre>';
+    conversation.element.append(timeline);
+    const code = timeline.querySelector("pre")!;
+    using _popout = moveElementToPopoutRealm(code);
+
+    code.focus();
+    fixture.controller.move(1);
+    expect(document.activeElement).toBe(composer.button);
+    fixture.controller.move(-1);
+    expect(document.activeElement).toBe(code);
+  });
+
+  it("recovers focus when a focused code block parsed in a pop-out is removed", async () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const conversation = fixture.area("conversation", 1);
+    conversation.element.insertAdjacentHTML("beforeend", '<pre tabindex="0">const a = 1;</pre>');
+    const code = conversation.element.querySelector("pre")!;
+    using _popout = moveElementToPopoutRealm(code);
+
+    code.focus();
+    code.remove();
+    await vi.waitFor(() => expect(document.activeElement).toBe(composer.button));
   });
 
   it("skips hidden, inert, and maximized-away areas", () => {
@@ -267,6 +335,26 @@ describe("workspace area focus", () => {
     details.button.focus();
     fixture.controller.request({ area: "panel" });
     details.button.remove();
+    await vi.advanceTimersByTimeAsync(2100);
+
+    expect(document.activeElement).not.toBe(document.body);
+    expect([composer.element, details.element]).toContain(
+      document.activeElement?.closest("[data-workspace-area]"),
+    );
+  });
+
+  it("recovers focus lost during a request when a key press cancels the request", async () => {
+    using _timers = fakeTimers();
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const details = fixture.area("details", 3);
+
+    details.button.focus();
+    fixture.controller.request({ area: "panel" });
+    details.button.remove();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(document.activeElement).toBe(document.body);
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
     await vi.advanceTimersByTimeAsync(2100);
 
     expect(document.activeElement).not.toBe(document.body);

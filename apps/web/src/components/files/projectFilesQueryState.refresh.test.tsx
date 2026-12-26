@@ -1,13 +1,11 @@
 import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
-import {
-  AuthFilesystemReadScope,
-  EnvironmentId,
-  type AuthSessionState,
-  ProjectReadFileError,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const authorizationMocks = vi.hoisted(() => ({
@@ -194,10 +192,27 @@ describe("project query refresh", () => {
       expect(savedQuery.isFile).toBe(false);
 
       // An unsaved draft stays visible so the user does not lose edits.
-      registry.set(optimistic, { saved: false, data: file("unsaved draft") });
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: false,
+      });
       expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
         "unsaved draft",
       );
+
+      // An open attachment can have the name of a file whose draft waits for a decision.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: true,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
+        data: null,
+        changedOnDisk: false,
+      });
     } finally {
       registry.dispose();
       atomHooks.registry = null;

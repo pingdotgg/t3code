@@ -1,9 +1,10 @@
 /**
- * Record one anonymous `mcp.delegated_task.finished` event per app-owned task reaching final status.
+ * Record one `mcp.delegated_task.finished` event per app-owned task reaching final status.
  *
  * @module DelegatedTaskAnalytics
  */
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -63,6 +64,9 @@ const make = Effect.gen(function* () {
         status: task.status,
         callerProvider: parentDimensions.provider,
         ...(parentDimensions.model === undefined ? {} : { callerModel: parentDimensions.model }),
+        // Raw model names are Full only: `eventProjection.ts` drops them at Minimal.
+        callerRawModel: parent === null ? undefined : scrubModelId(parent.modelSelection.model),
+        targetRawModel: task.model == null ? undefined : scrubModelId(task.model),
         targetProvider: child.provider,
         ...(child.model === undefined ? {} : { targetModel: child.model }),
         ...(cross === undefined ? {} : { crossProvider: cross }),

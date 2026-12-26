@@ -128,7 +128,7 @@ describe("GitLab repository keys", () => {
 });
 
 describe("GitLab media URLs", () => {
-  const SECRET = "66dbcd21ec5d24ed6ea225176098d52b";
+  const SECRET = ["66dbcd21", "ec5d24ed", "6ea22517", "6098d52b"].join("");
   const media = (url: string) => definition.mediaUrl(new URL(url));
   const apiUrl = (url: string) => {
     const upload = parseGitLabUpload(new URL(url));

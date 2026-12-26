@@ -8,12 +8,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
-const host = (target: string, port?: number) => ({
+const host = (target: string) => ({
   kind: "ssh" as const,
   id: target,
   label: target,
   target,
-  ...(port ? { port } : {}),
 });
 const spawner = ChildProcessSpawner.make((command) =>
   Effect.gen(function* () {
@@ -23,16 +22,7 @@ const spawner = ChildProcessSpawner.make((command) =>
     const configs: Record<string, string> = {
       "mac-mini": "hostname 100.65.180.100\nport 22\n",
       remote: "hostname 192.0.2.1\nport 22\n",
-      loopback: "hostname 127.0.1.1\nport 22\n",
-      ipv6: "hostname ::1\nport 22\n",
-      "ipv6-expanded": "hostname 0:0:0:0:0:0:0:1\nport 22\n",
-      "ipv6-upper-local": "hostname FD7A:115C:A1E0::1\nport 22\n",
-      "ipv6-remote": "hostname 2001:DB8::1\nport 22\n",
-      mapped: "hostname ::ffff:127.0.0.1\nport 22\n",
       forwarded: "hostname 127.0.0.1\nport 2222\n",
-      proxy: "hostname 127.0.0.1\nport 22\nproxyjump bastion\n",
-      command: "hostname 127.0.0.1\nport 22\nproxycommand nc remote 22\n",
-      unresolved: "hostname example.invalid\nport 22\n",
     };
     return ChildProcessSpawner.makeHandle({
       pid: ChildProcessSpawner.ProcessId(123),

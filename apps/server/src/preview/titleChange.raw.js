@@ -8,35 +8,12 @@ void new Promise((resolve) => {
   };
   const changed = () => truncate(document.title) !== __reported__;
   if (changed()) return resolve();
-  let head;
-  let root;
-  let title;
+  // The title is the first HTML <title> anywhere in the document, or an SVG root's first <title>
+  // child, so an element inserted far from the current one can take over. Watch the whole tree.
   const observer = new MutationObserver(() => {
-    if (changed()) {
-      observer.disconnect();
-      resolve();
-    } else if (
-      head !== document.head ||
-      root !== document.documentElement ||
-      title !== document.querySelector("title")
-    ) {
-      observe();
-    }
-  });
-  const observe = () => {
+    if (!changed()) return;
     observer.disconnect();
-    observer.observe(document, { childList: true });
-    root = document.documentElement;
-    head = document.head;
-    title = document.querySelector("title");
-    if (root) observer.observe(root, { childList: true });
-    if (head) observer.observe(head, { subtree: true, childList: true, characterData: true });
-    if (title && !head?.contains(title)) {
-      observer.observe(title, { subtree: true, childList: true, characterData: true });
-      for (let ancestor = title.parentElement; ancestor; ancestor = ancestor.parentElement) {
-        observer.observe(ancestor, { childList: true });
-      }
-    }
-  };
-  observe();
+    resolve();
+  });
+  observer.observe(document, { subtree: true, childList: true, characterData: true });
 }).then(() => __binding__(""));

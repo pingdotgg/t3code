@@ -89,11 +89,11 @@ type ServerNotificationHandler = (
 /** The generated `turn/start` schema omits these fields; this is what the wire accepts. */
 export const V2TurnStartParams = CodexSchema.V2TurnStartParams.pipe(
   Schema.fieldsAssign({
-    collaborationMode: Schema.optionalKey(CodexSchema.ClientRequest__CollaborationMode),
+    collaborationMode: Schema.optionalKey(CodexSchema.V2CollaborationMode),
     additionalContext: Schema.optionalKey(
-      Schema.Record(Schema.String, CodexSchema.V2TurnStartParams__AdditionalContextEntry),
+      Schema.Record(Schema.String, CodexSchema.V2AdditionalContextEntry),
     ),
-    cyberAccessProgram: Schema.optionalKey(CodexSchema.V2TurnStartParams__CyberAccessProgram),
+    cyberAccessProgram: Schema.optionalKey(CodexSchema.V2CyberAccessProgram),
   }),
 );
 

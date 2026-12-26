@@ -4,9 +4,11 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  androidMathJson,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   markdownLinksJson,
@@ -187,6 +189,17 @@ describe("markdownParts", () => {
 });
 
 describe("inline markdown image extraction and rewriting", () => {
+  it("keeps factorial notation in math while resolving adjacent images", () => {
+    const formula = "\\[\nn![x^n](f)\n\\]";
+    const markdown = formula + "\n![plot](./plot.png)";
+    expect(markdownParts(markdown)).toEqual([
+      { kind: "markdown", line: 0, text: formula },
+      { kind: "image", line: 3, image: { alt: "plot", url: "./plot.png" } },
+    ]);
+    expect(extractInlineMarkdownImageUrls(markdown)).toEqual(["./plot.png"]);
+    expect(rewriteInlineMarkdownImageUrls(markdown, new Map([["f", "signed"]]))).toBe(markdown);
+  });
+
   it("extracts and rewrites nested images in lists and tables without touching code", () => {
     const markdown = [
       "- ![Shot](/Users/julius/a.png)",
@@ -355,9 +368,63 @@ describe("markdownLinksJson", () => {
       "notes.md · L10",
     ]);
   });
+
+  it("links bare file paths and file URLs in prose, as apps/mobile does", () => {
+    const markdown = [
+      "Saved to file:///home/user/a%20b.md and /home/user/c%20d.md, not /api/users.json.",
+      "Kept: `/home/user/code.md`, [named](/home/user/named.md) and C:\\src\\app.ts",
+      "```",
+      "/home/user/fenced.md",
+      "```",
+    ].join("\n");
+    const prepared = preparedMarkdown(markdown, false, false);
+    expect(prepared).toBe(
+      markdown
+        .replace("file:///home/user/a%20b.md", "[$&](<$&>)")
+        .replace("/home/user/c%20d.md", "[$&](</home/user/c%2520d.md>)"),
+    );
+    expect(preparedMarkdown(markdown, false)).toContain(
+      "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
+    );
+    const emphasized = "Saved **/home/user/report.md**.";
+    expect(preparedMarkdown(emphasized, false, false)).toBe(
+      "Saved **[/home/user/report.md](</home/user/report.md>)**.",
+    );
+    expect([...markdownLinkUrls(emphasized)]).toEqual(["/home/user/report.md"]);
+    const formula = "$$\n\\text{saved at /home/user/report.md today}\n$$";
+    expect(preparedMarkdown(formula, false, false)).toBe(formula);
+    expect(preparedMarkdown("Saved /tmp/my_report.md.", false, false)).toBe(
+      "Saved [/tmp/my_report.md](</tmp/my_report.md>).",
+    );
+    expect(preparedMarkdown("Saved /tmp/report.md with $x$.", false, false)).toBe(
+      "Saved [/tmp/report.md](</tmp/report.md>) with $x$.",
+    );
+    const labels = (text: string) =>
+      JSON.parse(markdownLinksJson(text, "#0096af")).map(
+        (entry: { pill: { label: string } }) => entry.pill.label,
+      );
+    expect(labels(prepared)).toContain("a b.md");
+    expect(labels(prepared)).toContain("c%20d.md");
+    // The link menus read the message as written.
+    expect([...markdownLinkUrls(markdown)]).toEqual(
+      expect.arrayContaining(["file:///home/user/a%20b.md", "/home/user/c%2520d.md"]),
+    );
+  });
 });
 
 describe("a streaming reply", () => {
+  it("keeps Android formula offsets in the full reply as a math fence closes", () => {
+    const prefix = "🧮 $x^2$ costs $5 and $10.\n\nCode: `$y$`.\n\n";
+    const open = prefix + "```math\n\\frac{1}{2}\n";
+    const inline = { start: 3, end: 8, tex: "x^2", display: false };
+    expect(JSON.parse(androidMathJson(open))).toEqual([inline]);
+    const closed = open + "```";
+    expect(JSON.parse(androidMathJson(closed + "\n\nDone"))).toEqual([
+      inline,
+      { start: prefix.length, end: closed.length, tex: "\\frac{1}{2}", display: true },
+    ]);
+  });
+
   const replies = {
     "file links, a fence and a path split across lines": [
       "See `src/index.ts` for details and [the implementation](/tmp/app.ts:12).",
@@ -374,6 +441,11 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
+    "bare file paths": [
+      "Saved /home/user/report.md and *file:///home/user/notes.md*.",
+      "- then /tmp/out.json:3\n- and `/tmp/code.ts`",
+      "Done with [a link](/tmp/linked.ts) and /tmp/last.md",
+    ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -385,8 +457,10 @@ describe("a streaming reply", () => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
         const images = markdownWithHtmlImages(text);
-        const whole = markdownWithMultilineFileLinks(
-          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+        const whole = markdownWithProseFileLinks(
+          markdownWithMultilineFileLinks(
+            nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+          ),
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([

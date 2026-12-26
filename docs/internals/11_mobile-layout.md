@@ -71,7 +71,10 @@ bottom edge):
   compose button over a screen. A feature never adds a bar's or a button's height.
 - **A tab bar beside content is a line, not an inset.** Beside the iPhone Duo's rail, and beside an
   Android split's sidebar bar, bottom chrome ends level with the bar instead of above it.
-  `bottomBarLine()` reports that line; `useFloatingBottom` applies it.
+  `bottomBarLine()` reports that line; `useFloatingBottom` applies it. The unfolded Duo's sidebar
+  has its own search toolbar on that line, so chrome and list ends there clear the toolbar. The
+  sidebar's safe area falls short of the toolbar's glass and touch area, so `bottomInsets.ts` treats
+  the toolbar as a minimum there. Do not pad lists for it elsewhere.
 - **Views hosted outside a screen** (window-level toasts and pills) cannot read a screen's safe
   area. On iOS they ask `BottomChrome.restingLine`, which measures the same bar and rail.
 

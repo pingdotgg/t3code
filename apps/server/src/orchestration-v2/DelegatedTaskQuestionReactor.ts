@@ -1,12 +1,14 @@
 import {
   CommandId,
   MessageId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
   type RuntimeRequestId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -153,7 +155,12 @@ const make = Effect.gen(function* () {
         ]);
         const questions = runtimeRequests.filter((request) => request.kind === "user_input");
         if (questions.length === 0) return;
-        const child = yield* projections.getThreadRecords(task.childThreadId, ["runs", "nodes"]);
+        const { nodes } = yield* projections.getThreadRecords(task.childThreadId, ["nodes"], {
+          nodeIds: questions.map((request) => request.nodeId),
+        });
+        const child = yield* projections.getThreadRecords(task.childThreadId, ["runs"], {
+          runIds: nodes.flatMap((node) => node.runId ?? []),
+        });
         const taskRunIds = new Set(
           child.runs
             .filter(
@@ -166,7 +173,7 @@ const make = Effect.gen(function* () {
             .map((run) => run.id),
         );
         const taskNodeIds = new Set(
-          child.nodes
+          nodes
             .filter((node) => node.runId !== null && taskRunIds.has(node.runId))
             .map((node) => node.id),
         );
@@ -189,17 +196,23 @@ const make = Effect.gen(function* () {
         yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
         return;
       }
-      const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
-      const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
+      const {
+        runs: [askingRun],
+      } = yield* projections.getThreadRecords(child.id, ["runs"], {
+        runIds: event.runId === undefined ? [] : [event.runId],
+      });
       const run =
-        runs.find((run) => run.id === event.runId) ??
-        runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        askingRun ??
+        (yield* projections.getThreadRecords(child.id, ["runs"], { latestRunLimit: 1 })).runs[0];
       const taskId =
         run?.delegatedTaskId ??
         (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
-      const task = parent.subagents.find(
-        (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
-      );
+      if (taskId === undefined) return;
+      const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"], {
+        subagentIds: [taskId],
+        runStatuses: ["preparing", "starting", "running"],
+      });
+      const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
       if (
         task === undefined ||
         parent.thread.archivedAt !== null ||
@@ -211,11 +224,7 @@ const make = Effect.gen(function* () {
       if (
         task.completionWake === "settled_only" &&
         event.payload.responseCapability.type === "live" &&
-        parent.runs.some(
-          (run) =>
-            run.id === task.runId &&
-            (run.status === "preparing" || run.status === "starting" || run.status === "running"),
-        )
+        parent.runs.some((run) => run.id === task.runId)
       ) {
         return;
       }

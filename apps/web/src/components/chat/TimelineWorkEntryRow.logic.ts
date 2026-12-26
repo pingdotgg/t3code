@@ -1,6 +1,7 @@
 import { mSource, msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
 import { type TimelineWorkEntry } from "./timelineRowContext";
@@ -96,6 +97,12 @@ export function sliceThoughtPreviewSource(text: string): string {
       ? THOUGHT_PREVIEW_SOURCE_MAX_LENGTH - 1
       : THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
   );
+}
+
+/** Reads only what the preview shows, so link targets and text cut from it cannot turn it around. */
+export function thoughtPreviewDirection(source: string): TextDirection | undefined {
+  const shown = source.replace(/(?<=\])\([^()`\n]*\)/g, "").slice(0, THOUGHT_PREVIEW_MAX_LENGTH);
+  return markdownProseDirection(shown, { flatten: true });
 }
 
 const thoughtPreviews = new Map<string, MarkdownExtensions>();

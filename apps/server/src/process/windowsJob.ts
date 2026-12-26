@@ -153,6 +153,7 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
  * ends background work no tree kill reaches. Undefined when the process could not be put in a job.
  */
 export interface WindowsKillJob {
+  readonly add: (pid: number) => boolean;
   readonly stop: () => void;
   /** Processes in the job now, or none once it has been stopped. */
   readonly pids: () => ReadonlyArray<number>;
@@ -162,20 +163,28 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
   try {
     const job = call("CreateJobObjectW", [0n, 0n], true) as bigint;
     if (job === 0n) return undefined;
-    const target = openProcess(pid);
-    const assigned = target !== 0n && assign(job, target);
-    const created = assigned ? creationTime(target) : undefined;
-    if (target !== 0n) call("CloseHandle", [target], false);
-    if (!assigned) {
+    let ended = false;
+    const add = (root: number) => {
+      if (ended) return false;
+      const target = openProcess(root);
+      if (target === 0n) return false;
+      try {
+        if (!assign(job, target)) return false;
+        const created = creationTime(target);
+        if (created !== undefined) {
+          try {
+            assignDescendants(job, root, created);
+          } catch {}
+        }
+        return true;
+      } finally {
+        call("CloseHandle", [target], false);
+      }
+    };
+    if (!add(pid)) {
       call("CloseHandle", [job], false);
       return undefined;
     }
-    if (created !== undefined) {
-      try {
-        assignDescendants(job, pid, created);
-      } catch {}
-    }
-    let ended = false;
     const stop = () => {
       if (ended) return;
       ended = true;
@@ -184,7 +193,7 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
         call("CloseHandle", [job], false);
       } catch {}
     };
-    return { stop, pids: () => (ended ? [] : jobPids(job)) };
+    return { add, stop, pids: () => (ended ? [] : jobPids(job)) };
   } catch {
     return undefined;
   }

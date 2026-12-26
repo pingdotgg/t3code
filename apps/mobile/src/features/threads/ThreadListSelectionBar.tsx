@@ -1,5 +1,9 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+} from "@t3tools/client-runtime/state/thread-list";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
   areAllVisibleThreadsSelected,
@@ -15,7 +19,7 @@ import {
   type BulkThreadActionsPlan,
   type ThreadSelectionState,
 } from "@t3tools/client-runtime/state/thread-selection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
@@ -42,7 +46,6 @@ import {
   type HardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
-import { resolveThreadListSnoozeMenuSelection, resolveThreadListSnoozePresets } from "./threadList";
 
 export interface BulkThreadListHandlers {
   readonly settleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
@@ -344,15 +347,13 @@ function ThreadListSelectionBar(props: {
       setCustomSnoozeOpen(true);
       return;
     }
-    const selection = resolveThreadListSnoozeMenuSelection(
-      {
-        event,
-        displayedPresets: props.snoozePresets,
-        now: new Date(),
-        presets: props.snoozePresetSettings,
-      },
-      m,
-    );
+    const selection = resolveThreadListSnoozeMenuSelection({
+      event,
+      displayedPresets: props.snoozePresets,
+      now: new Date(),
+      presets: props.snoozePresetSettings,
+      resolve: m,
+    });
     if (selection._tag === "selected") {
       props.onSnooze(selection.preset.snoozedUntil);
     } else if (selection._tag === "expired") {

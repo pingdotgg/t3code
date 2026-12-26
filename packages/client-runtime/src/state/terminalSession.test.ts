@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   retainTerminalSnapshotHistory,
   terminalSequenceStateAfter,
   TerminalSessionSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 
 import {
   applyTerminalAttachStreamEvent,
@@ -241,16 +240,18 @@ describe("terminal session reducers", () => {
   });
 
   it("bounds historical chunk inspection when reading new tail output", () => {
+    // Too large to join the tail chunk, so every write stays its own chunk.
+    const line = `${"x".repeat(1_500)}\r\n`;
     let state = applyTerminalAttachStreamEvent(EMPTY_TERMINAL_BUFFER_STATE, {
       type: "snapshot",
       snapshot: { ...BASE_SNAPSHOT, history: "" },
     });
-    for (let index = 0; index < 512; index += 1) {
+    for (let index = 0; index < 128; index += 1) {
       state = applyTerminalAttachStreamEvent(state, {
         type: "output",
         threadId: TARGET.threadId,
         terminalId: TARGET.terminalId,
-        data: "history\r\n",
+        data: line,
       });
     }
     const cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
@@ -258,8 +259,9 @@ describe("terminal session reducers", () => {
       type: "output",
       threadId: TARGET.threadId,
       terminalId: TARGET.terminalId,
-      data: "latest\r\n",
+      data: line,
     });
+    expect(state.output.chunks).toHaveLength(128);
     let historicalChunkReads = 0;
     const chunks = next.output.chunks.map((chunk, index) =>
       index < state.output.chunks.length
@@ -275,7 +277,7 @@ describe("terminal session reducers", () => {
 
     expect(readTerminalOutputUpdate({ ...next.output, chunks }, cursor)).toMatchObject({
       type: "append",
-      data: "latest\r\n",
+      data: line,
     });
     expect(historicalChunkReads).toBeLessThanOrEqual(2);
   });

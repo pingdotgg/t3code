@@ -1,11 +1,4 @@
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
 import * as EffectAcpSchema from "effect-acp/compat";
-import * as EffectAcpSchemaV1 from "effect-acp/schema-v1";
 import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
@@ -16,11 +9,11 @@ import {
   mergeAcpChangedPaths,
   type AcpChangedPaths,
 } from "./clientPolicy.ts";
+import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
 import type {
-  OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -33,9 +26,6 @@ import {
   type AcpSessionSetupResponse,
 } from "./sessionConfig.ts";
 export { parseSessionModeState, type AcpSessionMode, type AcpSessionModeState };
-
-// Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
-const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
 
 export interface AcpToolCallState {
   readonly toolCallId: string;
@@ -127,6 +117,12 @@ function decodeTerminalOutputChunk(
     ? { text }
     : { text, pendingOutputBytes: Uint8Array.from(bytes.subarray(completeEnd)) };
 }
+
+/** The text a chunk adds to `previous`, without the bytes of an unfinished character. */
+export const decodeAcpAgentTerminalChunk = (
+  previous: AcpAgentTerminalState | undefined,
+  update: Extract<AcpAgentTerminalUpdate, { readonly sessionUpdate: "terminal_output_chunk" }>,
+): string => decodeTerminalOutputChunk(previous?.pendingOutputBytes, update.data)?.text ?? "";
 
 // Drop an extra batch at UTF-8 boundaries so flattening the retained string is amortized.
 function appendTerminalOutput(
@@ -240,31 +236,8 @@ export interface AcpPermissionRequest {
 
 export type AcpParsedSessionEvent =
   | {
-      readonly _tag: "ModeChanged";
-      readonly modeId: string;
-    }
-  | {
-      readonly _tag: "AvailableCommandsUpdated";
-      readonly availableCommands: ReadonlyArray<EffectAcpSchema.AvailableCommand>;
-      readonly rawPayload: unknown;
-    }
-  | {
-      readonly _tag: "ConfigOptionsUpdated";
-      readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
-      readonly rawPayload: unknown;
-    }
-  | {
-      readonly _tag: "AssistantItemStarted";
-      readonly itemId: string;
-    }
-  | {
-      readonly _tag: "AssistantItemCompleted";
-      readonly itemId: string;
-    }
-  | {
       readonly _tag: "PlanUpdated";
       readonly payload: AcpPlanUpdate;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "ToolCallUpdated";
@@ -272,38 +245,22 @@ export type AcpParsedSessionEvent =
       readonly rawPayload: unknown;
     }
   | {
-      readonly _tag: "ContentDelta";
-      readonly itemId?: string;
-      readonly messageId?: string;
-      readonly text: string;
-      readonly rawPayload: unknown;
-    }
-  | {
-      readonly _tag: "ThoughtDelta";
-      readonly text: string;
-      readonly rawPayload: unknown;
-    }
-  | {
       readonly _tag: "UsageUpdated";
       readonly usage: ThreadTokenUsageSnapshot;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "SessionInfoUpdated";
       readonly metadata: OrchestrationV2ProviderThreadNativeMetadata;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "NoticeReceived";
       readonly severity: string;
       readonly title: string;
       readonly description?: string;
-      readonly rawPayload: unknown;
     }
   | {
       readonly _tag: "UnknownUpdate";
       readonly updateType: string;
-      readonly rawPayload: unknown;
     };
 
 const boundedContentMetadata = (value: string | null | undefined, maximumLength: number): string =>
@@ -940,56 +897,6 @@ export function mergeToolCallState(
   };
 }
 
-// Bounded terminal tails still shift on each redraw; coalesce those updates.
-const TOOL_CALL_UPDATE_MIN_DETAIL_GROWTH_CHARS = 256;
-const TOOL_CALL_UPDATE_COALESCE_LIMIT = 10;
-
-export interface AcpToolCallEmitDecisionInput {
-  readonly previous: AcpToolCallState | undefined;
-  readonly next: AcpToolCallState;
-  readonly lastEmittedDetailLength: number | undefined;
-  readonly skippedSinceEmit: number;
-}
-
-export interface AcpToolCallEmitDecision {
-  readonly emit: boolean;
-  readonly skippedSinceEmit: number;
-}
-
-function toolCallOutputUnchanged(previous: AcpToolCallState, next: AcpToolCallState): boolean {
-  return (
-    previous.data.content === next.data.content && previous.data.rawOutput === next.data.rawOutput
-  );
-}
-
-// Command detail is static; measure stdout in content/rawOutput to detect progress.
-export function toolCallProgressLength(state: AcpToolCallState): number {
-  let contentChars = 0;
-  const content = state.data.content;
-  if (Array.isArray(content)) {
-    for (const entry of content) {
-      if (!isRecord(entry)) {
-        continue;
-      }
-      const text = toolCallContentText(entry as EffectAcpSchema.ToolCallContent);
-      if (text) {
-        contentChars += text.length;
-      }
-    }
-  }
-  let rawOutputChars = 0;
-  const rawOutput = state.data.rawOutput;
-  if (isRecord(rawOutput)) {
-    for (const field of RAW_OUTPUT_TEXT_FIELDS) {
-      const value = rawOutput[field];
-      if (typeof value === "string") {
-        rawOutputChars += value.length;
-      }
-    }
-  }
-  return Math.max(state.detail?.length ?? 0, contentChars, rawOutputChars);
-}
-
 function toolCallContentTexts(state: AcpToolCallState): string {
   const content = state.data.content;
   if (!Array.isArray(content)) return "";
@@ -1017,34 +924,6 @@ export function toolCallVisibleOutputChanged(
     (previous.data.rawOutput !== next.data.rawOutput &&
       JSON.stringify(previous.data.rawOutput) !== JSON.stringify(next.data.rawOutput))
   );
-}
-
-export function decideToolCallUpdateEmission(
-  input: AcpToolCallEmitDecisionInput,
-): AcpToolCallEmitDecision {
-  const { previous, next, lastEmittedDetailLength, skippedSinceEmit } = input;
-  if (next.status === "completed" || next.status === "failed") {
-    return { emit: true, skippedSinceEmit: 0 };
-  }
-  if (
-    previous === undefined ||
-    previous.title !== next.title ||
-    previous.status !== next.status ||
-    toolCallLocationsChanged(previous, next)
-  ) {
-    return { emit: true, skippedSinceEmit: 0 };
-  }
-  if (previous.detail === next.detail && toolCallOutputUnchanged(previous, next)) {
-    return { emit: false, skippedSinceEmit };
-  }
-  const progressLength = toolCallProgressLength(next);
-  const grewMeaningfully =
-    lastEmittedDetailLength === undefined ||
-    Math.abs(progressLength - lastEmittedDetailLength) >= TOOL_CALL_UPDATE_MIN_DETAIL_GROWTH_CHARS;
-  if (grewMeaningfully || skippedSinceEmit + 1 >= TOOL_CALL_UPDATE_COALESCE_LIMIT) {
-    return { emit: true, skippedSinceEmit: 0 };
-  }
-  return { emit: false, skippedSinceEmit: skippedSinceEmit + 1 };
 }
 
 export interface AcpMcpToolCallIdentity {
@@ -1686,84 +1565,9 @@ export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotificatio
   return isRecord(meta) && meta.isReplay === true;
 }
 
-export function sessionUpdateCountsAsLoadReplayActivity(
-  params: EffectAcpSchema.SessionNotification,
-  gatedSessionId?: string,
-): boolean {
-  if (gatedSessionId !== undefined && params.sessionId !== gatedSessionId) {
-    return false;
-  }
-  if (sessionUpdateIsReplay(params)) return true;
-  const update = params.update;
-  switch (update.sessionUpdate) {
-    case "agent_message_chunk":
-    case "agent_thought_chunk":
-      return (acpContentBlockDisplayText(update.content)?.length ?? 0) > 0;
-    case "agent_message":
-    case "agent_thought":
-      return (update.content ?? []).some(
-        (content) => (acpContentBlockDisplayText(content)?.length ?? 0) > 0,
-      );
-    case "tool_call":
-    case "tool_call_update":
-    case "plan":
-    case "plan_update":
-    case "plan_removed":
-    case "available_commands_update":
-    case "current_mode_update":
-    case "config_option_update":
-    case "session_info_update":
-    case "usage_update":
-    case "compaction_update":
-    case "compaction_summary_chunk":
-      return true;
-    default:
-      return false;
-  }
-}
-
 export interface SessionLoadGate {
-  readonly active: boolean;
   readonly sessionId: string;
-  readonly lastActivityAtMillis: number | undefined;
-  readonly idleGap: Duration.Duration;
-  readonly initializeResult: EffectAcpSchema.InitializeResponse;
   readonly candidateConfigOptions?: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
-}
-
-export const waitForSessionLoadReplayIdle = Effect.fn(
-  "AcpRuntimeModel.waitForSessionLoadReplayIdle",
-)(function* (input: {
-  readonly gateRef: Ref.Ref<Option.Option<SessionLoadGate>>;
-}): Effect.fn.Return<EffectAcpSchema.LoadSessionResponse, never> {
-  const pollInterval = Duration.millis(25);
-  while (true) {
-    const gate = yield* Ref.get(input.gateRef);
-    if (Option.isSome(gate) && gate.value.active && gate.value.lastActivityAtMillis !== undefined) {
-      const idleGapMillis = Duration.toMillis(gate.value.idleGap);
-      const nowMillis = yield* Clock.currentTimeMillis;
-      if (nowMillis - gate.value.lastActivityAtMillis >= idleGapMillis) {
-        return syntheticLoadSessionResponseFromInitialize(gate.value.initializeResult);
-      }
-    }
-    yield* Effect.sleep(pollInterval);
-  }
-});
-
-export function syntheticLoadSessionResponseFromInitialize(
-  initializeResult: EffectAcpSchema.InitializeResponse,
-): EffectAcpSchema.LoadSessionResponse {
-  const meta = initializeResult._meta;
-  const modeState = isRecord(meta) ? meta.modeState : undefined;
-
-  const modes = isSessionModeState(modeState) ? modeState : undefined;
-
-  return {
-    ...(modes ? { modes } : {}),
-    _meta: {
-      t3SessionLoadReady: "replay_idle",
-    },
-  };
 }
 
 // Persisted rawPayload must not bypass cumulative output limits.
@@ -1790,46 +1594,12 @@ function boundToolCallRawPayload(
 }
 
 export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotification): {
-  readonly modeId?: string;
   readonly events: ReadonlyArray<AcpParsedSessionEvent>;
 } {
   const upd = params.update;
   const events: Array<AcpParsedSessionEvent> = [];
-  let modeId: string | undefined;
 
   switch (upd.sessionUpdate) {
-    case "config_option_update": {
-      const modes = parseSessionModeState({ configOptions: upd.configOptions });
-      if (modes !== undefined) {
-        modeId = modes.currentModeId;
-        events.push({ _tag: "ModeChanged", modeId });
-      }
-      events.push({
-        _tag: "ConfigOptionsUpdated",
-        configOptions: upd.configOptions,
-        rawPayload: params,
-      });
-      break;
-    }
-    case "available_commands_update": {
-      events.push({
-        _tag: "AvailableCommandsUpdated",
-        availableCommands: upd.availableCommands,
-        rawPayload: params,
-      });
-      break;
-    }
-    case "current_mode_update": {
-      // An empty ID is a mode an agent can advertise; a whitespace-only ID is not.
-      modeId = upd.currentModeId === "" ? "" : upd.currentModeId.trim() || undefined;
-      if (modeId) {
-        events.push({
-          _tag: "ModeChanged",
-          modeId,
-        });
-      }
-      break;
-    }
     case "plan": {
       const plan = upd.entries.map((entry, index) => ({
         step: entry.content.trim().length > 0 ? entry.content.trim() : `Step ${index + 1}`,
@@ -1842,7 +1612,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           kind: "items",
           plan,
         },
-        rawPayload: params,
       });
       break;
     }
@@ -1866,7 +1635,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "items", plan },
-          rawPayload: params,
         });
       } else if (
         upd.plan.type === "markdown" &&
@@ -1876,7 +1644,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "markdown", markdown: upd.plan.content },
-          rawPayload: params,
         });
       } else if (
         upd.plan.type === "file" &&
@@ -1886,13 +1653,11 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "file", uri: upd.plan.uri },
-          rawPayload: params,
         });
       } else {
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "unknown", contentType: upd.plan.type },
-          rawPayload: params,
         });
       }
       break;
@@ -1903,7 +1668,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         events.push({
           _tag: "PlanUpdated",
           payload: { nativePlanId, kind: "removed" },
-          rawPayload: params,
         });
       }
       break;
@@ -1928,28 +1692,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           _tag: "ToolCallUpdated",
           toolCall,
           rawPayload: boundToolCallRawPayload(params, upd, toolCall),
-        });
-      }
-      break;
-    }
-    case "agent_message_chunk": {
-      const text = acpContentBlockDisplayText(upd.content);
-      if (text !== undefined && text.length > 0) {
-        events.push({
-          _tag: "ContentDelta",
-          ...(upd.messageId ? { messageId: upd.messageId } : {}),
-          text,
-          rawPayload: params,
-        });
-      }
-      break;
-    }
-    case "agent_thought_chunk": {
-      if (upd.content.type === "text" && upd.content.text.length > 0) {
-        events.push({
-          _tag: "ThoughtDelta",
-          text: upd.content.text,
-          rawPayload: params,
         });
       }
       break;
@@ -2012,7 +1754,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           ...(upd.size > 0 ? { maxTokens: upd.size } : {}),
           ...(upd.cost && currency ? { cost: { amount: upd.cost.amount, currency } } : {}),
         },
-        rawPayload: params,
       });
       break;
     }
@@ -2025,7 +1766,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
           ...(upd.title === null ? { title: null } : title ? { title } : {}),
           ...(upd.updatedAt === null ? { updatedAt: null } : updatedAt ? { updatedAt } : {}),
         },
-        rawPayload: params,
       });
       break;
     }
@@ -2038,7 +1778,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
         severity: boundedContentMetadata(upd.severity, 64) || "info",
         title,
         ...(description ? { description } : {}),
-        rawPayload: params,
       });
       break;
     }
@@ -2046,7 +1785,6 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       events.push({
         _tag: "UnknownUpdate",
         updateType: boundedContentMetadata(upd.originalSessionUpdate, 128) || "unknown",
-        rawPayload: params,
       });
       break;
     }
@@ -2054,5 +1792,5 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       break;
   }
 
-  return { ...(modeId !== undefined ? { modeId } : {}), events };
+  return { events };
 }

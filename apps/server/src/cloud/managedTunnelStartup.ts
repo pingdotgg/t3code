@@ -7,6 +7,7 @@ import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
+import type { CloudManagedEndpointRecoveryRequest } from "./ManagedEndpointRuntime.ts";
 import { isRelayUnavailable, relayRetryAfterMillis } from "./relayResponse.ts";
 
 // Relinking revoked environments is the user's choice; startup takes no action.
@@ -177,55 +178,91 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
 >(options: {
   readonly recover: (
     config: RelayManagedEndpointRuntimeConfig,
-    context: { readonly onRelayRequest: Effect.Effect<void> },
+    context: { readonly onRelayRequest: Effect.Effect<void>; readonly dnsMissing: boolean },
   ) => Effect.Effect<boolean, E, R>;
   readonly isRetryable: (error: E) => boolean;
 }) {
   const lock = yield* Semaphore.make(1);
   let lastRecoveryAtMillis = Number.NEGATIVE_INFINITY;
   let cooldown = MANAGED_TUNNEL_RECOVERY_COOLDOWN;
-  const waitForCooldown = Effect.gen(function* () {
+  // A rejection skips the backoff local failures built up. If the tunnel is still rejected
+  // after that, replacing it did not help, so further rejections back off like the rest.
+  let rejectionTried = false;
+  const waitForCooldown = Effect.fn("ManagedTunnelRecovery.waitForCooldown")(function* (
+    request?: CloudManagedEndpointRecoveryRequest,
+  ) {
     const elapsed = (yield* Clock.currentTimeMillis) - lastRecoveryAtMillis;
-    const nextCooldown = nextManagedTunnelRecoveryCooldown({
-      current: cooldown,
-      sinceLastRecovery: Duration.millis(elapsed),
-    });
+    const nextCooldown =
+      request?.tunnelRejected && !rejectionTried
+        ? MANAGED_TUNNEL_RECOVERY_COOLDOWN
+        : nextManagedTunnelRecoveryCooldown({
+            current: cooldown,
+            sinceLastRecovery: Duration.millis(elapsed),
+          });
     const wait = Duration.toMillis(nextCooldown) - elapsed;
-    if (wait > 0) yield* Effect.sleep(Duration.millis(wait));
+    if (wait <= 0) return nextCooldown;
+    const sleep = Effect.sleep(Duration.millis(wait));
+    // Give way (`null`) to a queued rejection, which waits out only the base cooldown.
+    if (
+      request &&
+      !rejectionTried &&
+      Duration.isGreaterThan(nextCooldown, MANAGED_TUNNEL_RECOVERY_COOLDOWN)
+    ) {
+      return yield* Effect.raceFirst(
+        sleep.pipe(Effect.as(nextCooldown)),
+        request.nextRejection.pipe(Effect.as(null)),
+      );
+    }
+    yield* sleep;
     return nextCooldown;
   });
   // Measured from the end: a recovery that retried through a long relay
   // outage must not look settled the moment it finishes.
-  const recordRecovery = (nextCooldown: Duration.Duration) =>
+  const recordRecovery = (nextCooldown: Duration.Duration, tunnelRejected: boolean) =>
     Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
         Effect.sync(() => {
+          // The base cooldown starts a new streak; a longer one continues the current streak.
+          if (Duration.equals(nextCooldown, MANAGED_TUNNEL_RECOVERY_COOLDOWN)) {
+            rejectionTried = tunnelRejected;
+          }
           cooldown = nextCooldown;
           lastRecoveryAtMillis = now;
         }),
       ),
     );
-  return (config: RelayManagedEndpointRuntimeConfig) =>
+  return (
+    config: RelayManagedEndpointRuntimeConfig,
+    request?: CloudManagedEndpointRecoveryRequest,
+  ) =>
     lock.withPermits(1)(
-      waitForCooldown.pipe(
+      waitForCooldown(request).pipe(
         Effect.flatMap((nextCooldown) =>
-          Effect.suspend(() => {
-            let contactedRelay = false;
-            const onRelayRequest = Effect.sync(() => {
-              contactedRelay = true;
-            });
-            return options.recover(config, { onRelayRequest }).pipe(
-              Effect.retry({
-                while: options.isRetryable,
-                schedule: managedTunnelRecoveryRetrySchedule,
+          nextCooldown === null
+            ? Effect.succeed(false)
+            : Effect.suspend(() => {
+                let contactedRelay = false;
+                const onRelayRequest = Effect.sync(() => {
+                  contactedRelay = true;
+                });
+                let dnsMissing = request?.dnsMissing ?? false;
+                return Effect.suspend(() => {
+                  const attempt = options.recover(config, { onRelayRequest, dnsMissing });
+                  // A DNS repair is a full provision, too costly to repeat on a failing relay.
+                  dnsMissing = false;
+                  return attempt;
+                }).pipe(
+                  Effect.retry({
+                    while: (error) => !request?.dnsOnly && options.isRetryable(error),
+                    schedule: managedTunnelRecoveryRetrySchedule,
+                  }),
+                  Effect.onExit((exit) =>
+                    Exit.isSuccess(exit) && !exit.value && !contactedRelay
+                      ? Effect.void
+                      : recordRecovery(nextCooldown, request?.tunnelRejected ?? false),
+                  ),
+                );
               }),
-              Effect.onExit((exit) =>
-                Exit.isSuccess(exit) && !exit.value && !contactedRelay
-                  ? Effect.void
-                  : recordRecovery(nextCooldown),
-              ),
-            );
-          }),
         ),
       ),
     );

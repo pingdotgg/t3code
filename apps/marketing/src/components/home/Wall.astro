@@ -1,0 +1,105 @@
+---
+import { messagesFor } from "../../i18n";
+import { fillTemplate, type Locale } from "../../i18n/locales";
+import { MARKETING_STATS } from "../../lib/stats";
+import { tweetBy } from "../../lib/tweets";
+import TweetLink from "./TweetLink.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+const users = new Intl.NumberFormat(locale).format(Number(MARKETING_STATS.users.replaceAll(",", "")));
+
+// Each column is its own stack, so the loud quotes can land at different heights.
+const wall = [
+  [
+    { tweet: tweetBy("QuinnyPig"), size: "m" },
+    { tweet: tweetBy("DavidKPiano"), size: "l" },
+    { tweet: tweetBy("enesakar"), size: "s" },
+    { tweet: tweetBy("shadcn"), size: "m" },
+  ],
+  [
+    { tweet: tweetBy("MatthewBerman"), size: "l" },
+    { tweet: tweetBy("tannerlinsley", "2131876105217097745"), size: "m" },
+    { tweet: tweetBy("dhh"), size: "s" },
+    { tweet: tweetBy("NicolasZu"), size: "m" },
+  ],
+  [
+    { tweet: tweetBy("ChristianSelig"), size: "m" },
+    { tweet: tweetBy("_winter_wonders"), size: "l" },
+    { tweet: tweetBy("MichaelArnaldi"), size: "m" },
+    { tweet: tweetBy("milos_gis"), size: "s" },
+  ],
+  [
+    { tweet: tweetBy("jarrodwatts"), size: "m" },
+    { tweet: tweetBy("EvanOtero"), size: "m" },
+    { tweet: tweetBy("nutlope"), size: "s" },
+    { tweet: tweetBy("daniel_mac8"), size: "m" },
+    { tweet: tweetBy("bigboxSWE"), size: "s" },
+  ],
+];
+---
+
+<section class="wall">
+  <h2>{fillTemplate(t.endorsementsTitle, { users })}</h2>
+  <div class="wall-columns">
+    {wall.map((column) => (
+      <div>
+        {column.map(({ tweet, size }) => (
+          <div class="tilt" data-size={size}><TweetLink tweet={tweet} /></div>
+        ))}
+      </div>
+    ))}
+  </div>
+</section>
+
+<style>
+  .wall { padding-top: 110px; }
+
+  .wall h2 {
+    width: min(100%, 11em);
+    margin-left: 8%;
+    font-size: clamp(40px, 6.4vw, 94px);
+    line-height: 0.96;
+  }
+
+  .wall-columns {
+    display: grid;
+    grid-template-columns: 1.1fr 1.25fr 1fr 0.95fr;
+    gap: 40px;
+    margin-top: 48px;
+  }
+
+  .wall-columns > div { display: grid; align-content: start; gap: 52px; }
+  .wall-columns > :nth-child(1) { margin-top: 40px; }
+  .wall-columns > :nth-child(2) { margin-top: 72px; }
+  .wall-columns > :nth-child(3) { margin-top: 0; }
+  .wall-columns > :nth-child(4) { margin-top: -56px; }
+
+  .wall [data-size="s"] { --tweet-size: 14px; margin-left: 18%; }
+  .wall [data-size="m"] { --tweet-size: 17px; --tweet-leading: 1.35; }
+  .wall [data-size="l"] { --tweet-size: 30px; --tweet-leading: 1.12; }
+  .wall [data-size]:nth-child(1) { --r: 1.5deg; }
+  .wall [data-size]:nth-child(2) { --r: -2deg; }
+  .wall [data-size]:nth-child(3) { --r: 1deg; }
+
+  @media (max-width: 1080px) {
+    .wall { padding-top: 110px; }
+    .wall h2 { margin-left: 0; }
+    .wall-columns { grid-template-columns: 1fr 1fr; }
+    .wall-columns > :nth-child(n) { margin-top: 0; }
+    .wall-columns > :nth-child(even) { margin-top: 64px; }
+  }
+
+  @media (max-width: 560px) {
+    .wall-columns { grid-template-columns: 1fr; gap: 36px; }
+    .wall-columns > :nth-child(n) { margin-top: 0; gap: 36px; }
+    .wall-columns > :nth-child(even) { padding-left: 12%; }
+    .wall-columns > :nth-child(odd) { padding-right: 10%; }
+    /* Two quotes per column are enough on a phone. */
+    .wall-columns > :nth-child(n) > :nth-child(n + 3) { display: none; }
+  }
+</style>

@@ -1,14 +1,15 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 
+import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import type { VcsInitInput } from "@t3tools/contracts/git";
 import type {
   VcsError,
-  VcsInitInput,
   VcsListRemotesResult,
   VcsListWorkspaceFilesResult,
   VcsRepositoryIdentity,
-} from "@t3tools/contracts";
-import { CheckpointRef } from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
@@ -18,8 +19,6 @@ export interface VcsCaptureCheckpointInput {
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
-  /** Prefer this snapshot when present. Older turns and timed-out baselines have none. */
-  readonly turnStartRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
@@ -56,12 +55,28 @@ export interface VcsCaptureHeadCheckpointInput {
   readonly seenAt?: number;
 }
 
+export interface VcsPrepareRestoreInput {
+  readonly cwd: string;
+  readonly checkpointRef: CheckpointRef;
+  /** Folders below `cwd` the restore leaves as they are, as in a capture. */
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
+/** Opaque pre-restore workspace probe produced by `prepareRestore` and consumed by `restoreCheckpoint`. */
+export interface VcsPreparedRestore {
+  readonly _brand: "VcsPreparedRestore";
+}
+
 export interface VcsRestoreCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
   readonly fallbackToHead?: boolean;
   /** Folders below `cwd` the restore leaves as they are, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
+  /** Checkpoint ref just captured from the workspace under the same lock, for diff-based restore. */
+  readonly currentCheckpointRef?: CheckpointRef;
+  /** Read-only workspace probe collected under the same lock by `prepareRestore`. */
+  readonly prepared?: VcsPreparedRestore;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
@@ -133,9 +148,17 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  readonly prepareRestore?: (
+    input: VcsPrepareRestoreInput,
+  ) => Effect.Effect<VcsPreparedRestore | undefined>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Copies the index of the folder's repository and its populated submodules until the scope closes.
+   * The returned effect puts the copies back; an index it cannot copy or put back is left alone.
+   */
+  readonly saveIndex: (cwd: string) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
   readonly listAuthoredPaths: (
     input: VcsListAuthoredPathsInput,

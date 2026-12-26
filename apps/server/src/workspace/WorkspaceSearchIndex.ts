@@ -33,14 +33,19 @@ import type {
   ProjectSearchContentsInput,
   ProjectSearchContentsResult,
   ProjectSearchEntriesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
+import {
+  type IgnoreDecision,
+  type IgnoreFile,
+  globBytes,
+  parseIgnoreFile,
+} from "./IgnorePatterns.ts";
 
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
@@ -354,7 +359,7 @@ const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
 // mode, escapes or braced syntax like a{1, 2}.
 function preserveRegexWhitespace(query: string): string {
   if (!SIGNIFICANT_REGEX_WHITESPACE.test(query) || !query.trim()) return query;
-  if (/\(\?[A-Za-z-]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
+  if (/\(\?[A-Za-z]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
 
   let result = "";
   let index = 0;
@@ -414,7 +419,7 @@ function isLonePathSearchWord(word: string, wordCount: number): boolean {
 // Filter words as fff's plain mode reads them. Its regex mode also reads a brace glob without a `/`
 // (`{a,b}`, `x{a,b}y`) as a filter, but plain mode searches it as text.
 function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
-  if (isLonePathSearchWord(word, wordCount) || !isGrepFilterWord(word)) return false;
+  if (wordCount === 1 || !isGrepFilterWord(word)) return false;
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
@@ -483,10 +488,22 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
-  if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
-  return foldsCase(input.query)
-    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
-    : { searchQuery: input.query.toLowerCase(), regexMode: false };
+  if (!input.caseSensitive && foldsCase(input.query)) {
+    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  }
+  const lone = input.query.trim();
+  // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
+  if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
+    // In regex mode fff turns every `\n` into a line break, even behind an escaped backslash.
+    const text = input.caseSensitive
+      ? escapeRegExp(lone).replaceAll("\\n", "\\[n]")
+      : foldCaseForLiteralSearch(lone);
+    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
+  }
+  return {
+    searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
+    regexMode: false,
+  };
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
@@ -911,8 +928,10 @@ const joinEntryPath = (directory: string, name: string) =>
  * fff skips symlinks, and `followSymlinks` drops file links, dedupes folder links, and walks out
  * of the workspace. So links are read from the folders fff already indexed (ignore rules applied),
  * without descending into them, and kept only when they resolve inside the workspace.
+ *
+ * Untraced: it runs once per indexed folder, under `WorkspaceSearchIndex.scanSymlinkEntries`' span.
  */
-const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* (
+const scanDirectory = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   cwd: string,
@@ -1091,9 +1110,18 @@ function minTokenLength(tokens: ReadonlyArray<GlobToken>): number {
   return total;
 }
 
-// fff's `*` and `?` cross folders. Matching tracks every reachable path offset at once, so a
-// typed glob costs its length times the path length, however many wildcards or braces it has.
+// fff's `*` and `?` cross folders, and `?` consumes one UTF-8 byte. Matching tracks every
+// reachable path offset at once, so a typed glob costs its length times the path length,
+// however many wildcards or braces it has.
 function globMatcher(glob: string): (path: string) => boolean {
+  if (glob.includes("?")) {
+    const match = compileGlobMatcher(globBytes(glob));
+    return (path) => match(globBytes(path));
+  }
+  return compileGlobMatcher(glob);
+}
+
+function compileGlobMatcher(glob: string): (path: string) => boolean {
   const tokens = parseGlob(glob, 0, glob.length, 0);
   if (tokens.length === 0) return (path) => path.length === 0;
   const firstToken = tokens[0]!;
@@ -2001,7 +2029,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     prefilterWholeWord: boolean,
   ): Effect.fn.Return<Option.Option<ProjectSearchContentsResult>> {
     // Git would search a filter word (`src/ foo`, `foo *.ts`) as text, so filtered queries wait for
-    // fff. A lone word is never a filter to fff.
+    // fff. A lone word only filters in regex mode.
     const words = input.query.trim().split(/\s+/);
     if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
@@ -2279,22 +2307,22 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   });
 
   /**
-   * Without `previous` every folder is read and none is stamped, which keeps the scan a first
-   * search waits for as short as it can be. With it, each folder is stamped and its last read is
-   * reused when the stamp is unchanged. A folder holding a link or an `.ignore` file is always
-   * read again: a link's target and the file's rules change without touching the folder.
+   * Without `previous` every folder is read and stamped just before its read, so the first scan
+   * adds no upfront pass. With it, each folder is stamped and its last read is reused when the
+   * stamp is unchanged. A folder holding a link or an `.ignore` file is always read again: a
+   * link's target and the file's rules change without touching the folder.
    */
   const scanSymlinkEntries = Effect.fn("WorkspaceSearchIndex.scanSymlinkEntries")(function* (
     previous: ReadonlyMap<string, ScannedDirectory> | undefined,
   ) {
     const indexComplete = !(yield* isScanning);
     const directories = ["", ...(yield* listIndexedDirectories())];
+    const settledBefore = (yield* Clock.currentTimeMillis) - SYMLINK_STAMP_SETTLE_MS;
     const reused = new Map<string, ScannedDirectory>();
     const stale: Array<{ readonly directory: string; readonly stamp: string | undefined }> = [];
     if (previous === undefined) {
       for (const directory of directories) stale.push({ directory, stamp: undefined });
     } else {
-      const settledBefore = (yield* Clock.currentTimeMillis) - SYMLINK_STAMP_SETTLE_MS;
       // A synchronous stat costs a fraction of one that goes through the thread pool.
       let sliceEnd = performance.now() + SYMLINK_STAMP_SLICE_MS;
       for (const directory of directories) {
@@ -2317,10 +2345,29 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         }
       }
     }
-    const reread = yield* Effect.forEach(
-      stale,
-      ({ directory, stamp }) => scanDirectory(fileSystem, path, cwd, root, directory, stamp),
-      { concurrency: SYMLINK_SCAN_CONCURRENCY },
+    // A few workers pull folders in turn, which spares a fiber per folder.
+    const reread: ScannedDirectory[] = [];
+    let nextStale = 0;
+    const readStale = Effect.gen(function* () {
+      while (nextStale < stale.length) {
+        const { directory, stamp } = stale[nextStale++]!;
+        reread.push(
+          yield* scanDirectory(
+            fileSystem,
+            path,
+            cwd,
+            root,
+            directory,
+            previous === undefined
+              ? readDirectoryStamp(path.join(cwd, directory), settledBefore)
+              : stamp,
+          ),
+        );
+      }
+    });
+    yield* Effect.all(
+      Array.from({ length: Math.min(SYMLINK_SCAN_CONCURRENCY, stale.length) }, () => readStale),
+      { concurrency: "unbounded", discard: true },
     );
     const scannedByDirectory = new Map(reused);
     for (const entry of reread) scannedByDirectory.set(entry.directory, entry);
@@ -2696,6 +2743,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (mapped.entries.length === 0 && query.includes("{")) {
       const fuzzyQuery = lowercasePlainWords(query.replaceAll("{", ""));
       mapped = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+    } else if (mapped.entries.length === 0 && query.includes("?")) {
+      // fff reads a word with "?" as a glob for the whole path. A "?" also ends a question
+      // ("@src/main.ts?"), so only paths that hold one count.
+      const fuzzyQuery = lowercasePlainWords(query.replaceAll("?", ""));
+      const { entries, truncated } = yield* searchNames(fuzzyQuery, limit, kind, imageOnly);
+      const named = entries.filter((entry) => entry.path.includes("?"));
+      mapped = { entries: named, truncated: truncated && named.length > 0 };
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
@@ -2792,6 +2846,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (retryPage && fallbackError !== undefined) {
         regexFallbackError = stripInternalRegexFlags(fallbackError);
         ({ searchQuery, regexMode } = buildContentSearchQuery({ ...input, useRegex: false }));
+        wordQuery = undefined;
         continue;
       }
 

@@ -2,12 +2,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as LaunchedChild from "./launchedChild.ts";
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
 
 const hostPath = process.env.PATH;
@@ -249,6 +251,250 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       expect(received.map((command) => [command.command, command.options.cwd])).toEqual(
         Array.from({ length: 7 }, () => ["/usr/bin/env", undefined]),
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("repeated launches check only the binary found before, until it changes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+      const binary = `${root}/bin/true`;
+      yield* fileSystem.makeDirectory(`${root}/bin`);
+      yield* fileSystem.copyFile("/bin/true", binary);
+      yield* fileSystem.chmod(binary, 0o755);
+      const stale = `${root}/stale/true`;
+      yield* fileSystem.makeDirectory(`${root}/stale`);
+      yield* fileSystem.writeFileString(stale, "");
+      yield* fileSystem.chmod(stale, 0o644);
+      const probed: Array<string> = [];
+      const defaultAccess = NonBlockingSpawner.AccessProbe.defaultValue();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let hold = false;
+      const probe: typeof defaultAccess = async (target, mode) => {
+        probed.push(target.toString());
+        if (hold) {
+          hold = false;
+          started.resolve();
+          await release.promise;
+        }
+        return defaultAccess(target, mode);
+      };
+      const command = ChildProcess.make("true", [], {
+        cwd: root,
+        env: { PATH: `${root}/stale:${root}/bin` },
+      });
+      yield* Effect.gen(function* () {
+        const launch = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+          spawner.exitCode(command),
+        );
+        expect(yield* launch).toBe(0);
+        expect(probed).toEqual(expect.arrayContaining([stale, binary]));
+
+        probed.length = 0;
+        hold = true;
+        const fork = launch.pipe(Effect.forkChild({ startImmediately: true }));
+        const first = yield* fork;
+        yield* Effect.promise(() => started.promise);
+        // The first check is running, so the callers behind it share the next one.
+        const others = yield* Effect.all([fork, fork, fork]);
+        yield* Fiber.interrupt(others[0]);
+        release.resolve();
+        for (const fiber of [first, others[1], others[2]]) {
+          expect(yield* Fiber.join(fiber)).toBe(0);
+        }
+        expect(probed.filter((path) => path === root)).toHaveLength(2);
+        expect(probed).not.toContain(stale);
+        expect(probed).not.toContain(binary);
+
+        yield* fileSystem.chmod(binary, 0o644);
+        expect(yield* outcome(command)).toMatchObject({ reason: "PermissionDenied" });
+        yield* fileSystem.remove(binary);
+        yield* fileSystem.remove(stale);
+        expect(yield* outcome(command)).toMatchObject({ reason: "NotFound" });
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => release.resolve())),
+        Effect.provideService(NonBlockingSpawner.AccessProbe, probe),
+        Effect.provide(wrapped),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "drops queued path checks on interruption while keeping running slots until access settles",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const root = yield* fileSystem.realPath(yield* fileSystem.makeTempDirectoryScoped());
+        const hungA = `${root}/hung-a`;
+        const hungB = `${root}/hung-b`;
+        const hungC = `${root}/hung-c`;
+        const queuedD = `${root}/queued-d`;
+        const healthy = `${root}/healthy`;
+        for (const dir of [hungA, hungB, hungC, queuedD, healthy]) {
+          yield* fileSystem.makeDirectory(dir);
+        }
+        const skippedInterpreter = `${root}/skipped-interpreter`;
+        const hungBScript = `${hungB}/script`;
+        yield* fileSystem.writeFileString(hungBScript, `#!${skippedInterpreter}\n`);
+        yield* fileSystem.chmod(hungBScript, 0o755);
+
+        const startedA = Promise.withResolvers<void>();
+        const startedB = Promise.withResolvers<void>();
+        const releaseA = Promise.withResolvers<void>();
+        const releaseB = Promise.withResolvers<void>();
+        const probed: Array<string> = [];
+        const defaultAccess = NonBlockingSpawner.AccessProbe.defaultValue();
+        let blockedFirstA = false;
+
+        const probe: typeof defaultAccess = async (target, mode) => {
+          const targetPath = target.toString();
+          probed.push(targetPath);
+          if (targetPath === hungA && !blockedFirstA) {
+            blockedFirstA = true;
+            startedA.resolve();
+            await releaseA.promise;
+          } else if (targetPath === hungBScript) {
+            startedB.resolve();
+            await releaseB.promise;
+          }
+          return defaultAccess(target, mode);
+        };
+
+        const runTrue = (cwd: string) =>
+          ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+            spawner.exitCode(ChildProcess.make("true", [], { cwd })),
+          );
+        const runHungBScript = ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+          spawner.exitCode(ChildProcess.make(hungBScript, [])),
+        );
+
+        yield* Effect.gen(function* () {
+          // Saturate both CHECK_LIMIT slots: one F_OK cwd check and one X_OK shebang script check.
+          const runningA = yield* runTrue(hungA).pipe(Effect.forkChild({ startImmediately: true }));
+          const runningB = yield* runHungBScript.pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.promise(() => Promise.all([startedA.promise, startedB.promise]));
+
+          // Queue callers behind a running directory and in the global wait queue, then interrupt them.
+          const queuedSameDirCancelled = yield* runTrue(hungA).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const queuedSameDirLive = yield* runTrue(hungA).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const queuedOtherDir = yield* runTrue(hungC).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          // Also queue two callers for queuedD and interrupt only the first so the second must be promoted.
+          const queuedDFirst = yield* runTrue(queuedD).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const queuedDSecond = yield* runTrue(`${queuedD}/`).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const healthyFiber = yield* runTrue(healthy).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+
+          yield* Fiber.interrupt(queuedSameDirCancelled);
+          yield* Fiber.interrupt(queuedOtherDir);
+          yield* Fiber.interrupt(queuedDFirst);
+
+          // Interrupting in-flight checks must not free their slots before the underlying access settles.
+          yield* Fiber.interrupt(runningA);
+          yield* Fiber.interrupt(runningB);
+          expect(probed).not.toContain(healthy);
+          expect(probed).not.toContain(queuedD);
+
+          // Releasing only B frees one global slot while A still holds its directory lock.
+          releaseB.resolve();
+          expect(yield* Fiber.join(healthyFiber)).toBe(0);
+          expect(yield* Fiber.join(queuedDSecond)).toBe(0);
+          expect(probed.filter((path) => path === hungA)).toHaveLength(1);
+          expect(probed).not.toContain(skippedInterpreter);
+
+          releaseA.resolve();
+          expect(yield* Fiber.join(queuedSameDirLive)).toBe(0);
+
+          expect(probed.filter((path) => path === hungA)).toHaveLength(2);
+          expect(probed.filter((path) => path === hungBScript)).toHaveLength(1);
+          expect(probed.filter((path) => path === hungC)).toHaveLength(0);
+          expect(probed).not.toContain(queuedD);
+          expect(probed.filter((path) => path === `${queuedD}/`)).toHaveLength(1);
+          expect(probed).not.toContain(skippedInterpreter);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              releaseA.resolve();
+              releaseB.resolve();
+            }),
+          ),
+          Effect.provideService(NonBlockingSpawner.AccessProbe, probe),
+          Effect.provide(wrapped),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("cancels a killed launch only until the native spawn begins", () =>
+    Effect.gen(function* () {
+      const native = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const launched = Promise.withResolvers<void>();
+      const acknowledge = Promise.withResolvers<void>();
+      const checking = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let launches = 0;
+      // The process runs before the launcher reports its pid.
+      const delayed = ChildProcessSpawner.make((command) =>
+        Effect.tap(native.spawn(command), () => {
+          launches++;
+          launched.resolve();
+          return Effect.promise(() => acknowledge.promise);
+        }),
+      );
+      const start = Effect.fnUntraced(
+        function* (cwd: string | undefined) {
+          const launch = LaunchedChild.makeLaunch(yield* ChildProcessSpawner.ChildProcessSpawner);
+          const child = launch("sleep", ["60"], { cwd, stdio: ["ignore", "ignore", "ignore"] });
+          const exit = new Promise<NodeJS.Signals | null>((resolve) => {
+            child.once("exit", (_code: number | null, signal: NodeJS.Signals | null) =>
+              resolve(signal),
+            );
+          });
+          return { child, exit };
+        },
+        Effect.provide(
+          Layer.fresh(NonBlockingSpawner.layer).pipe(
+            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, delayed)),
+          ),
+        ),
+      );
+
+      const started = yield* start(undefined);
+      yield* Effect.promise(() => launched.promise);
+      started.child.kill("SIGKILL");
+      acknowledge.resolve();
+      expect(yield* Effect.promise(() => started.exit)).toBe("SIGKILL");
+      expect(started.child.pid).toBeGreaterThan(0);
+
+      // A path check that hangs in the root keeps the next launch there waiting.
+      const hung = yield* ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+        spawner.exitCode(ChildProcess.make("true", [], { cwd: "/" })),
+      ).pipe(
+        Effect.provideService(NonBlockingSpawner.AccessProbe, () => {
+          checking.resolve();
+          return release.promise;
+        }),
+        Effect.provide(wrapped),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Effect.promise(() => checking.promise);
+      const waiting = yield* start("/");
+      waiting.child.kill("SIGTERM");
+      expect(yield* Effect.promise(() => waiting.exit)).toBe("SIGTERM");
+      expect(waiting.child.pid).toBeUndefined();
+      expect(launches).toBe(1);
+      release.resolve();
+      yield* Fiber.interrupt(hung);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

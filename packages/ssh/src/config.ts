@@ -1,4 +1,4 @@
-import type { DesktopDiscoveredSshHost } from "@t3tools/contracts";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 
 import * as Config from "effect/Config";
@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 
 import { SshHostDiscoveryError } from "./errors.ts";
 
@@ -113,8 +114,14 @@ interface IncludePath {
   readonly type: FileSystem.File.Type;
 }
 
+// A symlink loop (ELOOP, mapped to BadResource) resolves nowhere, like a dangling link.
 function isMissingOrUnreadable(error: PlatformError.PlatformError): boolean {
-  return error.reason._tag === "NotFound" || error.reason._tag === "PermissionDenied";
+  const { reason } = error;
+  return (
+    reason._tag === "NotFound" ||
+    reason._tag === "PermissionDenied" ||
+    (Predicate.hasProperty(reason.cause, "code") && reason.cause.code === "ELOOP")
+  );
 }
 
 const expandGlob = Effect.fnUntraced(function* (

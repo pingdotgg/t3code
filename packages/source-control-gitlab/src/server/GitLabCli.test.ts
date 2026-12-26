@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -99,6 +99,14 @@ layer("GitLabCli.layer", (it) => {
         "authentication",
       );
       assert.strictEqual(classifyFailure?.("glab: 404 Project Not Found (HTTP 404)"), "not-found");
+      assert.strictEqual(classifyFailure?.("glab: HTTP 404"), "not-found");
+      // GitLab's REST and GraphQL search limits, as glab prints them: neither names HTTP 429.
+      for (const refusal of [
+        "glab: map[message:map[error:This endpoint has been requested too many times. Try again later.]]",
+        "glab: This endpoint has been requested with the search argument too many times. Try again later.",
+      ]) {
+        assert.strictEqual(classifyFailure?.(refusal), "rate-limited");
+      }
       assert.strictEqual(
         classifyFailure?.(
           'Get "https://127.0.0.1:1/api/v4/projects/team404%2Frepo/merge_requests/404": dial tcp 127.0.0.1:1: connect: connection refused',
@@ -119,7 +127,7 @@ layer("GitLabCli.layer", (it) => {
       mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
 
       const glab = yield* GitLabCli.GitLabCli;
-      yield* glab.createMergeRequest({
+      const created = yield* glab.createMergeRequest({
         cwd: "/repo",
         baseBranch: "main",
         headSelector: "feature/mr",
@@ -127,6 +135,7 @@ layer("GitLabCli.layer", (it) => {
         bodyFile,
       });
 
+      assert.isUndefined(created);
       const call = mockedRun.mock.calls.at(-1)?.[0];
       expect(call?.args.join(" ")).not.toContain(bodyFile);
       expect(call?.args).toContain("description=@-");

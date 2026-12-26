@@ -1,24 +1,25 @@
 // Issues and pull requests for workflows: the same trackers and hosts the app's own Issues and
 // Pull requests pages read, through the project's credentials. A step names a project the way
 // an agent step does, by id or by folder.
+import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   IssueDetail,
   IssueListEntry,
+  IssueRef,
   type IssueCreateResult,
   type IssueListState,
-  IssueRef,
+} from "@t3tools/contracts/issue";
+import {
   type PullRequestAction,
   type PullRequestDetail,
   type PullRequestListCursors,
-  PullRequestListEntry,
   type PullRequestListState,
   type PullRequestMergeMethod,
   type PullRequestRef,
-  PositiveInt,
-  ProjectId,
-  TrimmedNonEmptyString,
-  WorkflowReferenceKind,
-} from "@t3tools/contracts";
+  PullRequestListEntry,
+} from "@t3tools/contracts/pullRequest";
+import { WorkflowReferenceKind } from "@t3tools/contracts/workflow";
+import { matchesPullRequestQuery } from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -160,9 +161,17 @@ export interface IssuePage {
 /** One slice of a listing, and where the next one starts; no `cursors` when there is none. */
 export interface PullRequestPage {
   readonly entries: ReadonlyArray<PullRequest>;
+  /** Hosts that cannot search: their rows are here whether or not they match the query. */
+  readonly localSearchHosts: ReadonlySet<string>;
   readonly cursors: PullRequestListCursors | undefined;
   readonly incomplete: boolean;
 }
+
+/** A host that searched can match text outside the row, so only the other hosts' rows are checked. */
+export const answersPullRequestQuery =
+  (localSearchHosts: ReadonlySet<string>, query = "") =>
+  (entry: PullRequest) =>
+    !localSearchHosts.has(entry.host) || matchesPullRequestQuery(entry, query);
 
 type PullRequestSeen = Parameters<typeof pullRequestReference>[1];
 /** A pull request as a run's reference, under the key every way of naming it shares. */
@@ -511,6 +520,7 @@ export const layer = Layer.effect(
 
     const listPullRequestPage = Effect.fn("WorkflowForge.pullRequests.listPage")(function* (
       query: PullRequestQuery & { readonly cursors?: PullRequestListCursors | undefined },
+      purpose: "list" | "poll",
     ) {
       const result = yield* pullRequests
         .list({
@@ -525,15 +535,23 @@ export const layer = Layer.effect(
             (cause) => new WorkflowForgeError({ reason: "Could not list pull requests", cause }),
           ),
         );
+      const localSearchHosts = new Set(
+        result.providers.filter((provider) => !provider.searchesOnHost).map(({ host }) => host),
+      );
+      const entries =
+        purpose === "poll"
+          ? result.entries
+          : result.entries.filter(answersPullRequestQuery(localSearchHosts, query.query));
       const problem = result.errors[0];
-      if (result.entries.length === 0 && problem !== undefined) {
+      if (entries.length === 0 && problem !== undefined) {
         return yield* new WorkflowForgeError({
           reason: "Could not list pull requests",
           cause: problem,
         });
       }
       return {
-        entries: result.entries,
+        entries,
+        localSearchHosts,
         cursors: Object.keys(result.nextCursors).length === 0 ? undefined : result.nextCursors,
         incomplete: result.errors.length > 0,
       };
@@ -615,8 +633,8 @@ export const layer = Layer.effect(
         }),
       },
       pullRequests: {
-        list: (query) => Effect.map(listPullRequestPage(query), (page) => page.entries),
-        listPage: listPullRequestPage,
+        list: (query) => Effect.map(listPullRequestPage(query, "list"), (page) => page.entries),
+        listPage: (query) => listPullRequestPage(query, "poll"),
         read: Effect.fn("WorkflowForge.pullRequests.read")(function* (pullRequest) {
           const ref = yield* pullRequestRef(pullRequest);
           // Fresh, not a held copy: checks that passed before a push must not end a wait after it.

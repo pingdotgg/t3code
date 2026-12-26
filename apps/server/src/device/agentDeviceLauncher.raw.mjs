@@ -1,7 +1,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
-const { entry, bound, valueFlags, staleRuntime, node } = __options__;
+const { entry, bound, valueFlags, staleRuntime, node, platform } = __options__;
 const refused = new Map([
   ["cdp", ["--platform", "--udid", "--config", "--session"]],
   ["connection", ["--platform", "--udid"]],
@@ -131,10 +131,25 @@ delete env.AGENT_DEVICE_DAEMON_BASE_URL;
 delete env.AGENT_DEVICE_DAEMON_AUTH_TOKEN;
 delete env.AGENT_DEVICE_CONFIG;
 const child = NodeChildProcess.spawn(node, [entry, ...command], { stdio: "inherit", env });
+// Stopping the launcher must stop agent-device too, or the child outlives it and keeps the device.
+const forwardedSignals = ["SIGTERM", "SIGINT"];
+const forwardSignal = (signal) => {
+  if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+};
+const clearSignalListeners = () => {
+  for (const signal of forwardedSignals) process.off(signal, forwardSignal);
+};
+for (const signal of forwardedSignals) process.on(signal, forwardSignal);
 child.on("error", (error) => {
+  clearSignalListeners();
   console.error(error.message);
   process.exitCode = 1;
 });
-child.on("exit", (code) => {
+child.on("exit", (code, signal) => {
+  clearSignalListeners();
+  if (signal && platform !== "win32") {
+    process.kill(process.pid, signal);
+    return;
+  }
   process.exitCode = code ?? 1;
 });

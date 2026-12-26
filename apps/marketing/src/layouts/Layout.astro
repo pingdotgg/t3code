@@ -713,6 +713,14 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
     }
   }
 
+  /* With the star count in the row, 248px would squash the language button to nothing. */
+  @media (min-width: 601px) and (max-width: 820px) {
+    .nav-right {
+      flex-basis: auto;
+      gap: 8px;
+    }
+  }
+
   @media (max-width: 600px) {
     .nav-stars {
       display: none;

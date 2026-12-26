@@ -7,7 +7,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { IssueComment, IssueEvent, IssueState, IssueTemplate } from "@t3tools/contracts";
+import type { IssueComment, IssueEvent, IssueState, IssueTemplate } from "@t3tools/contracts/issue";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
 import {
@@ -58,13 +58,32 @@ export const ForgejoTimelineEntry = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         number: Schema.Int,
+        title: Schema.optional(Schema.NullOr(Schema.String)),
+        state: Schema.optional(Schema.NullOr(Schema.String)),
         html_url: Schema.String,
         /** Where the citing issue or pull request lives, which need not be this repository. */
         repository: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: Schema.String }))),
-        pull_request: Schema.optional(Schema.NullOr(Schema.Struct({ merged: Schema.Boolean }))),
+        pull_request: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              merged: Schema.Boolean,
+              draft: Schema.optional(Schema.NullOr(Schema.Boolean)),
+            }),
+          ),
+        ),
       }),
     ),
   ),
+});
+
+/** What a linked pull request shows, out of `/pulls/{index}`. */
+export const ForgejoLinkedPull = Schema.Struct({
+  number: Schema.Int,
+  title: Schema.String,
+  html_url: Schema.String,
+  state: Schema.String,
+  merged: Schema.Boolean,
+  draft: Schema.optional(Schema.Boolean),
 });
 
 export const ForgejoIssueTemplate = Schema.Struct({
