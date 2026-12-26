@@ -12934,7 +12934,6 @@
   "dfed99393c514126": "Diese Umgebungssitzung ist abgelaufen. Lade die Seite neu oder kopple dieses Gerät erneut.",
   "e86e515f1ecc08b7": "Diese Umgebungssitzung wurde widerrufen. Kopple dieses Gerät erneut, um den Zugriff wiederherzustellen.",
   "34bb5bc6948a02bf": ["Aktivität für ", ["term", "select", { "cr": "Änderungsanfrage", "mr": "Merge Request", "other": "Pull Request" }], " konnte nicht geladen werden"],
-  "5bfbd750e9cee7b3": ["Das Konto in dieser Umgebung kann nicht nach ", ["branch"], " pushen"],
   "6e3c8364346c2462": ["Speicherplatz fast voll · ", ["free"], " frei"],
   "dc7dde9e5aa8c55e": "Agents schlagen fehl, sobald die Festplatte voll ist. Schaffe freien Speicherplatz oder entferne ungenutzte Worktrees.",
   "58a95270c996a4c9": ["Wenig Speicherplatz · ", ["free"], " frei"],

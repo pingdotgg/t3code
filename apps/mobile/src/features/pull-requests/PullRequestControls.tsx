@@ -149,7 +149,13 @@ export function PullRequestActionToolbar(props: {
     : threadLabel;
   const agentActionsLabel = gt`${gtSelect({ term }, { mr: "MR", cr: "change request", other: "PR" })} agent actions`;
   const chooseThread = agent.chooseThread;
-  const agentActions = agent.actions.filter((action) => action.task !== "ask");
+  // A conflict the viewer cannot push a fix for is not offered; other unavailable helpers stay
+  // listed as disabled.
+  const agentActions = agent.actions.filter(
+    (action) =>
+      action.task !== "ask" &&
+      !(action.task === "conflicts" && props.pr?.viewerPermissions.pushHead === false),
+  );
   const open = (mode: "review" | "comment") =>
     navigation.navigate("PullRequestReview", {
       ...props.params,

@@ -79,6 +79,7 @@ const fastForwardOnlyProvider = (
   writes: Array<{ path: string; body: unknown; method?: string }>,
   mergeSettings: object = fastForwardOnlySettings,
   timeline: ReadonlyArray<{ type: string } | null> = [],
+  pull: object = {},
 ) =>
   ForgejoPullRequestProvider.make.pipe(
     Effect.provide(
@@ -122,6 +123,7 @@ const fastForwardOnlyProvider = (
                 closed_at: null,
                 merged_at: null,
                 labels: [],
+                ...pull,
               });
             case "repos/maria/project/branches/main":
               return reply({});
@@ -145,6 +147,26 @@ it.effect("offers a fast-forward merge on a repository that only allows fast-for
     );
     assert.deepStrictEqual(allowed, ["fast-forward"]);
   }),
+);
+
+it.effect.each([
+  { allow_maintainer_edit: false, pushHead: false },
+  { allow_maintainer_edit: true, pushHead: true },
+])(
+  "reports push access to a fork's branch as $pushHead with maintainer edits $allow_maintainer_edit",
+  ({ allow_maintainer_edit, pushHead }) =>
+    Effect.gen(function* () {
+      const provider = yield* fastForwardOnlyProvider([], fastForwardOnlySettings, [], {
+        allow_maintainer_edit,
+        head: {
+          ref: "feature",
+          sha: "head-sha",
+          repo: { full_name: "fork/project", permissions: { push: false, admin: false } },
+        },
+      });
+      const detail = yield* provider.getChangeRequest(fastForwardOnly);
+      assert.strictEqual(detail.viewerPermissions.pushHead, pushHead);
+    }),
 );
 
 it.effect("schedules a squash merge for when checks succeed", () =>

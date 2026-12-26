@@ -216,7 +216,7 @@ it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
 );
 
 it.each([true, false])(
-  "asks the chosen checkout environment whether it can push before resolving conflicts: %s",
+  "offers conflict resolution by the chosen checkout environment's push access: %s",
   async (targetPush) => {
     setup();
     const withPush = (pushHead: boolean): PullRequestDetailView => ({
@@ -243,14 +243,13 @@ it.each([true, false])(
     await screen.getByRole("button", { name: "Check out" }).click();
     await page.getByRole("menuitemradio", { name: "Target" }).click();
     await userEvent.keyboard("{Escape}");
-    await resolve.click();
     if (targetPush) {
+      await resolve.click();
       await vi.waitFor(() => expect(newThread).toHaveBeenCalled());
       return;
     }
     await expect.element(conflict).toBeVisible();
-    expect(resolve.elements()).toHaveLength(0);
-    expect(newThread).not.toHaveBeenCalled();
+    await expect.poll(() => resolve.elements().length).toBe(0);
   },
 );
 

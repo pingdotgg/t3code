@@ -1006,8 +1006,6 @@ export function PullRequestDetailPanel({
   const [actingScope, setActingScope] = useState<{
     readonly pullRequestKey: string;
     readonly environmentId: EnvironmentId;
-    /** Set once this environment's account is found unable to push to the head branch. */
-    readonly cannotPushHead?: true;
   } | null>(null);
   const chosenEnvironmentId =
     actingScope?.pullRequestKey === pullRequestKey ? actingScope.environmentId : environmentId;
@@ -1016,9 +1014,43 @@ export function PullRequestDetailPanel({
   const actingEnvironmentId = acting?.environmentId ?? environmentId;
   // Another environment may push with another account, so the shown detail does not answer for it.
   const actingElsewhere = actingEnvironmentId !== environmentId;
+  const actingProjectId = acting?.projectId ?? reference.projectId;
+  const actingAccessKey =
+    actingElsewhere &&
+    handoffSummary?.state === "open" &&
+    handoffSummary.mergeability === "conflicting"
+      ? `${pullRequestKey}:${actingEnvironmentId}`
+      : null;
+  const [actingAccess, setActingAccess] = useState<{
+    readonly key: string;
+    readonly pushHead: boolean | undefined;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the chosen environment's push access once per conflicting pull request; subscribing to its detail would poll that host while the page sits idle
+  useEffect(() => {
+    if (actingAccessKey === null) return;
+    let current = true;
+    void executeAtomQuery(
+      appAtomRegistry,
+      pullRequestEnvironment.detail({
+        environmentId: actingEnvironmentId,
+        input: { ...reference, projectId: actingProjectId, allowStale: false },
+      }),
+      { reportFailure: false },
+    ).then((read) => {
+      if (!current) return;
+      setActingAccess({
+        key: actingAccessKey,
+        pushHead: read._tag === "Success" ? read.value.viewerPermissions.pushHead : undefined,
+      });
+    });
+    return () => {
+      current = false;
+    };
+  }, [actingAccessKey, actingEnvironmentId, actingProjectId, reference]);
+  const actingAccessPending = actingAccessKey !== null && actingAccess?.key !== actingAccessKey;
   const actingPushHead = actingElsewhere
-    ? actingScope?.cannotPushHead
-      ? false
+    ? actingAccess?.key === actingAccessKey
+      ? actingAccess.pushHead
       : undefined
     : detail?.viewerPermissions.pushHead;
   const checkoutRoot =
@@ -1623,40 +1655,24 @@ export function PullRequestDetailPanel({
         inThisThread: attachTarget !== null,
       }),
     };
-    if (detail !== null && !actingElsewhere) {
+    if (detail !== null || actingElsewhere) {
       void startHandoff("conflicts", task);
       return;
     }
-    // Push access is not known yet for this environment. Asking here, once, keeps an idle page
-    // from polling a second environment for an answer only this click needs.
+    // The loading header offers this from the summary, before the detail says who may push. The
+    // detail read is already under way, so this waits for it and stops if it denies the push.
     setHandoff("conflicts");
     void (async () => {
       const read = await executeAtomQuery(
         appAtomRegistry,
         pullRequestEnvironment.detail({
-          environmentId: actingEnvironmentId,
-          input: {
-            ...reference,
-            projectId: acting?.projectId ?? reference.projectId,
-            allowStale: false,
-          },
+          environmentId,
+          input: { ...reference, allowStale: false },
         }),
         { reportFailure: false },
       );
       if (read._tag === "Success" && read.value.viewerPermissions.pushHead === false) {
         setHandoff((current) => (current === "conflicts" ? null : current));
-        setActingScope((current) =>
-          current?.pullRequestKey === pullRequestKey &&
-          current.environmentId === actingEnvironmentId
-            ? { ...current, cannotPushHead: true }
-            : current,
-        );
-        toastManager.add({
-          type: "error",
-          title: resolve(
-            msg`The account in this environment cannot push to ${{ branch: handoffSummary.headBranch }}`,
-          ),
-        });
         return;
       }
       await startHandoff("conflicts", task, "worktree", { preclaimed: true });
@@ -1809,7 +1825,10 @@ export function PullRequestDetailPanel({
   const resolveConflictsControl = (
     <PullRequestResolveConflictsButton
       handoff={handoff}
-      unavailable={attachTarget === null && (checkoutRoot === null || !canPrepareWorktree)}
+      unavailable={
+        actingAccessPending ||
+        (attachTarget === null && (checkoutRoot === null || !canPrepareWorktree))
+      }
       onResolve={startResolveConflicts}
     />
   );

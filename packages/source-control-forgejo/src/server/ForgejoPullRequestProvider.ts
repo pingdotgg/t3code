@@ -249,7 +249,15 @@ export const make = Effect.gen(function* () {
     const canWrite = repo.permissions?.push ?? false;
     const canEdit = canWrite || pr.user?.login === viewer;
     const active = !repo.archived;
+    // AGit pull requests have no branch to push to, and a head repository Forgejo does not
+    // describe leaves the answer unknown.
+    const headPush = pr.flow === 1 ? undefined : pr.head.repo?.permissions?.push;
+    const pushHead =
+      headPush === undefined
+        ? undefined
+        : headPush || (pr.allow_maintainer_edit === true && canWrite);
     return {
+      ...(pushHead === undefined ? {} : { pushHead }),
       actions: active
         ? CAPABILITIES.actions.filter((action) => (WRITE_ACTIONS.has(action) ? canWrite : canEdit))
         : [],

@@ -12424,7 +12424,6 @@
   "dfed99393c514126": "Den här miljösessionen har gått ut. Uppdatera sidan eller parkoppla den här enheten igen.",
   "e86e515f1ecc08b7": "Den här miljösessionen har återkallats. Parkoppla den här enheten igen för att återställa åtkomsten.",
   "34bb5bc6948a02bf": ["Kunde inte läsa in aktivitet för ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }]],
-  "5bfbd750e9cee7b3": ["Kontot i den här miljön kan inte pusha till ", ["branch"]],
   "6e3c8364346c2462": ["Nästan slut på diskutrymme · ", ["free"], " ledigt"],
   "dc7dde9e5aa8c55e": "Agenterna misslyckas när disken är full. Frigör utrymme eller ta bort oanvända worktrees.",
   "58a95270c996a4c9": ["Ont om diskutrymme · ", ["free"], " ledigt"],
