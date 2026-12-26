@@ -53,5 +53,10 @@ describe("resolveT3McpSummaryAction", () => {
       "schedule-update",
     );
     expect(resolveT3McpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
+    expect(resolveT3McpSummaryAction("t3_thread_compact", {})).toBe("thread-update");
+    expect(resolveT3McpToolPresentation("t3_thread_compact")).toEqual({
+      displayName: "Compact a thread",
+      logo: "t3-code",
+    });
   });
 });

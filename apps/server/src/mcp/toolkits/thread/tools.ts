@@ -14,6 +14,7 @@ import {
   OrchestrationV2ThreadForkSourcePoint,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DispatchCommandResult,
+  OrchestrationV2RunStatus,
   ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -289,6 +290,32 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadCompactTool = Tool.make("t3_thread_compact", {
+  ...commandTool,
+  description:
+    "Compact a thread's conversation context. Omit `threadId` for this thread. Compaction on this thread or a busy thread queues automatically and runs when the active turn ends; on an idle thread it starts immediately.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.optional(ThreadId),
+    wait: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Wait up to 30s for compaction to finish before returning; if `status` is not final, call `t3_thread_wait` with `runId`. Ignored when compacting this thread.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    runId: RunId,
+    status: OrchestrationV2RunStatus,
+    delivery: Schema.Literals(["started", "queued"]),
+    compactsWhenTurnEnds: Schema.Boolean,
+  }),
+})
+  .annotate(Tool.Title, "Compact a thread")
+  .annotate(Tool.Strict, true)
+  .annotate(Tool.Destructive, true);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -296,6 +323,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadTransferTool,
   ThreadOrganizeTool,
   ThreadGroupTool,
+  ThreadCompactTool,
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,

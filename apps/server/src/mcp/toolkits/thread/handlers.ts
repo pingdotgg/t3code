@@ -2,17 +2,20 @@ import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import {
   type CommandId,
+  MessageId,
   type RuntimeRequestId,
   type RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2Command,
+import {
+  IDLE_COMPACTION_TEXT,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2Command,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -22,16 +25,18 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
+  assertSendableThread,
   dispatchFailure,
   newCommandId,
   readCaller,
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
+import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
-import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -576,6 +581,57 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         )
         .pipe(Effect.mapError(dispatchFailure));
       return { sequence: result.sequence };
+    }),
+  ),
+  t3_thread_compact: writesThread((input) =>
+    Effect.gen(function* () {
+      const { scope, threads, projection, caller } = yield* readThread(input.threadId);
+      yield* assertSendableThread(projection.thread, caller?.id);
+      const isSelf = caller?.id === projection.thread.id;
+      const random = yield* SecureRandom.SecureRandom;
+      const result = yield* threads
+        .sendToThread({
+          projectId: projection.thread.projectId,
+          commandId: yield* newCommandId(),
+          threadId: projection.thread.id,
+          ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+          ...(caller === undefined && scope.client?.senderThread !== undefined
+            ? { linkedSender: scope.client.senderThread }
+            : {}),
+          messageId: MessageId.make(`mcp:compact:${yield* random.uuidV4()}`),
+          text: IDLE_COMPACTION_TEXT,
+          attachments: [],
+          mode: "queue",
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(
+          Effect.mapError((error) =>
+            isThreadManagementError(error)
+              ? threadManagementFailure(error)
+              : dispatchFailure(error),
+          ),
+        );
+      const delivery = result.delivery === "started" ? ("started" as const) : ("queued" as const);
+      let status = result.run.status;
+      if (input.wait === true && !isSelf) {
+        const waited = yield* threads
+          .waitForThread({
+            projectId: projection.thread.projectId,
+            threadId: projection.thread.id,
+            runId: result.run.id,
+            timeoutMs: 30_000,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        status = waited.run?.status ?? status;
+      }
+      return {
+        threadId: projection.thread.id,
+        runId: result.run.id,
+        status,
+        delivery,
+        compactsWhenTurnEnds: status === "queued",
+      };
     }),
   ),
 });
