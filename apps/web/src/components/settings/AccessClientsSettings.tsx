@@ -547,6 +547,7 @@ function LinkDetails(props: {
           <PairingLinkListRow
             environmentId={environmentId}
             pairingLink={row.link}
+            mayBeUsed={environment.read !== "ready"}
             credential={sharing?.credentials.get(row.link.id)}
             defaultShareOpen={sharing?.newestLinkId === row.link.id}
             servedByEnvironment={sharing?.servedByEnvironment ?? false}
