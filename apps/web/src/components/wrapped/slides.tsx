@@ -1,9 +1,17 @@
 /* oxlint-disable shadcn/no-unknown-classes -- The chapters own their palette */
 
+import {
+  FAMILIES,
+  familyColor,
+  familyName,
+  shownFamilies,
+} from "@t3tools/client-runtime/state/wrapped-families";
+import { formatHourLabel } from "@t3tools/client-runtime/state/wrapped-scene";
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
 import {
   bestRanking,
   familyStory,
+  leadingFamily,
   machinesStory,
   type SlideLook,
 } from "@t3tools/client-runtime/state/wrapped-slides";
@@ -22,12 +30,18 @@ import {
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
-import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies } from "./families";
+import { Logo } from "./families";
 import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
 import { MachineArt, machineAspect } from "./machineArt";
 import { layLaps, middleOf, paintLaps, partAt } from "./laps";
-import { formatHourLabel } from "./scene";
-import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
+import {
+  clamp,
+  prefersReducedMotion,
+  smoothPath,
+  transportBottom,
+  type Vp,
+} from "@t3tools/client-runtime/state/wrapped-stage";
+import { d } from "./stage";
 import * as format from "./format";
 import { blockAt, layThread, paintThread, type Thread } from "./thread";
 import { useWrappedTitle } from "./titles";

@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { MeasureWrappedCanvas } from "../src/components/WrappedView.ts";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { AppRoute } from "../src/routes.ts";
 import { edited } from "../testkit/ComposerHost.ts";
@@ -343,4 +344,127 @@ it.effect("Reconnect tries a machine that is offline again, and its year counts"
       ]),
     ),
   ),
+);
+
+it.effect(
+  "a machine on the T3 Connect account is offered on the start page, and Connect adds its year",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Connect"));
+      yield* play.expect(button("Connect")).toBeAbsent();
+      yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+      yield* play.click(button("Start"));
+      yield* play.expect(heading(/^56 prompts since /)).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            connectAccountId: "account-1",
+            primary: { wrapped: { history: WRAPPED_HISTORY } },
+            saved: [
+              {
+                environmentId: EnvironmentId.make("build-box"),
+                label: "Build box",
+                via: "account",
+                wrapped: { history: { ...WRAPPED_HISTORY, threads: ["thread-build-box"] } },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+const card = HtmlLocator.role("img", { name: "T3 Code Wrapped 2026 share card" });
+// An image's parts are not in the accessibility tree, so its art is found by its label.
+const cardArt = Locator.attr("aria-label", "T3 Code Wrapped 2026 share card");
+/** The share card's dark and light backgrounds, from client-runtime's share card scene. */
+const darkFrame = Locator.attr("fill", "#07080B");
+const lightFrame = Locator.attr("fill", "#F4F2EC");
+
+const toFinale = Effect.gen(function* () {
+  const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+  yield* play.click(button("Start"));
+  yield* play.expect(firstSlide).toExist();
+  yield* play.press("ArrowRight");
+  yield* play.press("ArrowRight");
+  yield* play.expect(heading("See you next year.")).toExist();
+  return play;
+});
+
+it.effect("the finale's share card starts in the app's theme and switches frame", () =>
+  Effect.gen(function* () {
+    const play = yield* toFinale;
+    yield* play.expect(card).toExist();
+    // The app is in its light theme.
+    yield* play.expect(button("Light")).toHaveAttribute("aria-pressed", "true");
+    yield* play.expect(Locator.inside(cardArt, lightFrame)).toExist();
+    yield* play.click(button("Dark"));
+    yield* play.expect(button("Dark")).toHaveAttribute("aria-pressed", "true");
+    yield* play.expect(button("Light")).toHaveAttribute("aria-pressed", "false");
+    yield* play.expect(Locator.inside(cardArt, darkFrame)).toExist();
+    yield* play.expect(Locator.inside(cardArt, lightFrame)).toBeAbsent();
+  }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect("a share card that could not be saved says so on its button, then reads Save again", () =>
+  Effect.gen(function* () {
+    const play = yield* toFinale;
+    // The test host has no canvas, so the PNG cannot be drawn.
+    yield* play.click(button("Save PNG"));
+    yield* play.expect(button("Save PNG")).toHaveText("Failed");
+    yield* TestClock.adjust("2 seconds");
+    yield* play.expect(button("Save PNG")).toHaveText("Save PNG");
+  }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
+);
+
+it.effect(
+  "on a phone the card's controls hold Back and Replay, and the transport steps aside",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* toFinale;
+      yield* play.mounted(MeasureWrappedCanvas, { w: 390, h: 844 });
+      yield* play.expect(button("Previous")).toExist();
+      yield* play.expect(button("Next")).toBeAbsent();
+      yield* play.click(button("Previous"));
+      yield* play.expect(heading("Regular")).toExist();
+    }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
+);
+
+const touch = (x: number) => ({
+  button: 0,
+  x,
+  y: 400,
+  shift: false,
+  ctrl: false,
+  alt: false,
+  meta: false,
+  pointerId: 1,
+  pointerType: "touch",
+});
+const canvas = Locator.attr("data-tone");
+const curtain = Locator.attr("data-wrapped-curtain");
+
+it.effect("a swipe moves between slides behind a curtain that wipes off", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(button("Start"));
+    yield* play.expect(firstSlide).toExist();
+    yield* play.fire(canvas, "pointerdown", touch(600));
+    yield* play.fire(canvas, "pointerup", touch(400));
+    yield* play.expect(heading("Regular")).toExist();
+    yield* play.expect(Locator.attr("data-wrapped-curtain", "next")).toExist();
+    yield* TestClock.adjust("500 millis");
+    yield* play.expect(curtain).toBeAbsent();
+    // A short move is a tap, not a swipe.
+    yield* play.fire(canvas, "pointerdown", touch(400));
+    yield* play.fire(canvas, "pointerup", touch(380));
+    yield* play.expect(heading("Regular")).toExist();
+    yield* play.fire(canvas, "pointerdown", touch(400));
+    yield* play.fire(canvas, "pointerup", touch(600));
+    yield* play.expect(firstSlide).toExist();
+  }).pipe(Effect.provide(wrappedApp("/wrapped", { history: WRAPPED_HISTORY }))),
 );

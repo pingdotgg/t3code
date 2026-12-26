@@ -114,8 +114,12 @@ export interface PlayHost extends FakeServerOptions {
    * pairing or a config held back. Replies are the `answers` option's.
    */
   readonly transport?: (host: FakeHost) => void;
-  /** A saved machine reached through T3 Connect, linked to the account on the fake relay. */
-  readonly via?: "connect";
+  /**
+   * `"connect"`: a saved machine reached through T3 Connect, linked to the account on the fake
+   * relay. `"account"`: linked to the account the same way, but not yet added on this browser;
+   * the relay never answers its status check, so the app does not add it on its own.
+   */
+  readonly via?: "connect" | "account";
 }
 
 /**
@@ -260,7 +264,12 @@ const servers = (options: PlayAppOptions) =>
 
     const storage = makeInMemoryStorage();
     for (const [index, { host }] of saved.entries()) {
-      if (options.saved?.[index]?.via === "connect") {
+      const via = options.saved?.[index]?.via;
+      if (via === "account") {
+        relay.linkHost(host).statusHeld = Effect.never;
+        continue;
+      }
+      if (via === "connect") {
         relay.linkHost(host);
         storage.targetsByEnv.set(host.environmentId, [
           new RelayConnectionTarget({

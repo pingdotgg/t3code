@@ -2445,6 +2445,7 @@ export const AppNoDeps = Html.component({
         keybindings: keybindingsOf(h.queries.config),
         // apps/web's DesktopHostRequestNotice: join requests show on the desktop only.
         hostRequestNotices: h.reads.desktop && h.reads.cloudConfigured,
+        cloudConfigured: h.reads.cloudConfigured,
       };
       // Thread-scoped toasts show while their thread is the open one; a draft's is the thread it
       // starts as, as apps/web's useActiveThreadRefFromRoute.

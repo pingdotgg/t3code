@@ -1,6 +1,6 @@
 import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 
-import { clamp, type Vp } from "./stage";
+import { clamp, type Vp } from "@t3tools/client-runtime/state/wrapped-stage";
 
 const DAY_MS = 86_400_000;
 const RISE_START = 160;

@@ -1,6 +1,6 @@
 /* One scene description, two renderers: inline SVG on screen and a 2D canvas for the PNG. */
 
-import { T3_WORDMARK_PATH } from "../t3WordmarkPath";
+import { T3_WORDMARK_PATH } from "./wrapped.ts";
 
 /** A one-colour logo and the box its ink sits in. */
 export interface Mark {
@@ -26,7 +26,7 @@ export const T3_MARK: Mark = {
 export const SANS =
   '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
 
-export { formatHourLabel } from "@t3tools/client-runtime/state/wrapped-format";
+export { formatHourLabel } from "./wrappedFormat.ts";
 
 export type CardLayout = "land" | "port";
 

@@ -327,6 +327,7 @@ export function AppView(
     readonly panels: PanelStores;
     readonly keybindings: ResolvedKeybindingsConfig;
     readonly hostRequestNotices: boolean;
+    readonly cloudConfigured: boolean;
   },
 ) {
   const m = messagesFor(model.locale);
@@ -819,6 +820,7 @@ export function AppView(
   const page: PageContext = {
     m,
     primaryId,
+    cloudConfigured: model.cloudConfigured,
     homeId: primaryId ?? connectedEnvironments[0]?.environmentId ?? null,
     settingsEnvironmentId,
     connectedEnvironments,
@@ -1354,6 +1356,8 @@ export function AppView(
 interface PageContext {
   readonly m: ReturnType<typeof messagesFor>;
   readonly primaryId: EnvironmentId | null;
+  /** A build with T3 Connect. */
+  readonly cloudConfigured: boolean;
   /**
    * The machine a page falls back to: the primary, or with none (the hosted app) the first
    * connected one.
@@ -1683,7 +1687,8 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             connected: env.primary || env.phase === "connected",
             connecting: env.connectionPhase === "connecting",
           })),
-          connect: hasCloudPublicConfig(),
+          connect: page.cloudConfigured,
+          appearance: model.theme,
         },
         onEmit: (event) =>
           event._tag === "RequestedClose"
