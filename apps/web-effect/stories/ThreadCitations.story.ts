@@ -1,6 +1,7 @@
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -13,6 +14,7 @@ import * as Option from "effect/Option";
 import { AppNoDeps } from "../src/components/App.ts";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import { CiteSelectionReport, WatchCiteSelection } from "../src/components/thread/mounts.ts";
+import { HtmlRenderEvent, MountHtmlRender } from "../src/components/thread/frames.ts";
 import { AppRoute } from "../src/routes.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { thread } from "../testkit/FakeServer.ts";
@@ -127,4 +129,71 @@ it.effect("a response's selection starts a side chat with the quote left in its 
     // Nothing is sent: the question is the reader's to write.
     assert.isFalse(server.commands.log.some((command) => command.type === "message.dispatch"));
   }).pipe(Effect.provide(clampApp)),
+);
+
+const pageApp = threadApp({
+  url: `/local/${THREAD}`,
+  primary: {
+    shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
+    threads: {
+      timelines: {
+        [THREAD]: {
+          projection: {
+            ...clampTurn,
+            runs: [Turns.run("run-1", 1, "completed", "msg-user")],
+            messages: clampTurn.messages.filter((message) => message.id === "msg-user"),
+            visibleTurnItems: [
+              ...clampTurn.visibleTurnItems,
+              Turns.item(clampTurn.visibleTurnItems.length, {
+                id: "page-1",
+                type: "dynamic_tool",
+                toolName: "mcp__t3-code__html_render",
+                input: {},
+                output: { htmlRender: { attachmentId: "report", title: "Report", height: 240 } },
+              }),
+            ],
+          },
+        },
+      },
+    },
+  },
+});
+
+it.effect(
+  "text selected in a published page starts a side chat with the quote in its draft, as apps/web (#64466)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.", { exact: false })).toExist();
+      yield* play.mounted(
+        MountHtmlRender,
+        HtmlRenderEvent.ChangedSelection({
+          selection: { text: "Quarterly revenue", left: 10, top: 20, bottom: 40 },
+        }),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Ask in side chat" }));
+      yield* play.expect(HtmlLocator.role("toolbar", { name: "Selection actions" })).toBeAbsent();
+
+      const forks = server.commands.log.flatMap((command) =>
+        command.type === "thread.fork" ? [command] : [],
+      );
+      assert.deepStrictEqual(
+        forks.map((fork) => [fork.sourceThreadId, fork.sideChat]),
+        [[ThreadId.make(THREAD), true]],
+      );
+      const draft = yield* (yield* ComposerApi.ComposerApi).loadDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: forks[0]!.targetThreadId }),
+      );
+      assert.strictEqual(
+        Option.getOrNull(draft)?.text,
+        `${serializeAssistantCitation(
+          htmlRenderCitation(
+            { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(THREAD) },
+            "page-1",
+            "Quarterly revenue",
+          ),
+        )} `,
+      );
+    }).pipe(Effect.provide(pageApp)),
 );
