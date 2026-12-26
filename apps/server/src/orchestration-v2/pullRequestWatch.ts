@@ -146,6 +146,7 @@ export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
     PullRequestDetail,
+    | "provider"
     | "capabilities"
     | "headSha"
     | "checks"
@@ -351,8 +352,11 @@ export function evaluatePullRequestWatch(
   }
 
   const author = detail.author?.login.toLowerCase();
-  // The author stands in for an unknown viewer, except `ghost`, which all deleted accounts share.
-  const own = detail.viewer?.toLowerCase() ?? (author === "ghost" ? undefined : author);
+  // The author stands in for an unknown viewer. GitHub and Forgejo reserve `ghost` for all deleted
+  // accounts; elsewhere it can be a real user.
+  const deleted =
+    author === "ghost" && (detail.provider === "github" || detail.provider === "forgejo");
+  const own = detail.viewer?.toLowerCase() ?? (deleted ? undefined : author);
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.

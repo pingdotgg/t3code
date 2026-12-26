@@ -1,5 +1,6 @@
 import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
@@ -53,6 +54,7 @@ const capabilities = (checksAlwaysReport: boolean): Detail["capabilities"] => ({
 });
 
 const detail = (overrides: Partial<Detail> = {}): Detail => ({
+  provider: SourceControlProviderKind.make("github"),
   capabilities: capabilities(true),
   headSha: "aaaaaaaaaa",
   checks: [check("lint", "success"), check("test", "pending")],
@@ -887,16 +889,21 @@ describe("evaluatePullRequestWatch", () => {
   });
 
   it.each([
-    ["no author", null],
-    ["GitHub's ghost account", { login: "ghost", name: "Deleted user", avatarUrl: null }],
-  ])("reports a deleted account's remark when the viewer is unknown: %s", (_, author) => {
+    ["reports", "no author", "github", null],
+    ["reports", "GitHub's deleted account", "github", "ghost"],
+    ["reports", "Forgejo's deleted account", "forgejo", "Ghost"],
+    ["skips", "a GitLab user named ghost", "gitlab", "ghost"],
+  ])("%s the author's remark when the viewer is unknown: %s", (outcome, _, provider, login) => {
+    const author = login === null ? null : { login, name: null, avatarUrl: null };
     const comment = { ...remark("ghost", "2026-10-02T12:05:00Z"), author };
-    const report = evaluatePullRequestWatch(watch(), detail({ viewer: undefined, author }), [
-      comment,
-    ]);
+    const report = evaluatePullRequestWatch(
+      watch(),
+      detail({ provider: SourceControlProviderKind.make(provider), viewer: undefined, author }),
+      [comment],
+    );
     assert.deepEqual(
       report.changes.filter((change) => change.kind === "remarks"),
-      [{ kind: "remarks", remarks: [comment] }],
+      outcome === "reports" ? [{ kind: "remarks", remarks: [comment] }] : [],
     );
   });
 
