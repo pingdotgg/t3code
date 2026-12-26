@@ -310,4 +310,69 @@ describe("Spec: Queue and Holds", () => {
       Story.runs(t1, ["completed", "completed", "cancelled"]),
     );
   });
+
+  it.effect("Send now releases a held message when it skips an agent's compaction", () => {
+    const story = Story.make({ name: "send-now-held-over-compaction" });
+    const t1 = Thread.ref("held-over-compaction");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "follow-up")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held"]),
+
+      Story.when(Thread.send(t1, "/compact", { createdBy: "agent", creationSource: "mcp" })),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.turnStarts(t1, "follow-up"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "interrupted", "completed"]),
+    );
+  });
+
+  it.effect("Send now releases a held command to run after an agent's turn", () => {
+    const story = Story.make({ name: "send-now-held-command" });
+    const t1 = Thread.ref("held-command");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "/compact")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.runs(t1, ["failed", "queued:held"]),
+
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, /agent work/),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed", "completed"]),
+    );
+  });
+
+  it.effect("Send now starts a held command whose target turn just ended", () => {
+    const story = Story.make({ name: "send-now-held-after-target-ended" });
+    const t1 = Thread.ref("held-after-target-ended");
+    return story(
+      Story.runningTurn(t1, "active"),
+      Story.when(Thread.queue(t1, "/compact")),
+      Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+      Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
+      Story.turnStarts(t1, /agent work/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "queued:held", "completed"]),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.compactThread, { threadId: t1 }),
+      Story.succeed(Provider.compactThread),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed", "completed"]),
+    );
+  });
 });
