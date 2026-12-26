@@ -371,6 +371,38 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect("[#66166] answers and subagent stops do not wait for a pool cooldown", () => {
+    const story = Story.make({
+      name: "pool-cooldown-control",
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent" } },
+    });
+    const parent = Thread.ref("cooldown-control-parent");
+    const child = Thread.ref("cooldown-control-child");
+    return story(
+      Story.runningTurn(parent, "spawn a subagent"),
+      Story.emit(
+        Provider.nativeChild(parent, { child, status: "running", nativeTaskId: "native-task" }),
+      ),
+      Story.emit(Provider.approvalRequest(parent, { id: "req-1", background: true })),
+      Story.when(Thread.queue(parent, "delayed-wake", backgroundWake)),
+      Story.emit(Provider.turnFailed(parent, { ...poolCooldown503, childTurnsContinue: true })),
+      Story.runs(parent, ["failed", "starting"]),
+
+      Story.when(Thread.respond(parent, "req-1", { decision: "accept" })),
+      Story.call(Provider.respondToRuntimeRequest, { threadId: parent, decision: "accept" }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      Story.when(Thread.stopSubagent(parent, child)),
+      Story.call(Provider.stopSubagent, { threadId: parent, nativeTaskId: "native-task" }),
+      Story.succeed(Provider.stopSubagent, undefined),
+
+      Story.runs(parent, ["failed", "starting"]),
+      Story.advance("15 seconds"),
+      Story.turnStarts(parent, "delayed-wake"),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect("[#66166] user actions do not wait for a pool cooldown", () => {
     const story = Story.make({
       name: "pool-cooldown-user-release",

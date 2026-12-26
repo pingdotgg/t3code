@@ -571,6 +571,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- An automatic start enqueued with a delay has not reached the provider, so an answer
+            -- or a Stop for work that outlived the last turn must not wait for it.
+            AND NOT (
+              candidate.effect_type IN ('runtime-request.respond', 'provider-turn.interrupt')
+              AND active.effect_type = 'provider-turn.start'
+              AND active.status = 'pending'
+              AND active.attempt_count = 0
+              AND active.available_at > active.created_at
+            )
         )
       `;
 

@@ -1342,10 +1342,6 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runId: RunId,
   ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
-  readonly getLatestCompletedRunForProvider: (
-    threadId: ThreadId,
-    providerInstanceId: ProviderInstanceId,
-  ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
   /**
    * One snapshot: the `windowSize` runs that ended last, unfinished runs, the runs of `taskIds` and
    * their wakes. `runsFloor` is set when older runs were left out; every run that ran after it is
@@ -10209,23 +10205,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
-    const getLatestCompletedRunForProvider: ProjectionStoreV2Shape["getLatestCompletedRunForProvider"] =
-      (threadId, providerInstanceId) =>
-        sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_runs
-            INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-          WHERE thread_id = ${threadId}
-            AND status = 'completed'
-            AND provider_instance_id = ${providerInstanceId}
-          ORDER BY ordinal DESC
-          LIMIT 1
-        `.pipe(
-          Effect.flatMap((rows) =>
-            rows[0] === undefined ? Effect.undefined : decodeRunPayload(rows[0].payload_json),
-          ),
-          Effect.mapError(controlReadError(threadId)),
-        );
-
     const hasRunForDelegatedTask: ProjectionStoreV2Shape["hasRunForDelegatedTask"] = (
       threadId,
       taskId,
@@ -15320,7 +15299,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRunMessage: readOnReader(getRunMessage),
       getDelegatedChildControls: readOnReader(getDelegatedChildControls),
       getRun: readOnReader(getRun),
-      getLatestCompletedRunForProvider: readOnReader(getLatestCompletedRunForProvider),
       hasRunForDelegatedTask: readOnReader(hasRunForDelegatedTask),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
