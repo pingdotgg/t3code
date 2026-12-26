@@ -1931,10 +1931,10 @@ function askingScheduledSession(
 }
 
 /**
- * Where a provider wake that names its session goes, when that is not the active session. A
- * session of the thread's provider in the current context takes it, a fresh scheduled one on the
- * model it started with. "obsolete" is a session the thread left behind: a replaced provider's,
- * or one from before the last clear.
+ * Where a provider wake that names its session goes. A session of the thread's provider in the
+ * current context takes it, a fresh scheduled one on the model it started with: being active
+ * does not put it on the thread's pick. "obsolete" is a session the thread left behind: a
+ * replaced provider's, or one from before the last clear. Undefined leaves the active session.
  */
 function wakingSession(
   projection: Pick<
@@ -1952,7 +1952,9 @@ function wakingSession(
   | "obsolete"
   | undefined {
   const id = message?.notification === undefined ? undefined : message.continuationProviderThreadId;
-  if (id === undefined || id === projection.thread.activeProviderThreadId) return undefined;
+  const active = id === projection.thread.activeProviderThreadId;
+  // A thread with one session has no schedule's session beside its conversation.
+  if (id === undefined || (active && projection.providerThreads.length < 2)) return undefined;
   const providerThread = projection.providerThreads.find((candidate) => candidate.id === id);
   if (
     providerThread === undefined ||
@@ -1965,18 +1967,16 @@ function wakingSession(
     providerThread.providerInstanceId !== projection.thread.modelSelection.instanceId ||
     providerThreadPredatesBoundary(providerThread, contextBoundaryOrdinal(projection))
   ) {
-    return "obsolete";
+    return active ? undefined : "obsolete";
   }
   const first = startedByScheduledFreshRun(projection, providerThread)
     ? projection.runs.find((run) => run.ordinal === providerThread.firstRunOrdinal)
     : undefined;
-  return {
-    providerThread,
-    modelSelection:
-      first?.modelSelection.instanceId === providerThread.providerInstanceId
-        ? first.modelSelection
-        : undefined,
-  };
+  const modelSelection =
+    first?.modelSelection.instanceId === providerThread.providerInstanceId
+      ? first.modelSelection
+      : undefined;
+  return active && modelSelection === undefined ? undefined : { providerThread, modelSelection };
 }
 
 /** A buffered wake only its own session can drain, from a session the thread left behind. */
@@ -10061,7 +10061,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
       command.modelSelection === undefined &&
-      waking?.modelSelection === undefined &&
       (command.scheduledTaskId !== undefined ||
         (shouldQueue &&
           !followsCurrentConversation(incomingMessage) &&
@@ -10072,7 +10071,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       queueBehindRun !== steerFollowUpSource &&
       steerWhenReadyRunId === undefined &&
       command.modelSelection === undefined &&
-      waking?.modelSelection === undefined &&
       queuedRunStop === undefined &&
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)

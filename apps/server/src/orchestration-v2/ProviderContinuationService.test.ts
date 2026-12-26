@@ -760,15 +760,20 @@ describe("ProviderContinuationService", () => {
       assert.equal(queuedWake.providerThreadId, schedule);
       assert.deepEqual(queuedWake.modelSelection, modelSelection);
 
-      yield* send("main-6");
-      assert.equal((yield* completeRun(6)).providerThreadId, main);
-      const immediate = yield* awaitRun(7, "starting");
-      yield* offerWake(schedule);
-      yield* Fiber.join(immediate);
-      const immediateWake = yield* completeRun(7);
-      assert.equal(immediateWake.providerThreadId, schedule);
-      assert.deepEqual(immediateWake.modelSelection, modelSelection);
-      assert.deepEqual((yield* readProjection).thread.modelSelection, picked);
+      // Its session is the active one now, and after the next send it is not.
+      for (const ordinal of [6, 8]) {
+        const immediate = yield* awaitRun(ordinal, "starting");
+        yield* offerWake(schedule);
+        yield* Fiber.join(immediate);
+        const wake = yield* completeRun(ordinal);
+        assert.equal(wake.providerThreadId, schedule);
+        assert.deepEqual(wake.modelSelection, modelSelection);
+        assert.deepEqual((yield* readProjection).thread.modelSelection, picked);
+        if (ordinal === 6) {
+          yield* send("main-7");
+          assert.equal((yield* completeRun(7)).providerThreadId, main);
+        }
+      }
     }).pipe(Effect.provide(harnessLayer("continuation-owning-session")), Effect.scoped),
   );
 
@@ -778,32 +783,47 @@ describe("ProviderContinuationService", () => {
     return Effect.gen(function* () {
       yield* createThread(threadId);
       yield* send("codex-1");
-      const codex = (yield* readProjection).runs[0]!.providerThreadId!;
-      yield* send("claude-2", {
+      const codex = (yield* completeRun(1)).providerThreadId!;
+      yield* send("schedule-2", {
+        freshContext: true,
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:fresh"),
+        creationSource: "server",
+      });
+      const schedule = (yield* completeRun(2)).providerThreadId!;
+      yield* send("codex-3");
+      yield* send("claude-4", {
         modelSelection: claudeModel,
         dispatchMode: { type: "queue_after_active" },
       });
       yield* TestClock.adjust("1 second");
-      const queued = yield* awaitRun(3, "queued");
+      const queued = yield* awaitRun(5, "queued");
       const queuedWake = yield* offerWake(codex);
       yield* Fiber.join(queued);
+      const queuedText = yield* awaitRun(6, "queued");
+      yield* offerWake(schedule, "message_text");
+      yield* Fiber.join(queuedText);
 
-      const switched = yield* awaitRun(2, "starting");
-      yield* completeRun(1);
+      const switched = yield* awaitRun(4, "starting");
+      yield* completeRun(3);
       yield* Fiber.join(switched);
-      const cancelled = yield* awaitRun(3, "cancelled");
-      yield* completeRun(2);
+      const cancelled = yield* awaitRun(5, "cancelled");
+      const told = yield* awaitRun(6, "starting");
+      yield* completeRun(4);
       yield* Fiber.join(cancelled);
       yield* queuedWake.cleared;
+      // A text wake is the whole result, so the provider now doing the work is told, also when
+      // it was queued for a scheduled session of the old one.
+      yield* Fiber.join(told);
+      assert.equal((yield* completeRun(6)).providerInstanceId, claudeInstanceId);
+      assert.deepEqual((yield* readProjection).thread.modelSelection, claudeModel);
 
       yield* (yield* offerWake(codex)).cleared;
-      assert.lengthOf((yield* readProjection).runs, 3);
+      assert.lengthOf((yield* readProjection).runs, 6);
 
-      // Its text is the whole result, so the provider now doing the work is told.
-      const told = yield* awaitRun(4, "starting");
+      const toldNow = yield* awaitRun(7, "starting");
       yield* offerWake(codex, "message_text");
-      yield* Fiber.join(told);
-      assert.equal((yield* completeRun(4)).providerInstanceId, claudeInstanceId);
+      yield* Fiber.join(toldNow);
+      assert.equal((yield* completeRun(7)).providerInstanceId, claudeInstanceId);
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
