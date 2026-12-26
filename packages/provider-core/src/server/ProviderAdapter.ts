@@ -700,6 +700,16 @@ export interface ProviderAdapterTurnInput {
    * fails, fail the start without sending the prompt.
    */
   readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
+  /**
+   * Set when `message` carries pending context and the user's own text may name a grouped command:
+   * `/git/hello` looks like a path, so only the provider can tell. An adapter that runs it as a
+   * command sends this message instead, marks its provider turn `contextDeferred`, and runs `onSend`
+   * in place of `onPromptOffer`. Otherwise it sends `message` as usual.
+   */
+  readonly bareCommand?: {
+    readonly message: ProviderAdapterTurnMessage;
+    readonly onSend: Effect.Effect<void>;
+  };
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{
@@ -960,8 +970,6 @@ export interface ProviderAdapterSessionRuntime {
   readonly retireProcess?: Effect.Effect<void>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;
-  /** A listed command sent with files runs as an ordinary prompt, so it still needs pending history. */
-  readonly commandsRefuseFiles?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

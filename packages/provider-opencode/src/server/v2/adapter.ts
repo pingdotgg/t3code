@@ -6188,8 +6188,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.active === turn ? finishTurn(state, { status: "completed" }) : Effect.void,
         ),
       );
-      const text = turnInput.message.text.trim();
-      const bare = turnInput.message.attachments.length === 0;
+      const typed = turnInput.bareCommand?.message ?? turnInput.message;
+      const text = typed.text.trim();
+      const bare = typed.attachments.length === 0;
       const goalCommand = supportsNativeGoals() ? parseGoalCommand(turnInput.message) : null;
       if (goalCommand?.type === "show") {
         if (!sending()) return;
@@ -6216,6 +6217,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!sending()) return;
           turn.before = before;
           turn.awaitingFirstMessage = false;
+          if (turnInput.bareCommand !== undefined) {
+            turn.providerTurn = { ...turn.providerTurn, contextDeferred: true };
+            yield* emitProviderTurn(turn, turn.providerTurn);
+            yield* turnInput.bareCommand.onSend;
+          }
           if (
             promptOf(turn.providerTurn) === id &&
             (newest.cursor.previous !== undefined || before === null)
@@ -6359,7 +6365,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return session;
       },
       events: Stream.fromQueue(events),
-      commandsRefuseFiles: true,
       // Idle release must wait for background children and held wakes after parent settlement.
       hasPendingBackgroundWork: Effect.sync(() =>
         [...threads.values()].some((state) => owesWork(state) || state.leftovers.size > 0),

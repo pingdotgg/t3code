@@ -97,8 +97,8 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
-  groupedCommandName,
   isSlashCommandMessage,
+  mayBeGroupedCommand,
   scheduledResponseContext,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
@@ -1179,11 +1179,14 @@ export const layer: Layer.Layer<
       const deliveredAttemptIds = new Set(
         projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
       );
-      const slashCommandMessageIds = new Set(
+      const commandMessageIds = new Set(
         projection.messages.filter(isSlashCommandMessage).map((candidate) => candidate.id),
       );
-      const ranAsCommand = (source: typeof run) =>
-        source.ranListedCommand === true || slashCommandMessageIds.has(source.userMessageId);
+      for (const turn of projection.providerTurns) {
+        if (turn.contextDeferred !== true) continue;
+        const source = projection.runs.find((other) => other.activeAttemptId === turn.runAttemptId);
+        if (source !== undefined) commandMessageIds.add(source.userMessageId);
+      }
       let deliveredRuns: ReadonlySet<RunId> | undefined;
       const deliveredRunIds = () =>
         (deliveredRuns ??= new Set(
@@ -1232,7 +1235,7 @@ export const layer: Layer.Layer<
       const deferredRewoundHandoff =
         isRewoundBoundaryHandoff &&
         firstHandoff.delivery === undefined &&
-        keptAcceptedAfterFirstHandoff.every(ranAsCommand)
+        keptAcceptedAfterFirstHandoff.every((source) => commandMessageIds.has(source.userMessageId))
           ? firstHandoff
           : undefined;
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
@@ -1262,7 +1265,7 @@ export const layer: Layer.Layer<
                   (source.status === "completed" &&
                     handoff.delivery === undefined &&
                     // Slash command turns defer history to the next turn.
-                    ranAsCommand(source))),
+                    commandMessageIds.has(source.userMessageId))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
@@ -1981,22 +1984,6 @@ export const layer: Layer.Layer<
         yield* baseline;
         return CUT_TURN_SETTLED;
       }
-      const providers = Option.isNone(providerRegistry)
-        ? []
-        : yield* providerRegistry.value.getProviders;
-      const isListedCommand = (candidate: typeof message) => {
-        const name = groupedCommandName(candidate);
-        if (name === undefined) return false;
-        if (session.commandsRefuseFiles === true && candidate.attachments.length > 0) return false;
-        const provider = providers.find((entry) => entry.instanceId === run.providerInstanceId);
-        const workspace = provider?.workspaceSnapshots?.find(
-          (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
-        );
-        const commands = workspace?.slashCommands ?? provider?.slashCommands;
-        return commands?.some((command) => command.name === name) === true;
-      };
-      const isCommandMessage = (candidate: typeof message) =>
-        isSlashCommandMessage(candidate) || isListedCommand(candidate);
       const preparedCompaction =
         session.applyPreparedCompaction === undefined ||
         cutTurn !== undefined ||
@@ -2028,7 +2015,7 @@ export const layer: Layer.Layer<
           ),
           message: isCompactionCommandMessage(providerMessage)
             ? "compaction"
-            : isCommandMessage(providerMessage)
+            : isSlashCommandMessage(providerMessage)
               ? "other_slash"
               : "normal",
           run,
@@ -2061,7 +2048,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const slashCommand = isCommandMessage(providerMessage);
+      const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
@@ -2120,7 +2107,7 @@ export const layer: Layer.Layer<
         reply.scheduledTaskId === undefined &&
         reply.notification === undefined &&
         !reply.context?.records.some((record) => record.kind === "response") &&
-        !isCommandMessage(reply);
+        !isSlashCommandMessage(reply);
       let scheduledContext = "";
       // An answered question continued a scheduled session, whose reply the conversation never saw.
       const continuedScheduledSession = (continued: typeof run) => {
@@ -2188,13 +2175,7 @@ export const layer: Layer.Layer<
         projection.providerTurns,
         projection.attempts,
       );
-      let compactionMessageIdSet: ReadonlySet<string> | undefined;
-      const compactionMessageIds = () =>
-        (compactionMessageIdSet ??= new Set([
-          ...slashCommandMessageIds,
-          ...projection.runs.filter(ranAsCommand).map((source) => source.userMessageId),
-          ...(isCommandMessage(message) ? [message.id] : []),
-        ]));
+      const compactionMessageIds = () => commandMessageIds;
       const restartCancelledWork = pendingRestartCancelledBackgroundWork({
         runs: projection.runs,
         providerTurns: projection.providerTurns,
@@ -2477,7 +2458,7 @@ export const layer: Layer.Layer<
             if (missedRunIds.has(attempt.runId)) continue;
             const source = runsById.get(attempt.runId);
             if (source === undefined) continue;
-            if (ranAsCommand(source)) continue;
+            if (commandMessageIds.has(source.userMessageId)) continue;
             lastPromptOrdinal = Math.max(lastPromptOrdinal, source.ordinal);
           }
           const attachments = missedHistory.flatMap((item) =>
@@ -3245,7 +3226,10 @@ export const layer: Layer.Layer<
           const lastAnswered = Math.max(
             0,
             ...covered
-              .filter((source) => source.status === "completed" && !ranAsCommand(source))
+              .filter(
+                (source) =>
+                  source.status === "completed" && !commandMessageIds.has(source.userMessageId),
+              )
               .map((source) => source.ordinal),
           );
           return covered
@@ -3338,8 +3322,7 @@ export const layer: Layer.Layer<
         updatedAt: now,
       };
       const runningRun: OrchestrationV2Run = {
-        ...Struct.omit(run, ["ranListedCommand"]),
-        ...(isListedCommand(providerMessage) ? { ranListedCommand: true as const } : {}),
+        ...run,
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
         status: "running",
         startedAt: run.startedAt ?? now,
@@ -3633,6 +3616,22 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
           const text = slashCommand ? ownText : withInlineContext(context, requestText);
+          let ranBareCommand = false;
+          const bareCommand =
+            prompted &&
+            !turnInput.resume &&
+            !compact &&
+            !slashCommand &&
+            mayBeGroupedCommand(ownText)
+              ? {
+                  message: turnInput.message,
+                  onSend: Effect.sync(() => {
+                    ranBareCommand = true;
+                    inlineDeliveredHandoffs =
+                      pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff];
+                  }),
+                }
+              : undefined;
           let offerRecorded = false;
           const onPromptOffer = Effect.suspend(() => {
             // An adapter can send the same prompt again, also after its delivery was recorded.
@@ -3681,6 +3680,7 @@ export const layer: Layer.Layer<
                     ? {}
                     : { inlineContextLength: text.length - ownText.length }),
                   ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
+                  ...(bareCommand === undefined ? {} : { bareCommand }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -3712,10 +3712,12 @@ export const layer: Layer.Layer<
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(
                 [
-                  delivery.delivered,
-                  ...(deferSideChatContext && redeliveredSideChatHandoff !== undefined
+                  ...(ranBareCommand ? [] : [delivery.delivered]),
+                  ...((deferSideChatContext || ranBareCommand) &&
+                  redeliveredSideChatHandoff !== undefined
                     ? [persistHandoff(redeliveredSideChatHandoff)]
                     : sideChatContext === "" ||
+                        ranBareCommand ||
                         activeSideChatHandoff === undefined ||
                         nativeThreadId == null
                       ? []
@@ -3880,7 +3882,6 @@ export const layer: Layer.Layer<
       const prompt =
         attempt.reason === "initial" &&
         !manualResume &&
-        !isListedCommand(providerMessage) &&
         run.outputSchema === undefined &&
         run.restartContinuationOfRunId === undefined
           ? yield* joinWaitingSteers({

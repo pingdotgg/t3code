@@ -2,7 +2,6 @@ import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Effect from "effect/Effect";
@@ -1159,198 +1158,82 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
-  const listsCommands = (names: () => ReadonlyArray<string>) =>
-    Effect.provideServiceEffect(
-      ProviderRegistry.ProviderRegistry,
-      Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
-        ...registry,
-        getProviders: Effect.sync(() =>
-          [codexModel, claudeModel].map(({ instanceId }) => ({
-            instanceId,
-            driver: ProviderDriverKind.make("codex"),
-            enabled: true,
-            installed: true,
-            version: null,
-            status: "ready" as const,
-            auth: { status: "authenticated" as const },
-            checkedAt: "2026-12-25T00:00:00.000Z",
-            models: [],
-            slashCommands: names().map((name) => ({ name })),
-            skills: [],
-          })),
-        ),
-      })).pipe(Effect.provide(ProviderRegistry.layerEmpty)),
-    );
-
   it.effect(
-    "[#65641] a grouped command the provider lists runs bare and leaves the history for the next prompt",
+    "[#65641] a grouped command runs bare and leaves history and files for the next prompt",
     () => {
-      const t = Thread.ref("grouped-command-handoff");
+      const command = Thread.ref("grouped-command-handoff");
       const path = Thread.ref("path-prompt-handoff");
-      const refused = Thread.ref("command-with-refused-file");
-      const refusesFiles = Story.make({
-        name: "provider-switch-commands-refuse-files",
+      const dropped = Thread.ref("dropped-file-before-command");
+      const switched = Thread.ref("dropped-file-before-switch");
+      const withCommands = Story.make({
+        name: "provider-switch-grouped-commands",
         defaultModel: codexModel,
         providers: {
-          codex: { driver: "codex" },
-          claude: { driver: "claudeAgent", commandsRefuseFiles: true },
+          codex: { driver: "opencode", commands: ["git/hello"] },
+          claude: { driver: "claudeAgent", commands: ["git/hello"] },
         },
       });
-      const switchedToClaude = (thread: ThreadId) =>
+      const switchToClaude = (thread: ThreadId, text: string) =>
+        [
+          Story.when(Thread.switchProvider(thread, claudeModel)),
+          Story.when(Thread.send(thread, text)),
+          Story.call(codex.unloadThread, { threadId: thread }),
+          Story.succeed(codex.unloadThread),
+        ] as const;
+      const turn = (
+        thread: ThreadId,
+        provider: typeof codex,
+        prompt: { readonly text?: string | RegExp; readonly attachments?: ReadonlyArray<string> },
+      ) =>
+        [
+          Story.call(provider.startTurn, { threadId: thread, ...prompt }),
+          Story.succeed(provider.startTurn),
+          Story.emit(Provider.turnRunning(thread)),
+          Story.emit(Provider.turnCompleted(thread)),
+        ] as const;
+      const reviewed = (thread: ThreadId) =>
         [
           Story.runningTurn(thread, "Review the release plan"),
           Story.emit(Provider.assistantMessage(thread, "Ship the cache fix first.")),
           Story.emit(Provider.turnCompleted(thread)),
-          Story.when(Thread.switchProvider(thread, claudeModel)),
         ] as const;
-      return refusesFiles(
-        ...switchedToClaude(t),
-        Story.when(Thread.send(t, "/git/hello WORLD")),
-        Story.call(codex.unloadThread, { threadId: t }),
-        Story.succeed(codex.unloadThread),
-        Story.turnStarts(t, "/git/hello WORLD", { provider: claude }),
-        Story.emit(Provider.turnCompleted(t)),
-        Story.when(Thread.send(t, "What changed?")),
-        Story.turnStarts(t, /Ship the cache fix first\.[\s\S]*What changed\?$/, {
-          provider: claude,
-        }),
-        Story.emit(Provider.turnCompleted(t)),
+      const droppedRecording = (thread: ThreadId) =>
+        [
+          Story.when(Thread.create(thread)),
+          Story.when(Thread.send(thread, "", { attachments: [recording] })),
+          Story.turnStarts(thread, ""),
+          Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+          Story.when(Thread.send(thread, "/git/hello WORLD")),
+          ...turn(thread, codex, { text: "/git/hello WORLD", attachments: [] }),
+        ] as const;
+      return withCommands(
+        ...reviewed(command),
+        ...switchToClaude(command, "/git/hello WORLD"),
+        ...turn(command, claude, { text: "/git/hello WORLD" }),
+        Story.when(Thread.send(command, "What changed?")),
+        ...turn(command, claude, { text: /Ship the cache fix first\.[\s\S]*What changed\?$/ }),
+        Story.when(Thread.send(command, "Thanks")),
+        ...turn(command, claude, { text: "Thanks" }),
 
-        // The same shape names a file here, so this prompt still carries the history.
-        ...switchedToClaude(path),
-        Story.when(Thread.send(path, "/etc/hosts looks wrong")),
-        Story.call(codex.unloadThread, { threadId: path }),
-        Story.succeed(codex.unloadThread),
-        Story.turnStarts(path, /Ship the cache fix first\.[\s\S]*\/etc\/hosts looks wrong$/, {
-          provider: claude,
+        // The provider has no such command, so this prompt takes the history, once.
+        ...reviewed(path),
+        ...switchToClaude(path, "/etc/hosts looks wrong"),
+        ...turn(path, claude, {
+          text: /Ship the cache fix first\.[\s\S]*\/etc\/hosts looks wrong$/,
         }),
-        Story.emit(Provider.turnCompleted(path)),
+        Story.when(Thread.send(path, "Thanks")),
+        ...turn(path, claude, { text: "Thanks" }),
 
-        // With a file, Claude here takes the command as an ordinary prompt. Codex still runs it.
-        ...switchedToClaude(refused),
-        Story.when(Thread.send(refused, "/git/hello WORLD", { attachments: [recording] })),
-        Story.call(codex.unloadThread, { threadId: refused }),
-        Story.succeed(codex.unloadThread),
-        Story.turnStarts(refused, /Ship the cache fix first\.[\s\S]*\/git\/hello WORLD$/, {
-          provider: claude,
-        }),
-        Story.emit(Provider.turnCompleted(refused)),
-        Story.when(Thread.switchProvider(refused, codexModel)),
-        Story.when(Thread.send(refused, "/git/hello AGAIN", { attachments: [recording] })),
-        Story.call(claude.unloadThread, { threadId: refused }),
-        Story.succeed(claude.unloadThread),
-        Story.turnStarts(refused, "/git/hello AGAIN", { provider: codex }),
-        Story.emit(Provider.turnCompleted(refused)),
-      ).pipe(listsCommands(() => ["git/hello"]));
+        ...droppedRecording(dropped),
+        Story.when(Thread.send(dropped, "continue")),
+        ...turn(dropped, codex, { attachments: ["recording.wav"] }),
+        Story.when(Thread.send(dropped, "Thanks")),
+        ...turn(dropped, codex, { text: "Thanks", attachments: [] }),
+
+        ...droppedRecording(switched),
+        ...switchToClaude(switched, "continue"),
+        ...turn(switched, claude, { attachments: ["recording.wav"] }),
+      );
     },
   );
-
-  it.effect("[#65641] a changed command list neither loses nor resends a missed file", () => {
-    const t = Thread.ref("removed-command-file");
-    const path = Thread.ref("path-prompt-file");
-    const added = Thread.ref("added-command-file");
-    let commands = ["git/hello"];
-    const droppedRecording = (thread: ThreadId) =>
-      [
-        Story.when(Thread.create(thread)),
-        Story.when(Thread.send(thread, "", { attachments: [recording] })),
-        Story.turnStarts(thread, ""),
-        Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
-      ] as const;
-    const prompt = (thread: ThreadId, text: string, attachments: ReadonlyArray<string>) =>
-      [
-        Story.when(Thread.send(thread, text)),
-        Story.call(codex.startTurn, { threadId: thread, attachments }),
-        Story.succeed(codex.startTurn),
-        Story.emit(Provider.turnRunning(thread)),
-        Story.emit(Provider.turnCompleted(thread)),
-      ] as const;
-    return story(
-      ...droppedRecording(t),
-      ...prompt(t, "/git/hello WORLD", []),
-      Story.projection(t, () => {
-        commands = [];
-      }),
-      ...prompt(t, "continue", ["recording.wav"]),
-      ...prompt(t, "unrelated question", []),
-
-      ...droppedRecording(path),
-      ...prompt(path, "/etc/hosts looks wrong", ["recording.wav"]),
-      ...prompt(path, "unrelated question", []),
-
-      // Not listed yet, so this run carries the file. Listing it later must not send the file again.
-      ...droppedRecording(added),
-      ...prompt(added, "/git/hello WORLD", ["recording.wav"]),
-      Story.projection(added, () => {
-        commands = ["git/hello"];
-      }),
-      ...prompt(added, "unrelated question", []),
-    ).pipe(listsCommands(() => commands));
-  });
-
-  it.effect("[#65641] a switch hands over a limited file until a prompt answers it", () => {
-    const path = Thread.ref("answered-by-path-prompt");
-    const command = Thread.ref("deferred-by-command");
-    const dropped = Thread.ref("dropped-before-command");
-    let commands = ["git/hello"];
-    const limitedRecording = (thread: ThreadId) =>
-      [
-        Story.when(Thread.create(thread)),
-        Story.when(Thread.send(thread, "", { attachments: [recording] })),
-        Story.turnStarts(thread, "", { provider: codex }),
-        Story.emit(
-          Provider.turnFailed(thread, { message: "429 Too Many Requests", class: "usage_limit" }),
-        ),
-      ] as const;
-    const switchToClaude = (thread: ThreadId, text: string) =>
-      [
-        Story.when(Thread.switchProvider(thread, claudeModel)),
-        Story.when(Thread.send(thread, text)),
-        Story.call(codex.unloadThread, { threadId: thread }),
-        Story.succeed(codex.unloadThread),
-      ] as const;
-    const claudeTurn = (thread: ThreadId, attachments: ReadonlyArray<string>) =>
-      [
-        Story.call(claude.startTurn, { threadId: thread, attachments }),
-        Story.succeed(claude.startTurn),
-        Story.emit(Provider.turnRunning(thread)),
-        Story.emit(Provider.turnCompleted(thread)),
-      ] as const;
-    return story(
-      ...limitedRecording(path),
-      Story.when(Thread.send(path, "/etc/hosts looks wrong")),
-      Story.turnStarts(path, "/etc/hosts looks wrong", { provider: codex }),
-      Story.emit(Provider.turnCompleted(path)),
-      ...switchToClaude(path, "continue"),
-      ...claudeTurn(path, []),
-
-      // Codex holds the dropped file back from its command, so Claude is still owed it.
-      Story.when(Thread.create(dropped)),
-      Story.when(Thread.send(dropped, "", { attachments: [recording] })),
-      Story.turnStarts(dropped, "", { provider: codex }),
-      Story.emit(Provider.turnInterrupted(dropped, { promptDropped: true })),
-      Story.when(Thread.send(dropped, "/git/hello WORLD")),
-      Story.call(codex.startTurn, { threadId: dropped, attachments: [] }),
-      Story.succeed(codex.startTurn),
-      Story.emit(Provider.turnRunning(dropped)),
-      Story.emit(Provider.turnCompleted(dropped)),
-      Story.projection(dropped, () => {
-        commands = [];
-      }),
-      ...switchToClaude(dropped, "continue"),
-      ...claudeTurn(dropped, ["recording.wav"]),
-      Story.projection(dropped, () => {
-        commands = ["git/hello"];
-      }),
-
-      ...limitedRecording(command),
-      ...switchToClaude(command, "/git/hello WORLD"),
-      ...claudeTurn(command, []),
-      Story.projection(command, () => {
-        commands = [];
-      }),
-      Story.when(Thread.send(command, "continue")),
-      ...claudeTurn(command, ["recording.wav"]),
-    ).pipe(listsCommands(() => commands));
-  });
 });

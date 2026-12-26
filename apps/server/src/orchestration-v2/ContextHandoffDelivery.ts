@@ -26,12 +26,8 @@ export const isSlashCommandMessage = (message: {
   readonly text: string;
 }): boolean => message.role === "user" && SLASH_COMMAND.test(message.text);
 
-/** `git/hello` for `/git/hello WORLD`. A path has the same shape, so check that the provider lists it. */
-export const groupedCommandName = (message: {
-  readonly role: string;
-  readonly text: string;
-}): string | undefined =>
-  message.role === "user" ? /^\s*\/([^\s/]+\/\S+)/u.exec(message.text)?.[1] : undefined;
+/** `/git/hello WORLD` and `/etc/hosts looks wrong` have the same shape; the provider knows which is a command. */
+export const mayBeGroupedCommand = (text: string): boolean => /^\s*\/[^\s/]+\/\S/u.test(text);
 
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
