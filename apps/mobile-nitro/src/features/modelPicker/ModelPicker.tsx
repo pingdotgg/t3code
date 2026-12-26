@@ -358,6 +358,18 @@ function ModelRowView(props: MainRowMap["model"]) {
               >
                 {props.option.label}
               </Text>
+              {props.option.subProvider ? (
+                <Text
+                  fontSize={14}
+                  color={theme.muted}
+                  numberOfLines={1}
+                  iosRenderer="label"
+                  ellipsizeMode="tail"
+                  layout={{ flexShrink: 1 }}
+                >
+                  {props.option.subProvider}
+                </Text>
+              ) : null}
               {props.option.isDefault ? (
                 <View
                   layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
@@ -858,6 +870,7 @@ function ModelPickerContent() {
           model: (left, right) =>
             left.data.option.key === right.data.option.key &&
             left.data.option.label === right.data.option.label &&
+            left.data.option.subProvider === right.data.option.subProvider &&
             left.data.option.providerLabel === right.data.option.providerLabel &&
             left.data.option.providerIconUrl === right.data.option.providerIconUrl &&
             left.data.option.isDefault === right.data.option.isDefault &&
