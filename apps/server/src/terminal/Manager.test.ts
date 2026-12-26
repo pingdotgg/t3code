@@ -2838,6 +2838,44 @@ it.layer(
       }),
   );
 
+  it.effect("puts the size back after a repaint and leaves a completely replayed PTY alone", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0]!;
+      const nudged = yield* Deferred.make<void>();
+      const restored = yield* Deferred.make<void>();
+      const resize = process.resize.bind(process);
+      process.resize = (cols, rows) => {
+        resize(cols, rows);
+        Deferred.doneUnsafe(rows === 24 ? restored : nudged, Effect.void);
+      };
+      const attach = (maxHistoryBytes: number) =>
+        Effect.acquireRelease(
+          manager.attachStream({ ...openInput(), maxHistoryBytes }, () => Effect.void),
+          (detach) => Effect.sync(detach),
+        );
+      const received = yield* Deferred.make<void>();
+      const unsubscribe = yield* manager.subscribe((event) =>
+        event.type === "output"
+          ? Deferred.succeed(received, undefined).pipe(Effect.asVoid)
+          : Effect.void,
+      );
+      process.emitData("0123456789");
+      yield* Deferred.await(received);
+      unsubscribe();
+
+      yield* attach(1024);
+      yield* attach(4);
+      yield* Deferred.await(nudged);
+      yield* Deferred.await(restored);
+      expect(process.resizeCalls).toEqual([
+        { cols: 100, rows: 23 },
+        { cols: 100, rows: 24 },
+      ]);
+    }).pipe(Effect.provide(layerWithHostPlatform("linux"))),
+  );
+
   it.effect("observes terminal history and live output without changing the process", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();

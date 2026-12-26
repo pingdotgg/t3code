@@ -120,6 +120,8 @@ const DEFAULT_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
+// OpenCode and Claude Code miss a size that is put back before they have read it.
+const REPAINT_RESIZE_HOLD = "100 millis";
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const MAX_SUBPROCESS_POLL_INTERVAL_MS = 60_000;
@@ -1235,6 +1237,7 @@ export class BoundedTerminalHistory {
   private cachedValue: string | null = "";
   private generation = 0;
   private appendedLength = 0;
+  private trimmed = false;
 
   constructor(maxLines: number, initial: string, maxBytes = DEFAULT_HISTORY_BYTE_LIMIT) {
     this.maxLines = maxLines;
@@ -1312,6 +1315,7 @@ export class BoundedTerminalHistory {
   }
 
   private discardChunk(): void {
+    this.trimmed = true;
     const first = this.chunks[this.start]!;
     this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data);
     this.byteLength -= first.byteLength;
@@ -1325,6 +1329,7 @@ export class BoundedTerminalHistory {
       this.discardChunk();
       return;
     }
+    this.trimmed = true;
     this.sequenceState = terminalSequenceStateAfter(this.sequenceState, first.data, 0, offset);
     first.data = first.data.slice(offset);
     first.byteLength -= byteLength;
@@ -1392,6 +1397,7 @@ export class BoundedTerminalHistory {
   clear(): void {
     this.generation += 1;
     this.appendedLength = 0;
+    this.trimmed = false;
     this.chunks = [];
     this.start = 0;
     this.byteLength = 0;
@@ -1453,6 +1459,11 @@ export class BoundedTerminalHistory {
       state = terminalSequenceStateAfter(state, this.chunks[index]!.data);
     }
     return state;
+  }
+
+  /** Whether a replay of the final `maxBytes` misses earlier output. */
+  isCutAt(maxBytes = Infinity): boolean {
+    return this.trimmed || this.byteLength > maxBytes;
   }
 
   /** Return at least the final `maxBytes` UTF-8 bytes without flattening earlier chunks. */
@@ -2942,6 +2953,33 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* resizeSession(session.value, process, shared.cols, shared.rows);
   });
 
+  // A program that redraws only changed cells comes back partly blank when the replay starts after
+  // its last full paint. Only a size change makes every such program repaint, so the PTY is one row
+  // off for a moment, in the background; viewers keep their grid and get the repaint as output.
+  const repaintCutScreen = (session: TerminalSessionState, maxHistoryBytes: number | undefined) => {
+    const process = session.process;
+    if (!process || session.status !== "running" || !session.history.isCutAt(maxHistoryBytes)) {
+      return Effect.void;
+    }
+    return Effect.suspend(() => {
+      // A shorter ConPTY scrolls its own screen, which then no longer lines up with the viewers'.
+      const step = platform === "win32" || session.rows === 1 ? 1 : -1;
+      return resizePtyProcess(session, process, session.cols, session.rows + step);
+    }).pipe(
+      Effect.andThen(Effect.sleep(REPAINT_RESIZE_HOLD)),
+      Effect.andThen(
+        withThreadLock(
+          session.threadId,
+          Effect.suspend(() => resizePtyProcess(session, process, session.cols, session.rows)),
+        ),
+      ),
+      // The process can exit meanwhile, which leaves nothing to repaint.
+      Effect.ignore,
+      Effect.forkIn(workerScope),
+      Effect.asVoid,
+    );
+  };
+
   const clearKillFiber = Effect.fn("terminal.clearKillFiber")(function* (
     process: PtyAdapter.PtyProcess | null,
   ) {
@@ -4405,11 +4443,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
     }
 
-    if (
-      session.process &&
-      session.status === "running" &&
-      (session.cols !== targetCols || session.rows !== targetRows)
-    ) {
+    const resized = session.cols !== targetCols || session.rows !== targetRows;
+    if (session.process && session.status === "running" && resized) {
       yield* resizeSession(session, session.process, targetCols, targetRows);
     }
 
@@ -4417,7 +4452,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!input.resume && input.stopOnSettle !== undefined) {
       session.stopOnSettle = input.stopOnSettle;
     }
-    return snapshotForAttach(session, input);
+    const attached = snapshotForAttach(session, input);
+    if (!resized && !attached.incremental) yield* repaintCutScreen(session, input.maxHistoryBytes);
+    return attached;
   });
 
   const listMetadata = readManagerState.pipe(
@@ -4758,7 +4795,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               Effect.suspend(() => {
                 setBehind(false);
                 return resyncSession(input, listener, stopsBehind(registerCleanup), delivered);
-              }),
+              }).pipe(
+                Effect.tap(() =>
+                  getSession(input.threadId, input.terminalId).pipe(
+                    Effect.flatMap((session) =>
+                      Option.isSome(session)
+                        ? repaintCutScreen(session.value, input.maxHistoryBytes)
+                        : Effect.void,
+                    ),
+                  ),
+                ),
+              ),
           ).pipe(
             Stream.map((event) => {
               trackDelivered(event);
