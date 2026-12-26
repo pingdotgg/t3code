@@ -1,5 +1,7 @@
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /**
@@ -8,6 +10,13 @@ import * as SqlClient from "effect/sql/SqlClient";
  * archived ones included. Legacy V1 transcripts that v2 has not imported yet
  * match by title only.
  */
+
+// These scan every message, which can take seconds. On the writer that held up every save, and a
+// burst of them would occupy the whole reader pool, so they share one reader.
+const scanLock = Semaphore.makeUnsafe(1);
+const onOneReader = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  // A cancelled read frees its reader before the scan stops, so the next query would wait on it.
+  scanLock.withPermits(1)(effect.pipe(NodeSqliteClient.readOnly, Effect.uninterruptible));
 
 /**
  * SQLite's lower() only folds ASCII, so the query is matched in the forms
@@ -121,7 +130,7 @@ export const searchThreads = Effect.fn("WorkspaceQueries.searchThreads")(functio
     archived: row.archivedAt !== null,
     titleMatches: Number(row.titleMatches) === 1,
   }));
-});
+}, onOneReader);
 
 /** The earliest finished user or assistant message of the thread that contains the query. */
 export const findFirstMatchingMessage = Effect.fn("WorkspaceQueries.findFirstMatchingMessage")(
@@ -142,4 +151,5 @@ export const findFirstMatchingMessage = Effect.fn("WorkspaceQueries.findFirstMat
       ? undefined
       : { role: row.role === "user" ? ("user" as const) : ("assistant" as const), text: row.text };
   },
+  onOneReader,
 );
