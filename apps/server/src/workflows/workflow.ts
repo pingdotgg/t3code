@@ -1136,6 +1136,10 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       if (currentRun === undefined || currentRun.status === "cancelled") {
         return { outcome: "stopped" as const, value: null };
       }
+      // Its code outside a step would run too, and may be what ended the server.
+      if (currentRun.status === "paused") {
+        return yield* new StepFailed({ step: "run", reason: "The run is paused." });
+      }
       const input = (yield* Effect.orDie(decodePayload(payload.input))) as never;
       const body = definition.body(input, { id: runId });
       const outcome = yield* (

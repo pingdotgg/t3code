@@ -393,6 +393,7 @@ export class WorkflowStore extends Context.Service<
     readonly signalSeen: (signalId: string) => Effect.Effect<boolean>;
     /** Counts one more arrival at `name` in this run and returns the count. */
     readonly mark: (runId: string, name: string) => Effect.Effect<number>;
+    readonly unmark: (runId: string, name: string) => Effect.Effect<void>;
     /** The runs this one directly invoked. */
     readonly children: (
       runId: string,
@@ -1001,7 +1002,8 @@ export const make = Effect.gen(function* () {
               UPDATE workflow_runs
               SET status = 'paused', detail = ${reason}, pauses = pauses + 1,
                 held = ${held === undefined ? sql`held` : held ? 1 : 0}, updated_at = ${at}
-              WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
+              WHERE run_id = ${runId} AND ended_at IS NULL
+                AND (status != 'paused' OR (${held === true ? 1 : 0} = 1 AND held = 0))
                 AND (${current === undefined ? 1 : 0} = 1
                   OR (pauses = ${current?.pauses ?? 0}
                     AND updated_at = ${current?.updatedAt ?? ""}
@@ -1191,6 +1193,8 @@ export const make = Effect.gen(function* () {
             sql`
               UPDATE workflow_steps
               SET status = ${status}, detail = ${detail === null ? null : detailCut(detail)}, ended_at = ${at}
+                -- A crash can come between a result and the engine storing it.
+                ${status === "failed" ? sql`, result_json = NULL, said = NULL` : sql``}
               WHERE run_id = ${runId} AND name = ${name}
             `,
             // A step that finished is progress: the next pause is the first in a row again.
@@ -1441,6 +1445,11 @@ export const make = Effect.gen(function* () {
         RETURNING count
       `.pipe(Effect.orDie);
       return Number(rows[0]?.count ?? 1);
+    }),
+    unmark: Effect.fn("WorkflowStore.unmark")(function* (runId, name) {
+      yield* sql`DELETE FROM workflow_marks WHERE run_id = ${runId} AND name = ${name}`.pipe(
+        Effect.orDie,
+      );
     }),
     children: Effect.fn("WorkflowStore.children")(function* (runId, state, result) {
       const columns = result === "preview" ? previewColumns : summaryColumns;

@@ -39,6 +39,7 @@ import type * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowAgentThreads from "./WorkflowAgentThreads.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
+import * as WorkflowStore from "./WorkflowStore.ts";
 
 /** A folder of definition files, or one file, in place of the folder in the T3 home. */
 const definitionsOverride = Config.String("T3CODE_WORKFLOWS").pipe(Config.option);
@@ -50,6 +51,11 @@ const RELOAD_SETTLE = "300 millis";
 const HELD_RETRY = "15 seconds";
 // A folder that could not be listed is looked at again, since no file event may follow.
 const LIST_RETRY = "30 seconds";
+const STARTS = "engine/starts";
+// A server that lives this long is up long enough for a person to cancel a run.
+const STAYED_UP = "2 minutes";
+const STOPPED =
+  "The server stopped unexpectedly more than once while this step was running, so it was not run again.";
 // A leading dot is how a file is kept out: a draft being checked, an editor's swap file.
 // One name in the folder, never a path: the name is also the key a save and a removal go by.
 const DEFINITION_FILE = /^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$/;
@@ -1057,6 +1063,30 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
 });
 
 /**
+ * A script runs inside the server, so an error it throws in a late callback ends the server, and
+ * running its step at each start would keep it down. This counts the starts in a row that ended
+ * early. After two of them, every run in the middle of a step waits for a person.
+ */
+export const startCounted = Effect.fn("WorkflowRuntime.startCounted")(function* (
+  store: WorkflowStore.WorkflowStore["Service"],
+) {
+  if ((yield* store.mark("", STARTS)) <= 2) return;
+  for (const status of ["running", "waiting", "paused"] as const) {
+    for (const { run_id } of yield* store.everyRun(status)) {
+      const cut = (yield* store.steps(run_id)).filter(
+        (step) => step.kind === "step" && step.status === "running",
+      );
+      // A running run without one ended between a step's result and the engine storing it.
+      if (cut.length === 0 && status !== "running") continue;
+      for (const { name } of cut) yield* store.stepEnded(run_id, name, "failed", STOPPED);
+      yield* store.runPaused(run_id, cut[0] ? `${cut[0].name}: ${STOPPED}` : STOPPED, true);
+    }
+  }
+  yield* store.unmark("", STARTS);
+  yield* store.mark("", STARTS);
+});
+
+/**
  * The workflow service for this server, and its definition files: those in the `workflows`
  * folder of the T3 home, or wherever `T3CODE_WORKFLOWS` points instead. A file that does not
  * load is reported and never stops the server. Nothing runs until `workflowsEnabled` is on.
@@ -1070,6 +1100,8 @@ export const layer = Layer.effectContext(
     const settings = yield* ServerSettings.ServerSettingsService;
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const changes = yield* settings.subscribeChanges;
+    const store = yield* WorkflowStore.make;
+    const stayedUp = store.unmark("", STARTS);
     const gated = yield* gate(
       make(
         Effect.map(
@@ -1084,6 +1116,16 @@ export const layer = Layer.effectContext(
           Effect.map((rows) => rows.length > 0),
           Effect.orElseSucceed(() => true),
         ),
+      ).pipe((runtime) =>
+        Effect.gen(function* () {
+          // Opened first, so closed last: an engine waits for its running steps for longer than an
+          // update or a desktop quit lets the server live.
+          const engines = yield* Scope.fork(yield* Scope.Scope);
+          yield* startCounted(store);
+          yield* Effect.addFinalizer(() => stayedUp);
+          yield* Effect.forkScoped(Effect.delay(stayedUp, STAYED_UP));
+          return yield* Effect.provideService(runtime, Scope.Scope, engines);
+        }),
       ),
       where,
     );
