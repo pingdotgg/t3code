@@ -700,6 +700,16 @@ export interface ProviderAdapterTurnInput {
    * fails, fail the start without sending the prompt.
    */
   readonly onPromptOffer?: Effect.Effect<void, ProviderAdapterTurnStartError>;
+  /**
+   * Set when `message` carries pending context and the user's own text probably names a grouped
+   * command such as `/git/hello`. An adapter whose provider has that command now sends this text
+   * with no files instead, marks its provider turn `contextDeferred`, and runs `onSend` in place of
+   * `onPromptOffer`. Otherwise it sends `message` as usual.
+   */
+  readonly bareCommand?: {
+    readonly text: string;
+    readonly onSend: Effect.Effect<void>;
+  };
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly appContext?: ReadonlyArray<{

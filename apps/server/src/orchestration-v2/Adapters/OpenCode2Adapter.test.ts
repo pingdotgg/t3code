@@ -3101,6 +3101,44 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each(["listed", "unlisted", "unavailable"] as const)(
+    "[#65641] holds pending context back only from a grouped command that runs: %s",
+    (state) =>
+      Effect.gen(function* () {
+        const listed = state === "listed";
+        const text = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        const { thread, harness } = yield* openResumed(
+          listed
+            ? [...commandSeq("git/hello", "WORLD"), ...activeSeq(), ...msgList([])]
+            : [
+                ...req(
+                  "command.list",
+                  "<any>",
+                  state === "unlisted"
+                    ? dirResp([])
+                    : { status: 503, body: { message: "Unavailable" } },
+                ),
+                ...promptSeq(text),
+                execOk(),
+              ],
+        );
+        const steps: Array<string> = [];
+        const { terminal } = yield* thread.turn(text, {
+          onPromptOffer: Effect.sync(() => void steps.push("context")),
+          bareCommand: {
+            text: "/git/hello WORLD",
+            onSend: Effect.sync(() => void steps.push("bare")),
+          },
+        });
+        assert.equal(terminal.status, "completed");
+        assert.deepEqual(steps, [listed ? "bare" : "context"]);
+        assert.equal(
+          harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.contextDeferred,
+          listed ? true : undefined,
+        );
+      }),
+  );
+
   it.effect("loads only the $skills the user's own message mentions", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
