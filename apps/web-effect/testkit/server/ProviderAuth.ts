@@ -1,4 +1,5 @@
 import {
+  ProviderSetupError,
   type ChatGptTransferredProfile,
   type ProviderAuthInteraction,
   type ProviderAuthMethod,
@@ -21,6 +22,8 @@ export interface ProviderAuthOptions {
    * the instance's interaction, then the user finishes it as this account. None unless set.
    */
   readonly chatGptAccount?: string;
+  /** The first this many sign-in state reads fail, as a server that can't read them yet. */
+  readonly failedReads?: number;
 }
 
 const transferredProfile = (email: string): ChatGptTransferredProfile => ({
@@ -63,9 +66,21 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
       : { ...state, methods: methods.filter((method) => !removed.has(method.id)) };
   };
   const stateOf = (instanceId: string) => states.get(instanceId) ?? withMethods(idle(instanceId));
-  const stream = subscription(ctx.host, WS_METHODS.providerAuthSubscribe, ({ instanceId }) => [
-    stateOf(instanceId),
-  ]);
+  let failedReads = options.failedReads ?? 0;
+  const stream = subscription(
+    ctx.host,
+    WS_METHODS.providerAuthSubscribe,
+    ({ instanceId }) => [stateOf(instanceId)],
+    ({ instanceId }) => {
+      if (failedReads === 0) return undefined;
+      failedReads -= 1;
+      return new ProviderSetupError({
+        instanceId: ProviderInstanceId.make(instanceId),
+        operation: "subscribe",
+        detail: "Sign-in state is unavailable.",
+      });
+    },
+  );
   const set = (next: ProviderAuthState) => {
     const state = withMethods(next);
     states.set(state.instanceId, state);

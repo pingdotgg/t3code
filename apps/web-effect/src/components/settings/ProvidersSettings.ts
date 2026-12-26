@@ -1680,6 +1680,8 @@ const Editor = (
   live: ProviderVersionFacts | undefined,
   pushed: ServerProvider | undefined,
   projectOverride: ProjectOverride | undefined,
+  /** apps/web's useSignInPlace: the environment, named while the page can reach several. */
+  signInPlace: string | null,
 ) => {
   const pushedModels = pushed?.models;
   const dispatching = model.updating.includes(row.instanceId);
@@ -1717,6 +1719,7 @@ const Editor = (
             autoStart: false,
             allowExistingCli: true,
             headerOffersUpdate: view.version.run !== null,
+            signInPlace,
           },
           onEmit: (event) =>
             event._tag === "RequestedExistingCli"
@@ -3355,6 +3358,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             liveProviderOf(h.queries.config, selected),
                             pushedProviderOf(h.queries.config, environment, selected),
                             projectOverrideOf(m, selected, settings, members),
+                            (h.props.environments?.length ?? 0) >= 2
+                              ? environment.environmentLabel
+                              : null,
                           )
                         : h.p
                             .class("px-3 py-6 text-sm text-muted-foreground sm:px-4")

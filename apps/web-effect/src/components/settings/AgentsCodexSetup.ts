@@ -335,6 +335,20 @@ class RemoveCodexAccount extends Command.Service<RemoveCodexAccount>()(
 }
 
 /** The server doesn't refresh the provider when a flow succeeds, so the page asks it to. */
+/** apps/web's Retry: reads the sign-in and install state again. */
+class RetryCodexStatus extends Command.Service<RetryCodexStatus>()(
+  "settings/AgentsCodexSetup/RetryCodexStatus",
+  { args: Target, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) =>
+      Effect.all([LiveCodexAuth.invalidate(args), LiveCodexInstall.invalidate(args)]).pipe(
+        Effect.as(Component.noop),
+      ),
+    ),
+  );
+}
+
 class RefreshCodexProvider extends Command.Service<RefreshCodexProvider>()(
   "settings/AgentsCodexSetup/RefreshCodexProvider",
   {
@@ -412,6 +426,8 @@ export const CodexSetupProps = Schema.Struct({
   allowExistingCli: Schema.Boolean,
   /** The page's header offers the runtime's update, so this section doesn't repeat it. */
   headerOffersUpdate: Schema.Boolean,
+  /** The environment the sign-in is for, named only while the page can reach several. */
+  signInPlace: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export const CodexSetupEvents = UiSchema.TaggedEnum({
@@ -425,6 +441,7 @@ const CodexSetupMessage = UiSchema.TaggedEnum({
   PressedConnect: {},
   PressedExistingCli: {},
   PressedSwitchAccount: {},
+  PressedRetryStatus: {},
   ToggledAccountMenu: { open: Schema.Boolean },
   PressedSignOut: {},
   ConfirmedRemoval: {},
@@ -630,6 +647,7 @@ function derive(
     installActive,
     authActive,
     queryFailed,
+    refreshing: AsyncResult.isWaiting(queries.auth) || AsyncResult.isWaiting(queries.install),
     unavailable,
     busy,
     methods,
@@ -1046,6 +1064,13 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
               msg("ChatGPT sign-in on the primary environment was interrupted. Try again."),
             ),
           }),
+    PressedRetryStatus: ($) =>
+      $.run(
+        RetryCodexStatus.make({
+          environmentId: $.props.environmentId,
+          instanceId: $.props.instanceId,
+        }),
+      ),
     PressedRetryTransfer: ($) =>
       $.model.handoffState?.phase === "finished" && $.model.transferFailed
         ? transfer($, $.model.handoffState.profile)
@@ -1168,7 +1193,9 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
             ? m(msg`Turn on ${{ provider: name }} to sign in.`)
             : view.reconnectEmail
               ? m(msg`Previously signed in as ${{ email: view.reconnectEmail }}`)
-              : m(msg("Use your ChatGPT subscription."));
+              : props.signInPlace
+                ? m(msg`Sign in to use it on ${{ environment: props.signInPlace }}.`)
+                : m(msg("Use your ChatGPT subscription."));
 
     const callbackUrl =
       model.callbackDraft.flowId === auth?.flowId ? model.callbackDraft.value : "";
@@ -1322,7 +1349,17 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
               : null,
           ]
         : view.queryFailed
-          ? []
+          ? [
+              Button(h, {
+                size: "sm",
+                variant: "outline",
+                disabled: view.refreshing,
+                onPress: Msg.PressedRetryStatus(),
+              }).children(
+                view.refreshing ? Spinner(h, { size: 12, resolve: m }) : null,
+                m(msg("Retry")),
+              ),
+            ]
           : view.authenticated
             ? [
                 view.updateAvailable && !props.headerOffersUpdate
@@ -1659,6 +1696,7 @@ export const CodexSetupLayers = Layer.mergeAll(
   DisconnectCodex.layer,
   RemoveCodexAccount.layer,
   RefreshCodexProvider.layer,
+  RetryCodexStatus.layer,
   OpenCodexSignInPage.layer,
   ImportCodexProfile.layer,
   CatchCodexCallback.layer,
