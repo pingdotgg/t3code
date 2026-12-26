@@ -2019,15 +2019,17 @@ const make = Effect.gen(function* () {
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
-  const openingKeys = new Set<string>();
-  const anyOpening = yield* SubscriptionRef.make(false);
-  // Uninterruptible, because a reader that leaves between the two writes would block saves.
+  const openingKeys = yield* SubscriptionRef.make<ReadonlySet<string>>(new Set());
   const setOpening = (key: string, opening: boolean) =>
-    Effect.suspend(() => {
-      if (openingKeys.has(key) === opening) return Effect.void;
-      openingKeys[opening ? "add" : "delete"](key);
-      return SubscriptionRef.set(anyOpening, openingKeys.size > 0);
-    }).pipe(Effect.uninterruptible);
+    Effect.suspend(() =>
+      SubscriptionRef.getUnsafe(openingKeys).has(key) === opening
+        ? Effect.void
+        : SubscriptionRef.update(openingKeys, (keys) => {
+            const next = new Set(keys);
+            next[opening ? "add" : "delete"](key);
+            return next;
+          }),
+    );
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2163,13 +2165,18 @@ const make = Effect.gen(function* () {
       const removed = SubscriptionRef.changes(registry.entries).pipe(
         Stream.filter((entries) => !entries.has(ref.environmentId)),
       );
-      // Waits for a connection and for opening threads, and starts over if either interrupts it.
+      // Waits for a connection and for threads opening on it, and starts over if either interrupts.
+      // Per environment: a thread is also "opening" during each attempt to reach a silent machine.
       // Rows loaded over HTTP can report a finished thread before the socket is ready.
       const saveWhenClear = Effect.map(EnvironmentSupervisor.EnvironmentSupervisor, ({ session }) =>
         Stream.zipLatestWith(
           SubscriptionRef.changes(session),
-          SubscriptionRef.changes(anyOpening),
-          (current, opening) => Option.isSome(current) && !opening,
+          SubscriptionRef.changes(openingKeys),
+          (current, opening) =>
+            Option.isSome(current) &&
+            !Array.from(opening).some(
+              (openingKey) => parseThreadKey(openingKey).environmentId === ref.environmentId,
+            ),
         ).pipe(
           Stream.changes,
           Stream.switchMap((clear) => (clear ? Stream.fromEffect(save) : Stream.empty)),
