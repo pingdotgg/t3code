@@ -1,3 +1,0 @@
-FROM busybox:stable
-EXPOSE 8080
-CMD ["httpd", "-f", "-p", "8080"]

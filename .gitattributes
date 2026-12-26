@@ -1,11 +1,9 @@
-# git autocrlf=true converts LF to CRLF on Windows, causing issues with oxfmt
+# Keep line endings LF everywhere, including Windows checkouts (cmd files need CRLF).
 * text=auto eol=lf
-# Batch files need CRLF for cmd.exe to parse them reliably.
 *.cmd text eol=crlf
 *.bat text eol=crlf
-# GitHub's, Linear's and Expo's GraphQL schemas and the operations graphqlgen writes from them.
-packages/source-control-github/schema/** linguist-generated
-packages/issue-tracker-linear/schema/** linguist-generated
-apps/server/schema/** linguist-generated
-**/*.graphql.ts linguist-generated
-packages/shared/src/htmlRender/assets.generated.ts linguist-generated
+
+# Vendored GPUI crates are copies of crates.io releases (see apps/desktop-gpui/vendor/README.md);
+# keep them out of language statistics and generated diffs.
+apps/desktop-gpui/vendor/** linguist-vendored
+apps/desktop-gpui/assets/vendor/** linguist-vendored

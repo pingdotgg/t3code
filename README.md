@@ -1,123 +1,103 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# T3 Code v2 (Rust)
 
-<h1 align="center">T3 Code</h1>
+A native, resource-frugal rebuild of [T3 Code](https://github.com/pingdotgg/t3code): the same app,
+features and wire contracts, with the desktop client and the server written in **Rust** instead of
+Electron + Node/TypeScript.
 
-<p align="center">The open-source control plane for coding agents.</p>
+- **Desktop client** — `apps/desktop-gpui/`, built with [GPUI](https://gpui.rs) (the UI framework
+  behind Zed). One binary: `t3-desktop`.
+- **Server** — `server-rs/`, a single Rust binary (`t3code`, installed as `t3code-server`) that
+  speaks the same WebSocket RPC, HTTP surface and SQLite schema as the original server.
+- No Electron, no Node, no TypeScript at runtime.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+## Download and install
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+Releases are published on the [Releases page](../../releases) for every `v*` tag.
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+| Platform | Asset | Install |
+| --- | --- | --- |
+| Fedora / RHEL / openSUSE (dnf, zypper) | `t3code-v2-<ver>-1.x86_64.rpm` | `sudo dnf install ./t3code-v2-<ver>-1.x86_64.rpm` |
+| Debian / Ubuntu (apt) | `t3code-v2_<ver>_amd64.deb` | `sudo apt install ./t3code-v2_<ver>_amd64.deb` |
+| Any Linux (portable) | `T3Code-v2-<ver>-x86_64.AppImage` | `chmod +x` and run (needs FUSE, or `--appimage-extract-and-run`) |
+| Windows x64 (portable) | `T3Code-v2-<ver>-windows-x64.zip` | Unzip and run `t3-desktop.exe` |
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+The packaged app installs two binaries, `/usr/bin/t3-desktop` (client) and `/usr/bin/t3code-server`
+(server). The client finds the server next to itself, so the AppImage and the Windows zip are
+self-contained folders. `T3_SERVER_BIN` overrides the server path; `T3CODE_HOME` overrides the
+state directory (default `~/.t3-gpui`, separate from Electron T3 Code's `~/.t3`).
 
-## What you get
+Runtime dependencies (also declared in the RPM/DEB): GTK 3, WebKitGTK 4.1, Vulkan loader,
+xkbcommon-x11, libxcb, EGL, GBM, PipeWire, ALSA, fontconfig.
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+## Build from source
 
-## Install
+Fedora:
 
-### Desktop app
-
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-If you haven't added the Extras bucket, run `scoop bucket add extras` before installing with Scoop.
-
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
-
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
+```
+sudo dnf install -y pkgconf-pkg-config gcc gtk3-devel webkit2gtk4.1-devel \
+  libxkbcommon-x11-devel libxcb-devel mesa-libEGL-devel mesa-libgbm-devel \
+  pipewire-devel clang-devel alsa-lib-devel fontconfig-devel
 ```
 
-On Windows, in PowerShell:
+Ubuntu 24.04 / Debian: `pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev
+libxcb1-dev libegl-dev libgbm-dev libpipewire-0.3-dev libclang-dev libasound2-dev
+libfontconfig-dev`.
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+Toolchain: Rust 1.99.1 (`rustup`, with `rustfmt` + `clippy`) and Zig 0.15.2 on `PATH`
+(`libghostty-vt-sys` builds Ghostty with `zig build` on the first build; that step clones Ghostty
+and needs network access once).
+
+```
+# Server
+cd server-rs
+cargo build --locked --release            # target/release/t3code
+
+# Desktop client
+cd apps/desktop-gpui
+T3CODE_APP_VERSION=2.0.0 cargo build --locked --release   # target/release/t3-desktop
+
+# Linux packages (AppImage, RPM, DEB) → dist/
+./packaging/build-packages.sh
 ```
 
-To try it once without an install, run `npx t3@latest`.
+Or run the client against the server without packaging:
 
-### Phone
+```
+apps/desktop-gpui/target/release/t3-desktop      # finds t3code/t3code-server next to it
+# or
+T3_SERVER_BIN="$PWD/server-rs/target/release/t3code" apps/desktop-gpui/target/release/t3-desktop
+```
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+## Layout
 
-### Sign in to an agent
+| Path | What it is | License |
+| --- | --- | --- |
+| `apps/desktop-gpui/` | Native desktop client (GPUI). `src/`, `assets/`, `tools/`, patched crates in `vendor/` | MIT |
+| `server-rs/` | Rust backend `t3code-server` | AGPL-3.0-only; T3-derived parts MIT (see `server-rs/COMPONENT-LICENSES.md`) |
+| `packaging/` | Desktop entry, icon, AppRun, nfpm config (RPM/DEB) and `build-packages.sh` | MIT |
+| `docs/v2-rust.md` | Architecture, build, upstream-sync notes | MIT |
+| `.github/workflows/` | `ci.yml` (tests) and `release.yml` (tagged release builds) | — |
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+The repository root is the Rust-only tree. The original TypeScript monorepo is not part of `main`;
+it remains reachable through the `upstream` remote (`pingdotgg/t3code`) and the `upstream-main`
+branch for porting features.
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+## Releases
 
-## "Wait, what are you selling me?"
+`.github/workflows/release.yml` runs on tags `v*` (or manually via *workflow_dispatch* with a
+version) and builds, on GitHub-hosted runners:
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
+1. **Linux** (`ubuntu-24.04`): `t3code-server` and `t3-desktop` in release mode, then
+   `packaging/build-packages.sh` produces the AppImage (appimagetool), RPM and DEB (nfpm), and
+   attaches them to the GitHub Release.
+2. **Windows** (`windows-latest`): `t3code-server.exe` + `t3-desktop.exe`, zipped and attached.
 
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
-
-## Documentation
-
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
-
-## Contributing
-
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+```
+git tag v2.0.0 && git push origin v2.0.0
+```
 
 ## License
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
-
-## Trademarks and forks
-
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+The client and packaging are MIT (see `LICENSE`). `server-rs` is AGPL-3.0-only with T3 Code-derived
+material under MIT; see `server-rs/LICENSE`, `server-rs/LICENSING.md` and
+`server-rs/COMPONENT-LICENSES.md`.
