@@ -179,6 +179,9 @@ overrides:
   # The dbus-next patch drops usocket from the package, but pnpm resolves from the
   # registry manifest, so the edge has to be cut here as well.
   "dbus-next>usocket": "-"
+  # gt-react-native pulls this in, and pnpm names its folder after every peer. Expo hashes that
+  # path, so with Vite in it each Vite upgrade changes the mobile fingerprint and stops OTAs.
+  "@generaltranslation/web>vite": "-"
   # The SDK always receives the user's Claude executable, so its bundled binaries are unused.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-x64": "-"
