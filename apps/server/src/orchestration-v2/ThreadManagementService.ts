@@ -883,19 +883,20 @@ const make = Effect.gen(function* () {
       Effect.andThen(orchestrator.getCheckpointContext(threadId)),
     );
 
+  // Whole-thread reads can otherwise hold every SQLite reader and stall ordinary thread opens.
+  const wholeThreadReadPermits = yield* Semaphore.make(2);
   const getThreadSnapshot: ThreadManagementServiceShape["getThreadSnapshot"] = (threadId) =>
     ensureProjectionTranscript(threadId).pipe(
-      Effect.andThen(orchestrator.getThreadSnapshot(threadId)),
+      Effect.andThen(
+        orchestrator.getThreadSnapshot(threadId).pipe(wholeThreadReadPermits.withPermits(1)),
+      ),
       Effect.map((snapshot) => {
         observe?.("snapshot", snapshot.projection.visibleTurnItems);
         return snapshot;
       }),
     );
-  // Full-thread exports can otherwise hold every SQLite reader and stall ordinary thread opens.
-  const transcriptExportPermits = yield* Semaphore.make(2);
   const getThreadTranscript = Effect.fn("orchestrationV2.threadManagement.getThreadTranscript")(
     function* (threadId: ThreadId) {
-      yield* ensureProjectionTranscript(threadId);
       const byteFloor = yield* orchestrator.getTranscriptByteFloor(
         threadId,
         PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -927,7 +928,9 @@ const make = Effect.gen(function* () {
       observe?.("export", transcript.items);
       return transcript;
     },
-    transcriptExportPermits.withPermits(1),
+    wholeThreadReadPermits.withPermits(1),
+    // Importing an old transcript is slow and must not hold a permit.
+    (read, threadId) => Effect.andThen(ensureProjectionTranscript(threadId), read),
   );
   const getThreadSnapshotWindow: ThreadManagementServiceShape["getThreadSnapshotWindow"] = (
     threadId,

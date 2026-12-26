@@ -37,6 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -1881,3 +1882,85 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
     }),
   );
 });
+
+it.effect("opens a thread while one client reads many whole threads at once", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:whole-read-burst");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId: ProjectId.make("project:whole-read-burst"),
+      title: "Whole read burst",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const started = yield* Queue.unbounded<void>();
+    const release = yield* Deferred.make<void>();
+    let running = 0;
+    let peak = 0;
+    const gatedReads = Layer.succeed(
+      Orchestrator.OrchestratorV2,
+      Orchestrator.OrchestratorV2.of({
+        ...orchestrator,
+        getThreadSnapshot: (id) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              peak = Math.max(peak, ++running);
+            }),
+            () =>
+              Queue.offer(started, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(orchestrator.getThreadSnapshot(id)),
+              ),
+            () => Effect.sync(() => running--),
+          ),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const burst = yield* Effect.forEach(
+        Array.from({ length: 8 }),
+        (_, index) =>
+          index % 2 === 0
+            ? threads
+                .getThreadSnapshot(threadId)
+                .pipe(Effect.map((snapshot) => snapshot.projection.thread.id))
+            : threads
+                .getThreadTranscript(threadId)
+                .pipe(Effect.map((transcript) => transcript.threadId)),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild);
+      yield* Queue.take(started);
+      yield* Queue.take(started);
+
+      const opened = yield* threads.getThreadSnapshotWindow(threadId, { rowLimit: 10 });
+      expect(opened.projection.thread.id).toBe(threadId);
+      // Two of the four SQLite readers stay free for thread opens and sign-in checks.
+      expect(peak).toBe(2);
+
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(burst)).toEqual(Array.from({ length: 8 }, () => threadId));
+      expect(peak).toBe(2);
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
+          Layer.provide(gatedReads),
+        ),
+      ),
+    );
+  }).pipe(
+    Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, {
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:whole-read-burst")),
+    }),
+    Effect.provide(makeLayer()),
+  ),
+);
