@@ -12,16 +12,17 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { IssueCommentAudience } from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
+import { JIRA_KIND } from "../shared/issueUrl.ts";
 import type { AdfNode } from "./adf.ts";
 
-export const KIND = IssueTrackerKind.make("jira");
+export const KIND = JIRA_KIND;
 const REQUEST_TIMEOUT = "30 seconds";
 const PAGE = 100;
 /** Pages read of a list that only feeds a picker; past it the list is reported truncated. */

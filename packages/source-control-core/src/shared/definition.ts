@@ -1,5 +1,6 @@
 import { TrimmedNonEmptyString, TrimmedString } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
 import type {
   PullRequestAction,
   PullRequestActor,
@@ -44,6 +45,13 @@ export interface IssueLink {
   /** An equivalent binding scope when the provider allows another spelling in URLs. */
   readonly scopeAlias?: string;
   readonly key: string;
+}
+
+/** How clients recognize a standalone tracker's issue links without loading its server driver. */
+export interface StandaloneIssueLinkDefinition {
+  readonly kind: IssueTrackerKind;
+  readonly parseIssueUrl: (url: URL) => (IssueLink & { readonly workspace: string }) | null;
+  readonly mayContainIssueUrl: (text: string) => boolean;
 }
 
 export interface ParsedChangeRequestUrl extends ChangeRequestLink {
