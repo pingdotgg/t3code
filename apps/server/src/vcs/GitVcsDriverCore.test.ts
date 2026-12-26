@@ -12028,6 +12028,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // regression: #66240
+    it.effect("finishes a push or branch switch whose hook prints more than the output cap", () =>
+      Effect.gen(function* () {
+        const { cwd, driver } = yield* repoToPush();
+        const hooks = NodePath.join(cwd, ".git", "hooks");
+        const noisyHook = (name: string, exitCode: number) =>
+          NodeFS.writeFileSync(
+            NodePath.join(hooks, name),
+            `#!/bin/sh\nhead -c 1100000 /dev/zero | tr '\\0' x >&2\nexit ${exitCode}\n`,
+            { mode: 0o755 },
+          );
+        NodeFS.mkdirSync(hooks, { recursive: true });
+        yield* git(cwd, ["branch", "other"]);
+
+        noisyHook("pre-push", 1);
+        const refused = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+        assert.deepInclude(refused, { reason: "push_hook_failed" });
+        noisyHook("pre-push", 0);
+        assert.deepInclude(yield* driver.pushCurrentBranch(cwd, null), { status: "pushed" });
+        assert.include(
+          yield* git(cwd, ["ls-remote", "origin", "refs/heads/topic"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+
+        noisyHook("post-checkout", 0);
+        assert.equal((yield* driver.switchRef({ cwd, refName: "other" })).refName, "other");
+      }),
+    );
+
     // regression: #56608 a git wrapper on PATH that invokes git before exec'ing the push
     it.effect("names a pre-push hook when a git wrapper runs git before the push", () =>
       Effect.gen(function* () {

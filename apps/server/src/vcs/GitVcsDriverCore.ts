@@ -1962,7 +1962,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       } as const;
       const timeoutMs = input.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : input.timeoutMs;
       const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-      const appendTruncationMarker = input.appendTruncationMarker ?? false;
+      // A hook can print more than the cap, which must not stop a push.
+      const appendTruncationMarker = input.appendTruncationMarker ?? input.pushes ?? false;
 
       const runGitCommand = Effect.fn("runGitCommand")(function* () {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
@@ -12322,6 +12323,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         {
           // Killing a checkout midway (large or LFS repos) leaves a half-updated working tree.
           timeoutMs: null,
+          appendTruncationMarker: true,
           allowNonZeroExit: true,
           // Creating a branch writes its upstream; Git also guesses a remote branch for a missing name.
           writesSharedConfig: checkoutArgs[1] === "--track" || (!localInputExists && !remoteExists),
