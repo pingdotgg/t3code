@@ -20,6 +20,7 @@ import {
 } from "./components/chat/preparingComposerImages";
 import { restoreComposerDraft } from "./components/chat/chatViewSend";
 import { toastManager } from "./components/ui/toast";
+import { shouldRenderThreadScopedToast } from "./components/ui/toast.logic";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextReference } from "./lib/composerContextRecords";
@@ -312,7 +313,12 @@ it.each(["failed send", "stopped question"] as const)(
 
     const kept = store.getComposerDraft(thread)?.images.map(({ name }) => name) ?? [];
     const dropped = returning.filter(({ name }) => !kept.includes(name));
-    expect(dropped.length === 0 || notify.mock.calls.length > 0).toBe(true);
+    // The composer can be a side chat docked beside the thread the route names.
+    const parent = { environmentId, threadId: ThreadId.make("parent-thread") };
+    const visible = notify.mock.calls.filter(([toast]) =>
+      shouldRenderThreadScopedToast(toast.data, parent),
+    );
+    expect(dropped.length === 0 || visible.length > 0).toBe(true);
   },
 );
 

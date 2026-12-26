@@ -34,13 +34,14 @@ export function restoreDraftAttachments(
   });
   if (dropped.length === 0) return;
   const prompt = store.getComposerDraft(target)?.prompt ?? "";
-  const chipFreePrompt = dropped.reduce(
-    (text, { contextId }) => removeInlineContextReference(text, contextId).prompt,
+  const chipFreePrompt = removeInlineContextReference(
     prompt,
-  );
+    new Set(dropped.map(({ contextId }) => contextId)),
+  ).prompt;
   if (chipFreePrompt !== prompt) store.setPrompt(target, chipFreePrompt);
   const names = dropped.map(({ name }) => name).join(", ");
   // Elements, because some callers run outside React, where resolving a message is async.
+  // Not scoped to the thread: a side chat docked beside its parent is not the route's thread.
   toastManager.add({
     type: "warning",
     title: <ToastMessage message={msg("Some attachments were not restored")} />,
@@ -49,6 +50,5 @@ export function restoreDraftAttachments(
         message={msg`${{ names }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`}
       />
     ),
-    data: { threadRef: typeof target === "string" ? null : target },
   });
 }
