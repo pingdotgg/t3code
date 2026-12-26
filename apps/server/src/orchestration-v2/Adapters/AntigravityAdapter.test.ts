@@ -138,8 +138,9 @@ const agyStartResult = (
 });
 
 const u = {
-  msg: (text: string): EffectAcpSchema.SessionUpdate => ({
+  msg: (text: string, messageId?: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "agent_message_chunk",
+    ...(messageId === undefined ? {} : { messageId }),
     content: { type: "text", text },
   }),
   thought: (text: string): EffectAcpSchema.SessionUpdate => ({
@@ -1346,7 +1347,41 @@ describe("AntigravityAdapter workspace changes", () => {
   );
 });
 
-describe("AntigravityAdapter silent prompts", () => {
+describe("AntigravityAdapter prompt outcomes", () => {
+  it.effect("reports the native error once and keeps the same warning quoted in a reply", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const profile = yield* makeAgyProfile();
+      const message = "Request contains an invalid argument.";
+      const detail = `INVALID_ARGUMENT (code 400): ${message}`;
+      const warning = `\n⚠ ${detail}\n`;
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: Effect.fn("errorCopy.onPrompt")(function* (_p, _o, ctrl) {
+            yield* profile.appendStep(15, 3, warning);
+            yield* ctrl.emitSessionUpdate(u.msg(warning, "step-1"));
+            yield* profile.appendStep(17, 3, `\u0012B${detail}\u001aGo stack`);
+            yield* ctrl.emitSessionUpdate(u.msg(warning, "step-2"));
+            // Settlement can no longer reread the evidence used to suppress the second copy.
+            yield* fileSystem.remove(profile.dbPath).pipe(Effect.orDie);
+            return { stopReason: "end_turn" as const };
+          }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("What went wrong?");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.message, message);
+      const replies = agy.harness
+        .turnItems(turn)
+        .filter((item) => item.type === "assistant_message");
+      assert.lengthOf(replies, 1);
+      assert.match(replies[0]?.nativeItemRef?.nativeId ?? "", /:step-1$/u);
+      assert.equal(replies[0]?.text, warning);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #44286 agy finished the reply but never answered session/prompt
   it.effect("completes a silent prompt whose session log already records the finished reply", () =>
     Effect.gen(function* () {
