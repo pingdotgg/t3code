@@ -929,9 +929,15 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     const { initialBranch: refName } = yield* initRepoWithCommit(cwd);
     const driver = yield* GitVcsDriver.GitVcsDriver;
     const hookLog = NodePath.join(cwd, ".git", "hook-log");
+    const original = yield* git(cwd, ["rev-parse", "HEAD"]);
     const leftover = Effect.fnUntraced(function* (name: string, hoursOld: number, file?: string) {
       const folder = NodePath.join(options.worktreesDirectory, NodePath.basename(cwd), name);
       yield* git(cwd, ["worktree", "add", "--detach", folder]);
+      if (name !== ".early-manual") {
+        const admin = yield* git(folder, ["rev-parse", "--absolute-git-dir"]);
+        yield* writeTextFile(admin, "t3-early", `${name}\n${original}`);
+      }
+      if (name === ".early-adopted") yield* git(folder, ["switch", "-c", "mine"]);
       if (file) yield* writeTextFile(folder, file, "keep\n");
       if (name === ".early-committed") {
         yield* git(folder, ["add", "."]);
@@ -945,6 +951,8 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     const abandoned = yield* leftover(".early-abandoned", 2);
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const kept = [
+      yield* leftover(".early-manual", 2),
+      yield* leftover(".early-adopted", 2),
       yield* leftover(".early-changed", 2, "notes.txt"),
       yield* leftover(".early-ignored", 2, "ignored.txt"),
       yield* leftover(".early-committed", 2, "notes.txt"),

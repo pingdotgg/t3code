@@ -78,7 +78,11 @@ import {
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
-import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
+import {
+  linkedAdminDir,
+  removeLinkedWorktree,
+  WORKTREE_REMOVE_TIMEOUT_MS,
+} from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
@@ -10922,11 +10926,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return line?.slice(ref.length + 1) ?? "";
   });
 
+  // Keep ownership outside the checkout so it never appears in status or collides with a tracked file.
+  const earlyWorktreeMarker = (folder: string) =>
+    linkedAdminDir(folder).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.map(Option.map((admin) => path.join(admin, "t3-early"))),
+      Effect.map(Option.getOrUndefined),
+    );
+
   // By project folder: a worktree created while the message that will use it is typed.
   const makeEarlyWorktree = (path: string, commitSha: string) => ({
     path,
     commitSha,
-    ready: Deferred.makeUnsafe<void, GitCommandError>(),
+    ready: Deferred.makeUnsafe<string | undefined, GitCommandError>(),
     used: Deferred.makeUnsafe<void>(),
   });
   const earlyWorktrees = new Map<string, ReturnType<typeof makeEarlyWorktree>>();
@@ -11094,7 +11107,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.gen(function* () {
               // Only one move can succeed, so neither a second send nor its deletion can share it.
               const moved = yield* restore(Deferred.await(early.ready)).pipe(
-                Effect.andThen(git(input.cwd, "worktree", "move", "--", early.path, worktreePath)),
+                Effect.tap(git(input.cwd, "worktree", "move", "--", early.path, worktreePath)),
+                Effect.tap((marker) =>
+                  marker ? fileSystem.remove(marker).pipe(Effect.ignore) : Effect.void,
+                ),
                 Effect.isSuccess,
               );
               if (!moved) return false;
@@ -11301,14 +11317,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   });
 
   // Removal without force would still drop ignored files and commits that no ref holds.
-  const holdsWork = Effect.fn("GitVcsDriver.earlyWorktreeHoldsWork")(function* (folder: string) {
+  const isAbandoned = Effect.fn("GitVcsDriver.isAbandonedEarlyWorktree")(function* (
+    folder: string,
+  ) {
+    const marker = yield* earlyWorktreeMarker(folder);
+    if (!marker) return false;
+    const contents = yield* readBoundedMetadataFile(marker, 256);
+    const [name, commit, extra] = contents?.split("\n") ?? [];
+    const folderName = path.basename(folder);
+    if (!commit || extra !== undefined || (folderName !== name && folderName !== `${name}-unused`))
+      return false;
     const operation = "GitVcsDriver.removeAbandonedEarlyWorktrees";
-    const status = ["status", "--porcelain", "--ignored", "--untracked-files=normal"];
-    const files = yield* runGitStdout(operation, folder, status);
-    if (files !== "") return true;
+    const status = [
+      "status",
+      "--porcelain=v2",
+      "--branch",
+      "--ignored",
+      "--untracked-files=normal",
+    ];
+    const expected = `# branch.oid ${commit}\n# branch.head (detached)\n`;
+    if ((yield* runGitStdout(operation, folder, status)) !== expected) return false;
     const refs = ["--branches", "--remotes", "--tags"];
     const unsaved = ["rev-list", "--max-count=1", "HEAD", "--not", ...refs];
-    return (yield* runGitStdout(operation, folder, unsaved)) !== "";
+    return (yield* runGitStdout(operation, folder, unsaved)) === "";
   });
 
   /** Deletes this repository's early worktrees that a killed server left, unless they hold work. */
@@ -11318,14 +11349,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       for (const name of yield* fileSystem.readDirectory(directory)) {
         if (!name.startsWith(EARLY_WORKTREE_PREFIX)) continue;
         const folder = path.join(directory, name);
-        yield* fileSystem.stat(folder).pipe(
+        yield* fileSystem.lstat(folder).pipe(
           Effect.map(
             // Another server can share this directory, and its own is minutes old at most.
-            ({ mtime }) =>
+            ({ type, mtime }) =>
+              type === "Directory" &&
               now - (Option.getOrUndefined(mtime)?.getTime() ?? now) > EARLY_WORKTREE_ABANDONED_MS,
           ),
-          Effect.flatMap((old) => (old ? holdsWork(folder) : Effect.succeed(true))),
-          Effect.flatMap((keep) => (keep ? Effect.void : removeWorktree({ cwd, path: folder }))),
+          Effect.flatMap((old) => (old ? isAbandoned(folder) : Effect.succeed(false))),
+          Effect.flatMap((remove) =>
+            remove ? removeWorktree({ cwd, path: folder }) : Effect.void,
+          ),
           Effect.uninterruptible,
           Effect.ignore,
         );
@@ -11363,7 +11397,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const ahead = { ...options, submodules: "none" } as const;
       yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
         Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
-        Effect.asVoid,
+        Effect.andThen(
+          Effect.gen(function* () {
+            const marker = yield* earlyWorktreeMarker(folder);
+            if (!marker) return undefined;
+            const contents = `${path.basename(folder)}\n${commitSha}`;
+            yield* fileSystem.writeFileString(marker, contents, { flag: "wx" });
+            return marker;
+          }).pipe(Effect.orElseSucceed(() => undefined)),
+        ),
         Deferred.into(early.ready),
         // Killed midway, Git can leave a folder it refuses to remove.
         Effect.uninterruptible,
