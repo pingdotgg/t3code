@@ -7510,6 +7510,15 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         "API Error: Request rejected (429) · All credentials for model claude-opus-5-5 are cooling down (reset after 1h2m3s)",
     },
     {
+      name: "magpie per-model 429 with cooldown",
+      status: 429,
+      cooldown: "3h33m25s",
+      seconds: 12805,
+      proxy: true,
+      result:
+        'API Error: Request rejected (429) · usage limit reached: every account that serves "codex/gpt-6.3-astra" has used up its allowance and is set in magpie not to spend its credits\nmagpie: (reset after 3h33m25s)',
+    },
+    {
       name: "direct API-key 429 without cooldown",
       status: 429,
       cooldown: "",

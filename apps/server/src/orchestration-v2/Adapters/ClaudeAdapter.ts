@@ -6074,6 +6074,13 @@ function gatewayCooldownResetAt(
     : undefined;
 }
 
+// CLIProxyAPI and magpie name the one model whose accounts are spent; the gateway still serves others.
+function isModelScopedGateway429(result: string): boolean {
+  return /^API Error: Request rejected \(429\) · (?:All credentials for model |usage (?:limit|cap) reached: every account that serves "[^"]+")/.test(
+    result,
+  );
+}
+
 const CLAUDE_UNSUPPORTED_VERSION_ERROR =
   /^API Error: 400 Claude Code (\d+\.\d+\.\d+) does not support this model; version (\d+\.\d+\.\d+) or newer is required\./;
 
@@ -15497,10 +15504,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             if (resultResetAt != null) {
               const scoped =
-                message.subtype === "success" &&
-                message.result.startsWith(
-                  "API Error: Request rejected (429) · All credentials for model ",
-                );
+                message.subtype === "success" && isModelScopedGateway429(message.result);
               limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
             // Keep the turn's latest reset for resumption, but don't park other
