@@ -10,7 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { mergeUsage, type EnvironmentUsage } from "./usageMerge.ts";
+import { mergeUsage, usageCostStatus, type EnvironmentUsage } from "./usageMerge.ts";
 
 const decodeSummary = Schema.decodeUnknownSync(UsageSummary);
 
@@ -82,6 +82,36 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it.each([0, 5])(
+    "distinguishes priced zero from unknown for %i unpriced records",
+    (unpricedRecords) => {
+      const provider = "acpRegistry";
+      const sourcePath = "agent";
+      const result = mergeUsage(
+        [
+          environment(
+            "local",
+            summary(
+              [
+                bucket({
+                  provider,
+                  sourcePath,
+                  costUsd: 0,
+                  unpricedRecords,
+                  costSource: unpricedRecords ? "unpriced" : "modelPriced",
+                }),
+              ],
+              [{ provider, hostId: "local", homePath: sourcePath }],
+            ),
+          ),
+        ],
+        USAGE_CONTRACT_VERSION,
+      );
+      expect(result.providers.map(usageCostStatus)).toEqual([
+        unpricedRecords ? "unpriced" : "priced",
+      ]);
+    },
+  );
   it("retains the priced subtotal and counts missing prices across ACP buckets", () => {
     const provider = "acpRegistry";
     const sourcePath = "agent";
@@ -108,6 +138,7 @@ describe("mergeUsage", () => {
       USAGE_CONTRACT_VERSION,
     );
     expect(result.providers[0]?.instances).toMatchObject([{ costUsd: 10, unpricedRecords: 7 }]);
+    expect(result.providers.map(usageCostStatus)).toEqual(["partial"]);
   });
   it("separates matching ACP IDs on independent databases and preserves unknown costs", () => {
     const provider = "acpRegistry";
@@ -136,6 +167,7 @@ describe("mergeUsage", () => {
       { label: "two · agent", costUsd: null },
     ]);
     expect(result.totalTokens).toBe(2320);
+    expect(result.providers.map(usageCostStatus)).toEqual(["partial"]);
   });
   it("keeps ACP instances separate when they share a model", () => {
     const provider = "acpRegistry";

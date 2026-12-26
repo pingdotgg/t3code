@@ -24,6 +24,7 @@ interface InstanceTotals {
 }
 
 export interface ProviderTotals {
+  readonly unpricedRecords: number;
   readonly instances?: readonly InstanceTotals[];
   readonly provider: UsageProviderKind;
   readonly costUsd: number;
@@ -47,9 +48,14 @@ export interface ModelTotals {
   readonly tokenShare: number;
 }
 
+export function usageCostStatus(totals: Pick<ProviderTotals, "records" | "unpricedRecords">) {
+  if (totals.unpricedRecords === 0) return "priced";
+  return totals.unpricedRecords >= totals.records ? "unpriced" : "partial";
+}
+
 /** When every record lacks rates, costUsd is unknown and must not be displayed as a dollar figure. */
 export function isModelCostUnknown(model: ModelTotals): boolean {
-  return model.records > 0 && model.unpricedRecords >= model.records;
+  return usageCostStatus(model) === "unpriced";
 }
 
 export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
@@ -509,7 +515,13 @@ export function mergeUsage(
   const acpInstances = new Map<string, InstanceTotals>();
   const providerAccumulator = new Map<
     UsageProviderKind,
-    { costUsd: number; totalTokens: number; records: number; sessions: number }
+    {
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      unpricedRecords: number;
+      sessions: number;
+    }
   >();
   const modelAccumulator = new Map<
     string,
@@ -560,6 +572,7 @@ export function mergeUsage(
         costUsd: 0,
         totalTokens: 0,
         records: 0,
+        unpricedRecords: 0,
         sessions: 0,
       };
       provider.sessions += providerSessions;
@@ -593,11 +606,13 @@ export function mergeUsage(
         costUsd: 0,
         totalTokens: 0,
         records: 0,
+        unpricedRecords: 0,
         sessions: 0,
       };
       provider.costUsd += bucket.costUsd;
       provider.totalTokens += tokens;
       provider.records += bucket.records;
+      provider.unpricedRecords += bucket.unpricedRecords;
       providerAccumulator.set(bucket.provider, provider);
       if (bucket.provider === "acpRegistry" && bucket.sourcePath) {
         const id = bucket.sourcePath;
@@ -695,6 +710,7 @@ export function mergeUsage(
       costUsd: totals.costUsd,
       totalTokens: totals.totalTokens,
       records: totals.records,
+      unpricedRecords: totals.unpricedRecords,
       sessions: totals.sessions,
       costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
       tokenShare: totalTokens === 0 ? 0 : totals.totalTokens / totalTokens,

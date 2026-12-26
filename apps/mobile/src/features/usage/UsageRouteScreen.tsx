@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
   isCompatibleUsageContractVersion,
-  isModelCostUnknown,
+  usageCostStatus,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
@@ -697,13 +697,17 @@ function UsageRows({
       {ordered.map((entry, index) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? gt({ context: "model with no known price" })`Unpriced`
-          : formatUsd(entry.costUsd, locale);
+        const status = usageCostStatus(entry);
+        const amount = formatUsd(entry.costUsd, locale);
+        const price =
+          status === "unpriced"
+            ? gt({ context: "model with no known price" })`Unpriced`
+            : status === "partial"
+              ? gt`${{ amount }} (partial)`
+              : amount;
         const tokens = formatTokens(entry.totalTokens, locale);
         const share =
-          cost && unpriced
+          cost && status === "unpriced"
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         const name = model ? entry.model : PROVIDER_LABEL[provider];
@@ -736,9 +740,9 @@ function UsageRows({
               name,
               breakdown,
               detail,
-              cost ? amount : spokenTokens,
+              cost ? price : spokenTokens,
               share && (cost ? gt`${{ share }} of cost` : gt`${{ share }} of tokens`),
-              cost ? spokenTokens : amount,
+              cost ? spokenTokens : price,
             ]
               .filter(Boolean)
               .join(", ")}
@@ -769,10 +773,10 @@ function UsageRows({
             </View>
             <View className="max-w-[46%] items-end gap-0.5">
               <Text className="text-base font-t3-medium tabular-nums text-foreground">
-                {cost ? amount : tokens}
+                {cost ? price : tokens}
               </Text>
               <Text className="text-sm tabular-nums text-foreground-muted">
-                {cost ? tokenLabel(entry.totalTokens, tokens, m) : amount}
+                {cost ? tokenLabel(entry.totalTokens, tokens, m) : price}
               </Text>
             </View>
           </View>

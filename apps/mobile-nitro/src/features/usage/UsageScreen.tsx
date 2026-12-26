@@ -19,7 +19,7 @@ import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFo
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
-  isModelCostUnknown,
+  usageCostStatus,
   splitOutputTokens,
   type DailyTotals,
   type MergedUsage,
@@ -731,13 +731,17 @@ function UsageRows(props: {
       {ordered.map((entry) => {
         const { provider } = entry;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
-        const amount = unpriced
-          ? m(msg({ context: "model with no known price" })`Unpriced`)
-          : formatUsd(entry.costUsd, locale);
+        const status = usageCostStatus(entry);
+        const amount = formatUsd(entry.costUsd, locale);
+        const price =
+          status === "unpriced"
+            ? m(msg({ context: "model with no known price" })`Unpriced`)
+            : status === "partial"
+              ? m(msg`${{ amount }} (partial)`)
+              : amount;
         const tokens = formatTokens(entry.totalTokens, locale);
         const share =
-          cost && unpriced
+          cost && status === "unpriced"
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         const breakdown = model
@@ -784,14 +788,14 @@ function UsageRows(props: {
             </View>
             <View layout={{ alignItems: "flex-end", gap: 2 }}>
               <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-                {cost ? amount : tokens}
+                {cost ? price : tokens}
               </Text>
               <Text fontSize={12} color={theme.secondary}>
                 {cost
                   ? m(
                       msg`${plural({ count: Math.round(entry.totalTokens) }, { one: part`${{ tokens }} token`, other: part`${{ tokens }} tokens` })}`,
                     )
-                  : amount}
+                  : price}
               </Text>
             </View>
           </View>
