@@ -932,7 +932,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       AntigravityInstallation.AntigravityInstallation.layer.pipe(
         Layer.provide(layerServerSettings),
       ),
-      CodexInstallation.CodexInstallation.layer,
+      CodexInstallation.CodexInstallation.layer.pipe(Layer.provide(layerServerSettings)),
       VendorCliInstallation.layer,
     ),
   ),

@@ -43,7 +43,9 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import { lock } from "proper-lockfile";
 
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeDeleteUnusedReleases } from "./managedRelease.ts";
 import {
   ANTIGRAVITY_CLI_MANIFEST_BASE,
   antigravityCliTarget,
@@ -160,17 +162,20 @@ export class AntigravityInstallation extends Context.Service<
       const settings = yield* ServerSettings.ServerSettingsService;
       return yield* makeAntigravityInstallation({
         baseDir: config.baseDir,
+        deleteUnusedReleases: yield* makeDeleteUnusedReleases,
         updateChecksEnabled: settings.getSettings.pipe(
           Effect.map((value) => value.enableProviderUpdateChecks),
           Effect.orElseSucceed(() => false),
         ),
       });
     }),
-  );
+  ).pipe(Layer.provide(ProcessRunner.layer));
 }
 
 export interface AntigravityInstallationOptions {
   readonly baseDir: string;
+  /** Checks for other users before deleting superseded releases; without it only leases count. */
+  readonly deleteUnusedReleases?: Effect.Success<typeof makeDeleteUnusedReleases>;
   readonly releaseAsset?: AntigravityCliReleaseAsset | null;
   readonly updateChecksEnabled?: Effect.Effect<boolean>;
   readonly validate?: (
@@ -1215,30 +1220,45 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       }),
     );
 
-  // Each update lands in its own directory. Best effort: a busy gate means a session is
-  // resolving, so the next start or update finishes the cleanup.
-  const pruneInactiveReleasesBody = Effect.fn("AntigravityInstallation.pruneInactiveReleasesBody")(
-    function* (ensureLockHeld: LockGuard) {
-      if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
-      const active = yield* readRecord(activePath, ActiveRelease);
-      for (const entry of yield* fs.readDirectory(versionsDirectory)) {
-        if (entry === active.releaseId || !/^[a-f0-9]{64}$/u.test(entry)) continue;
-        const directory = path.join(versionsDirectory, entry);
-        if (leases.has(directory)) continue;
-        yield* ensureLockHeld;
-        yield* removeReleaseDirectory(directory, ensureLockHeld).pipe(Effect.ignore);
-      }
-    },
-  );
+  const supersededReleases = Effect.gen(function* () {
+    const active = yield* readRecord(activePath, ActiveRelease);
+    return (yield* fs.readDirectory(versionsDirectory))
+      .filter((entry) => entry !== active.releaseId && /^[a-f0-9]{64}$/u.test(entry))
+      .map((entry) => path.join(versionsDirectory, entry));
+  });
+  const removeSuperseded = (ensureLockHeld: LockGuard) =>
+    Effect.fnUntraced(
+      function* (directory: string) {
+        if ((yield* hasSymlinkedManagedRoot) || leases.has(directory)) return;
+        // Another server may have activated it since it was listed.
+        const active = yield* readRecord(activePath, ActiveRelease);
+        if (active.releaseId !== path.basename(directory))
+          yield* removeReleaseDirectory(directory, ensureLockHeld);
+      },
+      (removal) => Effect.ignore(removal),
+    );
 
-  const pruneInactiveReleases = Effect.gen(function* () {
-    if (!(yield* fs.exists(activePath))) return;
-    yield* withManagedLock("activate", pruneInactiveReleasesBody);
-  }).pipe(
-    gate.withPermitsIfAvailable(1),
-    Effect.ignore,
-    Effect.withSpan("AntigravityInstallation.pruneInactiveReleases"),
-  );
+  // Each update lands in its own directory. Best effort: what stays is checked again on the next
+  // start or update.
+  const pruneNow = Effect.gen(function* () {
+    const superseded = yield* supersededReleases;
+    const withInstallLock = (
+      use: (remove: ReturnType<typeof removeSuperseded>) => Effect.Effect<void>,
+    ) =>
+      withManagedLock("activate", (ensureLockHeld) => use(removeSuperseded(ensureLockHeld))).pipe(
+        // An install may be verifying a release that is already on disk.
+        Effect.when(SubscriptionRef.get(state).pipe(Effect.map((current) => !isRunning(current)))),
+        gate.withPermit,
+        Effect.ignore,
+      );
+    yield* options.deleteUnusedReleases
+      ? options.deleteUnusedReleases(superseded, withInstallLock)
+      : withInstallLock((remove) => Effect.forEach(superseded, remove, { discard: true }));
+  }).pipe(Effect.ignore, Effect.withSpan("AntigravityInstallation.pruneInactiveReleases"));
+  // Reading the process list is slow, so startup and activation do not wait for it.
+  const pruneInactiveReleases = options.deleteUnusedReleases
+    ? pruneNow.pipe(Effect.interruptible, Effect.forkIn(serviceScope), Effect.asVoid)
+    : pruneNow;
 
   const install = Effect.fn("AntigravityInstallation.install")(
     function* (asset: AntigravityCliReleaseAsset) {
@@ -1287,7 +1307,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         });
         yield* ensureLockHeld;
         yield* fs.rename(pointerPath, activePath);
-        yield* pruneInactiveReleasesBody(ensureLockHeld).pipe(Effect.ignore);
+        yield* options.deleteUnusedReleases
+          ? pruneInactiveReleases
+          : supersededReleases.pipe(
+              Effect.flatMap(Effect.forEach(removeSuperseded(ensureLockHeld), { discard: true })),
+              Effect.ignore,
+            );
         yield* SubscriptionRef.update(
           state,
           (current) =>

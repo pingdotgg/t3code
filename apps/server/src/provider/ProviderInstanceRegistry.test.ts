@@ -200,6 +200,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
     CodexInstallation.CodexInstallation.layer.pipe(
       Layer.provide(Layer.succeed(HostProcess.Environment, {})),
+      Layer.provide(ServerSettings.layerTest()),
     ),
   ).pipe(
     Layer.provideMerge(
