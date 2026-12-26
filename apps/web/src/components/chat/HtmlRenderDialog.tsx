@@ -5,17 +5,19 @@ import {
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
-import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { MinusIcon, PanelRightIcon, PlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { textDirection } from "~/textDirection";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function HtmlRenderDialog(props: {
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
@@ -24,7 +26,9 @@ export function HtmlRenderDialog(props: {
     | undefined;
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
+  readonly messageId?: string | undefined;
   readonly threadRef?: ScopedThreadRef | undefined;
+  readonly hideOpenInRightPanel?: boolean;
   readonly onComplete?: () => void;
   readonly onClose: () => void;
 }) {
@@ -161,6 +165,28 @@ export function HtmlRenderDialog(props: {
               >
                 <PlusIcon />
               </Button>
+              {props.threadRef !== undefined && !props.hideOpenInRightPanel ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      aria-label={gt`Open in right panel`}
+                      size="icon-sm"
+                      variant="overlay"
+                      onClick={() => {
+                        if (props.threadRef) {
+                          useRightPanelStore
+                            .getState()
+                            .openHtmlRender(props.threadRef, props.htmlRender, props.messageId);
+                        }
+                        props.onClose();
+                      }}
+                    />
+                  }
+                  label={gt`Open in right panel`}
+                >
+                  <PanelRightIcon />
+                </SharedTooltipTrigger>
+              ) : null}
             </div>
           </div>
         </div>

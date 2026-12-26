@@ -88,4 +88,59 @@ describe("closedViewStore", () => {
     expect(saved).not.toContain("private.example");
     expect(saved).not.toContain("Private page");
   });
+
+  it("validates html-render closed-view entries on rehydration", async () => {
+    const { storage, name } = useClosedViewStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      state: {
+        entries: [
+          {
+            id: "valid-html",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "html-render:att-1",
+              kind: "html-render",
+              htmlRender: { attachmentId: "att-1", title: "Card", height: 320 },
+              messageId: "row-1",
+            },
+          },
+          {
+            id: "bad-id",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "html-render:wrong",
+              kind: "html-render",
+              htmlRender: { attachmentId: "att-1", title: "Card", height: 320 },
+            },
+          },
+          {
+            id: "bad-ref",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "html-render:att-2",
+              kind: "html-render",
+              htmlRender: { attachmentId: "", title: "Card", height: 320 },
+            },
+          },
+          {
+            id: "bad-message-id",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "html-render:att-3",
+              kind: "html-render",
+              htmlRender: { attachmentId: "att-3", title: "Card", height: 320 },
+              messageId: "",
+            },
+          },
+        ] as unknown as ClosedViewEntry[],
+      },
+      version: 0,
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual(["valid-html"]);
+  });
 });

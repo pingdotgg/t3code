@@ -135,6 +135,55 @@ describe("reopenClosedView", () => {
         .activeSurfaceId,
     ).toBe("browser:new-tab");
   });
+
+  it("restores a closed html-render tab with its reference and messageId", async () => {
+    const panels = useRightPanelStore.getState();
+    const htmlRender = {
+      attachmentId: "att-h5",
+      title: "Interactive Report",
+      height: 500,
+      heights: [[728, 500]] as const,
+    };
+    panels.openHtmlRender(threadRef, htmlRender, "row-99");
+    panels.closeSurface(threadRef, "html-render:att-h5");
+
+    const entries = useClosedViewStore.getState().entries;
+    expect(entries).toEqual([
+      {
+        id: expect.any(String),
+        kind: "panel-tab",
+        threadRef,
+        surface: {
+          id: "html-render:att-h5",
+          kind: "html-render",
+          htmlRender,
+          messageId: "row-99",
+        },
+      },
+    ]);
+
+    const openPreview = vi.fn();
+    const reopened = await reopenClosedView(entries[0]!, {
+      openPreview,
+      workspaceAvailable: false,
+    });
+    expect(reopened).toBe(true);
+    expect(openPreview).not.toHaveBeenCalled();
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toEqual({
+      isOpen: true,
+      activeSurfaceId: "html-render:att-h5",
+      surfaces: [
+        {
+          id: "html-render:att-h5",
+          kind: "html-render",
+          htmlRender,
+          messageId: "row-99",
+        },
+      ],
+    });
+  });
 });
 
 describe("planNextReopen", () => {

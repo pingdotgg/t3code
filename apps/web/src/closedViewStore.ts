@@ -3,6 +3,7 @@ import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile"
 import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import { readHtmlRenderReference } from "@t3tools/shared/htmlRender";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -117,6 +118,15 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.runId === "string" &&
         typeof surface.title === "string"
       );
+    case "html-render": {
+      const htmlRender = readHtmlRenderReference(surface.htmlRender);
+      return (
+        htmlRender !== undefined &&
+        surface.id === `html-render:${htmlRender.attachmentId}` &&
+        (surface.messageId === undefined ||
+          (typeof surface.messageId === "string" && surface.messageId.length > 0))
+      );
+    }
     default:
       return false;
   }
