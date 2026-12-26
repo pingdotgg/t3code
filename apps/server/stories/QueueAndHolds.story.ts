@@ -249,12 +249,16 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect("sends the queued message after the limit when the rewind fails", () => {
+  it.effect.each([
+    "sends the queued message after the limit",
+    "keeps a later Stop's hold",
+  ] as const)("%s when the rewind fails", (outcome) => {
+    const stopped = outcome === "keeps a later Stop's hold";
     const story = Story.make({
-      name: "queue-limit-rewind-fails",
+      name: `queue-limit-rewind-fails-${stopped ? "stopped" : "unstopped"}`,
       expectedFailedEffects: ["provider-thread.rollback"],
     });
-    const t1 = Thread.ref("limit-rewind-fails");
+    const t1 = Thread.ref(`limit-rewind-fails-${stopped ? "stopped" : "unstopped"}`);
     const failedAttempt = [
       Story.call(Provider.rollbackThread, { threadId: t1 }),
       Story.fail(Provider.rollbackThread, Provider.rollbackError("rewind failed")),
@@ -266,16 +270,18 @@ describe("Spec: Queue and Holds", () => {
       Story.emit(Provider.turnFailed(t1, usageLimitReached)),
       Story.when(Thread.rollback(t1, 0, { restoreFiles: false })),
       Story.runs(t1, ["failed", "queued:held"]),
+      ...(stopped ? [Story.when(Thread.stop(t1))] : []),
       // The effect worker gives up after five attempts.
       ...Array.from({ length: 5 }, () => failedAttempt).flat(),
-      Story.runs(t1, ["failed", "queued"]),
+      Story.runs(t1, ["failed", stopped ? "queued:held" : "queued"]),
       Story.advance("61 minutes"),
       // The automatic continuation is an agent's message, which releases no hold on a user's.
       Story.when(Thread.send(t1, "continue", { createdBy: "agent", creationSource: "server" })),
       Story.turnStarts(t1, "continue"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "follow-up"),
-      Story.emit(Provider.turnCompleted(t1)),
+      ...(stopped
+        ? [Story.runs(t1, ["failed", "queued:held", "completed"])]
+        : [Story.turnStarts(t1, "follow-up"), Story.emit(Provider.turnCompleted(t1))]),
     );
   });
 

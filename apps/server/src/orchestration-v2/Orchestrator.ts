@@ -18106,16 +18106,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(command));
       if (held.length === 0) return;
       const heldByRequest = new Set<RunId>();
+      let heldAt: DateTime.Utc | undefined;
       yield* eventSink.readByCommandId({ commandId: command.requestId }).pipe(
         Stream.runForEach(({ event }) =>
           Effect.sync(() => {
             if (event.type === "run.updated" && event.payload.queueHeld === true) {
               heldByRequest.add(event.payload.id);
+              heldAt = event.occurredAt;
             }
           }),
         ),
         mapDispatchError(command),
       );
+      if (heldAt === undefined) return;
+      // Stop skips runs that are already held, so its hold on these is known only from the
+      // record it left on the limited run.
+      const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+        runStatuses: [],
+        includeLatestExecutedRun: true,
+      });
+      const limited = latestExecutedRun(runs);
+      const stops =
+        limited === null
+          ? []
+          : (yield* loadProjectionForCommand(command, ["turnItems"], {
+              turnItemTypes: ["run_interrupt_request"],
+              turnItemStatuses: ["completed"],
+              turnItemRunIds: [limited.id],
+            })).turnItems;
+      const requestedAt = heldAt;
+      if (stops.some((stop) => DateTime.isGreaterThanOrEqualTo(stop.updatedAt, requestedAt))) {
+        return;
+      }
       for (const run of held) {
         if (!heldByRequest.has(run.id)) continue;
         yield* emit(
