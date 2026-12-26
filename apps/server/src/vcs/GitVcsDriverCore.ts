@@ -11203,6 +11203,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? checkoutCache
                 .create({
                   prepared: options?.preparedCheckout,
+                  pruneWorktrees,
                   cwd: input.cwd,
                   worktreePath,
                   refName: checkoutRef,

@@ -371,6 +371,45 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect.skipIf(!windows)(
+    "recovers only the empty registration when .git cannot be restored",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const blocked = NodePath.join("blocked", ".git");
+        const fixture = yield* setup.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              Effect.gen(function* () {
+                // Keep the directory nonempty until rmdir fails, then refuse the .git restore.
+                if (to.endsWith(blocked)) {
+                  yield* fs.remove(`${to}.busy`);
+                  return yield* PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: from,
+                  });
+                }
+                yield* fs.rename(from, to);
+                if (from.endsWith(blocked)) yield* fs.writeFileString(`${from}.busy`, "");
+              }),
+          }),
+        );
+        const away = yield* fixture.create("away", "main", false);
+        const expected = snapshot(away);
+        yield* fixture.build(away);
+        yield* fs.rename(away, `${away}-unmounted`);
+
+        const fallback = yield* fixture.create("blocked");
+        assert.isTrue(fixture.checkedOutWithGit("blocked"));
+        assert.deepStrictEqual(snapshot(fallback), expected);
+        assert.equal(sh(fallback, ["status", "--porcelain", "--branch"]), "## blocked");
+        assert.include(sh(fixture.repo, ["worktree", "list", "--porcelain"]), "refs/heads/away");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each(["with", "without"])(
     "moves an older cached checkout to a commit %s added files",
     (additions) =>

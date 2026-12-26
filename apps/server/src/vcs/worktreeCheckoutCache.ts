@@ -725,6 +725,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     readonly worktreePath: string;
     readonly refName: string;
     readonly checkoutWorkers: string;
+    readonly pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"];
     readonly lockReason?: string | undefined;
     readonly prepared?: PreparedCheckout | undefined;
   }) {
@@ -826,11 +827,17 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       Effect.andThen(
         git("rollback", input.cwd, ["worktree", "remove", "--force", "--", worktreePath]),
       ),
-      Effect.flatMap((removed) =>
-        removed === null
-          ? Effect.logWarning("could not remove a partially created worktree", { worktreePath })
-          : Effect.void,
-      ),
+      Effect.flatMap((removed) => {
+        if (removed !== null) return Effect.void;
+        // If both rmdir and restoring .git failed, Git refuses to remove the empty
+        // directory. Forget only this registration, never other worktrees on offline drives.
+        return Effect.logWarning("could not remove a partially created worktree", {
+          worktreePath,
+        }).pipe(
+          Effect.andThen(input.pruneWorktrees({ cwd: input.cwd, path: worktreePath })),
+          Effect.ignore({ log: true }),
+        );
+      }),
     );
     // Registration and the rollback that undoes it can't be separated by an interruption.
     const target = yield* Effect.uninterruptibleMask((restore) =>
