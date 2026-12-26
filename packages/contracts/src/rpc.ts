@@ -282,6 +282,8 @@ import {
   PullRequestReactionInput,
   PullRequestRef,
   PullRequestRoutingResult,
+  PullRequestAddress,
+  PullRequestResolveNumberInput,
   PullRequestRoutingIdentityInput,
   PullRequestRoutingIdentityResult,
   PullRequestStack,
@@ -744,6 +746,7 @@ export const WS_METHODS = {
   pullRequestsList: "pullRequests.list",
   pullRequestsListStats: "pullRequests.listStats",
   pullRequestsFilterOptions: "pullRequests.filterOptions",
+  pullRequestsResolveNumber: "pullRequests.resolveNumber",
   pullRequestsSummary: "pullRequests.summary",
   pullRequestsRouting: "pullRequests.routing",
   pullRequestsRoutingIdentity: "pullRequests.routingIdentity",
@@ -1440,6 +1443,12 @@ const WsPullRequestsRoutingRpc = Rpc.make(WS_METHODS.pullRequestsRouting, {
 const WsPullRequestsRoutingIdentityRpc = Rpc.make(WS_METHODS.pullRequestsRoutingIdentity, {
   payload: PullRequestRoutingIdentityInput,
   success: PullRequestRoutingIdentityResult,
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsResolveNumberRpc = Rpc.make(WS_METHODS.pullRequestsResolveNumber, {
+  payload: PullRequestResolveNumberInput,
+  success: PullRequestAddress,
   error: PullRequestRpcError,
 });
 
@@ -2926,6 +2935,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,
+  WsPullRequestsResolveNumberRpc,
   WsPullRequestsSummaryRpc,
   WsPullRequestsRoutingRpc,
   WsPullRequestsRoutingIdentityRpc,

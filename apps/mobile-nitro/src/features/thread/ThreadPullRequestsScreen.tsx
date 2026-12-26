@@ -214,6 +214,7 @@ export function ThreadPullRequestsScreen() {
         reference,
         project: pullRequestLinkProject(project?.repositoryIdentity),
         hasProject: () => true,
+        serverResolvesNumbers: capabilities?.pullRequestNumberLookup === true,
       },
       mNow,
     );
@@ -231,6 +232,22 @@ export function ThreadPullRequestsScreen() {
     }
     if ("error" in resolved) {
       void showAlert(failure, resolved.error);
+      return;
+    }
+    if ("number" in resolved) {
+      if (thread === null) return;
+      void report(
+        failure,
+        runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.linkPullRequestNumber,
+          {
+            environmentId: thread.environmentId,
+            input: { threadId: thread.id, projectId: thread.projectId, number: resolved.number },
+          },
+          { reportFailure: false },
+        ),
+      );
       return;
     }
     setLinked(resolved.link, true);

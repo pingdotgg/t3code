@@ -80,9 +80,15 @@ export function resolveLinkPullRequestInput(
       readonly webUrl: (number: number) => string | null;
     } | null;
     readonly hasProject: (reference: ResolvedLink) => boolean;
+    /** The server addresses a bare number, so `expected` is only what this client would guess. */
+    readonly serverResolvesNumbers?: boolean;
   },
   resolve: M = mSource,
-): { link: ResolvedLink } | { error: string } | null {
+):
+  | { link: ResolvedLink }
+  | { number: number; expected: ResolvedLink | null }
+  | { error: string }
+  | null {
   const parsed =
     sourceControlClients.parseChangeRequestUrl(input.reference.trim()) !== null
       ? input.reference.trim()
@@ -120,19 +126,22 @@ export function resolveLinkPullRequestInput(
   const webUrl = input.project.webUrl(number);
   const webReference =
     webUrl === null ? undefined : sourceControlClients.parseChangeRequestUrl(webUrl)?.link;
-  if (webUrl === null || webReference === undefined) {
+  const link =
+    webUrl === null || webReference === undefined
+      ? null
+      : {
+          host: webReference.host,
+          repository: webReference.repository,
+          number: webReference.number,
+          url: webUrl,
+        };
+  if (input.serverResolvesNumbers) return { number, expected: link };
+  if (link === null) {
     return {
       error: resolve(
         msg`Paste a full URL; this project's host has no known ${{ changeRequest: input.project.terminology.singular }} URL.`,
       ),
     };
   }
-  return {
-    link: {
-      host: webReference.host,
-      repository: webReference.repository,
-      number: webReference.number,
-      url: webUrl,
-    },
-  };
+  return { link };
 }

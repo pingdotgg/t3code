@@ -219,7 +219,6 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
         readRepositoryIdentity: () => Effect.succeed(FLEET_PROJECT_IDENTITY),
         invalidate: () => Effect.void,
         refreshRepositoryIdentity: () => Effect.void,
-        refreshHostIdentities: () => Effect.void,
         subscribeChanges: PubSub.subscribe(changes),
       });
     }),

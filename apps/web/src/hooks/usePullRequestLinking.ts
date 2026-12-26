@@ -1,7 +1,8 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -38,6 +39,9 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
   const m = useMessages();
   const mode = useAtomValue(linkModeAtom(environmentId ?? null));
   const link = useAtomCommand(threadEnvironment.linkPullRequest, { reportFailure: false });
+  const linkByNumber = useAtomCommand(threadEnvironment.linkPullRequestNumber, {
+    reportFailure: false,
+  });
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: false });
   const canLink = (url: string) =>
     mode !== "unsupported" && sourceControlClients.parseChangeRequestUrl(url) !== null;
@@ -53,6 +57,11 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
         threadPullRequestKeysEqual(entry, parsed),
       )
     );
+  };
+  const throwLinkFailure = (result: AtomCommandResult<unknown, unknown>) => {
+    if (result._tag === "Success") return;
+    if (isAtomCommandInterrupted(result)) throw new Error(m(msg("Link update interrupted.")));
+    throw squashAtomCommandFailure(result);
   };
   const changeLink = async (threadRef: ScopedThreadRef, url: string, linked: boolean) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
@@ -74,10 +83,14 @@ export function usePullRequestLinking(environmentId: EnvironmentId | null | unde
     const result = await (mutation.type === "thread.pull-request.link"
       ? link({ environmentId: threadRef.environmentId, input: mutation.input })
       : unlink({ environmentId: threadRef.environmentId, input: mutation.input }));
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) throw new Error(m(msg("Link update interrupted.")));
-      throw squashAtomCommandFailure(result);
-    }
+    throwLinkFailure(result);
   };
-  return { mode, canLink, isLinked, changeLink };
+  const linkNumber = async (threadRef: ScopedThreadRef, projectId: ProjectId, number: number) =>
+    throwLinkFailure(
+      await linkByNumber({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, projectId, number },
+      }),
+    );
+  return { mode, canLink, isLinked, changeLink, linkNumber };
 }

@@ -53,6 +53,9 @@ export function useLinkedPullRequestActions(input: {
   const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
   const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
   const link = useAtomCommand(threadEnvironment.linkPullRequest, { reportFailure: false });
+  const linkNumber = useAtomCommand(threadEnvironment.linkPullRequestNumber, {
+    reportFailure: false,
+  });
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: false });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: false });
 
@@ -65,6 +68,16 @@ export function useLinkedPullRequestActions(input: {
     const cause = squashAtomCommandFailure(result);
     Dialog.alert(failureTitle, errorDisplayMessage(cause, m) ?? gt`Try again.`);
   };
+
+  const linkFailureTitle = () =>
+    gt`${select(
+      { term: changeRequestTermKind(terminology) },
+      {
+        mr: "Couldn't link this merge request",
+        cr: "Couldn't link this change request",
+        other: "Couldn't link this pull request",
+      },
+    )}`;
 
   const setLinked = (
     reference: { host: string; repository: string; number: number; url: string },
@@ -81,14 +94,7 @@ export function useLinkedPullRequestActions(input: {
     const environmentId = thread.environmentId;
     void run(
       linked
-        ? gt`${select(
-            { term: changeRequestTermKind(terminology) },
-            {
-              mr: "Couldn't link this merge request",
-              cr: "Couldn't link this change request",
-              other: "Couldn't link this pull request",
-            },
-          )}`
+        ? linkFailureTitle()
         : gt`${select(
             { term: changeRequestTermKind(terminology) },
             {
@@ -138,6 +144,7 @@ export function useLinkedPullRequestActions(input: {
             reference,
             project: pullRequestLinkProject(project?.repositoryIdentity),
             hasProject: () => true,
+            serverResolvesNumbers: capabilities?.pullRequestNumberLookup === true,
           },
           m,
         );
@@ -173,6 +180,21 @@ export function useLinkedPullRequestActions(input: {
               },
             )}`,
             resolved.error,
+          );
+          return;
+        }
+        if ("number" in resolved) {
+          if (thread === null) return;
+          void run(
+            linkFailureTitle(),
+            linkNumber({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.id,
+                projectId: thread.projectId,
+                number: resolved.number,
+              },
+            }),
           );
           return;
         }

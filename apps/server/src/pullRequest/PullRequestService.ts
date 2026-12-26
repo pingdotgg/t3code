@@ -65,6 +65,8 @@ import {
   type PullRequestRefreshRepository,
   type PullRequestRefreshScope,
   type PullRequestRoutingResult,
+  type PullRequestAddress,
+  type PullRequestResolveNumberInput,
   type PullRequestRoutingIdentityInput,
   type PullRequestRoutingIdentityResult,
   type PullRequestReviewVerdict,
@@ -117,6 +119,7 @@ import {
   type ProviderRepositoryRef,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { resolveTarget } from "./pullRequestTarget.ts";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
@@ -313,6 +316,10 @@ export class PullRequestService extends Context.Service<
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
+    /** The address of a pull request in the project's own repository; fails where none is read. */
+    readonly resolveNumber: (
+      input: PullRequestResolveNumberInput,
+    ) => Effect.Effect<PullRequestAddress, PullRequestError>;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
       mode?: "conversation",
@@ -1616,6 +1623,20 @@ const make = Effect.gen(function* () {
             );
       }),
     );
+
+  const resolveNumber: PullRequestService["Service"]["resolveNumber"] = Effect.fn(
+    "PullRequestService.resolveNumber",
+  )(function* ({ projectId, number }) {
+    const project = yield* addressedProject(projectId);
+    const address = yield* resolveTarget({ number }, project).pipe(
+      Effect.mapError(
+        (cause) => new PullRequestUnavailableError({ reason: "provider-unsupported", cause }),
+      ),
+    );
+    // A link keeps its host for good, so an address no checkout serves is refused here.
+    yield* requireProject({ projectId, ...address });
+    return address;
+  }, withSharedProjectReads);
 
   const changes: PullRequestService["Service"]["changes"] = (input) =>
     requireProject(input).pipe(
@@ -5436,6 +5457,7 @@ const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
+    resolveNumber,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),

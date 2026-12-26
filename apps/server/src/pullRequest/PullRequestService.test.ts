@@ -495,6 +495,37 @@ it.effect("addresses a recognized SSH repository at the web URL its forge now re
     );
     assert.strictEqual(target.host, webHost);
     assert.strictEqual(target.url, `${webUrl}/pull-requests/12`);
+    // Linking by number stores the answer, so it is the server's address at that moment.
+    assert.deepStrictEqual(
+      yield* service.resolveNumber({ projectId: "p1" as ProjectId, number: 12 }),
+      target,
+    );
+  }),
+);
+
+it.effect("refuses to address a number on a host the project is not read from", () =>
+  Effect.gen(function* () {
+    const kind = SourceControlProviderKind.make("bitbucket-data-center");
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "shop",
+          workspaceRoot: "/repo",
+          repository: "web/shop",
+          provider: kind,
+          host: "bitbucket.acme.test",
+          remoteUrl: "ssh://git@bitbucket.acme.test:7999/web/shop.git",
+        }),
+      ],
+      providers: [
+        { ...fakePullRequestProvider(kind), servesHost: (host) => host.endsWith(":7990") },
+      ],
+    });
+    const error = yield* Effect.flip(
+      service.resolveNumber({ projectId: "p1" as ProjectId, number: 12 }),
+    );
+    assert.strictEqual(error._tag, "PullRequestUnavailableError");
   }),
 );
 

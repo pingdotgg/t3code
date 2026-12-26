@@ -14,6 +14,11 @@ import {
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  type PullRequestAddress,
+  PullRequestUnavailableError,
+} from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -113,6 +118,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly family?: (input: {
     threadId: ThreadId;
   }) => Effect.Effect<OrchestrationV2ThreadFamily, Error>;
+  readonly resolveNumber?: () => Effect.Effect<PullRequestAddress, PullRequestUnavailableError>;
 }) {
   const requests = yield* Queue.unbounded<{
     command: OrchestrationV2Command;
@@ -129,6 +135,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
         }),
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { threadId: ThreadId }) =>
         options?.family?.(input) ?? Effect.die("unused"),
+      [WS_METHODS.pullRequestsResolveNumber]: () =>
+        options?.resolveNumber?.() ?? Effect.die("unused"),
     },
   } as unknown as RpcSession);
   const session = yield* SubscriptionRef.make(
@@ -315,6 +323,68 @@ describe("history loading", () => {
       expect(first.command).toMatchObject({ type: "message.dispatch", threadId: THREAD_ID });
       expect(second.command).toMatchObject({ type: "run.interrupt", threadId: controlThreadId });
       expect(results.map((value) => value._tag)).toEqual(["Success", "Success", "Success"]);
+    }),
+  );
+});
+
+describe("link pull request by number", () => {
+  const run = (h: Effect.Success<ReturnType<typeof makeHarness>>) =>
+    Effect.forkChild(
+      Effect.exit(
+        h.commands.linkPullRequestNumber.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, projectId: ProjectId.make("project"), number: 12 },
+        }),
+      ),
+      { startImmediately: true },
+    );
+
+  it.effect("links the server's address without holding back the thread's other commands", () =>
+    Effect.gen(function* () {
+      const address = {
+        host: "bitbucket.acme.test:7990",
+        repository: "web/shop",
+        number: 12,
+        url: "https://bitbucket.acme.test:7990/projects/WEB/repos/shop/pull-requests/12",
+      };
+      const answer = yield* Deferred.make<PullRequestAddress>();
+      const h = yield* makeHarness({ resolveNumber: () => Deferred.await(answer) });
+      const link = yield* run(h);
+      const interrupt = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.interruptTurn.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, runId: RunId.make("run") },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      const first = yield* Queue.take(h.requests);
+      expect(first.command.type).toBe("run.interrupt");
+      yield* Deferred.succeed(first.reply, { sequence: 1 });
+      yield* Deferred.succeed(answer, address);
+      const second = yield* Queue.take(h.requests);
+      expect(second.command).toMatchObject({
+        type: "thread.pull-request.link",
+        threadId: THREAD_ID,
+        source: "manual",
+        ...address,
+      });
+      yield* Deferred.succeed(second.reply, { sequence: 2 });
+      const results = yield* Fiber.joinAll([link, interrupt]);
+      expect(results.map((value) => value._tag)).toEqual(["Success", "Success"]);
+    }),
+  );
+
+  it.effect("links nothing when the server cannot address the number", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({
+        resolveNumber: () =>
+          Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" })),
+      });
+      const result = yield* Fiber.join(yield* run(h));
+      expect(result._tag).toBe("Failure");
+      expect(yield* Queue.size(h.requests)).toBe(0);
     }),
   );
 });

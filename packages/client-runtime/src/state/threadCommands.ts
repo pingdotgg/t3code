@@ -1,5 +1,6 @@
 import {
   CommandId,
+  type ProjectId,
   type RunId,
   type ThreadId,
   type EnvironmentId,
@@ -215,6 +216,39 @@ export function createThreadEnvironmentAtoms<R, E>(
     return { requestId, sequence: result.sequence };
   });
 
+  const linkPullRequest = threadCommand("link-pull-request", linkThreadPullRequest);
+  const resolvePullRequestNumber = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:commands:thread:resolve-pull-request-number",
+    tag: WS_METHODS.pullRequestsResolveNumber,
+  });
+  /**
+   * Links a pull request named by number at the address the server gives it now, as this client's
+   * copy of the project can be out of date. The lookup stays out of the thread's command order,
+   * where it would hold back a message sent meanwhile.
+   */
+  const linkPullRequestNumber = {
+    label: "environment-data:commands:thread:link-pull-request-number",
+    run: (
+      registry: AtomRegistry.AtomRegistry,
+      {
+        environmentId,
+        input: { threadId, projectId, number },
+      }: Target<{
+        readonly threadId: ThreadId;
+        readonly projectId: ProjectId;
+        readonly number: number;
+      }>,
+    ) =>
+      resolvePullRequestNumber.run(registry, { environmentId, input: { projectId, number } }).pipe(
+        Effect.flatMap((address) =>
+          linkPullRequest.run(registry, {
+            environmentId,
+            input: { threadId, ...address, source: "manual" },
+          }),
+        ),
+      ),
+  };
+
   // Counts the commands that move or remove a thread's row. A list that holds its rows while
   // environments synchronize (`stepSteadyShells`) shows the user's own change at once.
   const rowActionsAtom = Atom.family((_environmentId: EnvironmentId) =>
@@ -282,7 +316,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     visit: threadCommand("visit", visitThread),
     markUnread: threadCommand("mark-unread", markThreadUnread),
     updateMetadata: threadCommand("update-metadata", updateThreadMetadata),
-    linkPullRequest: threadCommand("link-pull-request", linkThreadPullRequest),
+    linkPullRequest,
+    linkPullRequestNumber,
     unlinkPullRequest: threadCommand("unlink-pull-request", unlinkThreadPullRequest),
     watchPullRequest: threadCommand("watch-pull-request", watchThreadPullRequest),
     setModelSelection: threadCommand(

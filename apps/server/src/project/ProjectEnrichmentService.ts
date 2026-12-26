@@ -55,8 +55,6 @@ export class ProjectEnrichmentService extends Context.Service<
     readonly invalidate: (workspaceRoots: Iterable<string>) => Effect.Effect<void>;
     /** Re-resolves past both identity caches and publishes a found identity, leaving the favicon alone. */
     readonly refreshRepositoryIdentity: (workspaceRoot: string) => Effect.Effect<void>;
-    /** Refreshes the known identities placed on one of `kinds`, or on no source control host. */
-    readonly refreshHostIdentities: (kinds: ReadonlySet<string>) => Effect.Effect<void>;
     readonly subscribeChanges: Effect.Effect<
       PubSub.Subscription<ProjectEnrichmentChange>,
       never,
@@ -384,16 +382,6 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
       yield* resolveRepositoryIdentity(workspaceRoot);
     });
 
-  const refreshHostIdentities: ProjectEnrichmentService["Service"]["refreshHostIdentities"] =
-    Effect.fn("ProjectEnrichmentService.refreshHostIdentities")(function* (kinds) {
-      const affected = [...lastRepositoryIdentities].flatMap(([workspaceRoot, { provider }]) =>
-        provider === undefined || provider === "unknown" || kinds.has(provider)
-          ? [workspaceRoot]
-          : [],
-      );
-      yield* Effect.forEach(affected, refreshRepositoryIdentity, { concurrency, discard: true });
-    });
-
   return ProjectEnrichmentService.of({
     peek,
     request,
@@ -401,7 +389,6 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     readRepositoryIdentity,
     invalidate,
     refreshRepositoryIdentity,
-    refreshHostIdentities,
     subscribeChanges: PubSub.subscribe(changes),
   });
 });

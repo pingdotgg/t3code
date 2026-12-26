@@ -477,6 +477,21 @@ export const PullRequestRef = Schema.Struct({
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
 
+/** A pull request the user named by number alone, in the project's own repository. */
+export const PullRequestResolveNumberInput = Schema.Struct({
+  projectId: ProjectId,
+  number: PositiveInt,
+});
+export type PullRequestResolveNumberInput = typeof PullRequestResolveNumberInput.Type;
+
+export const PullRequestAddress = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+  url: TrimmedNonEmptyString,
+});
+export type PullRequestAddress = typeof PullRequestAddress.Type;
+
 export const PullRequestArtifactsInput = Schema.Struct({
   ...PullRequestRef.fields,
   page: PositiveInt,

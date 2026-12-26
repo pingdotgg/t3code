@@ -15,6 +15,7 @@ import { usePullRequestPreviewTarget } from "~/lib/openPullRequestLink";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { linkedPullRequestDetailAtom } from "~/state/pullRequests";
+import { environmentServerConfigsAtom } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
@@ -159,6 +160,12 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
   );
   const ownProject = pullRequestLinkProject(project?.repositoryIdentity);
   const linking = usePullRequestLinking(threadRef.environmentId);
+  const serverResolvesNumbers = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      configs.get(threadRef.environmentId)?.environment.capabilities.pullRequestNumberLookup ===
+      true,
+  );
   const [pending, setPending] = useState(false);
 
   const [openSeen, setOpenSeen] = useState(open);
@@ -176,20 +183,33 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
       reference,
       project: ownProject,
       hasProject: (reference) => linking.canLink(reference.url),
+      serverResolvesNumbers,
     },
     resolveMessage,
   );
+
+  const previewLink =
+    resolved === null || "error" in resolved
+      ? null
+      : "number" in resolved
+        ? resolved.expected
+        : resolved.link;
 
   const submit = async () => {
     if (submittingRef.current) return;
     setDirty(true);
     if (resolved === null || "error" in resolved) return;
+    const link =
+      "link" in resolved
+        ? () => linking.changeLink(threadRef, resolved.link.url, true)
+        : projectId !== null
+          ? () => linking.linkNumber(threadRef, projectId, resolved.number)
+          : null;
+    if (link === null) return;
     submittingRef.current = true;
     setSubmitError(null);
     setPending(true);
-    const result = await settlePromise(() =>
-      linking.changeLink(threadRef, resolved.link.url, true),
-    );
+    const result = await settlePromise(link);
     submittingRef.current = false;
     setPending(false);
     if (result._tag === "Failure") {
@@ -252,11 +272,11 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
               }}
             />
           </InputGroup>
-          {resolved !== null && "link" in resolved ? (
+          {previewLink !== null ? (
             <LinkPullRequestPreview
               environmentId={threadRef.environmentId}
               projectId={project?.id}
-              link={resolved.link}
+              link={previewLink}
             />
           ) : null}
           {(validation ?? submitError) ? (

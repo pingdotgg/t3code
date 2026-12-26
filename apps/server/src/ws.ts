@@ -4523,6 +4523,7 @@ const layerWsRpc = (
           [WS_METHODS.pullRequestsFilterOptions]: (input) => pullRequests.filterOptions(input),
           [WS_METHODS.pullRequestsRoutingIdentity]: (input) => pullRequests.routingIdentity(input),
           [WS_METHODS.pullRequestsRouting]: (input) => pullRequests.routing(input),
+          [WS_METHODS.pullRequestsResolveNumber]: (input) => pullRequests.resolveNumber(input),
           [WS_METHODS.pullRequestsSummary]: (input) =>
             withPullRequestViewer(input, pullRequests.summary(input)),
           [WS_METHODS.pullRequestsStack]: (input) =>

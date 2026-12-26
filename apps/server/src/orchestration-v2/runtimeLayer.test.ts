@@ -166,7 +166,6 @@ const layerProjectEnrichmentNoop = Layer.succeed(
       }),
     invalidate: () => Effect.void,
     refreshRepositoryIdentity: () => Effect.void,
-    refreshHostIdentities: () => Effect.void,
     subscribeChanges: Effect.never,
   },
 );

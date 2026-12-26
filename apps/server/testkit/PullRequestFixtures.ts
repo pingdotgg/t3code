@@ -117,6 +117,7 @@ export function pullRequestServiceTestLayer(
     list: unused("PullRequestService.list"),
     listStats: unused("PullRequestService.listStats"),
     filterOptions: unused("PullRequestService.filterOptions"),
+    resolveNumber: unused("PullRequestService.resolveNumber"),
     routing: unused("PullRequestService.routing"),
     routingIdentity: unused("PullRequestService.routingIdentity"),
     withRoutingCredential: (_input, operation) => operation,

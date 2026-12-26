@@ -88,6 +88,19 @@ describe("resolveLinkPullRequestInput", () => {
     });
   });
 
+  it("leaves a bare number to a server that addresses it, even with no URL of its own", () => {
+    const resolve = (reference: string) =>
+      resolveLinkPullRequestInput({
+        reference,
+        project: { ...project, webUrl: () => null },
+        hasProject: () => true,
+        serverResolvesNumbers: true,
+      });
+    expect(resolve("#42")).toEqual({ number: 42, expected: null });
+    const url = "https://github.com/acme/web/pull/42";
+    expect(resolve(url)).toMatchObject({ link: { url } });
+  });
+
   it("links a URL from another repository on a host with a project", () => {
     expect(
       resolveLinkPullRequestInput({
