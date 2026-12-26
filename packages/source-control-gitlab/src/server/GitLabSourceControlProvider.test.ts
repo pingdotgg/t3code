@@ -134,6 +134,7 @@ it.effect.each([
     webUrl: "https://code.example.test/gitlab/team/repo",
     refined: {
       displayName: "gitlab/team/repo",
+      serverPath: "gitlab",
       webUrl: "https://code.example.test/gitlab/team/repo",
     },
   },

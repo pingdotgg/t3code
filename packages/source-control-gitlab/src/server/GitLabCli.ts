@@ -301,6 +301,12 @@ export interface GitLabProject {
   readonly webUrl: URL;
 }
 
+/** Whether the project goes by its remote's host and name, so its web address can stand for them. */
+export const isNamedByRemote = (
+  { path, webUrl }: GitLabProject,
+  remote: { readonly host: string; readonly path: string },
+) => webUrl.hostname === remote.host && path.toLowerCase() === remote.path.toLowerCase();
+
 export interface GitLabMergeRequestSummary {
   readonly number: number;
   readonly title: string;
@@ -339,7 +345,7 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
-    /** `repository`, named as in its web address, as the API names it. */
+    /** The API's name for `repository`, which is named by its web address or an SSH remote. */
     readonly apiProjectPath: (input: {
       readonly host?: string | undefined;
       readonly repository: string;
@@ -680,12 +686,18 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // SSH remotes that did not get their web address. They go by the API's name, which as a web
+  // address can be another project's: `gitlab/team/app` is `team/app` on a server below `/gitlab`.
+  const apiNamedRemotes = new Set<string>();
+  const remoteKey = (host: string, path: string) => `${host}/${path}`.toLowerCase();
+
   const apiProjectPath: GitLabCli["Service"]["apiProjectPath"] = ({ host, repository }) => {
     const path = repository.trim();
     // gitlab.com is not mounted below a path, and a name below one has at least three parts.
     if (host === undefined || host === "gitlab.com" || path.split("/").length < 3)
       return Effect.succeed(path);
-    return Cache.get(projects, new ProjectLookup({ host, path, isWebPath: true })).pipe(
+    const isWebPath = !apiNamedRemotes.has(remoteKey(host, path));
+    return Cache.get(projects, new ProjectLookup({ host, path, isWebPath })).pipe(
       Effect.map(Option.match({ onNone: () => path, onSome: (project) => project.path })),
     );
   };
@@ -694,6 +706,11 @@ export const make = Effect.gen(function* () {
     "GitLabCli.projectOfSshRemote",
   )(function* ({ host, path }) {
     const project = yield* Cache.get(projects, new ProjectLookup({ host, path, isWebPath: false }));
+    if (Option.exists(project, (found) => isNamedByRemote(found, { host, path }))) {
+      apiNamedRemotes.delete(remoteKey(host, path));
+    } else {
+      apiNamedRemotes.add(remoteKey(host, path));
+    }
     // The same answer serves the project's web address, which is not looked up again.
     if (Option.isSome(project)) {
       const webPath = project.value.webUrl.pathname.slice(1);

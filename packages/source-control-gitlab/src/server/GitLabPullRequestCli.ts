@@ -3032,20 +3032,12 @@ export const make = Effect.gen(function* () {
           return summary;
         }
         if (input.action === "revert") return yield* revertMergeRequest(input);
+        const repository = yield* gitlab.apiProjectPath(input);
         const executeMr = (subcommand: string, ...flags: ReadonlyArray<string>) =>
           gitlab.execute({
             cwd: input.cwd,
             host: input.host,
-            args: [
-              "mr",
-              subcommand,
-              String(input.number),
-              "--repo",
-              input.host === undefined
-                ? input.repository
-                : `https://${input.host}/${input.repository}`,
-              ...flags,
-            ],
+            args: ["mr", subcommand, String(input.number), "--repo", repository, ...flags],
           });
         const [subcommand, ...flags] = actionArgs(
           input.action,

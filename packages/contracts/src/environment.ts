@@ -329,6 +329,11 @@ export const RepositoryIdentity = Schema.Struct({
   /** Work tree root, or the git dir for a bare repository. */
   rootPath: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * The path the server is mounted below, `gitlab` for `https://host/gitlab/team/app`. Repository
+   * names from web addresses start with it; the server's own name for the repository does not.
+   */
+  serverPath: Schema.optionalKey(TrimmedNonEmptyString),
   provider: Schema.optionalKey(SourceControlProviderKind),
   owner: Schema.optionalKey(TrimmedNonEmptyString),
   name: Schema.optionalKey(TrimmedNonEmptyString),

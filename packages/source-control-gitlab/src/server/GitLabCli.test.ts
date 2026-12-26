@@ -3,6 +3,7 @@ import { assert, it, afterEach, expect, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -378,6 +379,7 @@ layer("GitLabCli.layer", (it) => {
 /** glab against `https://code.example.com/gitlab`, which has `team/app` and `gitlab/team/app`. */
 const makeMountedCli = Effect.gen(function* () {
   const calls: Array<string> = [];
+  const server = { isReachable: true };
   const project = (path: string) =>
     processOutput(
       JSON.stringify({
@@ -392,13 +394,13 @@ const makeMountedCli = Effect.gen(function* () {
           process: {
             run: (input) => {
               calls.push(input.args.join(" "));
-              switch (input.args.join(" ")) {
+              switch (server.isReachable && input.args.join(" ")) {
                 case "repo view https://code.example.com/gitlab/team/app --output json":
                   return Effect.succeed(project("team/app"));
                 case "api projects/gitlab%2Fteam%2Fapp":
                   return Effect.succeed(project("gitlab/team/app"));
               }
-              return input.args[0] === "repo"
+              return input.args[0] === "repo" || !server.isReachable
                 ? Effect.fail(
                     new VcsProcessExitError({
                       operation: input.operation,
@@ -419,7 +421,7 @@ const makeMountedCli = Effect.gen(function* () {
   );
   const execute = (...args: ReadonlyArray<string>) =>
     glab.execute({ cwd: "/repo", host: "code.example.com", args });
-  return { glab, calls, execute };
+  return { glab, calls, execute, server };
 });
 
 // regression: #20226
@@ -453,5 +455,22 @@ it.effect("tells a group called like the server's path from the path itself", ()
       "api projects/gitlab%2Fteam%2Fapp",
       "api projects/gitlab%2Fteam%2Fapp/merge_requests/9",
     ]);
+  }),
+);
+
+it.effect("does not take a name an SSH remote kept for another project's web address", () =>
+  Effect.gen(function* () {
+    const { glab, calls, execute, server } = yield* makeMountedCli;
+    const remote = { host: "code.example.com", path: "gitlab/team/app" };
+    server.isReachable = false;
+    assert.isNull(yield* glab.projectOfSshRemote(remote));
+    server.isReachable = true;
+    yield* execute("api", "projects/gitlab%2Fteam%2Fapp/issues");
+    assert.strictEqual(calls.at(-1), "api projects/gitlab%2Fteam%2Fapp/issues");
+    // Once the remote has its web address, the same name is `team/app` again.
+    yield* TestClock.adjust("1 minute");
+    assert.isNotNull(yield* glab.projectOfSshRemote(remote));
+    yield* execute("api", "projects/gitlab%2Fteam%2Fapp/issues");
+    assert.strictEqual(calls.at(-1), "api projects/team%2Fapp/issues");
   }),
 );

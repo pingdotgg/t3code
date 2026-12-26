@@ -675,7 +675,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
         yield* cli.runMergeRequestAction({
           cwd: "/w",
           host: "code.example.com",
-          repository: "gitlab/acme/web",
+          repository: "mount/acme/web",
           number: 7,
           action: "merge",
           mergeMethod,
@@ -687,7 +687,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
           "merge",
           "7",
           "--repo",
-          "https://code.example.com/gitlab/acme/web",
+          "acme/web",
           "--auto-merge=false",
           "--yes",
           ...flags,

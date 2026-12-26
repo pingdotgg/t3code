@@ -309,12 +309,19 @@ export const make = Effect.gen(function* () {
         if (provider !== "gitlab" || host === "gitlab.com" || !path) return identity;
         if (!isSshRemoteUrl(locator.remoteUrl)) return identity;
         const project = yield* gitlab.projectOfSshRemote({ host, path });
-        // Links find their project by host, so a server with another web host keeps its own.
-        if (project?.webUrl.hostname !== host) return identity;
-        // GitLab still answers to a moved project's old name, which its issues here are filed under.
-        if (project.path.toLowerCase() !== path.toLowerCase()) return identity;
-        const { href: webUrl, pathname } = project.webUrl;
-        return { ...identity, displayName: pathname.slice(1), webUrl };
+        // Links find their project by host, so a server with another web host keeps its own. GitLab
+        // still answers to a moved project's old name, which its issues here are filed under.
+        if (project === null || !GitLabCli.isNamedByRemote(project, { host, path }))
+          return identity;
+        const displayName = project.webUrl.pathname.slice(1);
+        return {
+          ...identity,
+          displayName,
+          webUrl: project.webUrl.href,
+          ...(displayName.endsWith(`/${project.path}`)
+            ? { serverPath: displayName.slice(0, -project.path.length - 1) }
+            : {}),
+        };
       },
     ),
     resolveLink: (input) => {
