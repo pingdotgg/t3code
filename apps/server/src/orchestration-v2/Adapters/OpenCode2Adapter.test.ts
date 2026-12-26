@@ -998,6 +998,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     ],
     [
       "usage_limit",
+      {
+        type: "provider.go-limit",
+        message: "OpenCode Go 5 hour usage limit reached.",
+        status: 429,
+        retryAfterMs: 16_942_000,
+      },
+      "1970-01-01T04:42:22.001Z",
+    ],
+    [
+      "usage_limit",
+      {
+        type: "provider.go-limit",
+        message: "OpenCode Go monthly usage limit reached.",
+        response: {
+          body: JSON.stringify({
+            type: "error",
+            status: 429,
+            error: { type: "GoUsageLimitError", code: "GoUsageLimitError" },
+            headers: { "retry-after": "12625" },
+          }),
+        },
+      },
+      "1970-01-01T03:30:25.001Z",
+    ],
+    [
+      "usage_limit",
+      {
+        type: "provider.free-limit",
+        message: "Free usage exceeded.",
+        status: 429,
+        retryAfterMs: 72_000_000,
+      },
+      "1970-01-01T20:00:00.001Z",
+    ],
+    [
+      "usage_limit",
       { type: "provider.rate-limit", message: "Rate limit exceeded.", status: 429 },
       undefined,
     ],
@@ -1027,6 +1063,19 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       });
       assert.equal(terminal.failure?.resetAt, resetAt);
       assert.equal(errorItems(harness)[0]?.failure?.class, failureClass);
+      // A free-model limit must not hold launches of the paid models on the same instance.
+      const cooldowns = (resetAt?: string) =>
+        error.type === "provider.free-limit" ? { resetAt: resetAt ?? null } : undefined;
+      assert.deepEqual(
+        "modelCooldown" in terminal ? terminal.modelCooldown : undefined,
+        cooldowns(resetAt),
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "error" ? [e.modelCooldown] : [])),
+        [cooldowns(), cooldowns(resetAt)],
+      );
     }),
   );
 

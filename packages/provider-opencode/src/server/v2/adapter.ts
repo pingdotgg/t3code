@@ -737,6 +737,8 @@ const isUsageLimit = (error: {
 }) =>
   (error.type === "provider.quota" && error.status !== 402) ||
   (error.type === "provider.rate-limit" && !isServerFault(error.response?.body)) ||
+  error.type === "provider.go-limit" ||
+  error.type === "provider.free-limit" ||
   claudeUsageLimit(error.message) !== undefined;
 
 // ChatGPT-backed OpenAI models put the usage-limit reset in the 429 body as Unix seconds.
@@ -749,6 +751,38 @@ const usageLimitResetAt = (body: string | undefined) =>
     Option.map(DateTime.formatIso),
     Option.getOrNull,
   );
+
+// A refusal inside a response stream has no retryAfterMs; its body repeats the headers instead.
+const decodeStreamRetryAfter = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ headers: Schema.Struct({ "retry-after": Schema.FiniteFromString }) }),
+  ),
+);
+
+// OpenCode counts the wait on its own Go and free limits from when it recorded the failure.
+const openCodeLimitResetAt = ({
+  created,
+  data,
+  retryAfterMs,
+}: OpenCode2Client.OpenCode2ExecutionFailed) => {
+  const { type, response } = data.error;
+  if (type !== "provider.go-limit" && type !== "provider.free-limit") return null;
+  return Option.fromUndefinedOr(retryAfterMs).pipe(
+    Option.orElse(() =>
+      Option.map(
+        decodeStreamRetryAfter(response?.body),
+        ({ headers }) => headers["retry-after"] * 1000,
+      ),
+    ),
+    Option.flatMap((wait) => DateTime.make(created + wait)),
+    Option.map(DateTime.formatIso),
+    Option.getOrNull,
+  );
+};
+
+// The free limit covers only OpenCode's free models, which share a launch queue with its paid ones.
+const freeLimitCooldown = ({ code, resetAt }: OrchestrationV2ProviderFailure) =>
+  code === "provider.free-limit" ? { modelCooldown: { resetAt: resetAt ?? null } } : {};
 
 const INTERRUPT_TIMEOUT = 10_000;
 const INSTRUCTIONS_KEY = "t3-code";
@@ -1935,6 +1969,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             state.providerThread.nativeMetadata?.modelSelection?.model ??
             turn.input.modelSelection.model,
         }),
+        ...freeLimitCooldown(reason),
         turnItem: retry
           ? makeProviderRetryTurnItem({
               ...item,
@@ -3071,6 +3106,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...base,
               status: "failed",
               failure: terminal.failure,
+              ...freeLimitCooldown(terminal.failure),
               failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
               ...(!endsBackground && runningCalls(state).some((call) => call.background)
                 ? { childTurnsContinue: true as const }
@@ -3799,7 +3835,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               message: readableProviderErrorMessage(message, status, response?.body),
               code: type,
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
-              resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
+              resetAt:
+                claudeUsageLimit(message)?.resetAt ??
+                usageLimitResetAt(response?.body) ??
+                openCodeLimitResetAt(event),
             }),
           });
         }

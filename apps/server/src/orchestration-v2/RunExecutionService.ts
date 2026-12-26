@@ -2200,16 +2200,15 @@ export const layer: Layer.Layer<
                   hubReset && (!cooldown?.resetAt || hubReset > cooldown.resetAt)
                     ? { resetAt: hubReset, accountResetAt: cooldown?.accountResetAt }
                     : cooldown;
+                const model =
+                  (event.type === "turn_item.updated" && event.retryModel) ||
+                  input.run.modelSelection.model;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
-                  model:
-                    (event.type === "turn_item.updated" && event.retryModel) ||
-                    input.run.modelSelection.model,
+                  model,
                   rateLimited: "rateLimited" in event && event.rateLimited === true,
-                  modelCooldown: modelCooldown
-                    ? { ...modelCooldown, model: input.run.modelSelection.model }
-                    : undefined,
+                  modelCooldown: modelCooldown ? { ...modelCooldown, model } : undefined,
                 });
               }
             }

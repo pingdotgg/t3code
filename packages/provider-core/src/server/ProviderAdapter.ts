@@ -152,6 +152,13 @@ export const ProviderAdapterSessionStatus = Schema.Literals([
 ]);
 export type ProviderAdapterSessionStatus = typeof ProviderAdapterSessionStatus.Type;
 
+const ModelCooldown = Schema.Struct({
+  resetAt: Schema.NullOr(Schema.String),
+  windowId: Schema.optional(Schema.String),
+  // Absent for a model-only limit, null for an account rejection with no reset time.
+  accountResetAt: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
 export const ProviderAdapterEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("app_thread.created"),
@@ -221,6 +228,7 @@ export const ProviderAdapterEvent = Schema.Union([
     rateLimited: Schema.optional(Schema.Boolean),
     /** Native children can retry against a different upstream than their parent. */
     retryModel: Schema.optional(Schema.String),
+    modelCooldown: Schema.optional(ModelCooldown),
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
   }),
@@ -313,14 +321,7 @@ export const ProviderAdapterEvent = Schema.Union([
     status: Schema.Literal("failed"),
     failure: OrchestrationV2ProviderFailure,
     rateLimited: Schema.optional(Schema.Boolean),
-    modelCooldown: Schema.optional(
-      Schema.Struct({
-        resetAt: Schema.NullOr(Schema.String),
-        windowId: Schema.optional(Schema.String),
-        // Absent for a model-only limit, null for an account rejection with no reset time.
-        accountResetAt: Schema.optional(Schema.NullOr(Schema.String)),
-      }),
-    ),
+    modelCooldown: Schema.optional(ModelCooldown),
     retry: Schema.optional(OrchestrationV2ProviderRetry),
     retryStartedAt: Schema.optional(Schema.DateTimeUtc),
     threadDisposition: Schema.Literals(["reusable", "broken"]),
