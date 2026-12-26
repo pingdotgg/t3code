@@ -109,21 +109,6 @@ interface SwipeActionLayout {
   readonly labelOffset: number;
 }
 
-function compactSwipeActionLayout(
-  circleSize: number,
-  labelLineHeight: number,
-  showLabel: boolean,
-): SwipeActionLayout {
-  return {
-    circleSize,
-    iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
-    showLabel,
-    labelLineHeight,
-    labelMinHeight: 0,
-    labelOffset: 0,
-  };
-}
-
 function resolveSwipeActionLayout(input: {
   readonly compact: boolean;
   readonly rowHeight: number;
@@ -146,31 +131,29 @@ function resolveSwipeActionLayout(input: {
       labelOffset: ACTION_LABEL_OFFSET,
     };
   }
-  if (input.rowHeight <= 0) {
-    return compactSwipeActionLayout(COMPACT_ACTION_CIRCLE_SIZE, input.labelLineHeight, true);
-  }
 
-  // The action slot clips to the row, so tighten label leading, then shrink the circle, then drop
-  // the label when both cannot fit inside the row.
-  const available = Math.max(input.rowHeight - ACTION_VERTICAL_INSET * 2, 0);
-  const minLabelHeight = Math.min(labelHeight, Math.round(input.labelFontSize * 1.1 * labelScale));
-  const fittedLabelHeight = Math.min(
+  // The action slot clips to the row, so tighten the label's leading, then shrink the circle, then
+  // drop the label.
+  const available =
+    input.rowHeight > 0 ? Math.max(input.rowHeight - ACTION_VERTICAL_INSET * 2, 0) : Infinity;
+  const tightLabelHeight = Math.min(
     labelHeight,
-    Math.max(minLabelHeight, available - COMPACT_ACTION_CIRCLE_SIZE),
+    Math.round(input.labelFontSize * 1.1 * labelScale),
   );
-  const circleRoom = available - fittedLabelHeight;
-  if (circleRoom >= MIN_ACTION_CIRCLE_SIZE) {
-    return compactSwipeActionLayout(
-      Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(circleRoom)),
-      fittedLabelHeight / labelScale,
-      true,
-    );
-  }
-  return compactSwipeActionLayout(
-    Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(available)),
-    input.labelLineHeight,
-    false,
+  const showLabel = available - tightLabelHeight >= MIN_ACTION_CIRCLE_SIZE;
+  const circleSize = Math.min(
+    COMPACT_ACTION_CIRCLE_SIZE,
+    Math.floor(showLabel ? available - tightLabelHeight : available),
   );
+  const labelRoom = available - circleSize;
+  return {
+    circleSize,
+    iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
+    showLabel,
+    labelLineHeight: Math.min(input.labelLineHeight, labelRoom / labelScale),
+    labelMinHeight: Math.min(ACTION_LABEL_MIN_HEIGHT, labelRoom),
+    labelOffset: 0,
+  };
 }
 
 function resolveSecondaryAction(input: {
@@ -773,7 +756,6 @@ function SwipeActionButton(props: {
     actionLayout;
   // Android scales lineHeight by the full font scale, past maxFontSizeMultiplier.
   const labelTextStyle = {
-    ...(Platform.OS === "android" && labelMinHeight === 0 ? { includeFontPadding: false } : {}),
     lineHeight:
       Platform.OS === "android" && fontScale > ACTION_LABEL_MAX_FONT_SCALE
         ? (labelLineHeight * ACTION_LABEL_MAX_FONT_SCALE) / fontScale
