@@ -1,89 +1,45 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as RelayConfiguration from "../Config.ts";
-import * as ClerkHttpClient from "./ClerkHttpClient.ts";
+import {
+  AUDIENCE,
+  NOW,
+  configure,
+  idTokenEnv,
+  makeKey,
+  makeOidc,
+  oidcEnv,
+  webCrypto,
+} from "../../testkit/Identity.ts";
+import * as IdentityJwt from "./IdentityJwt.ts";
 import * as IdentityProvider from "./IdentityProvider.ts";
 
-const NOW = 1_800_000_000;
-const AUDIENCE = "t3-code-relay";
 const SESSION = "cl_B7d4PD111AAA";
 const TEMPLATE = "cl_B7d4PD222AAA";
 const MACHINE = "cl_B7d4PD333AAA";
 
-const makeKey = (kid: string) =>
-  Effect.promise(async () => {
-    const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
-    const pair = await crypto.subtle.generateKey(
-      { ...algorithm, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
-      true,
-      ["sign", "verify"],
-    );
-    const { n, e } = await crypto.subtle.exportKey("jwk", pair.publicKey);
-    return {
-      jwk: { kty: "RSA", use: "sig", alg: "RS256", kid, n, e },
-      sign: (header: object, claims: object) =>
-        Effect.promise(async () => {
-          const encode = (value: object) =>
-            Buffer.from(JSON.stringify(value)).toString("base64url");
-          const input = `${encode({ alg: "RS256", kid, typ: "JWT", ...header })}.${encode({
-            sub: "user_1",
-            aud: AUDIENCE,
-            exp: NOW + 60,
-            ...claims,
-          })}`;
-          const signature = await crypto.subtle.sign(
-            algorithm.name,
-            pair.privateKey,
-            Buffer.from(input),
-          );
-          return `${input}.${Buffer.from(signature).toString("base64url")}`;
-        }),
-    };
-  });
+const clerkEnv = {
+  CLERK_SECRET_KEY: "clerk-secret",
+  CLERK_PUBLISHABLE_KEY: "pk_test_test",
+  CLERK_JWT_AUDIENCE: AUDIENCE,
+};
 
 const makeClerk = Effect.fnUntraced(function* () {
   yield* TestClock.setTime(NOW * 1000);
-  IdentityProvider.__resetKeySetCacheForTest();
+  IdentityJwt.__resetKeySetCacheForTest();
   const key = yield* makeKey("ins_1");
   const clerk = {
     keys: [key.jwk],
     requests: [] as Array<string>,
     responses: {} as Record<string, object>,
   };
-  const layer = IdentityProvider.layerClerk.pipe(
-    Layer.provide(ClerkHttpClient.layer),
-    Layer.provide(
-      RelayConfiguration.layer(
-        RelayConfiguration.RelayConfiguration.of({
-          relayIssuer: "https://relay.example.test/",
-          apns: {
-            environment: "sandbox",
-            teamId: "team-id",
-            keyId: "key-id",
-            privateKey: Redacted.make("private-key"),
-            bundleId: "com.t3tools.t3code.dev",
-          },
-          apnsDeliveryJobSigningSecret: Redacted.make("unused"),
-          managedEndpointConnectorTokenKey: Redacted.make("unused"),
-          clerkSecretKey: Redacted.make("clerk-secret"),
-          clerkPublishableKey: "pk_test_test",
-          clerkJwtAudience: AUDIENCE,
-          cloudMintPrivateKey: Redacted.make("unused"),
-          cloudMintPublicKey: "unused",
-          managedEndpointBaseDomain: undefined,
-          managedEndpointNamespace: undefined,
-        }),
-      ),
-    ),
-    Layer.provide(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
+  const config = yield* configure(clerkEnv);
+  const layer = config.layer.pipe(
+    Layer.provide(webCrypto),
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,
@@ -106,14 +62,14 @@ const makeClerk = Effect.fnUntraced(function* () {
   return { clerk, key, build, identity: yield* build };
 });
 
-describe("IdentityProvider", () => {
+describe("Clerk identity provider", () => {
   it.effect("accepts only live session tokens for this relay", () =>
     Effect.gen(function* () {
       const { identity, key } = yield* makeClerk();
       const impostor = yield* makeKey("ins_1");
       const accepts = (token: string) =>
-        identity.verifySessionToken(token).pipe(
-          Effect.map((claims) => claims.sub === "user_1"),
+        identity.verifyToken(token).pipe(
+          Effect.map((claims) => claims.kind === "session" && claims.sub === "user_1"),
           Effect.orElseSucceed(() => false),
         );
       const verdict = (header: object, claims: object = {}) =>
@@ -157,8 +113,8 @@ describe("IdentityProvider", () => {
       Effect.gen(function* () {
         const { clerk, identity, key } = yield* makeClerk();
         const verify = (token: string) =>
-          identity.verifyOAuthToken(token).pipe(
-            Effect.map(({ sub }) => sub),
+          identity.verifyToken(token).pipe(
+            Effect.map(({ sub, kind }) => (kind === "oauth" ? sub : "rejected")),
             Effect.orElseSucceed(() => "rejected"),
           );
         const path = "/oauth_applications/access_tokens/verify";
@@ -175,6 +131,8 @@ describe("IdentityProvider", () => {
         expect(yield* verify("oat_unknown")).toBe("rejected");
         clerk.responses[path] = active;
         expect(yield* verify("oat_1")).toBe("user_2");
+        clerk.responses[path] = { ...active, subject: "mch_1" };
+        expect(yield* verify("oat_1")).toBe("rejected");
         clerk.responses[path] = { ...active, revoked: true };
         expect(yield* verify("oat_1")).toBe("rejected");
         clerk.responses[path] = { ...active, expired: true };
@@ -193,7 +151,7 @@ describe("IdentityProvider", () => {
       // The Worker builds the service again for every request.
       const accepts = (token: string) =>
         build.pipe(
-          Effect.flatMap((identity) => identity.verifySessionToken(token)),
+          Effect.flatMap((identity) => identity.verifyToken(token)),
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         );
@@ -223,10 +181,192 @@ describe("IdentityProvider", () => {
         primary_email_address_id: "b",
         email_addresses: [address("a", "unverified"), address("b", "verified"), address("c", null)],
       };
-      expect(yield* identity.getUserEmails("user_1")).toEqual({
+      expect(yield* identity.getUserEmails({ userId: "user_1", token: "session" })).toEqual({
         primaryEmail: "b@example.com",
         verifiedEmails: ["b@example.com"],
       });
     }).pipe(Effect.scoped),
+  );
+});
+
+describe("OIDC identity provider", () => {
+  it.effect(
+    "discovers the pinned issuer and accepts only ID tokens for the dedicated registration",
+    () =>
+      Effect.gen(function* () {
+        const { build, signId, server } = yield* makeOidc();
+        const identity = yield* build(idTokenEnv);
+        const expected = { sub: `oidc:${idTokenEnv.OIDC_ISSUER}|user_1`, kind: "session" };
+        for (const typ of [undefined, "jwt", "application/jwt"]) {
+          expect(yield* identity.verifyToken(yield* signId({}, { typ }))).toEqual(expected);
+        }
+        expect(yield* identity.verifyToken(yield* signId({ typ: "ID", azp: "t3-app" }))).toEqual(
+          expected,
+        );
+        expect(
+          yield* identity.verifyToken(yield* signId({ type: "id-token", aud: ["t3-app"] })),
+        ).toEqual(expected);
+        const rebuilt = yield* build(idTokenEnv);
+        expect(
+          yield* rebuilt.verifyToken(
+            yield* signId({ aud: ["t3-app"], tid: "tenant", oid: "user" }),
+          ),
+        ).toEqual(expected);
+        const wrongKey = yield* makeKey("key");
+        for (const token of [
+          yield* signId({ iss: "https://other.example.test" }),
+          yield* signId({ aud: "other-app" }),
+          yield* signId({ aud: ["t3-app", "untrusted"] }),
+          yield* signId({ azp: "other-app" }),
+          yield* signId({ iat: undefined }),
+          yield* signId({ exp: NOW - 20 }),
+          yield* signId({ typ: "Bearer" }),
+          yield* signId({ type: "access-token" }),
+          yield* signId({ idtyp: "app" }),
+          yield* signId({ events: { "http://schemas.openid.net/event/backchannel-logout": {} } }),
+          yield* signId({ scp: "read" }),
+          yield* signId({ scope: "openid" }),
+          yield* signId({ client_id: "t3-app" }),
+          yield* signId({}, { typ: "at+jwt" }),
+          yield* wrongKey.sign({}, { iss: idTokenEnv.OIDC_ISSUER, aud: "t3-app", iat: NOW }),
+        ]) {
+          expect(yield* Effect.isFailure(identity.verifyToken(token))).toBe(true);
+        }
+        const token = yield* signId({ email: "old@example.test", email_verified: true });
+        expect(
+          (yield* identity.getUserEmails({ userId: expected.sub, token })).verifiedEmails,
+        ).toEqual([]);
+        expect(server.userAuthorization).toBe("");
+        expect(server.keyRequests).toBe(1);
+        expect(server.discoveries).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "refuses mismatched discovery and insecure signing key URLs before fetching any keys",
+    () =>
+      Effect.gen(function* () {
+        const { build, signId, server } = yield* makeOidc();
+        const identity = yield* build(idTokenEnv);
+        const token = yield* signId();
+        server.discovery.issuer += "/different";
+        expect(yield* Effect.isFailure(identity.verifyToken(token))).toBe(true);
+        server.discovery.issuer = idTokenEnv.OIDC_ISSUER;
+        server.discovery.jwks_uri = "http://login.example.test/keys";
+        expect(yield* Effect.isFailure(identity.verifyToken(token))).toBe(true);
+        expect(server.keyRequests).toBe(0);
+        server.discovery.jwks_uri = oidcEnv.OIDC_JWKS_URL;
+        expect(yield* Effect.isSuccess(identity.verifyToken(token))).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("requires complete, explicit configuration and disables Clerk integrations", () =>
+    Effect.gen(function* () {
+      for (const overrides of [
+        { RELAY_IDENTITY_PROVIDER: "typo" },
+        { OIDC_ISSUER: "http://login.example.test" },
+        { OIDC_JWKS_URL: "garbage" },
+        { OIDC_USERINFO_URL: "http://login.example.test/userinfo" },
+        { OIDC_AUDIENCE: " " },
+        { OIDC_CLI_CLIENT_ID: "app" },
+      ]) {
+        expect(yield* Effect.isFailure(configure({ ...clerkEnv, ...oidcEnv, ...overrides }))).toBe(
+          true,
+        );
+      }
+      expect(yield* Effect.isFailure(configure({ RELAY_IDENTITY_PROVIDER: "oidc" }))).toBe(true);
+      const integrations = {
+        CLERK_WEBHOOK_SIGNING_SECRET: "test-webhook",
+        T3CHAT_LINK_SECRET: "test-link",
+      };
+      const clerk = yield* configure({ ...clerkEnv, ...integrations });
+      expect(clerk.settings).toHaveProperty("clerkWebhookSigningSecret");
+      expect(clerk.settings).toHaveProperty("t3Chat");
+      const oidc = yield* configure({ ...oidcEnv, ...integrations });
+      expect(oidc.settings).toEqual({});
+    }),
+  );
+
+  it.effect(
+    "distinguishes app and CLI access tokens and rejects tokens outside the configured trust boundary",
+    () =>
+      Effect.gen(function* () {
+        const { identity, sign } = yield* makeOidc();
+        const app = yield* identity.verifyToken(yield* sign({ aud: ["other", AUDIENCE] }));
+        expect(app.kind).toBe("session");
+        expect(app.sub).not.toBe("user_1");
+        expect(
+          yield* identity.verifyToken(
+            yield* sign({ client_id: "cli" }, { typ: "application/at+jwt" }),
+          ),
+        ).toEqual({
+          sub: app.sub,
+          kind: "oauth",
+        });
+        const invalid = [
+          yield* sign({}, { typ: "JWT" }),
+          yield* sign({}, { kid: undefined }),
+          yield* sign({ iss: "https://login.example.test/another" }),
+          yield* sign({ aud: "another" }),
+          yield* sign({ aud: undefined }),
+          yield* sign({ client_id: "other" }),
+          yield* sign({ sub: "app" }),
+          yield* sign({ sub: "" }),
+          yield* sign({ exp: NOW - 5 }),
+          yield* sign({ exp: undefined }),
+          yield* sign({ iat: NOW + 6 }),
+          yield* sign({ nbf: NOW + 6 }),
+          "oat_opaque",
+        ];
+        for (const token of invalid) {
+          expect(yield* Effect.isFailure(identity.verifyToken(token))).toBe(true);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "isolates cached signing keys and account IDs by issuer, even with identical key IDs and subjects",
+    () =>
+      Effect.gen(function* () {
+        const { identity, server, sign, build } = yield* makeOidc();
+        const original = yield* identity.verifyToken(yield* sign());
+        const iss = "https://login.example.test/another";
+        const next = yield* makeKey("key");
+        server.keys = [next.jwk];
+        const other = yield* build({ ...oidcEnv, OIDC_ISSUER: iss });
+        expect(yield* Effect.isFailure(other.verifyToken(yield* sign({ iss })))).toBe(true);
+        const token = yield* next.sign(
+          { typ: "at+jwt" },
+          { iss, iat: NOW, client_id: "app", jti: "id" },
+        );
+        expect((yield* other.verifyToken(token)).sub).not.toBe(original.sub);
+        expect(server.keyRequests).toBe(2);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "fetches current email verification only for the authenticated subject and fails closed on upstream errors",
+    () =>
+      Effect.gen(function* () {
+        const { identity, server, sign } = yield* makeOidc();
+        const token = yield* sign();
+        const { sub } = yield* identity.verifyToken(token);
+        const lookup = identity.getUserEmails({ userId: sub, token });
+        const email = "user@example.test";
+        server.user = { sub: "user_1", email, email_verified: true };
+        expect(yield* lookup).toEqual({ primaryEmail: email, verifiedEmails: [email] });
+        expect(server.userAuthorization).toBe(`Bearer ${token}`);
+        server.user = { sub: "user_1", email, email_verified: false };
+        expect((yield* lookup).verifiedEmails).toEqual([]);
+        server.user = { sub: "user_1", email };
+        expect((yield* lookup).verifiedEmails).toEqual([]);
+        server.user = { sub: "different", email, email_verified: true };
+        expect(yield* Effect.isFailure(lookup)).toBe(true);
+        server.user = { sub: "user_1", email, email_verified: true };
+        server.userStatus = 302;
+        expect(yield* Effect.isFailure(lookup)).toBe(true);
+        server.userStatus = 401;
+        expect(yield* Effect.isFailure(lookup)).toBe(true);
+      }).pipe(Effect.scoped),
   );
 });

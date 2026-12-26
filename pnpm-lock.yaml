@@ -1274,6 +1274,9 @@ importers:
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
+      openid-client:
+        specifier: 6.9.1
+        version: 6.9.1
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1

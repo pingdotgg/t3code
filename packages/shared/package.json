@@ -94,6 +94,7 @@
     "./searchRanking": "./src/searchRanking.ts",
     "./qrCode": "./src/qrCode.ts",
     "./cliArgs": "./src/cliArgs.ts",
+    "./connectOidc": "./src/connectOidc.ts",
     "./connectAuth": "./src/connectAuth.ts",
     "./symlink": "./src/symlink.ts",
     "./path": "./src/path.ts",

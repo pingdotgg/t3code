@@ -1,6 +1,7 @@
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
 import {
+  type RelayClientPrincipal,
   type RelayEnvironmentLinkResponse,
   type RelayHostRequest,
   RelayHostRequestActionProofPayload,
@@ -369,18 +370,18 @@ export const layerStore = Layer.effect(
   }),
 );
 
-/** The caller's Clerk-verified addresses, as digests. */
+/** The caller's verified addresses, as digests. */
 export class AccountAddresses extends Context.Service<
   AccountAddresses,
   {
     readonly listDigests: (
-      userId: string,
+      principal: RelayClientPrincipal["Service"],
     ) => Effect.Effect<
       ReadonlyArray<string>,
       HostRequestDirectoryError | HostRequestPersistenceError
     >;
     readonly verifiedDigests: (
-      userId: string,
+      principal: RelayClientPrincipal["Service"],
     ) => Effect.Effect<ReadonlyArray<string>, HostRequestDirectoryError>;
   }
 >()("t3code-relay/environments/HostRequests/AccountAddresses") {}
@@ -392,9 +393,9 @@ export const layerAccountAddresses = Layer.effect(
     const db = yield* RelayDb.RelayDb;
     const cache = relayHostRequestAddresses;
     const verifiedDigests = Effect.fn("AccountAddresses.verifiedDigests")(function* (
-      userId: string,
+      principal: RelayClientPrincipal["Service"],
     ) {
-      return yield* identityProvider.getUserEmails(userId).pipe(
+      return yield* identityProvider.getUserEmails(principal).pipe(
         Effect.map(({ verifiedEmails }) =>
           verifiedEmails.map((email) => hostRequestAddressDigest(email)),
         ),
@@ -403,7 +404,8 @@ export const layerAccountAddresses = Layer.effect(
     });
     return AccountAddresses.of({
       verifiedDigests,
-      listDigests: Effect.fn("AccountAddresses.listDigests")(function* (userId) {
+      listDigests: Effect.fn("AccountAddresses.listDigests")(function* (principal) {
+        const { userId } = principal;
         const now = yield* DateTime.now;
         const [cached] = yield* db
           .select()
@@ -412,7 +414,7 @@ export const layerAccountAddresses = Layer.effect(
           .pipe(persistence("read-addresses"));
         if (cached) return cached.digests;
 
-        const digests = yield* verifiedDigests(userId);
+        const digests = yield* verifiedDigests(principal);
         const expiresAt = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
         yield* db
           .insert(cache)
@@ -485,18 +487,18 @@ export class HostRequests extends Context.Service<
       HostRequestError | EnvironmentLinker.EnvironmentLinkError
     >;
     readonly list: (
-      userId: string,
+      principal: RelayClientPrincipal["Service"],
     ) => Effect.Effect<
       ReadonlyArray<RelayHostRequest>,
       HostRequestError | HostRequestDirectoryError
     >;
     readonly approve: (input: {
-      readonly userId: string;
+      readonly principal: RelayClientPrincipal["Service"];
       readonly requestId: string;
       readonly hostKeyThumbprint: string;
     }) => Effect.Effect<RelayHostRequest, HostRequestError | HostRequestDirectoryError>;
     readonly reject: (input: {
-      readonly userId: string;
+      readonly principal: RelayClientPrincipal["Service"];
       readonly requestId: string;
     }) => Effect.Effect<RelayHostRequest, HostRequestError | HostRequestDirectoryError>;
     readonly pruneExpired: Effect.Effect<number, HostRequestPersistenceError>;
@@ -592,10 +594,13 @@ const make = Effect.gen(function* () {
   });
 
   /** Rows addressed to one of the caller's verified addresses. Everything else is not found. */
-  const getOwned = Effect.fnUntraced(function* (userId: string, requestId: string) {
+  const getOwned = Effect.fnUntraced(function* (
+    principal: RelayClientPrincipal["Service"],
+    requestId: string,
+  ) {
     const row = yield* store.get(requestId);
     if (row === null) return yield* new HostRequestNotFound({});
-    const owned = yield* addresses.verifiedDigests(userId);
+    const owned = yield* addresses.verifiedDigests(principal);
     if (!owned.includes(row.addressDigest)) return yield* new HostRequestNotFound({});
     return row;
   });
@@ -768,16 +773,16 @@ const make = Effect.gen(function* () {
   );
 
   const list: HostRequests["Service"]["list"] = Effect.fn("relay.host_requests.list")(
-    function* (userId) {
+    function* (principal) {
       const now = yield* nowIso;
-      const rows = yield* store.listActive(yield* addresses.listDigests(userId), now);
+      const rows = yield* store.listActive(yield* addresses.listDigests(principal), now);
       return rows.map((row) => toClientRecord(row, now));
     },
   );
 
   const approve: HostRequests["Service"]["approve"] = Effect.fn("relay.host_requests.approve")(
     function* (input) {
-      const row = yield* getOwned(input.userId, input.requestId);
+      const row = yield* getOwned(input.principal, input.requestId);
       if (row.hostKeyThumbprint !== input.hostKeyThumbprint) {
         return yield* new HostRequestInvalid({ reason: "key_mismatch" });
       }
@@ -791,7 +796,7 @@ const make = Effect.gen(function* () {
         now: nowText,
         match: { hostKeyThumbprint: input.hostKeyThumbprint },
         set: {
-          approverUserId: input.userId,
+          approverUserId: input.principal.userId,
           decidedAt: nowText,
           expiresAt: DateTime.formatIso(DateTime.add(now, REQUEST_LIFETIME)),
         },
@@ -803,7 +808,7 @@ const make = Effect.gen(function* () {
 
   const reject: HostRequests["Service"]["reject"] = Effect.fn("relay.host_requests.reject")(
     function* (input) {
-      const row = yield* getOwned(input.userId, input.requestId);
+      const row = yield* getOwned(input.principal, input.requestId);
       const now = yield* nowIso;
       // Rejecting an approval that has not been claimed yet takes it back.
       const rejected = yield* store.transition({

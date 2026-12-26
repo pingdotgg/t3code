@@ -15,6 +15,80 @@ T3CODE_RELAY_URL=https://relay.example.com
 
 `CLERK_SECRET_KEY` belongs only in relay secrets, never in client config. Client and bundled-server builds embed these values at build time; EAS preview/production environments need the publishable key, JWT template, and relay URL.
 
+## Self-hosted relay with OpenID Connect
+
+Clerk remains the default. For an OIDC deployment omit the Clerk keys and pick one
+profile in [the relay environment file](../../infra/relay/.env.example). The relay still runs
+on Cloudflare. The desktop, web and mobile apps in this checkout still use Clerk for sign-in.
+
+### Sign in with the T3 CLI and OIDC clients
+
+Create a **dedicated public client** in the identity provider. Enable authorization code with
+PKCE (S256), register `http://127.0.0.1:34338/callback` and allow `openid profile email offline_access`.
+For SSH and headless login, enable the device grant. Allow refresh tokens and have the provider
+issue a new ID token on refresh. Only enable end-user sign-in. Keep this client ID separate from
+API audiences and disable service accounts and client credentials.
+
+Set these values on the relay. Use the exact HTTPS issuer, including the tenant or realm.
+For Entra use a tenant-specific v2.0 issuer. The audience here is the application's client ID.
+
+```dotenv
+RELAY_IDENTITY_PROVIDER=oidc-id-token
+OIDC_ISSUER=https://login.example.com/realms/t3
+OIDC_AUDIENCE=t3-app
+```
+
+The relay discovers signing keys at the issuer's OpenID configuration endpoint. It accepts
+signed ID tokens for that single client. The CLI and apps share one registration, so both
+can exchange a session for a device-bound token. Clients that implement the
+[self-hosted sign-in flow](https://github.com/pingdotgg/t3code/pull/34302) can read the
+issuer and public client ID at `https://relay.example.com/.well-known/t3-relay`.
+
+Set matching environment variables for the CLI and any server process that renews the link.
+Use a separate T3 data directory when trying a new deployment.
+
+```sh
+export T3CODE_RELAY_URL=https://relay.example.com
+export T3CODE_OIDC_ISSUER=https://login.example.com/realms/t3
+export T3CODE_OIDC_CLIENT_ID=t3-app
+t3 connect login
+```
+
+Use `t3 connect login --headless` on machines without a browser. Run `t3 connect link` to
+link the machine, `t3 connect unlink` to remove it and `t3 connect logout` to clear the login.
+Email-based approval (`t3 connect --for`) needs a live address check, which an ID token cannot
+provide. The relay never forwards an ID token to UserInfo.
+
+### Custom clients using JWT access tokens
+
+Set `RELAY_IDENTITY_PROVIDER=oidc` and all six `OIDC_*` fields in the access-token example.
+This profile requires a client that sends a relay access token. It does not accept the
+CLI's ID tokens or advertise an ID-token sign-in registration.
+
+1. Copy the exact issuer, signing key URL (`jwks_uri`) and UserInfo endpoint from your provider
+   into `OIDC_ISSUER`, `OIDC_JWKS_URL` and `OIDC_USERINFO_URL`. Use direct HTTPS URLs without
+   credentials, query strings, fragments or redirects. The relay sends the user's bearer token
+   to the configured UserInfo endpoint for email lookups.
+2. Give the relay its own audience (`OIDC_AUDIENCE`). Register separate app and CLI clients
+   and set `OIDC_APP_CLIENT_ID` and `OIDC_CLI_CLIENT_ID`. Allow only end-user grants for both
+   clients. Disable service accounts and client credentials. Both clients must receive the same
+   stable subject for the same person. Only app tokens can be exchanged for a DPoP token.
+3. Issue short-lived [JWT access tokens](https://www.rfc-editor.org/rfc/rfc9068.html) signed
+   with RS256. Include a key ID, type `at+jwt` or `application/at+jwt`, and claims `iss`, `aud`,
+   `sub`, `client_id`, `iat`, `exp` and `jti`. The relay verifies them locally and does not check
+   revocation before expiry. ID tokens and opaque tokens are unsupported.
+4. For email-based host requests, request the `openid email` scopes and ensure
+   [UserInfo](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse) accepts
+   these tokens. Its JSON response must have the same `sub`, a current `email` and
+   `email_verified: true` for the user to approve a request.
+
+### Switching providers
+
+Use a separate relay database for each identity domain. Both OIDC profiles use the issuer
+and subject to identify accounts, with distinct account IDs for each profile.
+Changing providers or issuers does not migrate links. The Clerk deletion webhook and T3 Chat
+account links are disabled in OIDC mode.
+
 ## Clerk setup
 
 ### CLI OAuth application

@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The CLI loopback OAuth callback is a Node HTTP boundary.
 import * as NodeHttp from "node:http";
+import type * as OpenId from "openid-client";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as Clock from "effect/Clock";
@@ -18,6 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Terminal from "effect/Terminal";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -26,11 +28,18 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { buildConnectAuthorizeRequestUrl } from "@t3tools/shared/connectAuth";
+import {
+  buildConnectAuthorizeRequestUrl,
+  CONNECT_OAUTH_SCOPES,
+  connectLoopbackRedirectUri,
+} from "@t3tools/shared/connectAuth";
+import * as ConnectOidc from "@t3tools/shared/connectOidc";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
+  CLOUD_CLI_OAUTH_LOOPBACK_PORT,
+  cliOidcSettings,
   cloudCliOAuthConfig,
   hostedAppUrlConfig,
   type CloudCliOAuthConfig,
@@ -59,8 +68,8 @@ function formatLoopbackAuthorizationPrompt(authorizationUrl: string): string {
   ].join("\n");
 }
 
-export type LoopbackAuthorizationResult =
-  | { readonly _tag: "AuthorizationCode"; readonly code: string }
+type LoopbackAuthorizationResult =
+  | { readonly _tag: "AuthorizationCode"; readonly url: URL }
   | { readonly _tag: "HeadlessRequested" };
 
 const readLoopbackAuthorizationAction = Effect.fn(
@@ -82,7 +91,7 @@ const readLoopbackAuthorizationAction = Effect.fn(
 const waitForLoopbackAuthorization = Effect.fn("cloud.cli_token.wait_for_loopback_authorization")(
   function* <E, R>(input: {
     readonly authorizationUrl: string;
-    readonly callback: Effect.Effect<string, E, R>;
+    readonly callback: Effect.Effect<URL, E, R>;
     readonly terminal: Terminal.Terminal;
     readonly launchBrowser: (
       url: string,
@@ -94,9 +103,9 @@ const waitForLoopbackAuthorization = Effect.fn("cloud.cli_token.wait_for_loopbac
         while (true) {
           const result = yield* Effect.raceFirst(
             input.callback.pipe(
-              Effect.map((code): LoopbackAuthorizationResult => ({
+              Effect.map((url): LoopbackAuthorizationResult => ({
                 _tag: "AuthorizationCode",
-                code,
+                url,
               })),
             ),
             readLoopbackAuthorizationAction(terminalInput),
@@ -127,6 +136,8 @@ const PersistedToken = Schema.Struct({
   refreshToken: Schema.String,
   expiresAtEpochMs: Schema.Number,
   identity: Schema.optional(Schema.String),
+  provider: Schema.optionalKey(Schema.String),
+  subject: Schema.optionalKey(Schema.String),
 });
 export type PersistedToken = typeof PersistedToken.Type;
 
@@ -155,6 +166,8 @@ const OAuthRefreshErrorCode = Schema.Literals([
   "invalid_scope",
   "access_denied",
 ]);
+const decodeRefreshErrorCode = Schema.decodeUnknownOption(OAuthRefreshErrorCode);
+const decodeDiscovery = Schema.decodeUnknownEffect(ConnectOidc.Discovery);
 const decodeOAuthRefreshErrorResponse = Schema.decodeUnknownOption(
   Schema.Struct({ error: OAuthRefreshErrorCode }),
 );
@@ -240,7 +253,9 @@ export class CloudCliAuthorizationError extends Schema.TaggedError<CloudCliAutho
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Could not authorize the T3 Connect CLI.";
+    return this.cause === "device_authorization_unavailable"
+      ? "This sign-in provider has no device flow. Run t3 connect login from an interactive terminal with a browser."
+      : "Could not authorize the T3 Connect CLI.";
   }
 }
 
@@ -386,6 +401,196 @@ export interface DeviceAuthorizationPrompt {
   readonly expiresIn: Duration.Duration;
 }
 
+const startClerkLogin = Effect.gen(function* () {
+  const metadata = yield* cloudCliOAuthConfig;
+  const { verifier, challenge, state } = yield* makePkceRequest;
+  // Clerk loses authorization parameters if the user hasn't signed in yet.
+  const authorizationUrl = buildConnectAuthorizeRequestUrl({
+    hostedAppUrl: yield* hostedAppUrlConfig,
+    state,
+    challenge,
+    loopbackPort: metadata.loopbackPort,
+  });
+  return {
+    state,
+    authorizationUrl,
+    redirectUri: metadata.redirectUri,
+    finish: (url: URL) =>
+      exchangeToken(metadata, {
+        grant_type: "authorization_code",
+        code: url.searchParams.get("code")!,
+        redirect_uri: metadata.redirectUri,
+        client_id: metadata.clientId,
+        code_verifier: verifier,
+      }).pipe(Effect.map(({ token }) => token)),
+  };
+});
+
+// Load the protocol client only when the operator has configured OIDC.
+const oidcClient = Effect.gen(function* () {
+  const settings = yield* cliOidcSettings;
+  if (!settings) return undefined;
+  const { issuer, clientId } = settings;
+  const fetch = yield* FetchHttpClient.Fetch;
+  const client = yield* Effect.promise(() => import("openid-client"));
+  const config = yield* Effect.tryPromise({
+    try: () =>
+      client.discovery(new URL(issuer), clientId, { [client.clockTolerance]: 5 }, client.None(), {
+        timeout: 10,
+        execute: [client.enableNonRepudiationChecks],
+        [client.customFetch]: (url, options) =>
+          fetch(url, { ...options, body: options.body ?? null }),
+      }),
+    catch: (cause) => new CloudCliAuthorizationError({ cause }),
+  });
+  const metadata = yield* decodeDiscovery(config.serverMetadata()).pipe(
+    Effect.mapError((cause) => new CloudCliAuthorizationError({ cause })),
+  );
+  if (metadata.issuer !== issuer) {
+    return yield* new CloudCliAuthorizationError({ cause: "issuer_mismatch" });
+  }
+
+  const scope = CONNECT_OAUTH_SCOPES.join(" ");
+  const decodeClaims = Schema.decodeUnknownEffect(ConnectOidc.idTokenClaims(issuer, clientId));
+  const session = Effect.fn("cloud.cli_token.oidc_session")(function* (
+    tokens: OpenId.TokenEndpointResponse & OpenId.TokenEndpointResponseHelpers,
+    previous?: PersistedToken,
+  ) {
+    const verified = tokens.claims();
+    if (!tokens.id_token || !verified) {
+      return yield* new CloudCliAuthorizationError({ cause: "missing_id_token" });
+    }
+    const claims = yield* decodeClaims(verified).pipe(
+      Effect.mapError((cause) => new CloudCliAuthorizationError({ cause })),
+    );
+    const now = yield* Clock.currentTimeMillis;
+    if (claims.exp * 1000 <= now || claims.iat * 1000 > now + 5000) {
+      return yield* new CloudCliAuthorizationError({ cause: "invalid_token_time" });
+    }
+    if (previous && previous.subject !== claims.sub) {
+      return yield* new CloudCliAuthorizationError({ cause: "subject_changed" });
+    }
+    const identity =
+      [verified.email, verified.preferred_username].find(
+        (v): v is string => typeof v === "string" && v.length > 0,
+      ) ?? claims.sub;
+    return {
+      accessToken: tokens.id_token,
+      refreshToken: tokens.refresh_token ?? previous?.refreshToken ?? "",
+      expiresAtEpochMs: claims.exp * 1000,
+      subject: claims.sub,
+      identity,
+    } satisfies PersistedToken;
+  });
+
+  const pkce = Effect.tryPromise({
+    try: async () => {
+      const verifier = client.randomPKCECodeVerifier();
+      const challenge = await client.calculatePKCECodeChallenge(verifier);
+      return { verifier, challenge };
+    },
+    catch: (cause) => new CloudCliAuthorizationError({ cause }),
+  });
+  const startLogin = Effect.gen(function* () {
+    const { verifier, challenge } = yield* pkce;
+    const state = client.randomState();
+    const nonce = client.randomNonce();
+    const redirectUri = connectLoopbackRedirectUri(CLOUD_CLI_OAUTH_LOOPBACK_PORT);
+    const authorizationUrl = yield* Effect.try({
+      try: () =>
+        client.buildAuthorizationUrl(config, {
+          scope,
+          state,
+          nonce,
+          redirect_uri: redirectUri,
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+        }).href,
+      catch: (cause) => new CloudCliAuthorizationError({ cause }),
+    });
+    return {
+      authorizationUrl,
+      state,
+      redirectUri,
+      finish: (url: URL) =>
+        Effect.tryPromise({
+          try: () =>
+            client.authorizationCodeGrant(config, url, {
+              expectedState: state,
+              expectedNonce: nonce,
+              pkceCodeVerifier: verifier,
+            }),
+          catch: (cause) => new CloudCliAuthorizationError({ cause }),
+        }).pipe(Effect.flatMap((tokens) => session(tokens))),
+    };
+  });
+
+  const deviceLogin = Effect.fn("cloud.cli_token.oidc_device")(function* <E, R>(
+    showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>,
+  ) {
+    if (!metadata.device_authorization_endpoint) {
+      return yield* new CloudCliAuthorizationError({ cause: "device_authorization_unavailable" });
+    }
+    // Keycloak applies its PKCE policy to device grants too.
+    const { verifier, challenge } = yield* pkce;
+    const grant = yield* Effect.tryPromise({
+      try: () =>
+        client.initiateDeviceAuthorization(config, {
+          scope,
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+        }),
+      catch: (cause) => new CloudCliAuthorizationError({ cause }),
+    });
+    const expiresIn = Duration.seconds(grant.expires_in);
+    yield* showPrompt({
+      verificationUri: grant.verification_uri,
+      verificationUriComplete: grant.verification_uri_complete,
+      userCode: grant.user_code,
+      expiresIn,
+    });
+    const tokens = yield* Effect.tryPromise({
+      try: (signal) =>
+        client.pollDeviceAuthorizationGrant(config, grant, { code_verifier: verifier }, { signal }),
+      catch: (cause) => {
+        if (cause instanceof client.ResponseBodyError) {
+          if (cause.error === "access_denied") return new CloudCliAuthorizationDeniedError();
+          if (cause.error === "expired_token") {
+            return new CloudCliAuthorizationTimeoutError({ cause });
+          }
+        }
+        return new CloudCliAuthorizationError({ cause });
+      },
+    }).pipe(
+      Effect.timeout(expiresIn),
+      Effect.catchTags({
+        TimeoutError: (cause) => Effect.fail(new CloudCliAuthorizationTimeoutError({ cause })),
+      }),
+    );
+    const token = yield* session(tokens);
+    return { token, identity: token.identity };
+  });
+
+  const refresh = Effect.fn("cloud.cli_token.oidc_refresh")(function* (previous: PersistedToken) {
+    const tokens = yield* Effect.tryPromise({
+      try: () => client.refreshTokenGrant(config, previous.refreshToken),
+      catch: (cause) => {
+        if (!(cause instanceof client.ResponseBodyError)) {
+          return new CloudCliCredentialRefreshError({ cause });
+        }
+        const oauthErrorCode = decodeRefreshErrorCode(cause.error);
+        return new CloudCliCredentialRefreshError({
+          cause,
+          status: cause.status,
+          oauthErrorCode: Option.getOrUndefined(oauthErrorCode),
+        });
+      },
+    });
+    return yield* session(tokens, previous);
+  });
+  return { startLogin, deviceLogin, refresh };
+});
+
 const isTransportError = (error: unknown) =>
   HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
 
@@ -439,6 +644,8 @@ const pollDeviceToken = Effect.fn("cloud.cli_token.poll_device_token")(function*
 
 export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_authorization_login")(
   function* <E, R>(showPrompt: (prompt: DeviceAuthorizationPrompt) => Effect.Effect<void, E, R>) {
+    const oidc = yield* oidcClient;
+    if (oidc) return yield* oidc.deviceLogin(showPrompt);
     const metadata = yield* cloudCliOAuthConfig;
     const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
     const authorization = yield* HttpClientRequest.post(metadata.deviceAuthorizationEndpoint).pipe(
@@ -483,8 +690,12 @@ export const make = Effect.gen(function* () {
   const terminal = yield* Terminal.Terminal;
   const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
   const semaphore = yield* Semaphore.make(1);
+  const providerKey = cliOidcSettings.pipe(
+    Effect.map((oidc) => (oidc ? `oidc:${oidc.relay}|${oidc.issuer}|${oidc.clientId}` : undefined)),
+  );
   const persist = Effect.fn("cloud.cli_token.persist")(function* (token: PersistedToken) {
-    const encoded = yield* encodePersistedToken(token);
+    const provider = yield* providerKey;
+    const encoded = yield* encodePersistedToken(provider ? { ...token, provider } : token);
     yield* secrets.set(CLOUD_CLI_OAUTH_TOKEN_SECRET, stringToBytes(encoded));
     return token;
   });
@@ -498,10 +709,15 @@ export const make = Effect.gen(function* () {
   const read = Effect.fn("cloud.cli_token.read")(function* () {
     const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
     if (Option.isNone(encoded)) return Option.none<PersistedToken>();
-    return Option.some(yield* decodePersistedToken(bytesToString(encoded.value)));
+    const token = yield* decodePersistedToken(bytesToString(encoded.value));
+    return token.provider === (yield* providerKey)
+      ? Option.some(token)
+      : Option.none<PersistedToken>();
   });
 
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {
+    const oidc = yield* oidcClient;
+    if (oidc) return yield* oidc.refresh(token);
     const metadata = yield* cloudCliOAuthConfig;
     const { token: refreshed } = yield* exchangeToken(metadata, {
       grant_type: "refresh_token",
@@ -514,23 +730,26 @@ export const make = Effect.gen(function* () {
   });
 
   const login = Effect.fn("cloud.cli_token.login")(function* () {
-    const metadata = yield* cloudCliOAuthConfig;
-    const hostedAppUrl = yield* hostedAppUrlConfig;
-    const { verifier, challenge, state } = yield* makePkceRequest;
-    const callback = yield* Deferred.make<string>();
+    const oidc = yield* oidcClient;
+    const loginRequest = yield* oidc ? oidc.startLogin : startClerkLogin;
+    const callback = yield* Deferred.make<URL>();
     const layerCallbackRoute = HttpRouter.add(
       "GET",
       "/callback",
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const url = new URL(request.originalUrl, metadata.redirectUri);
+        const url = new URL(request.originalUrl, loginRequest.redirectUri);
         const code = url.searchParams.get("code");
-        if (url.searchParams.get("state") !== state || !code) {
+        if (
+          url.origin !== new URL(loginRequest.redirectUri).origin ||
+          url.searchParams.get("state") !== loginRequest.state ||
+          !code
+        ) {
           return HttpServerResponse.text("Invalid T3 Connect authorization callback.", {
             status: 400,
           });
         }
-        yield* Deferred.succeed(callback, code);
+        yield* Deferred.succeed(callback, url);
         return HttpServerResponse.html(renderLoopbackAuthorizationCompleteHtml());
       }),
     );
@@ -541,19 +760,13 @@ export const make = Effect.gen(function* () {
       Layer.provide(
         NodeHttpServer.layer(NodeHttp.createServer, {
           host: "127.0.0.1",
-          port: metadata.loopbackPort,
+          port: CLOUD_CLI_OAUTH_LOOPBACK_PORT,
           disablePreemptiveShutdown: true,
         }),
       ),
       Layer.build,
     );
-    // /connect establishes a Clerk session first; /oauth/authorize loses parameters across sign-in.
-    const authorizationUrl = buildConnectAuthorizeRequestUrl({
-      hostedAppUrl,
-      state,
-      challenge,
-      loopbackPort: metadata.loopbackPort,
-    });
+    const { authorizationUrl } = loginRequest;
     yield* Console.log(formatLoopbackAuthorizationPrompt(authorizationUrl));
     const authorization = yield* waitForLoopbackAuthorization({
       authorizationUrl,
@@ -569,13 +782,7 @@ export const make = Effect.gen(function* () {
     if (authorization._tag === "HeadlessRequested") {
       return authorization;
     }
-    const { token } = yield* exchangeToken(metadata, {
-      grant_type: "authorization_code",
-      code: authorization.code,
-      redirect_uri: metadata.redirectUri,
-      client_id: metadata.clientId,
-      code_verifier: verifier,
-    });
+    const token = yield* loginRequest.finish(authorization.url);
     return { _tag: "Authorized", token } as const;
   });
 
@@ -583,8 +790,12 @@ export const make = Effect.gen(function* () {
     const token = yield* read();
     if (Option.isNone(token)) return token;
     const now = yield* Clock.currentTimeMillis;
-    if (token.value.expiresAtEpochMs - CLOUD_CLI_OAUTH_REFRESH_EARLY_MS > now) {
+    const early = token.value.provider ? 30_000 : CLOUD_CLI_OAUTH_REFRESH_EARLY_MS;
+    if (token.value.expiresAtEpochMs - early > now) {
       return token;
+    }
+    if (token.value.provider && !token.value.refreshToken) {
+      return token.value.expiresAtEpochMs > now ? token : Option.none<PersistedToken>();
     }
     return Option.some(
       // The endpoint can rotate the refresh token before shutdown interrupts us.

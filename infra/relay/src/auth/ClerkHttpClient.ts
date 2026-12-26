@@ -2,10 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
-
-import * as RelayConfiguration from "../Config.ts";
 
 const CLERK_API_URL = "https://api.clerk.com";
 const CLERK_API_VERSION = "2026-05-12";
@@ -31,8 +28,3 @@ export const make = Effect.fnUntraced(function* (secretKey: Redacted.Redacted<st
     ),
   );
 });
-
-export const layer = Layer.effect(
-  ClerkHttpClient,
-  Effect.flatMap(RelayConfiguration.RelayConfiguration, (config) => make(config.clerkSecretKey)),
-);
