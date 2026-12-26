@@ -874,7 +874,7 @@ function useFileLineReveal(
           restoreScroll(attempt + 1);
           return;
         }
-        // A partial preview would clamp the offset; the render that brings more text retries.
+        // A partial preview would clamp the offset; the finished file's render retries.
         if (!fits && state.complete === false) {
           awaitMoreText(scrollContainer);
           return;
@@ -937,10 +937,9 @@ function useFileLineReveal(
       ) {
         restoreScroll(0);
       }
-    } else if (state.awaitingText) {
-      if (state.restoreFrameId !== null) cancelAnimationFrame(state.restoreFrameId);
-      // One look per partial render; the finished file gets the full wait for its layout.
-      restoreScroll(complete === false ? REVEAL_MAX_ATTEMPTS : 0);
+    } else if (state.awaitingText && complete !== false && state.restoreFrameId === null) {
+      // The finished file is laid out by this render, so one look settles it.
+      restoreScroll(REVEAL_MAX_ATTEMPTS);
     }
 
     if (revealLine === null) {

@@ -67,7 +67,7 @@ import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { buildNativeSourceCommentData } from "./nativeSourceFileAdapter";
-import { prepareSourceFileDocument, previewWithPreviousTail } from "./source-file-document";
+import { prepareSourceFileDocument } from "./source-file-document";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { ReviewSelectionActionBar } from "../review/ReviewSheet";
 import { useReviewCommentSelectionController } from "../review/useReviewCommentSelectionController";
@@ -243,6 +243,7 @@ function FileContent(props: {
   readonly mediaSource?: MediaActionsSource;
   readonly resolveVideoUri: () => Promise<string | null>;
   readonly fileContents: string | null;
+  readonly previousContents: string | null;
   readonly fileError: string | null;
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
@@ -381,6 +382,7 @@ function FileContent(props: {
         <SourceFileSurface
           key={props.initialLine}
           contents={props.fileContents}
+          previousContents={props.previousContents}
           path={props.relativePath}
           initialLine={props.initialLine}
           headerInsetTop={props.truncated ? 0 : undefined}
@@ -831,14 +833,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const fileContents = fullText ?? fileData?.contents ?? decodedText?.text ?? null;
   const fileTruncated =
     (fileData?.truncated === true && fullText === null) || decodedText?.truncated === true;
-  // Only drawn: copy, text selection and line quotes use `fileContents`, the current revision.
-  const shownContents = useMemo(
-    () =>
-      previousFullText !== null && fileContents !== null
-        ? previewWithPreviousTail(fileContents, previousFullText)
-        : fileContents,
-    [fileContents, previousFullText],
-  );
   const mediaSource: MediaActionsSource | undefined =
     environmentId !== null &&
     relativePath !== null &&
@@ -1250,7 +1244,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           videoSource={videoSource}
           mediaSource={mediaSource}
           resolveVideoUri={assetPreview.refresh}
-          fileContents={selectingText ? fileContents : shownContents}
+          fileContents={fileContents}
+          previousContents={previousFullText}
           fileError={decodedTextPending ? null : fileQuery.error}
           initialLine={targetLine}
           relativePath={relativePath}
