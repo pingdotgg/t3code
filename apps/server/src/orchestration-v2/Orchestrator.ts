@@ -6066,6 +6066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     let workspaceChanged = false;
+    let abandonedPreparationRuns: ReadonlyArray<OrchestrationV2Run> = [];
     if (command.type === "thread.workspace.move") {
       yield* refuseMovedThread(command, thread.handoff);
       const reject = (cause: string) =>
@@ -6123,6 +6124,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       workspaceChanged =
         command.projectId !== thread.projectId || command.worktreePath !== thread.worktreePath;
+      if (workspaceChanged) {
+        abandonedPreparationRuns = records.runs.filter(
+          (run) =>
+            (run.status === "failed" || run.status === "interrupted") &&
+            run.startedAt === null &&
+            run.workspacePreparation !== undefined,
+        );
+      }
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
@@ -7137,6 +7146,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
+
+    // Moving to a new workspace abandons unfinished setup from the workspace the thread left.
+    if (abandonedPreparationRuns.length > 0) {
+      const emitEvent = emit(events, command);
+      for (const run of abandonedPreparationRuns) {
+        const { workspacePreparation: _workspacePreparation, ...clearedRun } = run;
+        yield* emitEvent({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: clearedRun,
+        });
+      }
+    }
 
     if (
       command.type === "thread.model-selection.set" &&
