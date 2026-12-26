@@ -22,6 +22,12 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
   private var scrolledDistance: CGFloat = 0
   private var lastOffsetY: CGFloat = 0
   private var topInset: CGFloat = 0
+  /// The part of `topInset` the page scrolls under. Before iOS 26 WebKit can't be told that part is
+  /// covered and lays fixed elements out behind the bar, so there the webview starts below it.
+  private var coveredTop: CGFloat {
+    if #available(iOS 26.0, *) { return topInset }
+    return 0
+  }
 
   /// JavaScript remounts the view for another environment, so only the first one counts.
   func setEnvironment(_ environmentId: String) {
@@ -65,8 +71,10 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    webView?.frame = bounds
-    if let webView { applyIndicatorInsets(to: webView) }
+    if let webView {
+      applyFrame(to: webView)
+      applyIndicatorInsets(to: webView)
+    }
   }
 
   override func safeAreaInsetsDidChange() {
@@ -74,9 +82,14 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
     if let webView { applyIndicatorInsets(to: webView) }
   }
 
+  private func applyFrame(to webView: WKWebView) {
+    webView.frame = bounds.inset(
+      by: UIEdgeInsets(top: topInset - coveredTop, left: 0, bottom: 0, right: 0))
+  }
+
   /// The scroll indicator runs from under the bar to above the home indicator.
   private func applyIndicatorInsets(to webView: WKWebView) {
-    let insets = UIEdgeInsets(top: topInset, left: 0, bottom: safeAreaInsets.bottom, right: 0)
+    let insets = UIEdgeInsets(top: coveredTop, left: 0, bottom: safeAreaInsets.bottom, right: 0)
     if webView.scrollView.verticalScrollIndicatorInsets != insets {
       webView.scrollView.verticalScrollIndicatorInsets = insets
     }
@@ -116,9 +129,16 @@ final class T3TunnelWebView: ExpoView, WKNavigationDelegate {
   private func applyTopInset(to webView: WKWebView) {
     let scrollView = webView.scrollView
     let atTop = scrollView.contentOffset.y <= -scrollView.contentInset.top + 1
-    scrollView.contentInset.top = topInset
+    scrollView.contentInset.top = coveredTop
+    if #available(iOS 26.0, *) {
+      let covered = UIEdgeInsets(top: coveredTop, left: 0, bottom: 0, right: 0)
+      webView.obscuredContentInsets = covered
+      // The page keeps this height when the bar shrinks, so `svh`, `lvh` and `vh` match it too.
+      webView.setMinimumViewportInset(covered, maximumViewportInset: covered)
+    }
+    applyFrame(to: webView)
     applyIndicatorInsets(to: webView)
-    if atTop { scrollView.contentOffset.y = -topInset }
+    if atTop { scrollView.contentOffset.y = -coveredTop }
   }
 
   func goBack() { webView?.goBack() }
