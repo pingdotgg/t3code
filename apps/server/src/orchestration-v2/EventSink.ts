@@ -133,7 +133,7 @@ export interface EventSinkV2Shape {
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
     /** Return no events unless this holds at commit time. */
-    readonly onlyIf?: Effect.Effect<boolean>;
+    readonly onlyIf?: Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -153,7 +153,7 @@ export interface EventSinkV2Shape {
       OrchestrationV2ProviderThread,
       "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
     >;
-    readonly onlyIf?: Effect.Effect<boolean>;
+    readonly onlyIf?: Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;

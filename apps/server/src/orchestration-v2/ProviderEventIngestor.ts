@@ -1069,6 +1069,7 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
+              const steerUpdate = input.event.type === "steer.updated" ? input.event : undefined;
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
@@ -1079,6 +1080,21 @@ export const layer: Layer.Layer<
                     ),
                   }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
+                  // Stop can cancel the steer between normalize's read and this commit.
+                  ...(steerUpdate !== undefined && {
+                    onlyIf: projections
+                      .getTurnItem({
+                        threadId: steerUpdate.threadId,
+                        itemId: idAllocator.derive.userTurnItem({
+                          messageId: steerUpdate.messageId,
+                        }),
+                      })
+                      .pipe(
+                        Effect.map(
+                          (item) => item?.status === "pending" || item?.status === "completed",
+                        ),
+                      ),
+                  }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(input.event.type === "steer.updated" &&

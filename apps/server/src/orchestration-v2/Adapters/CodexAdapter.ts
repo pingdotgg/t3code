@@ -10621,6 +10621,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                 })
                 .pipe(
+                  // Codex recorded the steer before the request failed, so it was delivered.
+                  Effect.catch((error) =>
+                    pendingSteers.has(clientUserMessageId) ? Effect.fail(error) : Effect.void,
+                  ),
                   // A steer Codex did not take is not waiting to be read; the caller handles the
                   // failure. One the orchestrator requeues is reported unread instead.
                   Effect.onError(() =>

@@ -1105,6 +1105,45 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  // ACP can report either terminal status for a turn that Stop ended.
+  for (const [status, end] of [
+    ["completed", Provider.turnCompleted],
+    ["interrupted", Provider.turnInterrupted],
+  ] as const) {
+    it.effect(
+      `Stop before the adapter takes a steer does not leave it shown as delivered (${status})`,
+      () => {
+        const t1 = Thread.ref("stop-before-steer-dispatch");
+        return story(
+          Story.runningTurn(t1, "first"),
+          Story.when(Thread.steer(t1, "redirect")),
+          Story.call(Provider.steerTurn, { threadId: t1, text: "redirect" }),
+          Story.when(Thread.stop(t1)),
+          Story.call(Provider.interruptTurn, { threadId: t1 }),
+          Story.succeed(Provider.interruptTurn),
+          Story.emit(end(t1)),
+          Story.fail(Provider.steerTurn, Provider.steerError("ended before it could be steered")),
+          Story.runs(t1, ["interrupted"]),
+          Story.projection(t1, (p) => {
+            assert.equal(
+              p.turnItems.find(
+                (item) => item.type === "user_message" && item.inputIntent === "steer",
+              )?.status,
+              "cancelled",
+            );
+            assert.equal(
+              p.turnItems.filter(
+                (item) =>
+                  item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+              ).length,
+              1,
+            );
+          }),
+        );
+      },
+    );
+  }
+
   it.effect(
     "holds queued messages including an unread steer in order when the provider stream ends",
     () => {
