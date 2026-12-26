@@ -259,9 +259,10 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => Number.NaN),
   );
   const intervalMs = Duration.toMillis(COMPACTION_INTERVAL);
-  const untilDueMs = Number.isFinite(lastCompactedAt)
-    ? lastCompactedAt + intervalMs - (yield* Clock.currentTimeMillis)
-    : 0;
+  const startedAt = yield* Clock.currentTimeMillis;
+  // A stamp from the future, left by a clock that was ahead, counts as none: it would make every
+  // start wait the full interval until that date, and a server quit sooner would never get a pass.
+  const untilDueMs = lastCompactedAt <= startedAt ? lastCompactedAt + intervalMs - startedAt : 0;
   const firstCompactionDelay = Duration.millis(
     Math.min(intervalMs, Math.max(Duration.toMillis(Duration.minutes(1)), untilDueMs)),
   );

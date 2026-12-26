@@ -79,6 +79,8 @@ const PURGE_BATCH_SIZE = 50;
 // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
 // holds the newest legacy thread receipt a pass left, and later passes read no further.
 const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
+// Stands in for EVENT_LOG_PRUNE_MARK while that one is dated in the future.
+const EVENT_LOG_INTERIM_PRUNE_MARK = "event-log-interim-prune-mark";
 // Titles default to the first message, so a tombstone cannot keep the real one.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
@@ -849,13 +851,22 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
-            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_INTERIM_PRUNE_MARK},
+            ${EVENT_LOG_PRUNED_THROUGH}, ${LEGACY_RECEIPTS_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
         const projected = read("thread-projections")?.last_sequence ?? 0;
-        const mark = read(EVENT_LOG_PRUNE_MARK);
+        const ageMs = (row: MetadataRow) =>
+          DateTime.toEpochMillis(now) - Date.parse(row.updated_at);
+        const regularMark = read(EVENT_LOG_PRUNE_MARK);
+        const interimMark = read(EVENT_LOG_INTERIM_PRUNE_MARK);
+        // A mark from the future is never due. The clock was ahead then or is behind now, and
+        // nothing tells which, so the mark stays for when it is right again and an interim one,
+        // dated by the clock as it reads now, takes its place until then.
+        const useInterim = regularMark !== undefined && ageMs(regularMark) < 0;
+        const markName = useInterim ? EVENT_LOG_INTERIM_PRUNE_MARK : EVENT_LOG_PRUNE_MARK;
+        const mark = useInterim ? interimMark : regularMark;
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
         const bounds = yield* sql<{ readonly sequence: number; readonly receipt_row_id: number }>`
@@ -867,9 +878,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
 
         let deletedEventCount = 0;
         const markIsDue =
-          mark !== undefined &&
-          DateTime.toEpochMillis(now) - Date.parse(mark.updated_at) >=
-            Duration.toMillis(RETAINED_EVENT_HISTORY);
+          mark !== undefined && ageMs(mark) >= Duration.toMillis(RETAINED_EVENT_HISTORY);
         if (mark !== undefined && markIsDue) {
           const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
           if (throughSequence > prunedThrough) {
@@ -880,7 +889,18 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             ? yield* pruneEventsOffline(throughSequence, head)
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
-        if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
+        // An interim mark from the future starts over, or it would stall the same way.
+        if (mark === undefined || markIsDue || ageMs(mark) < 0) {
+          yield* writeMetadata(markName, head, now);
+        }
+        if (!useInterim && interimMark !== undefined) {
+          // Dated by a clock that has since changed: the next wrong clock could read it as a day
+          // old and prune events that are not.
+          yield* sql`
+            DELETE FROM orchestration_v2_projection_metadata
+            WHERE projection_name = ${EVENT_LOG_INTERIM_PRUNE_MARK}
+          `;
+        }
 
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.

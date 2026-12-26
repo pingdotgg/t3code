@@ -1561,3 +1561,45 @@ it.effect("a live fork keeps its history when the deleted fork between them is d
     assert.isAbove(yield* contentRowCount(source.id), 0);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("pruning resumes a day after a clock that was ahead is set right", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const threadId = ThreadId.make("thread:clock-ahead");
+    const now = yield* DateTime.now;
+    yield* ingest([threadCreated(makeThread(threadId, now), now)]);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
+    yield* TestClock.adjust("30 days");
+    yield* maintenance.pruneEventStore();
+
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
+    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 0);
+    yield* TestClock.adjust("1 day");
+    assert.equal((yield* maintenance.pruneEventStore()).deletedEventCount, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a clock that is behind twice does not get recent events pruned", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const threadId = ThreadId.make("thread:clock-behind");
+    const now = yield* DateTime.now;
+    const passReading = (hour: number) =>
+      TestClock.setTime(DateTime.toEpochMillis(now) + hour * 3_600_000).pipe(
+        Effect.andThen(maintenance.pruneEventStore()),
+        Effect.map((result) => result.deletedEventCount),
+      );
+    yield* ingest([threadCreated(makeThread(threadId, now), now)]);
+    yield* passReading(0);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 0)]);
+    yield* ingest([itemEvent(threadId, now, itemSpecs[0], 1)]);
+
+    // Real hours 6, 12 and 18: two days slow, right, then one day slow.
+    assert.equal(yield* passReading(6 - 48), 0);
+    assert.equal(yield* passReading(12), 0);
+    assert.equal(yield* passReading(18 - 24), 0);
+    assert.equal(yield* passReading(24), 0);
+    assert.equal(yield* passReading(48), 1);
+  }).pipe(Effect.provide(layerTest)),
+);
