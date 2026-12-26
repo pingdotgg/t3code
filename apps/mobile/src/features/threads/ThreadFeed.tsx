@@ -148,6 +148,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { resolveMarkdownLinkPath } from "@t3tools/shared/fileLinks";
 import { markdownImageSizeKey, viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import {
   contextCompactionTokenCounts,
@@ -3968,7 +3969,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     signal: AbortSignal,
     reply: MarkdownLinkReply | undefined,
   ): Promise<string> => {
-    const relativePath = resolveWorkspaceRelativeFilePath(props.workspaceRoot, path);
+    const insidePath = resolveWorkspaceRelativeFilePath(props.workspaceRoot, path);
+    const writtenPath = insidePath ?? path;
+    const relativePath = insidePath ?? (/^\.\.[\\/]/.test(linkPath) ? linkPath : null);
     // A `./` path names its file exactly: never searched for, but an agent's folder can have it.
     const exactPath = linkPath.replace(/^(?:\.[\\/]+)+/, "");
     if (
@@ -3978,11 +3981,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       workspaceLinkLookupQuery(exactPath, props.workspaceRoot) === null ||
       !readEnvironmentScope(props.environmentId, AuthFilesystemReadScope)
     ) {
-      return relativePath ?? path;
+      return writtenPath;
     }
     const workspaceRoot = props.workspaceRoot;
     const basenameLookup = needsWorkspaceBasenameLookup(relativePath);
-    const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
+    const originalPath = resolveWorkspaceFilePath(workspaceRoot, writtenPath);
     const queryOptions = { signal, reportFailure: false, reportDefect: false };
     const searchFiles = (root: string) =>
       executeAtomQuery(
@@ -4042,7 +4045,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (match === null && reply !== undefined && !signal.aborted) {
         // An unresolved project lookup falls back to the agent's working directories.
         const original = await metadataOf(originalPath);
-        if (original._tag !== "Success" || original.value !== null) return relativePath;
+        if (original._tag !== "Success" || original.value !== null) return writtenPath;
         const items =
           appAtomRegistry.get(
             environmentThreadDetails.quietThreadAtom(
@@ -4070,7 +4073,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             ),
           );
         const literalFile = async (roots: ReadonlyArray<string>) => {
-          const paths = roots.map((root) => resolveWorkspaceFilePath(root, relativePath));
+          const paths = roots.map((root) => resolveMarkdownLinkPath(relativePath, root));
           const found = await Promise.all(paths.map(metadataOf));
           if (signal.aborted) return null;
           const index = found.findIndex(
@@ -4093,11 +4096,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             literalFile,
             searchRoot,
           )) ??
-          relativePath
+          writtenPath
         );
       }
       if (match === null) match = caseInsensitiveMatch();
-      if (!match || match === relativePath || signal.aborted) return relativePath;
+      if (!match || match === relativePath || signal.aborted) return writtenPath;
       const metadata = await metadataOf(originalPath);
       // Another project's file never replaces a thread-local file the search missed.
       return metadata._tag === "Success" &&
@@ -4105,9 +4108,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ? metadata.value?.kind !== "directory"
           : metadata.value === null)
         ? match
-        : relativePath;
+        : writtenPath;
     };
-    return lookup().catch(() => relativePath);
+    return lookup().catch(() => writtenPath);
   };
   const openMarkdownLink = (
     href: string,

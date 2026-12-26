@@ -2,7 +2,7 @@ import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
@@ -1121,7 +1121,7 @@ function useChatMarkdownState(
     if (!basenameLookup) {
       const metadata = await getFilesystemMetadata({
         environmentId,
-        input: { paths: [resolveWorkspaceFilePath(exactPath, cwd)] },
+        input: { paths: [resolveMarkdownLinkPath(exactPath, cwd)] },
       });
       if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
     }
@@ -1178,7 +1178,7 @@ function useChatMarkdownState(
           () => [],
         );
     const literalFile = async (roots: ReadonlyArray<string>) => {
-      const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
+      const paths = roots.map((root) => resolveMarkdownLinkPath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
       if (metadata._tag !== "Success") return null;
       return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
@@ -1210,11 +1210,7 @@ function useChatMarkdownState(
     }
     const openAt = (path: string) =>
       openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
-    if (
-      fileLinkMeta.workspaceLookupPath === null ||
-      !cwd ||
-      workspaceLinkLookupQuery(panelPath, cwd) === null
-    ) {
+    if (fileLinkMeta.workspaceLookupPath === null || !cwd) {
       openAt(panelPath);
       return;
     }
