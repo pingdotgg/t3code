@@ -202,6 +202,7 @@ export const CodexDriver: ProviderDriver<
   metadata: {
     displayName: "Codex",
     supportsMultipleInstances: true,
+    accountEnvironment: /^(CODEX_|OPENAI_|AZURE_|XDG_|HOME$|USERPROFILE$|APPDATA$)/i,
   },
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => decodeCodexSettings({}),

@@ -418,6 +418,8 @@ interface LiveSessionEntry {
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly superseded: Deferred.Deferred<void> | undefined;
   readonly settingsReplaced: Deferred.Deferred<void> | undefined;
+  /** Completes when the session leaves the live map. */
+  readonly gone: Deferred.Deferred<void>;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<unknown, unknown> | null;
   readonly pinnedSinceMs: number | null;
@@ -2081,6 +2083,9 @@ export const layerWithOptions = (
       }) =>
         Effect.acquireUseRelease(
           removeLiveEntry(input).pipe(
+            Effect.tap(([entry]) =>
+              Option.isSome(entry) ? Deferred.succeed(entry.value.gone, undefined) : Effect.void,
+            ),
             Effect.ensuring(
               input.removed ? Deferred.succeed(input.removed, undefined) : Effect.void,
             ),
@@ -4193,6 +4198,16 @@ export const layerWithOptions = (
                   yield* Deferred.await(removed);
                 } else yield* release;
                 existing = (yield* Ref.get(sessions)).get(key);
+                // Other threads' turns finish on this process. A new turn must not start on its
+                // replaced settings, so it waits here for the replacement.
+                while (
+                  existing?.supportsMultipleProviderThreads &&
+                  existing.settingsReplaced !== undefined &&
+                  (yield* Deferred.isDone(existing.settingsReplaced))
+                ) {
+                  yield* Deferred.await(existing.gone);
+                  existing = (yield* Ref.get(sessions)).get(key);
+                }
                 if (workspaceChanged && existing !== undefined) {
                   return yield* new ProviderSessionOpenError({
                     instanceId: target.instanceId,
@@ -4373,6 +4388,7 @@ export const layerWithOptions = (
                 requestIdleRelease,
                 superseded,
                 settingsReplaced,
+                gone: yield* Deferred.make<void>(),
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,

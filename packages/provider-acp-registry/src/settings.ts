@@ -1,6 +1,6 @@
 import { TrimmedString } from "@t3tools/contracts/baseSchemas";
 import { CustomModelSetting } from "@t3tools/contracts/model";
-import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import { makeProviderSettingsSchema, startOnlySetting } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -36,6 +36,7 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
     ),
     commandPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
+      startOnlySetting,
       Schema.annotateKey({
         title: "Command",
         description: "Runs instead of the registry's program.",

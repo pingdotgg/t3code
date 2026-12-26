@@ -449,7 +449,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     readonly finish: boolean;
     readonly first?: Partial<ProviderInstanceConfig>;
     readonly next: Partial<ProviderInstanceConfig>;
-    readonly shared?: true;
   }>([
     { edit: "the command", finish: true, next: { config: { apiKey: "old", binaryPath: "b" } } },
     {
@@ -457,12 +456,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       finish: true,
       first: { config: { apiKey: "old", customModels: ["m"] } },
       next: { config: { apiKey: "old", customModels: ["m"], binaryPath: "b" } },
-    },
-    {
-      edit: "the command of a process that serves several threads",
-      finish: false,
-      shared: true,
-      next: { config: { apiKey: "old", binaryPath: "b" } },
     },
     {
       edit: "a setting that selects the account",
@@ -473,6 +466,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       edit: "a plain variable beside an unchanged credential",
       finish: true,
       next: { environment: [token, { name: "LOG", value: "debug", sensitive: false }] },
+    },
+    {
+      edit: "a plain variable that selects the sign-in",
+      finish: false,
+      next: { environment: [token, { name: "CODEX_HOME", value: "/b", sensitive: false }] },
     },
     {
       edit: "a sensitive variable",
@@ -486,7 +484,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     },
     { edit: "a secret setting", finish: false, next: { config: { apiKey: "new" } } },
     { edit: "the enabled switch", finish: false, next: { enabled: false } },
-  ])("editing $edit lets open sessions finish: $finish", ({ finish, first, next, shared }) =>
+  ])("editing $edit lets open sessions finish: $finish", ({ finish, first, next }) =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("account-a");
       const driver: AnyProviderDriver = {
@@ -496,13 +494,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           Effect.succeed({
             instanceId,
             snapshot: {},
-            orchestrationAdapter: {
-              openSession: () => Effect.never,
-              getCapabilities: () =>
-                Effect.succeed({
-                  sessions: { supportsMultipleProviderThreadsPerSession: shared === true },
-                }),
-            },
+            orchestrationAdapter: { openSession: () => Effect.never },
           } as unknown as ProviderInstance),
       };
       const entry: ProviderInstanceConfig = {

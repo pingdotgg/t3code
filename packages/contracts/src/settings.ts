@@ -735,8 +735,8 @@ export const UsageModelPriceOverride = Schema.Struct({
 export type UsageModelPriceOverride = typeof UsageModelPriceOverride.Type;
 
 /**
- * Marks a setting that changes how the provider starts and never which account, sign-in or server
- * it uses. Turns running when it is edited finish on the old value.
+ * Marks a setting that changes how the provider starts and never which account, sign-in, server
+ * or permissions it uses. Turns running when it is edited finish on the old value.
  */
 export function startOnlySetting<S extends Schema.Top>(schema: S): S["Rebuild"] {
   return schema.annotateKey({ settingsStartOnly: true });
@@ -886,7 +886,6 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
     launchArgs: CliArgsString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
-      startOnlySetting,
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Extra arguments for codex app-server.",
@@ -953,7 +952,6 @@ export const ClaudeSettings = makeProviderSettingsSchema(
     ),
     launchArgs: Schema.String.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
-      startOnlySetting,
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Extra arguments for claude.",

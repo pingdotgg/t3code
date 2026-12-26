@@ -1513,6 +1513,64 @@ it.effect.each([
     }),
 );
 
+it.effect(
+  "a settings edit lets a shared session finish its turn while another thread's turn waits",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const edited = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const start = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const threadId = ThreadId.make(`thread-settings-edit-${nativeThreadId}`);
+          yield* eventSink.write({
+            events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          });
+          const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          const runtime = yield* open;
+          const providerThread = makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId,
+          });
+          yield* runtime.resumeThread({ providerThread });
+          return { open, runtime, providerThread };
+        });
+        const idle = yield* start("idle");
+        const busy = yield* start("busy");
+        const turn = yield* manager
+          .holdForTurnStart(
+            { providerSessionId, providerThreadId: busy.providerThread.id, runOrdinal: 1 },
+            Deferred.await(finish),
+          )
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(edited, undefined);
+        const next = yield* idle.open.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust(0);
+        // The busy thread keeps its process, and the other thread does not start on old settings.
+        assert.isUndefined(next.pollUnsafe());
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(turn);
+        assert.notStrictEqual(yield* Fiber.join(next), idle.runtime);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: 60_000, superseded: edited, settingsReplaced: edited }),
+        ),
+      );
+    }),
+);
+
 const NO_MAC = "00:00:00:00:00:00";
 it.effect.each<{
   readonly outcome: string;

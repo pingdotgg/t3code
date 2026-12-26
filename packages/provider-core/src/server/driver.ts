@@ -35,6 +35,11 @@ export interface ProviderDriverMetadata {
   /** Defaults to true; false rejects multiple instances of a global resource. */
   readonly supportsMultipleInstances?: boolean;
   readonly hasDefaultInstance?: boolean;
+  /**
+   * Names of the environment variables that select the account, sign-in, server or config folder.
+   * Editing any other plain variable lets running turns finish. Without it, every variable may.
+   */
+  readonly accountEnvironment?: RegExp;
 }
 
 export type ProviderWorkspaceSnapshot = ServerProvider &

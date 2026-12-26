@@ -69,10 +69,12 @@ and permission claims match what the protocol can enforce.
   refresh or setup.
 - **A settings edit replaces the instance; running turns finish only across start-only edits.**
   New sessions open on the replacement at once. Running turns finish on the old instance when
-  nothing changed but the model list, plain environment variables and settings marked
-  `startOnlySetting`; any other edit stops them, because it can select another account, sign-in or
-  server. Mark a setting only when it cannot. A process that serves several threads is replaced at
-  once for anything but a model-list edit, since it would start their next turns on the old settings.
+  nothing changed but the model list, settings marked `startOnlySetting`, and plain environment
+  variables outside the driver's `accountEnvironment`; any other edit stops them, because it can
+  select another account, sign-in, server or permission mode. Mark a setting only when it cannot,
+  and a driver that declares no `accountEnvironment` stops them on every variable edit. A process
+  that serves several threads finishes its running turns too, and a turn another thread starts
+  meanwhile waits for the replacement instead of starting on the old settings.
 - **Updates run only through a provably owning installer.** Prove ownership from the resolved
   executable path (or use a self-updater that checks its own install); leave ambiguous, pinned, or
   read-only installs (such as Nix) manual-only.
