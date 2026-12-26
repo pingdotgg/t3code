@@ -134,7 +134,38 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
     }),
   );
 
-  it.effect("names the reason when OpenCode's free usage limit fails the generation", () =>
+  it.effect.each([
+    [
+      "free usage limit",
+      {
+        type: "provider.free-limit",
+        message:
+          "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
+        status: 429,
+      },
+      "OpenCode's free usage limit was reached. Connect a provider in OpenCode or switch models.",
+    ],
+    [
+      "rate limit error",
+      {
+        type: "provider.rate-limit",
+        message: "Rate limit exceeded.",
+        status: 429,
+        response: { body: JSON.stringify({ error: { type: "rate_limit_exceeded" } }) },
+      },
+      "The model provider's usage or rate limit was reached. Try again later.",
+    ],
+    [
+      "overloaded 429 server_error",
+      {
+        type: "provider.rate-limit",
+        message: "The inference service is overloaded. Please try again later.",
+        status: 429,
+        response: { body: JSON.stringify({ error: { type: "server_error" } }) },
+      },
+      "The model provider failed the request (HTTP 429).",
+    ],
+  ] as const)("names the reason when execution fails with %s", ([label, error, expectedDetail]) =>
     Effect.gen(function* () {
       const started = OPENCODE2_TITLE_GENERATION.findIndex(
         (entry) => "label" in entry && entry.label === "session.execution.started",
@@ -144,7 +175,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
         provider: "opencode",
         protocol: OpenCode2AdapterTestkit.OPENCODE2_HTTP_PROTOCOL,
         version: "2.0.18",
-        scenario: "opencode2_title_generation_free_limit",
+        scenario: `opencode2_title_generation_${label.replace(/\W+/g, "_")}`,
         entries: [
           ...OPENCODE2_TITLE_GENERATION.slice(0, started + 1),
           {
@@ -155,15 +186,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
                 id: "evt_0f137a9ce001qLIAQz6psEXDM4",
                 created: 1790753352142,
                 type: "session.execution.failed",
-                data: {
-                  sessionID: sessionId,
-                  error: {
-                    type: "provider.free-limit",
-                    message:
-                      "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.",
-                    status: 429,
-                  },
-                },
+                data: { sessionID: sessionId, error },
                 durable: { aggregateID: sessionId, seq: 3, version: 1 },
               },
             },
@@ -192,8 +215,7 @@ it.layer(layer)("OpenCode2TextGeneration", (it) => {
           },
         })
         .pipe(Effect.flip);
-      assert.notEqual(failure.detail, "OpenCode could not generate the text.");
-      assert.match(failure.detail, /usage limit/i);
+      assert.equal(failure.detail, expectedDetail);
     }),
   );
 });

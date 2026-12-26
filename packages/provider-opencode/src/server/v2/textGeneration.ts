@@ -11,6 +11,7 @@ import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/a
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
+import { isServerFault } from "./serverFault.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
@@ -27,7 +28,6 @@ type Outcome =
   | { readonly _tag: "failed"; readonly detail: string; readonly cause?: unknown };
 
 const LIMIT_TYPES = new Set([
-  "provider.rate-limit",
   "provider.go-limit",
   "provider.chatgpt-limit",
   "provider.chatgpt-workspace-limit",
@@ -38,6 +38,7 @@ const LIMIT_TYPES = new Set([
 const failedExecutionDetail = (error: {
   readonly type: string;
   readonly status?: number | undefined;
+  readonly response?: { readonly body?: string | undefined } | undefined;
 }) => {
   if (error.type === "provider.free-limit") {
     return "OpenCode's free usage limit was reached. Connect a provider in OpenCode or switch models.";
@@ -50,7 +51,11 @@ const failedExecutionDetail = (error: {
   ) {
     return "The model provider rejected the credentials. Check the provider's sign-in or API key in OpenCode.";
   }
-  if (LIMIT_TYPES.has(error.type) || error.status === 429) {
+  if (
+    LIMIT_TYPES.has(error.type) ||
+    ((error.type === "provider.rate-limit" || error.status === 429) &&
+      !isServerFault(error.response?.body))
+  ) {
     return "The model provider's usage or rate limit was reached. Try again later.";
   }
   if (error.type === "provider.no-route") {
