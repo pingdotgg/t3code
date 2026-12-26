@@ -8,6 +8,7 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import {
+  isLocalLoopbackHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
@@ -67,9 +68,7 @@ export function loopbackBindAddress(host: string | undefined): string | undefine
   if (host === undefined) return "127.0.0.1";
   const address = normalizeHostname(host);
   if (address === "localhost") return "127.0.0.1";
-  return (NodeNet.isIPv4(address) && address.startsWith("127.")) || address === "::1"
-    ? address
-    : undefined;
+  return isLocalLoopbackHost(address) ? address : undefined;
 }
 
 export const isRemoteReachableHost = (host: string | undefined): boolean =>

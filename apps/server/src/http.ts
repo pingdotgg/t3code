@@ -19,6 +19,7 @@ import {
   HTML_RENDER_SELECTION_PARAM,
   HTML_RENDER_SELECTION_SCRIPT,
 } from "@t3tools/shared/htmlRender";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import {
@@ -91,7 +92,6 @@ import { allowLongUpload } from "./httpResponseErrorGuard.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
 // Agent HTML can open without a click, so disallow blocking modals.
@@ -683,14 +683,6 @@ export const layerBrowserApiCors = Layer.unwrap(
   }),
 );
 
-function isLoopbackHostname(hostname: string): boolean {
-  const normalizedHostname = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/, "$1");
-  return LOOPBACK_HOSTNAMES.has(normalizedHostname);
-}
-
 function resolveDevRedirectUrl(devUrl: URL, requestUrl: URL): string {
   const redirectUrl = new URL(devUrl.toString());
   redirectUrl.pathname = requestUrl.pathname;
@@ -1090,7 +1082,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    if (config.devUrl && isLoopbackHostname(url.value.hostname)) {
+    if (config.devUrl && isLocalLoopbackHost(url.value.hostname)) {
       return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
         status: 302,
       });

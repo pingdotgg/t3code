@@ -20,6 +20,7 @@ import {
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -64,7 +65,6 @@ const MAX_REDIRECT_URI_LENGTH = 512;
 const MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS = 5;
 const MAX_CLIENT_ID_LENGTH = 10_240;
 const DEFAULT_CLIENT_NAME = "MCP client";
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const CODE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const CODE_VERIFIER_PATTERN = /^[A-Za-z0-9\-._~]{43,128}$/;
 
@@ -115,8 +115,7 @@ const parseRedirect = (value: string): URL | undefined => {
   try {
     const url = new URL(value);
     const allowed =
-      url.protocol === "https:" ||
-      (url.protocol === "http:" && LOOPBACK_HOSTNAMES.has(url.hostname));
+      url.protocol === "https:" || (url.protocol === "http:" && isLocalLoopbackHost(url.hostname));
     return allowed && url.username === "" && url.password === "" ? url : undefined;
   } catch {
     return undefined;
@@ -382,7 +381,7 @@ const make = Effect.gen(function* () {
     if (client === undefined) {
       return yield* new McpOAuthPageError({
         // A local link opened on another computer reaches that computer's own server.
-        description: LOOPBACK_HOSTNAMES.has(new URL(urls.issuer).hostname)
+        description: isLocalLoopbackHost(new URL(urls.issuer).hostname)
           ? "This T3 Code server doesn't recognize the app. If your agent runs on another computer, open this link on that computer."
           : "This sign-in link names an unknown app. Start the sign-in again from it.",
       });

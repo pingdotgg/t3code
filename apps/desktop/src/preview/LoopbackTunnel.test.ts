@@ -220,7 +220,7 @@ const socksConnect = (proxyPort: number, host: string, port: number) =>
     ({ socket }) => Effect.sync(() => socket.destroy()),
   );
 
-it.effect.each(["localhost"])(
+it.effect.each(["localhost", "::ffff:7f00:1"])(
   "carries a loopback CONNECT for %s over the tunnel WebSocket, not to local listeners",
   (host) =>
     Effect.gen(function* () {

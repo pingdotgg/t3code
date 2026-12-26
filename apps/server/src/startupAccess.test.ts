@@ -152,6 +152,7 @@ it("targets the bound interface when the listener binds a specific address", () 
   expect(hostFor("::1")).toBe("[::1]");
   expect(hostFor("127.0.0.1")).toBe("127.0.0.1");
   expect(hostFor("127.0.0.2")).toBe("127.0.0.2");
+  expect(hostFor("::ffff:127.0.0.1")).toBe("127.0.0.1");
   expect(hostFor("100.101.102.103")).toBe("100.101.102.103");
 });
 

@@ -53,7 +53,7 @@ const isLoopbackName = (typed: string) => {
     name === "localhost" ||
     name.endsWith(".localhost") ||
     Result.match(NetAddress.ipFromString(name), {
-      onSuccess: NetAddress.isLoopback,
+      onSuccess: (address) => NetAddress.isLoopback(NetAddress.toCanonical(address)),
       onFailure: () => false,
     })
   );
@@ -92,7 +92,7 @@ const parseConnect = (data: Buffer): SocksRequest | undefined => {
     addressType === 1
       ? NetAddress.isLoopback(NetAddress.ipv4FromBytesUnsafe(host))
       : addressType === 4
-        ? NetAddress.isLoopback(NetAddress.ipv6FromBytesUnsafe(host))
+        ? NetAddress.isLoopback(NetAddress.toCanonical(NetAddress.ipv6FromBytesUnsafe(host)))
         : isLoopbackName(host.subarray(1).toString("latin1").toLowerCase());
   return loopback ? { port: data.readUInt16BE(4 + hostLength) } : { refusal: REPLY_NOT_ALLOWED };
 };

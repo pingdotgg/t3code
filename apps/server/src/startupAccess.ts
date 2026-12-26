@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import {
   formatHostForUrl,
   isBenchmarkingAddressHost,
+  isLocalLoopbackHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
@@ -33,19 +34,8 @@ export interface HeadlessServeAccessInfo {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-export const isLoopbackHost = (host: string | undefined): boolean => {
-  if (!host || host.length === 0) {
-    return true;
-  }
-
-  return (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "[::1]" ||
-    host.startsWith("127.")
-  );
-};
+export const isLoopbackHost = (host: string | undefined): boolean =>
+  !host || isLocalLoopbackHost(host);
 
 /**
  * Container, VM, Kubernetes and hotspot networks reach only this machine's guests. Docker bridges are
@@ -129,10 +119,13 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
   });
 });
 
-export const loopbackUrlHostForAddress = (address: NetAddress.InetAddress): string =>
-  NetAddress.isUnspecified(address.address)
+// An IPv4-mapped bind is named by its IPv4 address, which is the form the relay accepts as loopback.
+export const loopbackUrlHostForAddress = (address: NetAddress.InetAddress): string => {
+  const ip = NetAddress.toCanonical(address.address);
+  return NetAddress.isUnspecified(ip)
     ? "127.0.0.1"
-    : NetAddress.formatUrlHostString(NetAddress.formatIp(address.address));
+    : NetAddress.formatUrlHostString(NetAddress.formatIp(ip));
+};
 
 const normalizeHost = (host: string): string =>
   host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;

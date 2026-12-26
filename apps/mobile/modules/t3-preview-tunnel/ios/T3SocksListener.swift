@@ -94,13 +94,20 @@ private let replyAddressNotSupported: UInt8 = 8
 
 private func socksReply(_ code: UInt8) -> Data { Data([5, code, 0, 1, 0, 0, 0, 0, 0, 0]) }
 
+extension IPv6Address {
+  /// `isLoopback` is only `::1`; an IPv4-mapped 127.0.0.0/8 address names the same machine.
+  var isLoopbackOrMapped: Bool {
+    isLoopback || (isIPv4Mapped && rawValue.dropFirst(12).first == 127)
+  }
+}
+
 // The webview names the host as typed, so IP literals can also arrive as domain names.
 private func isLoopbackName(_ name: String) -> Bool {
   let name = name.lowercased()
   if name == "localhost" || name.hasSuffix(".localhost") { return true }
   if name == T3Loopback.standInHost { return true }
   if let address = IPv4Address(name) { return address.rawValue.first == 127 }
-  if let address = IPv6Address(name) { return address.isLoopback }
+  if let address = IPv6Address(name) { return address.isLoopbackOrMapped }
   return false
 }
 
@@ -126,7 +133,7 @@ private func parseConnect(_ data: [UInt8]) -> SocksRequest? {
   let loopback: Bool
   switch data[3] {
   case 1: loopback = host[0] == 127
-  case 4: loopback = IPv6Address(Data(host))?.isLoopback ?? false
+  case 4: loopback = IPv6Address(Data(host))?.isLoopbackOrMapped ?? false
   default: loopback = isLoopbackName(String(decoding: host.dropFirst(), as: UTF8.self))
   }
   guard loopback else { return .refuse(replyNotAllowed) }

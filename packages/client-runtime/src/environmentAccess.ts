@@ -502,8 +502,8 @@ function namesThisMachineElsewhere(url: URL): boolean {
   }
   // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
   if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return false;
-  // WHATWG URL serializes IPv4-mapped IPv6 loopback (127.0.0.0/8) and wildcard (0.0.0.0) in hex.
-  return !/^\[::ffff:(?:7f[\da-f]{2}:|0:0\]$)/u.test(url.hostname);
+  // WHATWG URL serializes the IPv4-mapped wildcard (0.0.0.0) in hex.
+  return url.hostname !== "[::ffff:0:0]";
 }
 
 export function resolveCurrentOriginPairingUrl(

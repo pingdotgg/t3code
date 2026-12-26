@@ -32,7 +32,7 @@ function isLoopbackHostname(hostname: string): boolean {
     hostname === "localhost" ||
     hostname.endsWith(".localhost") ||
     Result.match(NetAddress.ipFromString(hostname), {
-      onSuccess: NetAddress.isLoopback,
+      onSuccess: (address) => NetAddress.isLoopback(NetAddress.toCanonical(address)),
       onFailure: () => false,
     })
   );

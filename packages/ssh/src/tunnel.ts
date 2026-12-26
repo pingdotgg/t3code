@@ -7,6 +7,7 @@ import type {
   DesktopSshEnvironmentEnsureOptions,
   DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import {
@@ -1720,14 +1721,6 @@ const waitForHttpReady = (input: {
     },
   });
 
-function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/, "$1");
-  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "localhost";
-}
-
 export const resolveLoopbackSshHttpBaseUrl = Effect.fn("ssh/tunnel.resolveLoopbackSshHttpBaseUrl")(
   function* (rawHttpBaseUrl: unknown): Effect.fn.Return<string, SshHttpBridgeError> {
     return yield* Effect.try({
@@ -1736,7 +1729,7 @@ export const resolveLoopbackSshHttpBaseUrl = Effect.fn("ssh/tunnel.resolveLoopba
           throw new Error("Invalid SSH forwarded http base URL.");
         }
         const baseUrl = new URL(rawHttpBaseUrl);
-        if (!isLoopbackHostname(baseUrl.hostname)) {
+        if (!isLocalLoopbackHost(baseUrl.hostname)) {
           throw new Error("SSH desktop bridge only supports loopback forwarded URLs.");
         }
         return baseUrl.toString();

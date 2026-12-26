@@ -3,6 +3,7 @@ import {
   CONNECT_OAUTH_SCOPES,
   DEFAULT_HOSTED_APP_URL,
 } from "@t3tools/shared/connectAuth";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
@@ -118,9 +119,7 @@ export const agentApprovalAppUrlConfig = makePublicValueConfig(
 function validateHostedAppUrl(value: string) {
   try {
     const url = new URL(value);
-    const isLoopbackHttp =
-      url.protocol === "http:" &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
+    const isLoopbackHttp = url.protocol === "http:" && isLocalLoopbackHost(url.hostname);
     if (
       (url.protocol !== "https:" && !isLoopbackHttp) ||
       url.pathname !== "/" ||
