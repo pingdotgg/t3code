@@ -9,6 +9,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -907,7 +908,7 @@ describe("CopilotAdapter", () => {
       ),
     );
 
-    it.effect("registers saved models before a session runs on them", () =>
+    it.effect("lists saved models with their levels and registers them before a session", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const providers = new Set<string>();
@@ -944,6 +945,22 @@ describe("CopilotAdapter", () => {
               },
             },
           };
+          const fileSystem = yield* FileSystem.FileSystem;
+          const home = yield* fileSystem.makeTempDirectoryScoped();
+          // The runtime leaves the listed levels out of what it reads from this file.
+          yield* fileSystem.writeFileString(
+            `${home}/providers.json`,
+            JSON.stringify({
+              models: [
+                {
+                  provider: "gateway",
+                  id: "team/large",
+                  capabilities: { supports: { reasoning_effort: ["none", "low", "high"] } },
+                },
+                { provider: "gateway", id: "small" },
+              ],
+            }),
+          );
           const saved = {
             providers: [{ provider: { name: "gateway", baseUrl: "https://gateway.test/v1" } }],
             models: [
@@ -971,9 +988,19 @@ describe("CopilotAdapter", () => {
 
           const copilot = yield* (yield* CopilotSdk).open({
             binaryPath: process.execPath,
-            environment: {},
+            environment: { COPILOT_HOME: home },
             cwd: CWD,
           });
+          assert.deepEqual(
+            (yield* Effect.promise(() => copilot.ownModels())).map((model) => [
+              model.supportedReasoningEfforts,
+              model.defaultReasoningEffort,
+            ]),
+            [
+              [["none", "low", "high"], "low"],
+              [undefined, undefined],
+            ],
+          );
           const opened = yield* Effect.promise(() =>
             copilot.createSession({ sessionId: "saved-session", model: "gateway/team/large" }),
           );

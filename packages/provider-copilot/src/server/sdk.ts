@@ -4,6 +4,7 @@ import {
   type ProviderInstanceEnvironment,
 } from "@t3tools/contracts/providerInstance";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   parseCliVersionResult,
   spawnAndCollect,
@@ -16,6 +17,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -104,16 +106,77 @@ type SessionProviders = NonNullable<
 const savedModelId = ({ provider, id }: SavedModel) => `${provider}/${id}`;
 
 /** A model from Copilot's `providers.json`, in the shape of the account's own. */
-const savedModel = (model: SavedModel): CopilotModel => {
+const savedModel = (model: SavedModel, efforts: ReadonlyArray<string> = []): CopilotModel => {
   const maxPromptTokens = model.maxPromptTokens ?? model.capabilities?.limits?.max_prompt_tokens;
+  // The level Copilot's CLI starts on.
+  const defaultEffort = efforts.includes("medium")
+    ? "medium"
+    : (efforts.find((effort) => effort !== "none") ?? efforts[0]);
   return {
     id: savedModelId(model),
     name: model.name?.trim() || savedModelId(model),
     capabilities: {
       limits: maxPromptTokens === undefined ? {} : { max_prompt_tokens: maxPromptTokens },
     },
+    ...(defaultEffort === undefined
+      ? {}
+      : { supportedReasoningEfforts: [...efforts], defaultReasoningEffort: defaultEffort }),
   };
 };
+
+/** The folder Copilot keeps its configuration and sessions in. */
+export const copilotHome = Effect.fn("CopilotSdk.home")(function* (environment: NodeJS.ProcessEnv) {
+  const path = yield* Path.Path;
+  const home =
+    ((yield* HostProcess.Platform) === "win32" ? environment.USERPROFILE : environment.HOME) ||
+    (yield* HostProcess.HomeDirectory);
+  return expandHomePath(environment.COPILOT_HOME?.trim() || path.join(home, ".copilot"), home);
+});
+
+const decodeSavedModels = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ models: Schema.Array(Schema.Unknown) })),
+);
+const decodeSavedEfforts = Schema.decodeUnknownOption(
+  Schema.Struct({
+    provider: Schema.String,
+    id: Schema.String,
+    capabilities: Schema.Struct({
+      supports: Schema.Struct({ reasoning_effort: Schema.Array(Schema.String) }),
+    }),
+  }),
+);
+
+/**
+ * The reasoning levels each model in `providers.json` lists. The runtime leaves them out of the
+ * configuration it returns, so they come from the file.
+ */
+const savedModelEfforts = Effect.fn("CopilotSdk.savedModelEfforts")(function* (
+  input: Pick<CopilotClientInput, "cwd" | "environment">,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file =
+    input.environment.COPILOT_PROVIDERS_CONFIG?.trim() ||
+    path.join(yield* copilotHome(input.environment), "providers.json");
+  const saved = yield* fileSystem
+    .readFileString(path.resolve(input.cwd, file))
+    .pipe(Effect.flatMap(decodeSavedModels), Effect.option);
+  if (Option.isNone(saved)) {
+    // The cause is left out: it can quote the file, which holds API keys.
+    yield* Effect.logWarning("copilot.saved-efforts-failed");
+  }
+  const models = Option.match(saved, { onNone: () => [], onSome: (config) => config.models });
+  return new Map<string, ReadonlyArray<string>>(
+    models.flatMap((model) =>
+      Option.match(decodeSavedEfforts(model), {
+        onNone: () => [],
+        onSome: ({ provider, id, capabilities }) => [
+          [`${provider}/${id}`, [...new Set(capabilities.supports.reasoning_effort)]] as const,
+        ],
+      }),
+    ),
+  );
+});
 
 const ENVIRONMENT_PROVIDER = "custom";
 
@@ -805,7 +868,9 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     ),
   );
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const runPromise = Effect.runPromiseWith(
+    yield* Effect.context<FileSystem.FileSystem | Path.Path>(),
+  );
   const endProcessTree: EndProcessTree | undefined =
     (yield* HostProcess.Platform) === "win32"
       ? (pid) =>
@@ -915,7 +980,15 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
     );
     return session;
   };
-  const ownModels = async () => (await savedProviders()).models.map(savedModel);
+  const ownModels = async () => {
+    const { models } = await savedProviders();
+    // Copilot's environment variables have none for these levels.
+    if (models.length === 0 || environmentProvider !== undefined) {
+      return models.map((model) => savedModel(model));
+    }
+    const efforts = await runPromise(savedModelEfforts(input));
+    return models.map((model) => savedModel(model, efforts.get(savedModelId(model))));
+  };
   const handle: CopilotClientHandle = {
     ping: async () => {
       await client.ping();

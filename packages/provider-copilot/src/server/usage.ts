@@ -1,5 +1,4 @@
 import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   parseTimestampMs,
   tokenCount,
@@ -8,13 +7,13 @@ import {
   type TranscriptUsageFormat,
   type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import type { CopilotSettings } from "../settings.ts";
+import { copilotHome } from "./sdk.ts";
 
 const Entry = Schema.Struct({
   type: Schema.Literal("session.usage_record"),
@@ -120,12 +119,7 @@ export const copilotUsageReader: ProviderUsageReader<CopilotSettings, Path.Path>
   rateModel,
   directories: Effect.fn("copilotUsageReader.directories")(function* ({ environment }) {
     const path = yield* Path.Path;
-    const home =
-      ((yield* HostProcess.Platform) === "win32" ? environment.USERPROFILE : environment.HOME) ||
-      (yield* HostProcess.HomeDirectory);
-    const root = environment.COPILOT_HOME?.trim() || path.join(home, ".copilot");
-    return [
-      { dir: path.resolve(expandHomePath(root, home), "session-state"), fileName: "events.jsonl" },
-    ];
+    const root = yield* copilotHome(environment);
+    return [{ dir: path.resolve(root, "session-state"), fileName: "events.jsonl" }];
   }),
 };
