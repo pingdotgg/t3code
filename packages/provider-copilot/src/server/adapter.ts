@@ -2016,7 +2016,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
                 invocation.requestId,
                 { kind: "user-not-available" },
                 (resolve) => ({
-                  toolCallId: promptRequest?.toolCallId,
+                  toolCallId: promptRequest?.toolCallId ?? toolCallId,
                   ...(request.kind === "write" ? { diff: request.diff } : {}),
                   item: {
                     type: "approval_request",
