@@ -394,6 +394,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "queue-cancel",
   ),
   t3_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
+  t3_queue_work_locally: tool(
+    ["Continue", "Continuing", "Continued", "a thread in the project folder"],
+    "thread-update",
+  ),
   t3_queue_promote_to_steer: tool(
     ["Steer with", "Steering with", "Requested steering with", "a queued message"],
     "queue-steer",

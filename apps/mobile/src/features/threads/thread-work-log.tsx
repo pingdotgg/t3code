@@ -28,6 +28,8 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -68,6 +70,7 @@ import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useThreadStructureValue } from "../../state/use-thread-detail";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
@@ -1011,12 +1014,24 @@ function workLogRowKey(row: ThreadFeedActivity): string {
   return row.id;
 }
 
+const WorkspacePreparationContext = createContext(workspacePreparationActions(null));
+
+/** Reads the thread once for all of its stopped rows, most of which have no setup to offer. */
+export function WorkspacePreparationProvider(props: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly children: ReactNode;
+}) {
+  const actions = useThreadStructureValue(props.threadRef, workspacePreparationActions);
+  return (
+    <WorkspacePreparationContext value={actions}>{props.children}</WorkspacePreparationContext>
+  );
+}
+
+/** For a failed setup's row, which a fork can show from its source thread. */
 function WorkspacePreparationActions(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly runId: RunId;
-  /** Beside the row's label there is room for Retry alone: `inline` shows only that, `below` only both. */
-  readonly placement?: "inline" | "below";
 }) {
   const { retryRunIds, workLocallyRunId } = useAtomValue(
     environmentThreadDetails.structureValueAtom(
@@ -1029,9 +1044,14 @@ function WorkspacePreparationActions(props: {
   ) : null;
 }
 
-function WorkspacePreparationButtons(
-  props: ComponentProps<typeof WorkspacePreparationActions> & { readonly canWorkLocally: boolean },
-) {
+function WorkspacePreparationButtons(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly canWorkLocally: boolean;
+  /** Beside the row's label there is room for Retry alone: `inline` shows only that, `below` only both. */
+  readonly placement?: "inline" | "below";
+}) {
   const supportsWorkLocally = useAtomValue(
     serverEnvironment.configValueAtom(props.environmentId),
     (config) => config?.environment.capabilities.worktreeSetupWorkLocally === true,
@@ -1201,6 +1221,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     readonly onCopyRow: (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => void;
   },
 ) {
+  const preparationActions = useContext(WorkspacePreparationContext);
   const { row, expanded } = props;
   const gt = useGT();
   const messages = useMessages();
@@ -1488,6 +1509,19 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
   const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
+  const stoppedPreparation =
+    row.projectedItem.visibility === "local" &&
+    notice.type === "run_interrupt_result" &&
+    notice.runId !== null &&
+    preparationActions.retryRunIds.includes(notice.runId)
+      ? {
+          environmentId: props.environmentId,
+          threadId: notice.threadId,
+          runId: notice.runId,
+          canWorkLocally: preparationActions.workLocallyRunId === notice.runId,
+        }
+      : null;
+
   // The nested list repositions its siblings as soon as the row changes size.
   const layout = row.groupedToolDetail ? undefined : WORK_LOG_LAYOUT_TRANSITION;
   return (
@@ -1509,15 +1543,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               checkLinked={remoteRead && !targetConnected}
               iconColor={props.iconSubtleColor}
             />
-          ) : row.projectedItem.visibility === "local" &&
-            notice.type === "run_interrupt_result" &&
-            notice.runId !== null ? (
-            <WorkspacePreparationActions
-              placement="inline"
-              environmentId={props.environmentId}
-              threadId={notice.threadId}
-              runId={notice.runId}
-            />
+          ) : stoppedPreparation !== null ? (
+            <WorkspacePreparationButtons placement="inline" {...stoppedPreparation} />
           ) : null
         }
         accessibilityRole={
@@ -1697,15 +1724,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
         </View>
       </WorkLogPressable>
-      {row.projectedItem.visibility === "local" &&
-      notice.type === "run_interrupt_result" &&
-      notice.runId !== null ? (
-        <WorkspacePreparationActions
-          placement="below"
-          environmentId={props.environmentId}
-          threadId={notice.threadId}
-          runId={notice.runId}
-        />
+      {stoppedPreparation !== null ? (
+        <WorkspacePreparationButtons placement="below" {...stoppedPreparation} />
       ) : null}
       {mcpSignInOpen && mcpSignInTarget !== null ? (
         <McpSignInSheet

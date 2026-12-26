@@ -32,6 +32,7 @@ import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedT
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
@@ -61,6 +62,28 @@ const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   const { threads, projection } = yield* readThread(threadId);
   const result = yield* threads
     .dispatch(command({ commandId: yield* newCommandId(), threadId: projection.thread.id }))
+    .pipe(Effect.mapError(dispatchFailure));
+  return { sequence: result.sequence };
+});
+
+const workLocally = Effect.fn("mcp.workLocally")(function* (threadId: ThreadId | undefined) {
+  const launches = yield* ThreadLaunch.ThreadLaunchService;
+  const { projection } = yield* readThread(threadId, ["runs"], {
+    runStatuses: ["preparing", "failed", "interrupted"],
+  });
+  const run = projection.runs.findLast((run) => run.workspacePreparation?.type === "worktree");
+  if (run === undefined)
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "This thread has no unfinished worktree setup.",
+    });
+  const result = yield* launches
+    .retryPreparation({
+      commandId: yield* newCommandId(),
+      threadId: projection.thread.id,
+      runId: run.id,
+      workLocally: true,
+    })
     .pipe(Effect.mapError(dispatchFailure));
   return { sequence: result.sequence };
 });
@@ -448,6 +471,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
+        if (input.action === "work_locally") return yield* workLocally(input.threadId);
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
           case "edit": {

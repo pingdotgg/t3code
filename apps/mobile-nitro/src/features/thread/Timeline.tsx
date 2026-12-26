@@ -64,7 +64,7 @@ import {
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { workspacePreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
+import type { WorkspacePreparationActions as PreparationActions } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
@@ -160,6 +160,7 @@ export interface TimelineActions {
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
+  readonly preparationActions: PreparationActions;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -1534,12 +1535,7 @@ function CommandOutputNotice({ path }: { path: string | null }) {
 
 /** Retry and Work locally for a run whose worktree setup failed or was stopped. */
 function WorkspacePreparationActions(props: { readonly runId: RunId }) {
-  const { retryRunIds, workLocallyRunId } = useAtomValue(
-    environmentThreadDetails.structureValueAtom(
-      useActions().threadRef,
-      workspacePreparationActions,
-    ),
-  );
+  const { retryRunIds, workLocallyRunId } = useActions().preparationActions;
   return retryRunIds.includes(props.runId) ? (
     <WorkspacePreparationButtons
       runId={props.runId}

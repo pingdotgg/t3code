@@ -75,7 +75,6 @@ export function useWorktreeSetup(input: {
   const target = started ? startedSetup : routeThreadRef;
   const runPreparing = activityRun?.status === "preparing";
   const preparationActions = useThreadStructureValue(threadDetailRef, workspacePreparationActions);
-  const retryableRunIdsKey = preparationActions.retryRunIds.join("\n");
   // Stop settles the run before checkout cleanup publishes the final setup snapshot.
   const snapshotQuery = useEnvironmentQuery(
     started ||
@@ -84,7 +83,7 @@ export function useWorktreeSetup(input: {
         (localPreparing ||
           runPreparing ||
           activeThread.worktreePath !== null ||
-          retryableRunIdsKey !== ""))
+          preparationActions.retryRunIds.length > 0))
       ? vcsEnvironment.worktreeSetup({
           environmentId: target.environmentId,
           input: { threadId: target.threadId },
@@ -128,17 +127,6 @@ export function useWorktreeSetup(input: {
     (worktreeSetup !== null
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : isPreparingWorktree);
-
-  const [retryableRunIds, setRetryableRunIds] = useState({
-    key: retryableRunIdsKey,
-    ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),
-  });
-  if (retryableRunIds.key !== retryableRunIdsKey) {
-    setRetryableRunIds({
-      key: retryableRunIdsKey,
-      ids: new Set(retryableRunIdsKey === "" ? [] : (retryableRunIdsKey.split("\n") as RunId[])),
-    });
-  }
 
   const begin = useStableCallback(
     (
@@ -209,7 +197,7 @@ export function useWorktreeSetup(input: {
     worktreeSetup,
     isPreparingWorktree,
     blocksSend,
-    retryableRunIds: retryableRunIds.ids,
+    retryableRunIds: new Set(preparationActions.retryRunIds),
     workLocallyRunId: supportsWorkLocally ? preparationActions.workLocallyRunId : null,
     begin,
     cancel,
