@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from "react";
 
-const SECTION = "[data-settings-section]";
+const SECTION = "[data-settings-section], [data-settings-group]";
 
 /** Arrow keys move focus between settings sections without opening them. */
 export function handleSettingsSectionKeyDown(event: KeyboardEvent<HTMLElement>) {

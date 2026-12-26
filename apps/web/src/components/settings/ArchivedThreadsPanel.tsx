@@ -4,7 +4,7 @@ import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
-import { SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArchiveIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
@@ -31,6 +31,7 @@ import { Skeleton } from "../ui/skeleton";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsSearchTarget, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { EmptyMedia } from "../ui/empty";
 import { SettingsEmpty } from "./SettingsEmpty";
 import { SettingsItem } from "./SettingsItem";
 import { SettingsNote } from "./SettingsNote";
@@ -413,12 +414,17 @@ export function ArchivedThreadsPanel() {
               </SettingsNote>
             </div>
           ) : (
-            <SettingsEmpty>
-              <T>
-                No archived threads. Archive one from its menu in the sidebar, and restore it here
-                at any time.
-              </T>
-            </SettingsEmpty>
+            <div className="flex flex-col items-center py-16 text-center">
+              <EmptyMedia variant="icon">
+                <ArchiveIcon aria-hidden />
+              </EmptyMedia>
+              <h2 className="text-sm font-semibold">
+                <T>No archived threads</T>
+              </h2>
+              <p className="mt-1 max-w-sm text-pretty text-sm text-muted-foreground">
+                <T>Archive a thread from its sidebar menu. You can restore it here at any time.</T>
+              </p>
+            </div>
           )}
         </SettingsSection>
       </SettingsPageContainer>

@@ -58,6 +58,7 @@ import {
   UnplugIcon,
   XIcon,
 } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 
@@ -94,7 +95,12 @@ import {
   useEnvironments,
 } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
+import { EMPTY_SERVER_PROVIDERS, primaryServerKeybindingsAtom } from "../../state/server";
+import {
+  effectiveShortcutsForCommand,
+  formatShortcutKeyParts,
+  shortcutContextForCommand,
+} from "../../keybindings";
 import {
   useEnvironmentSpeechInput,
   APPLE_SPEECH_LABEL,
@@ -107,6 +113,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Kbd, KbdGroup } from "../ui/kbd";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
 import {
@@ -142,6 +149,8 @@ import {
   useSettingsControlLock,
 } from "./settingsLayout";
 import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsStatusDot } from "./SettingsStatusDot";
+import { ChoiceTileButton } from "./ChoiceTile";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
@@ -205,6 +214,35 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
       {props.icon}
       {props.label}
     </SharedTooltipTrigger>
+  );
+}
+
+function ModelDownloadProgress(props: {
+  readonly name: string;
+  readonly percent: number;
+  readonly verifying: boolean;
+}) {
+  const gt = useGT();
+  const { name, percent } = props;
+  return (
+    <div className="mt-2">
+      <div
+        role="progressbar"
+        aria-label={gt`${{ name }} download progress`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
+      >
+        <div
+          className="h-full bg-primary transition-[width] duration-200 motion-reduce:transition-none forced-colors:bg-[Highlight]"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+        {props.verifying ? gt`Verifying download…` : gt`${{ percent }}% downloaded`}
+      </p>
+    </div>
   );
 }
 
@@ -298,26 +336,11 @@ function ModelCard(props: ModelCardProps) {
             ]}
           />
           {downloading ? (
-            <div className="mt-2">
-              <div
-                role="progressbar"
-                aria-label={gt`${{ name: model.name }} download progress`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={percent}
-                className="h-1 overflow-hidden rounded-full bg-muted forced-colors:border"
-              >
-                <div
-                  className="h-full bg-primary transition-[width] duration-200 forced-colors:bg-[Highlight]"
-                  style={{ width: `${percent}%` }}
-                />
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {model.state === "verifying"
-                  ? gt`Verifying download…`
-                  : gt`${{ percent }}% downloaded`}
-              </p>
-            </div>
+            <ModelDownloadProgress
+              name={model.name}
+              percent={percent}
+              verifying={model.state === "verifying"}
+            />
           ) : null}
         </div>
         <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
@@ -1013,7 +1036,7 @@ function SpeechEngineRows({
 function SpeechModelSummaryRow({
   prepared,
   language,
-  catalog: { status, models, run, controlsDisabled, requestedDownload },
+  catalog: { status, models, run, controlsDisabled, canCancel, requestedDownload },
   onChange,
 }: {
   prepared: PreparedConnection;
@@ -1061,35 +1084,43 @@ function SpeechModelSummaryRow({
   };
   // The offered model can already be on disk while the environment still points at a missing one.
   const needsSelection = model.state === "installed" && listed !== undefined && !listed.active;
-  const stateLabel =
-    model.state === "verifying"
-      ? gt`Verifying download…`
-      : model.state === "downloading"
-        ? gt`${{ percent: speechModelDownloadPercent(model.downloaded, model.size) }}% downloaded`
-        : model.state === "downloadable"
-          ? gt`Not downloaded`
-          : needsSelection
-            ? null
-            : gt`Ready`;
+  const downloading = model.state === "downloading" || model.state === "verifying";
+  const ready = model.state === "installed" && !needsSelection;
+  const stateLabel = model.state === "downloadable" ? gt`Not downloaded` : ready ? gt`Ready` : null;
   return (
     <SettingsRow
       title={title}
       description={
-        <span aria-live="polite">
+        <span>
           {model.name}, {formatSize(model.size)}
-          {stateLabel ? (
-            <>
-              {", "}
-              <span>{stateLabel}</span>
-            </>
-          ) : null}
         </span>
       }
+      status={
+        stateLabel ? (
+          <span role="status" className="flex items-center gap-1.5">
+            <SettingsStatusDot tone={ready ? "success" : "muted"} />
+            <span>{stateLabel}</span>
+          </span>
+        ) : undefined
+      }
       control={
-        model.state === "downloadable" ? (
+        downloading ? (
           <Button
             size="sm"
             variant="outline"
+            aria-label={gt`Cancel ${{ name: model.name }} download`}
+            disabled={!canCancel}
+            onClick={() =>
+              void run(gt`Could not cancel the download`, () =>
+                runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
+              )
+            }
+          >
+            <T>Cancel</T>
+          </Button>
+        ) : model.state === "downloadable" ? (
+          <Button
+            size="sm"
             disabled={controlsDisabled}
             onClick={() =>
               void run(
@@ -1121,7 +1152,15 @@ function SpeechModelSummaryRow({
           </Button>
         )
       }
-    />
+    >
+      {downloading ? (
+        <ModelDownloadProgress
+          name={model.name}
+          percent={speechModelDownloadPercent(model.downloaded, model.size)}
+          verifying={model.state === "verifying"}
+        />
+      ) : null}
+    </SettingsRow>
   );
 }
 
@@ -1427,6 +1466,25 @@ function TranscriptionTest(props: {
   );
 }
 
+/** The keys that start dictation, beside the setting for how they behave. */
+function DictationShortcutKeys() {
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const shortcut = effectiveShortcutsForCommand(keybindings, "composer.dictation", {
+    context: shortcutContextForCommand(keybindings, "composer.dictation"),
+  })[0];
+  if (!shortcut) return null;
+  const parts = formatShortcutKeyParts(shortcut);
+  return (
+    <KbdGroup spaced dir="ltr">
+      {parts.map((part, index) => (
+        <Kbd variant="keycap" key={index === parts.length - 1 ? "key" : part}>
+          {part}
+        </Kbd>
+      ))}
+    </KbdGroup>
+  );
+}
+
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
   const messages = useMessages();
@@ -1526,6 +1584,16 @@ export function VoiceSettingsPanel() {
         : destination.offerFirstRunSetup
           ? UNSET
           : OFF;
+  // Without a same-machine default, the first dictation has nowhere to go until someone picks.
+  const firstChoices =
+    destinationValue === UNSET && !destination.localDefaultEnvironmentId
+      ? environmentChoices.filter(
+          ({ environment }) =>
+            environment.serverConfig?.environment.capabilities.voiceTranscription === true,
+        )
+      : [];
+  const offerDevice =
+    destinationValue === UNSET && !destination.localDefaultEnvironmentId && appleSpeechAvailable;
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
@@ -1597,7 +1665,9 @@ export function VoiceSettingsPanel() {
               ? gt`${{ label: chosenEnvironment.label }} can’t transcribe audio locally. Choose another destination.`
               : destinationValue === UNSET && localDefaultEnvironment
                 ? gt`Your first dictation uses ${{ label: localDefaultEnvironment.label }}, so audio stays on this computer.`
-                : gt`Where your speech is turned into text.`
+                : (offerDevice || firstChoices.length > 0) && cloudChoices.length > 0
+                  ? gt`Start with one of these, or choose a cloud provider from the menu.`
+                  : gt`Where your speech is turned into text.`
           }
           control={
             <div className="flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto">
@@ -1752,7 +1822,37 @@ export function VoiceSettingsPanel() {
               )}
             </div>
           }
-        />
+        >
+          {offerDevice || firstChoices.length > 0 ? (
+            <div className="mt-3">
+              <DeviceEditorLock>
+                <div className="grid gap-2 @min-[32rem]/settings-row:grid-cols-2">
+                  {offerDevice ? (
+                    <ChoiceTileButton
+                      icon={<LaptopIcon aria-hidden />}
+                      title={appleSpeechLabel}
+                      detail={<T>On this Mac</T>}
+                      onClick={() => chooseAudioDestination({ kind: "device" })}
+                    />
+                  ) : null}
+                  {firstChoices.map(({ environment, value }) => (
+                    <ChoiceTileButton
+                      key={value}
+                      icon={<MonitorIcon aria-hidden />}
+                      title={environment.label}
+                      onClick={() =>
+                        chooseAudioDestination({
+                          kind: "environment",
+                          environmentId: environment.environmentId,
+                        })
+                      }
+                    />
+                  ))}
+                </div>
+              </DeviceEditorLock>
+            </div>
+          ) : null}
+        </SettingsRow>
         {pendingCloud && cloudEnvironment && (
           <CloudVoiceConfiguration
             key={JSON.stringify(pendingCloud)}
@@ -1852,6 +1952,7 @@ export function VoiceSettingsPanel() {
         <SettingsRow
           {...setting("dictation-shortcut-mode")}
           title={gt`Dictation shortcut`}
+          badge={<DictationShortcutKeys />}
           devicePreference
           description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
           control={
@@ -2045,8 +2146,6 @@ export function VoiceSettingsPanel() {
         ) : null}
       </SettingsSection>
 
-      <ReadAloudSettingsSection />
-
       {prepared && modelStatus ? (
         <SettingsSection
           {...setting("speech-models")}
@@ -2163,6 +2262,8 @@ export function VoiceSettingsPanel() {
         />
         {model ? <StreamingRow supported={model.supportsStreaming === true} /> : null}
       </SettingsSection>
+
+      <ReadAloudSettingsSection />
     </SettingsPageContainer>
   );
 }

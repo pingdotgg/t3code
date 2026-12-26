@@ -53,6 +53,7 @@ import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 import { useSettingsDetail } from "./SettingsDetail";
 import { rememberSettingsListRow, settingsListRowRef } from "./settingsListReturn";
 import { SettingsEmpty } from "./SettingsEmpty";
+import { SettingsInset } from "./SettingsInset";
 import { SettingsItem } from "./SettingsItem";
 import { SettingsNote } from "./SettingsNote";
 import { SETTINGS_NAV_LABELS } from "./settingsSearch";
@@ -597,8 +598,52 @@ function ProjectDetail({
             <SettingsRow
               title={gt`Grouping`}
               description={gt`Whether other checkouts of the same repository share one entry with this one.`}
+              status={
+                allMembers.length > 1 ? undefined : (
+                  <T>This checkout has its own sidebar entry now.</T>
+                )
+              }
               control={<CheckoutGroupingSelect member={firstMember} />}
-            />
+            >
+              {allMembers.length > 1 ? (
+                <SettingsInset className="mt-3">
+                  <p className="text-xs text-muted-foreground">
+                    <T>Sharing one sidebar entry now</T>
+                  </p>
+                  <ul className="space-y-3">
+                    {allMembers.map((member) => {
+                      const environment = environmentById.get(member.environmentId);
+                      return (
+                        <li
+                          key={member.physicalProjectKey}
+                          className="flex min-w-0 items-center gap-2.5"
+                        >
+                          <span className="shrink-0 text-muted-foreground [&>svg]:size-4">
+                            <EnvironmentMachineIcon
+                              aria-hidden
+                              kind={resolveEnvironmentMachineKind(
+                                environment?.serverConfig ?? null,
+                              )}
+                            />
+                          </span>
+                          <div className="min-w-0 text-sm">
+                            <bdi>
+                              {environment
+                                ? settingsScopeEnvironmentLabel(environment, environments)
+                                : (member.environmentLabel ?? gt`Environment`)}
+                            </bdi>
+                            <StartTruncatedPath
+                              path={member.workspaceRoot}
+                              className="block text-xs text-muted-foreground"
+                            />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </SettingsInset>
+              ) : null}
+            </SettingsRow>
           </SettingsSection>
         )}
       </SettingsPageContainer>

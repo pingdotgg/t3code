@@ -1,4 +1,5 @@
 import { backgroundActivityOverrideSettings } from "@t3tools/client-runtime/provider-advanced";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { SettingsIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -77,6 +78,14 @@ const BACKGROUND_ACTIVITY_BOOLEAN_OVERRIDES: ReadonlyArray<{
 ];
 
 const BACKGROUND_ACTIVITY_PROFILES = ["balanced", "performance", "battery-saver"] as const;
+
+function formatInterval(seconds: number, locale: string | undefined) {
+  const wholeMinutes = seconds >= 60 && seconds % 60 === 0;
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: wholeMinutes ? "minute" : "second",
+  }).format(wholeMinutes ? seconds / 60 : seconds);
+}
 
 type BackgroundInterval =
   | "automaticGitFetchInterval"
@@ -224,44 +233,6 @@ function BackgroundActivityAdvancedDialog({
                     />
                   }
                 />
-                <DialogRow
-                  title={<T>Power state</T>}
-                  description={<T>While you use T3 Code.</T>}
-                  control={
-                    <IntervalSecondsField
-                      labels={{
-                        decrease: gt`Decrease active host power interval`,
-                        input: gt`Active host power interval in seconds`,
-                        increase: gt`Increase active host power interval`,
-                      }}
-                      value={durationToSeconds(
-                        resolvedBackgroundActivity.hostPowerMonitorActiveInterval,
-                      )}
-                      min={5}
-                      step={5}
-                      onCommit={commitInterval("hostPowerMonitorActiveInterval")}
-                    />
-                  }
-                />
-                <DialogRow
-                  title={<T>Power state when idle</T>}
-                  description={<T>While nobody uses T3 Code.</T>}
-                  control={
-                    <IntervalSecondsField
-                      labels={{
-                        decrease: gt`Decrease idle host power interval`,
-                        input: gt`Idle host power interval in seconds`,
-                        increase: gt`Increase idle host power interval`,
-                      }}
-                      value={durationToSeconds(
-                        resolvedBackgroundActivity.hostPowerMonitorIdleInterval,
-                      )}
-                      min={5}
-                      step={30}
-                      onCommit={commitInterval("hostPowerMonitorIdleInterval")}
-                    />
-                  }
-                />
               </SettingsGroup>
             </section>
             <section className="flex flex-col gap-1">
@@ -290,6 +261,52 @@ function BackgroundActivityAdvancedDialog({
                     }
                   />
                 ))}
+              </SettingsGroup>
+            </section>
+            <section className="flex flex-col gap-1">
+              <h3 className="text-sm font-medium">
+                <T>Power checks</T>
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                <T>Seconds between checks for a change in power status.</T>
+              </p>
+              <SettingsGroup>
+                <DialogRow
+                  title={<T>While you use T3 Code</T>}
+                  control={
+                    <IntervalSecondsField
+                      labels={{
+                        decrease: gt`Decrease active host power interval`,
+                        input: gt`Active host power interval in seconds`,
+                        increase: gt`Increase active host power interval`,
+                      }}
+                      value={durationToSeconds(
+                        resolvedBackgroundActivity.hostPowerMonitorActiveInterval,
+                      )}
+                      min={5}
+                      step={5}
+                      onCommit={commitInterval("hostPowerMonitorActiveInterval")}
+                    />
+                  }
+                />
+                <DialogRow
+                  title={<T>While idle</T>}
+                  control={
+                    <IntervalSecondsField
+                      labels={{
+                        decrease: gt`Decrease idle host power interval`,
+                        input: gt`Idle host power interval in seconds`,
+                        increase: gt`Increase idle host power interval`,
+                      }}
+                      value={durationToSeconds(
+                        resolvedBackgroundActivity.hostPowerMonitorIdleInterval,
+                      )}
+                      min={5}
+                      step={30}
+                      onCommit={commitInterval("hostPowerMonitorIdleInterval")}
+                    />
+                  }
+                />
               </SettingsGroup>
             </section>
           </div>
@@ -335,6 +352,7 @@ export function BackgroundActivitySettingsRow() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const { scope, environment } = useSettingsScope();
@@ -351,6 +369,10 @@ export function BackgroundActivitySettingsRow() {
     backgroundActivityProfileOption === "advanced"
       ? gt`Your own intervals, starting from ${{ profile: m(BACKGROUND_ACTIVITY_PROFILE_LABELS[activeBackgroundActivityProfile]) }}.`
       : m(BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS[resolvedBackgroundActivity.profile]);
+  const gitSeconds = durationToSeconds(resolvedBackgroundActivity.automaticGitFetchInterval);
+  const providerSeconds = durationToSeconds(
+    resolvedBackgroundActivity.providerHealthRefreshInterval,
+  );
   const canResetBackgroundActivity = !Equal.equals(
     settings.backgroundActivity,
     DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
@@ -362,7 +384,23 @@ export function BackgroundActivitySettingsRow() {
       settingKeys={["backgroundActivity"]}
       id={searchableSetting("background-activity").id}
       title={searchableSetting("background-activity").title}
-      description={backgroundActivityDescription}
+      description={mixedBackgroundActivity ? undefined : backgroundActivityDescription}
+      status={
+        mixedBackgroundActivity ? null : (
+          <span className="flex flex-wrap gap-x-4 gap-y-0.5 tabular-nums">
+            <span>
+              {gitSeconds === 0
+                ? gt`Git: off`
+                : gt`Git: every ${{ interval: formatInterval(gitSeconds, locale) }}`}
+            </span>
+            <span>
+              {providerSeconds === 0
+                ? gt`Providers: off`
+                : gt`Providers: every ${{ interval: formatInterval(providerSeconds, locale) }}`}
+            </span>
+          </span>
+        )
+      }
       resetAction={
         canResetBackgroundActivity ? (
           <SettingResetButton

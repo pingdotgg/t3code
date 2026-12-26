@@ -42,6 +42,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { Button } from "../ui/button";
+import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "../ui/select";
 import { ScrollArea } from "../ui/scroll-area";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -123,7 +124,11 @@ export function StatBlock({
 }
 
 function StatsGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-4 sm:grid-cols-4">{children}</div>;
+  return (
+    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-4 sm:auto-cols-fr sm:grid-flow-col sm:grid-cols-none">
+      {children}
+    </div>
+  );
 }
 
 interface DiagnosticsNotice {
@@ -726,6 +731,65 @@ function DiagnosticsRefreshButton({
   );
 }
 
+type DiagnosticsView = "processes" | "history" | "traces" | "monitor";
+
+function DiagnosticsViewSelector({
+  view,
+  onSelect,
+}: {
+  view: DiagnosticsView;
+  onSelect: (view: DiagnosticsView) => void;
+}) {
+  const gt = useGT();
+  const views: ReadonlyArray<{ readonly value: DiagnosticsView; readonly label: string }> = [
+    { value: "processes", label: gt`Live Processes` },
+    { value: "history", label: gt`Resource History` },
+    { value: "traces", label: gt`Trace Diagnostics` },
+    { value: "monitor", label: gt`Resource monitor` },
+  ];
+  return (
+    <div>
+      <div className="@min-[44rem]/settings-page:hidden">
+        <Select
+          value={view}
+          onValueChange={(value) => {
+            const selected = views.find((option) => option.value === value);
+            if (selected) onSelect(selected.value);
+          }}
+        >
+          <SelectTrigger aria-label={gt`Diagnostics view`} size="sm">
+            <SelectValue>{views.find((option) => option.value === view)?.label}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="start">
+            {views.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
+      <div className="hidden overflow-x-auto @min-[44rem]/settings-page:block">
+        <ToggleGroup
+          aria-label={gt`Diagnostics view`}
+          variant="segmented"
+          value={[view]}
+          onValueChange={(next) => {
+            const selected = views.find((option) => option.value === next[0]);
+            if (selected) onSelect(selected.value);
+          }}
+        >
+          {views.map((option) => (
+            <Toggle key={option.value} value={option.value}>
+              {option.label}
+            </Toggle>
+          ))}
+        </ToggleGroup>
+      </div>
+    </div>
+  );
+}
+
 type TraceView = "latest" | "common" | "slowest" | "logs" | "names";
 
 function TraceDetails({
@@ -998,6 +1062,7 @@ function DiagnosticsSettingsBody() {
     reportFailure: false,
   });
   const openInEditor = useOpenInPreferredEditor(environmentId, availableEditors ?? []);
+  const [view, setView] = useState<DiagnosticsView>("processes");
   const [resourceWindowMs, setResourceWindowMs] = useState(15 * 60_000);
   const selectedResourceWindow =
     RESOURCE_HISTORY_WINDOWS.find((option) => option.windowMs === resourceWindowMs) ??
@@ -1196,27 +1261,8 @@ function DiagnosticsSettingsBody() {
 
   return (
     <SettingsPageContainer width="expanded">
-      <ResourceTelemetryDiagnostics environmentId={environmentId} />
-
-      <SettingsSection
-        title={gt`Live Processes`}
-        headerAction={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <DiagnosticsLastChecked checkedAt={processData?.readAt ?? null} />
-            <DiagnosticsRefreshButton
-              isPending={isProcessPending}
-              label={gt`Refresh process diagnostics`}
-              onClick={refreshProcesses}
-            />
-          </div>
-        }
-      >
+      <SettingsSection title={gt`Overview`} hideTitle>
         <StatsGrid>
-          <StatBlock
-            loading={isProcessInitialLoading}
-            label={gt`Child Processes`}
-            value={processData ? countFormat.format(processData.processCount) : null}
-          />
           <StatBlock
             loading={isProcessInitialLoading}
             label={gt`CPU`}
@@ -1231,176 +1277,205 @@ function DiagnosticsSettingsBody() {
           />
           <StatBlock
             loading={isProcessInitialLoading}
-            label={gt`Server PID`}
-            value={processData ? String(processData.serverPid) : null}
-          />
-        </StatsGrid>
-        <DiagnosticsNotices
-          notices={[
-            { id: "result", message: processDiagnosticsError?.message },
-            { id: "query", message: processError },
-          ]}
-        />
-        {processData || !processError ? (
-          <ProcessDiagnosticsTable
-            processes={processData?.processes ?? []}
-            canMaintainEnvironment={canMaintainEnvironment}
-            signalingPid={signalingPid}
-            onSignal={signalProcess}
-            loading={isProcessInitialLoading}
-            emptyLabel={
-              isProcessInitialLoading
-                ? gt`Loading live processes...`
-                : gt`No live descendant processes found.`
-            }
-          />
-        ) : null}
-      </SettingsSection>
-
-      <SettingsSection
-        title={gt`Resource History`}
-        headerAction={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <ResourceHistoryWindowSelector
-              selectedWindowMs={resourceWindowMs}
-              onSelect={setResourceWindowMs}
-            />
-            <DiagnosticsLastChecked checkedAt={resourceData?.readAt ?? null} />
-            <DiagnosticsRefreshButton
-              isPending={isResourcePending}
-              label={gt`Refresh resource history`}
-              onClick={refreshResources}
-            />
-          </div>
-        }
-      >
-        <StatsGrid>
-          <StatBlock
-            loading={isResourceInitialLoading}
-            label={gt`CPU Time`}
-            value={resourceData ? formatCpuTime(resourceData.totalCpuSecondsApprox, m) : null}
-            tooltip={gt`Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.`}
-          />
-          <StatBlock
-            loading={isResourceInitialLoading}
-            label={gt`Samples`}
-            value={resourceData ? countFormat.format(resourceData.retainedSampleCount) : null}
-            tooltip={gt`In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.`}
-          />
-          <StatBlock
-            loading={isResourceInitialLoading}
-            label={gt`Interval`}
-            value={
-              resourceData
-                ? resourceData.sampleIntervalMs === 0
-                  ? gt`On demand`
-                  : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
-                : null
-            }
-          />
-          <StatBlock
-            loading={isResourceInitialLoading}
-            label={gt`Processes`}
-            value={resourceData ? countFormat.format(resourceData.topProcesses.length) : null}
-          />
-        </StatsGrid>
-        <DiagnosticsNotices
-          notices={[
-            { id: "result", message: processResourceError?.message },
-            { id: "query", message: resourceError },
-          ]}
-        />
-        {isResourceInitialLoading ? (
-          <div className="py-4">
-            <Skeleton className="h-35" />
-          </div>
-        ) : null}
-        {resourceData && resourceData.buckets.length > 0 ? (
-          <ProcessResourceHistoryChart buckets={resourceData.buckets} />
-        ) : null}
-        {resourceData || !resourceError ? (
-          <ProcessResourceHistoryTable
-            processes={resourceData?.topProcesses ?? []}
-            loading={isResourceInitialLoading}
-            emptyLabel={
-              isResourceInitialLoading
-                ? gt`Collecting process resource samples...`
-                : gt`No process resource samples found for this window.`
-            }
-          />
-        ) : null}
-      </SettingsSection>
-
-      <SettingsSection
-        title={gt`Trace Diagnostics`}
-        headerAction={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <DiagnosticsLastChecked checkedAt={data?.readAt ?? null} />
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={
-                !canOpenHostEditor || !observability?.logsDirectoryPath || isOpeningLogsDirectory
-              }
-              onClick={openLogsDirectory}
-            >
-              <FolderOpenIcon />
-              <T>Open logs folder</T>
-            </Button>
-            <DiagnosticsRefreshButton
-              isPending={isPending}
-              label={gt`Refresh trace diagnostics`}
-              onClick={refresh}
-            />
-          </div>
-        }
-      >
-        <StatsGrid>
-          <StatBlock
-            loading={isInitialLoading}
-            label={gt`Spans`}
-            value={data ? countFormat.format(data.recordCount) : null}
+            label={gt`Child Processes`}
+            value={processData ? countFormat.format(processData.processCount) : null}
           />
           <StatBlock
             loading={isInitialLoading}
             label={gt`Failures`}
             value={data ? countFormat.format(data.failureCount) : null}
+            tooltip={gt`Failed operations in the server's trace files. Trace Diagnostics lists them.`}
             tone={data && data.failureCount > 0 ? "danger" : "default"}
-          />
-          <StatBlock
-            loading={isInitialLoading}
-            label={gt`Slow Spans`}
-            value={data ? countFormat.format(data.slowSpanCount) : null}
-            tooltip={
-              data
-                ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs) }} or longer.`
-                : gt`Spans at or above the configured slow-span threshold.`
-            }
-            tone={data && data.slowSpanCount > 0 ? "warning" : "default"}
-          />
-          <StatBlock
-            loading={isInitialLoading}
-            label={gt`Parse Errors`}
-            value={data ? countFormat.format(data.parseErrorCount) : null}
-            tone={data && data.parseErrorCount > 0 ? "warning" : "default"}
           />
         </StatsGrid>
         <DiagnosticsNotices
           notices={[
-            { id: "logs-folder", message: openLogsDirectoryError },
+            { id: "process-result", message: processDiagnosticsError?.message },
+            { id: "process-query", message: processError },
             {
-              id: "result",
+              id: "trace-result",
               tone: traceDiagnosticsPartialFailure ? "warning" : "danger",
               message:
                 traceDiagnosticsError && traceDiagnosticsPartialFailure
                   ? gt`Some trace files could not be read, so diagnostics may be incomplete. ${{ message: traceDiagnosticsError.message }}`
                   : traceDiagnosticsError?.message,
             },
-            { id: "query", message: error },
+            { id: "trace-query", message: error },
           ]}
         />
-        {data || !error ? <TraceDetails data={data} loading={isInitialLoading} /> : null}
       </SettingsSection>
+
+      <DiagnosticsViewSelector view={view} onSelect={setView} />
+
+      {view === "processes" ? (
+        <SettingsSection
+          title={gt`Live Processes`}
+          description={
+            processData
+              ? gt`What the server is running now. The server itself is PID ${{ pid: String(processData.serverPid) }}.`
+              : gt`What the server is running now.`
+          }
+          headerAction={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <DiagnosticsLastChecked checkedAt={processData?.readAt ?? null} />
+              <DiagnosticsRefreshButton
+                isPending={isProcessPending}
+                label={gt`Refresh process diagnostics`}
+                onClick={refreshProcesses}
+              />
+            </div>
+          }
+        >
+          {processData || !processError ? (
+            <ProcessDiagnosticsTable
+              processes={processData?.processes ?? []}
+              canMaintainEnvironment={canMaintainEnvironment}
+              signalingPid={signalingPid}
+              onSignal={signalProcess}
+              loading={isProcessInitialLoading}
+              emptyLabel={
+                isProcessInitialLoading
+                  ? gt`Loading live processes...`
+                  : gt`No live descendant processes found.`
+              }
+            />
+          ) : null}
+        </SettingsSection>
+      ) : null}
+
+      {view === "history" ? (
+        <SettingsSection
+          title={gt`Resource History`}
+          description={gt`CPU and memory over time, and the processes that used the most.`}
+          headerAction={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <ResourceHistoryWindowSelector
+                selectedWindowMs={resourceWindowMs}
+                onSelect={setResourceWindowMs}
+              />
+              <DiagnosticsLastChecked checkedAt={resourceData?.readAt ?? null} />
+              <DiagnosticsRefreshButton
+                isPending={isResourcePending}
+                label={gt`Refresh resource history`}
+                onClick={refreshResources}
+              />
+            </div>
+          }
+        >
+          <StatsGrid>
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`CPU Time`}
+              value={resourceData ? formatCpuTime(resourceData.totalCpuSecondsApprox, m) : null}
+              tooltip={gt`Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.`}
+            />
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`Samples`}
+              value={resourceData ? countFormat.format(resourceData.retainedSampleCount) : null}
+              tooltip={gt`In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.`}
+            />
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`Interval`}
+              value={
+                resourceData
+                  ? resourceData.sampleIntervalMs === 0
+                    ? gt`On demand`
+                    : formatDiagnosticsDuration(resourceData.sampleIntervalMs)
+                  : null
+              }
+            />
+            <StatBlock
+              loading={isResourceInitialLoading}
+              label={gt`Processes`}
+              value={resourceData ? countFormat.format(resourceData.topProcesses.length) : null}
+            />
+          </StatsGrid>
+          <DiagnosticsNotices
+            notices={[
+              { id: "result", message: processResourceError?.message },
+              { id: "query", message: resourceError },
+            ]}
+          />
+          {isResourceInitialLoading ? (
+            <div className="py-4">
+              <Skeleton className="h-35" />
+            </div>
+          ) : null}
+          {resourceData && resourceData.buckets.length > 0 ? (
+            <ProcessResourceHistoryChart buckets={resourceData.buckets} />
+          ) : null}
+          {resourceData || !resourceError ? (
+            <ProcessResourceHistoryTable
+              processes={resourceData?.topProcesses ?? []}
+              loading={isResourceInitialLoading}
+              emptyLabel={
+                isResourceInitialLoading
+                  ? gt`Collecting process resource samples...`
+                  : gt`No process resource samples found for this window.`
+              }
+            />
+          ) : null}
+        </SettingsSection>
+      ) : null}
+
+      {view === "traces" ? (
+        <SettingsSection
+          title={gt`Trace Diagnostics`}
+          description={gt`What the server recorded about its own work: failures, slow steps and warnings.`}
+          headerAction={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <DiagnosticsLastChecked checkedAt={data?.readAt ?? null} />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  !canOpenHostEditor || !observability?.logsDirectoryPath || isOpeningLogsDirectory
+                }
+                onClick={openLogsDirectory}
+              >
+                <FolderOpenIcon />
+                <T>Open logs folder</T>
+              </Button>
+              <DiagnosticsRefreshButton
+                isPending={isPending}
+                label={gt`Refresh trace diagnostics`}
+                onClick={refresh}
+              />
+            </div>
+          }
+        >
+          <StatsGrid>
+            <StatBlock
+              loading={isInitialLoading}
+              label={gt`Spans`}
+              value={data ? countFormat.format(data.recordCount) : null}
+            />
+            <StatBlock
+              loading={isInitialLoading}
+              label={gt`Slow Spans`}
+              value={data ? countFormat.format(data.slowSpanCount) : null}
+              tooltip={
+                data
+                  ? gt`Spans with a duration of ${{ duration: formatDiagnosticsDuration(data.slowSpanThresholdMs) }} or longer.`
+                  : gt`Spans at or above the configured slow-span threshold.`
+              }
+              tone={data && data.slowSpanCount > 0 ? "warning" : "default"}
+            />
+            <StatBlock
+              loading={isInitialLoading}
+              label={gt`Parse Errors`}
+              value={data ? countFormat.format(data.parseErrorCount) : null}
+              tone={data && data.parseErrorCount > 0 ? "warning" : "default"}
+            />
+          </StatsGrid>
+          <DiagnosticsNotices notices={[{ id: "logs-folder", message: openLogsDirectoryError }]} />
+          {data || !error ? <TraceDetails data={data} loading={isInitialLoading} /> : null}
+        </SettingsSection>
+      ) : null}
+
+      {view === "monitor" ? <ResourceTelemetryDiagnostics environmentId={environmentId} /> : null}
     </SettingsPageContainer>
   );
 }

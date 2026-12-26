@@ -149,23 +149,35 @@ export function ProjectActionsSettings() {
               <T>Import from t3.json</T>
             </MenuGroupLabel>
           </MenuGroup>
-          {importableScripts.map((fileScript) => (
-            <MenuItem
-              key={`${fileScript.name} ${fileScript.command}`}
-              onClick={() => void importFileScript(fileScript)}
-            >
-              <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <div
-                  dir={textDirection(fileScript.name)}
-                  className="w-fit max-w-full truncate font-medium"
-                >
-                  {fileScript.name}
+          {importableScripts.map((fileScript) => {
+            const runs = [
+              ...(fileScript.runOnWorktreeCreate ? [gt`Runs in new worktrees`] : []),
+              ...(fileScript.runOnSettle ? [gt`Runs on settle`] : []),
+              ...(fileScript.previewUrl ? [gt`Opens a preview`] : []),
+            ];
+            return (
+              <MenuItem
+                key={`${fileScript.name} ${fileScript.command}`}
+                onClick={() => void importFileScript(fileScript)}
+              >
+                <ScriptIcon icon={fileScript.icon ?? "play"} className="size-4 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div
+                    dir={textDirection(fileScript.name)}
+                    className="w-fit max-w-full truncate font-medium"
+                  >
+                    {fileScript.name}
+                  </div>
+                  <div className="truncate font-mono text-muted-foreground">
+                    {fileScript.command}
+                  </div>
+                  {runs.length > 0 ? (
+                    <div className="text-xs text-muted-foreground">{runs.join(", ")}</div>
+                  ) : null}
                 </div>
-                <div className="truncate font-mono text-muted-foreground">{fileScript.command}</div>
-              </div>
-            </MenuItem>
-          ))}
+              </MenuItem>
+            );
+          })}
         </MenuPopup>
       </Menu>
     ) : null;

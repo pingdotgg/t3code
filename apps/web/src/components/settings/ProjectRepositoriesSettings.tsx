@@ -12,7 +12,13 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
-import { CornerLeftUpIcon, FolderGitIcon, FolderIcon, PlusIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  CornerLeftUpIcon,
+  FolderGitIcon,
+  FolderIcon,
+  PlusIcon,
+} from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useId, useState } from "react";
 
@@ -28,6 +34,7 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { textDirection } from "../../textDirection";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
 import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
+import { StartTruncatedPath } from "../StartTruncatedPath";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -338,6 +345,7 @@ function AddTrackedFolderDialog(props: {
               <Input
                 id={inputId}
                 font="mono"
+                dir="ltr"
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="/path/to/repository"
@@ -347,7 +355,7 @@ function AddTrackedFolderDialog(props: {
             </div>
           </DialogHeader>
           <DialogPanel>
-            <div className="-mx-2 flex h-72 flex-col overflow-y-auto">
+            <div className="-mx-2 mb-3 flex max-h-60 flex-col overflow-y-auto">
               {parentPath !== null ? (
                 <button type="button" className={rowClassName} onClick={() => setQuery(parentPath)}>
                   <CornerLeftUpIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -367,6 +375,10 @@ function AddTrackedFolderDialog(props: {
                   <span className="min-w-0 truncate" dir={textDirection(entry.name)}>
                     {entry.name}
                   </span>
+                  <ChevronRightIcon
+                    aria-hidden
+                    className="ms-auto size-3.5 shrink-0 text-muted-foreground/60 rtl:rotate-180"
+                  />
                 </button>
               ))}
               {browseQuery.error ? (
@@ -389,6 +401,29 @@ function AddTrackedFolderDialog(props: {
                 </p>
               ) : null}
             </div>
+            <SettingsInset className="space-y-1">
+              <p className="text-xs text-muted-foreground">
+                <T>Folder to add</T>
+              </p>
+              <div className="flex min-h-10 min-w-0 items-center gap-2.5">
+                <FolderIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                {folder ? (
+                  <div className="min-w-0">
+                    <p dir={textDirection(folder.name)} className="truncate text-sm font-medium">
+                      {folder.name}
+                    </p>
+                    <StartTruncatedPath
+                      path={folder.path}
+                      className="block font-mono text-xs text-muted-foreground"
+                    />
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    <T>Open a folder above or enter its full path.</T>
+                  </p>
+                )}
+              </div>
+            </SettingsInset>
           </DialogPanel>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={props.onClose}>

@@ -130,13 +130,18 @@ function ScopeEffect({
 }) {
   const pathname = useRenderedSettingsPathname();
   const projectScoped = kind === "project" || kind === "checkout";
-  // Keybindings have no project values.
+  if (
+    pathname === "/settings/archived" ||
+    pathname === "/settings/scheduled-tasks" ||
+    pathname === "/settings/diagnostics"
+  )
+    return null;
   if (projectScoped && pathname === "/settings/keybindings") return null;
   if (!projectScoped && (kind !== "environment" || singleEnvironment)) return null;
   return (
     <span className="min-w-0 ps-1 text-xs text-muted-foreground">
       {projectScoped ? (
-        <T>Project values replace environment values.</T>
+        <T>Unchanged settings follow the environment.</T>
       ) : (
         <T>Other environments keep their own values.</T>
       )}

@@ -14,10 +14,15 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { CleanupSection, WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsMixed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 
 function StartFromRemoteRow() {
   const gt = useGT();
+  const mixed = useScopedSettingsMixed(["newWorktreesStartFromOrigin"]);
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -26,7 +31,11 @@ function StartFromRemoteRow() {
       serverScoped
       settingKeys={["newWorktreesStartFromOrigin"]}
       {...searchableSetting("start-from-origin")}
-      description={gt`Starts from the latest commit on the remote, or from your local branch when the remote has none.`}
+      description={
+        mixed || settings.newWorktreesStartFromOrigin
+          ? gt`Starts from the latest commit on the remote, or from your local branch when the remote has none.`
+          : gt`Starts from your local branch as it is, without newer commits from the remote.`
+      }
       resetAction={
         settings.newWorktreesStartFromOrigin !==
         DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin ? (

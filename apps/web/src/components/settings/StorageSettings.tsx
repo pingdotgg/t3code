@@ -6,6 +6,7 @@ import type {
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -19,7 +20,9 @@ import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useDebouncedValue } from "../../state/queries";
 import { AnimatedHeight } from "../AnimatedHeight";
+import { UsageMeter } from "../chat/UsageMeter";
 import { Button } from "../ui/button";
+import { Skeleton } from "../ui/skeleton";
 import { toastManager } from "../ui/toast";
 import { getMessages, mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -316,6 +319,8 @@ function RetentionControl({
   );
 }
 
+const CLEANUP_OUTCOME_ORDER = { failed: 0, removed: 1, kept: 2 } as const;
+
 const KEEP_WHEN_LABELS = {
   "any-local-files": msg("Any local files"),
   "uncommitted-changes": msg("Uncommitted changes"),
@@ -345,9 +350,12 @@ function CleanupResults({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const entries = [...report.entries].sort(
+    (left, right) => CLEANUP_OUTCOME_ORDER[left.outcome] - CLEANUP_OUTCOME_ORDER[right.outcome],
+  );
   return (
     <>
-      {report.entries.map((entry, index) => {
+      {entries.map((entry, index) => {
         const name =
           entry.kind === "worktree"
             ? ((entry.threadId === null
@@ -456,32 +464,71 @@ const storageCleanupPermissionsAtom = environmentAtomList(
   serverEnvironment.runStorageCleanup.permissionAtom,
 );
 
+const databaseStorageAtom = environmentAtomList("web-database-storage", (environmentId) =>
+  serverEnvironment.databaseStorage({ environmentId, input: {} }),
+);
+
+type ConnectedEnvironments = ReturnType<typeof useSettingsScope>["connectedEnvironments"];
+
+const supportsCleanupRun = (environment: ConnectedEnvironments[number]) =>
+  environment.serverConfig?.environment.capabilities.storageCleanupRun === true;
+
+/** Each machine's last cleanup, and the sentence that sums it up. */
+function useLastCleanups(environments: ConnectedEnvironments) {
+  const { connectedEnvironments } = useSettingsScope();
+  const messages = useMessages();
+  const gt = useGT();
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  const reports = useAtomValue(
+    storageCleanupReportsAtom(
+      environmentIdsKey(environments.map(({ environmentId }) => environmentId)),
+    ),
+  );
+  return environments.map((environment, index) => {
+    const query = reports[index]!;
+    const report = query._tag === "Success" ? query.value : null;
+    return {
+      environment,
+      report,
+      label: settingsScopeEnvironmentLabel(environment, connectedEnvironments),
+      counts: report
+        ? report.counts.failed > 0
+          ? gt`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept, ${{ failed: report.counts.failed }} failed`
+          : gt`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept`
+        : "",
+      description: report
+        ? report.counts.failed > 0
+          ? gt`${plural(
+              { count: report.counts.failed },
+              {
+                one: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} item couldn't be removed.`,
+                other: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} items couldn't be removed.`,
+              },
+            )}`
+          : gt`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered.`
+        : query._tag === "Failure"
+          ? gt`Could not load the last run.`
+          : query.waiting
+            ? gt`Loading last run…`
+            : gt`Cleanup hasn't run yet.`,
+    };
+  });
+}
+
 /** Runs every rule now, and lists what the last run did. */
 export function CleanupSection() {
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
-  const nowMinute = useNowMinute();
-  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const { scope, connectedEnvironments } = useSettingsScope();
   const [pending, setPending] = useState(false);
   const run = useAtomCommand(serverEnvironment.runStorageCleanup);
-  const supported = connectedEnvironments.filter(
-    (environment) => environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
-  );
+  const supported = connectedEnvironments.filter(supportsCleanupRun);
+  const summaries = useLastCleanups(supported);
   const supportedIds = supported.map(({ environmentId }) => environmentId);
-  const reports = useAtomValue(storageCleanupReportsAtom(environmentIdsKey(supportedIds)));
   const permissions = useAtomValue(storageCleanupPermissionsAtom(environmentIdsKey(supportedIds)));
-  const state = supportedIds.map((environmentId, index) => {
-    const query = reports[index]!;
-    return {
-      environmentId,
-      allowed: permissions[index]!,
-      report: query._tag === "Success" ? query.value : null,
-      loading: query.waiting,
-      failed: query._tag === "Failure",
-    };
-  });
+  const runnable = supported.filter((_, index) => permissions[index]);
   const hasRules = supported.some((environment) => {
     const settings = environment.serverConfig?.settings;
     if (!settings) return false;
@@ -502,61 +549,28 @@ export function CleanupSection() {
     );
   });
   if (supported.length === 0 || scope.kind === "project" || scope.kind === "checkout") return null;
-  const summaries = supported.map((environment) => {
-    const query = state.find((entry) => entry.environmentId === environment.environmentId);
-    const report = query?.report ?? null;
-    return {
-      environment,
-      report,
-      label: settingsScopeEnvironmentLabel(environment, connectedEnvironments),
-      counts: report
-        ? report.counts.failed > 0
-          ? gt`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept, ${{ failed: report.counts.failed }} failed`
-          : gt`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept`
-        : "",
-      description: report
-        ? report.counts.failed > 0
-          ? gt`${plural(
-              { count: report.counts.failed },
-              {
-                one: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} item couldn't be removed.`,
-                other: part`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered. ${{ count: report.counts.failed }} items couldn't be removed.`,
-              },
-            )}`
-          : gt`Last run ${{ when: formatRelativeTimeLabel(report.finishedAt, messages, nowMs) }}. ${{ bytes: formatBytes(report.bytesFreed) }} recovered.`
-        : query?.failed
-          ? gt`Could not load the last run.`
-          : query?.loading
-            ? gt`Loading last run…`
-            : gt`Cleanup hasn't run yet.`,
-    };
-  });
   const deleteNow = async () => {
     if (pending) return;
     setPending(true);
     await Promise.all(
-      supported
-        .filter((environment) =>
-          state.some((entry) => entry.environmentId === environment.environmentId && entry.allowed),
-        )
-        .map(async (environment) => {
-          const result = await run({ environmentId: environment.environmentId, input: {} });
-          if (result._tag === "Success") {
-            const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
-            if (failures.length > 0)
-              toastManager.add({
-                type: "error",
-                title: gt`Cleanup failed on ${{ label: environment.label }}`,
-                description: failures[0]!.reason,
-              });
-          } else if (!isAtomCommandInterrupted(result)) {
+      runnable.map(async (environment) => {
+        const result = await run({ environmentId: environment.environmentId, input: {} });
+        if (result._tag === "Success") {
+          const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
+          if (failures.length > 0)
             toastManager.add({
               type: "error",
-              title: gt`Could not run cleanup on ${{ label: environment.label }}`,
-              description: atomCommandFailureMessage(result, await getMessages()),
+              title: gt`Cleanup failed on ${{ label: environment.label }}`,
+              description: failures[0]!.reason,
             });
-          }
-        }),
+        } else if (!isAtomCommandInterrupted(result)) {
+          toastManager.add({
+            type: "error",
+            title: gt`Could not run cleanup on ${{ label: environment.label }}`,
+            description: atomCommandFailureMessage(result, await getMessages()),
+          });
+        }
+      }),
     ).finally(() => setPending(false));
   };
   return (
@@ -585,7 +599,7 @@ export function CleanupSection() {
             <Button
               variant="outline"
               size="sm"
-              disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
+              disabled={pending || !hasRules || runnable.length === 0}
               onClick={() => void deleteNow()}
             >
               {pending ? gt`Deleting…` : gt`Delete now`}
@@ -767,6 +781,53 @@ export function WorktreeCleanupSection() {
         )}
         {(!isProjectScope || (!mixedModes && mode === "custom")) && (
           <>
+            {connectedEnvironments.every(supportsCleanupRun) && (
+              <SettingsRow
+                {...setting("storage-worktree-keep-when")}
+                status={ruleStatus("worktreeKeepWhen")}
+                managedPaths={lockablePath("worktreeKeepWhen")}
+                description={
+                  settings.worktreeKeepWhen === "any-local-files"
+                    ? gt`Includes ignored files, except node_modules. Kept worktrees lose only node_modules.`
+                    : settings.worktreeKeepWhen === "tracked-changes"
+                      ? gt`Deletes untracked and ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
+                      : gt`Keeps edits and untracked files. Deletes ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
+                }
+                serverScoped={!isProjectScope}
+                control={
+                  <Select
+                    value={ruleStatus("worktreeKeepWhen") ? null : settings.worktreeKeepWhen}
+                    onValueChange={(next) => {
+                      if (
+                        next === "any-local-files" ||
+                        next === "uncommitted-changes" ||
+                        next === "tracked-changes"
+                      )
+                        updateWorktree({ worktreeKeepWhen: next });
+                    }}
+                  >
+                    <SelectTrigger size="sm" aria-label={gt`Keep worktrees with local changes`}>
+                      <SelectValue>
+                        {ruleStatus("worktreeKeepWhen")
+                          ? gt`Mixed`
+                          : messages(KEEP_WHEN_LABELS[settings.worktreeKeepWhen])}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      <SelectItem value="any-local-files">
+                        <T>Any local files</T>
+                      </SelectItem>
+                      <SelectItem value="uncommitted-changes">
+                        <T>Uncommitted changes</T>
+                      </SelectItem>
+                      <SelectItem value="tracked-changes">
+                        <T>Edited tracked files</T>
+                      </SelectItem>
+                    </SelectPopup>
+                  </Select>
+                }
+              />
+            )}
             <SettingsRow
               title={gt`Delete worktrees with deleted threads`}
               status={ruleStatus("worktreeOnDelete")}
@@ -856,56 +917,6 @@ export function WorktreeCleanupSection() {
                 />
               }
             />
-            {connectedEnvironments.every(
-              (environment) =>
-                environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
-            ) && (
-              <SettingsRow
-                {...setting("storage-worktree-keep-when")}
-                status={ruleStatus("worktreeKeepWhen")}
-                managedPaths={lockablePath("worktreeKeepWhen")}
-                description={
-                  settings.worktreeKeepWhen === "any-local-files"
-                    ? gt`Includes ignored files, except node_modules. Kept worktrees lose only node_modules.`
-                    : settings.worktreeKeepWhen === "tracked-changes"
-                      ? gt`Deletes untracked and ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
-                      : gt`Keeps edits and untracked files. Deletes ignored files, including .env. Kept worktrees lose only installed packages and build caches.`
-                }
-                serverScoped={!isProjectScope}
-                control={
-                  <Select
-                    value={ruleStatus("worktreeKeepWhen") ? null : settings.worktreeKeepWhen}
-                    onValueChange={(next) => {
-                      if (
-                        next === "any-local-files" ||
-                        next === "uncommitted-changes" ||
-                        next === "tracked-changes"
-                      )
-                        updateWorktree({ worktreeKeepWhen: next });
-                    }}
-                  >
-                    <SelectTrigger size="sm" aria-label={gt`Keep worktrees with local changes`}>
-                      <SelectValue>
-                        {ruleStatus("worktreeKeepWhen")
-                          ? gt`Mixed`
-                          : messages(KEEP_WHEN_LABELS[settings.worktreeKeepWhen])}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      <SelectItem value="any-local-files">
-                        <T>Any local files</T>
-                      </SelectItem>
-                      <SelectItem value="uncommitted-changes">
-                        <T>Uncommitted changes</T>
-                      </SelectItem>
-                      <SelectItem value="tracked-changes">
-                        <T>Edited tracked files</T>
-                      </SelectItem>
-                    </SelectPopup>
-                  </Select>
-                }
-              />
-            )}
           </>
         )}
       </>
@@ -915,20 +926,9 @@ export function WorktreeCleanupSection() {
 
 function DeleteOldToolCallsRow() {
   const searchableSetting = useSearchableSetting();
-  const { scope, connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
-  if (
-    scope.kind === "project" ||
-    scope.kind === "checkout" ||
-    connectedEnvironments.length === 0 ||
-    connectedEnvironments.some(
-      (environment) =>
-        environment.serverConfig?.environment.capabilities.deleteOldToolCalls !== true,
-    )
-  )
-    return null;
   return (
     <SettingsRow
       serverScoped
@@ -948,7 +948,129 @@ function DeleteOldToolCallsRow() {
   );
 }
 
-/** How long logs, captures and old tool calls stay. */
+function StorageLegend({
+  label,
+  bytes,
+  muted = false,
+}: {
+  label: string;
+  bytes: number;
+  muted?: boolean;
+}) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span
+        aria-hidden
+        className={`size-2 rounded-xs ${muted ? "bg-foreground/15" : "bg-foreground/60"}`}
+      />
+      {label}
+      <span className="tabular-nums text-foreground">{formatBytes(bytes)}</span>
+    </span>
+  );
+}
+
+/** How big each machine's database is, and how much of the file is already free inside. */
+function DatabaseUsageRows({ environments }: { environments: ConnectedEnvironments }) {
+  const gt = useGT();
+  const results = useAtomValue(
+    databaseStorageAtom(environmentIdsKey(environments.map(({ environmentId }) => environmentId))),
+  );
+  return environments.map((environment, index) => {
+    const result = results[index]!;
+    const status = result._tag === "Success" ? result.value : null;
+    const loading = result._tag === "Initial";
+    const usedBytes = status ? Math.max(0, status.databaseBytes - status.reclaimableBytes) : 0;
+    return (
+      <SettingsRow
+        key={environment.environmentId}
+        title={
+          environments.length > 1
+            ? settingsScopeEnvironmentLabel(environment, environments)
+            : gt`Size on disk`
+        }
+        description={
+          result._tag === "Failure"
+            ? gt`Could not load the database size.`
+            : status || loading
+              ? undefined
+              : gt`This machine doesn't report its database size.`
+        }
+        control={
+          status ? (
+            <span className="text-base font-semibold tabular-nums text-foreground">
+              {formatBytes(status.databaseBytes)}
+            </span>
+          ) : loading ? (
+            <Skeleton className="h-5 w-16" />
+          ) : undefined
+        }
+      >
+        {status || loading ? (
+          <div className="space-y-2 pt-3 text-xs text-muted-foreground">
+            {status ? (
+              <div aria-hidden dir="ltr" className="usage-track relative text-foreground">
+                <UsageMeter
+                  fill={status.databaseBytes > 0 ? (usedBytes / status.databaseBytes) * 100 : 0}
+                  track
+                />
+              </div>
+            ) : (
+              <Skeleton className="h-2 w-full" />
+            )}
+            <div className="flex min-h-4 flex-wrap items-center gap-x-4 gap-y-1">
+              {status ? (
+                <>
+                  <StorageLegend label={gt`In use`} bytes={usedBytes} />
+                  <StorageLegend
+                    label={gt`Free inside the file`}
+                    bytes={status.reclaimableBytes}
+                    muted
+                  />
+                </>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </SettingsRow>
+    );
+  });
+}
+
+/** What cleanup last did, with the way to its results and to running it again. */
+function LastCleanupRow({ environments }: { environments: ConnectedEnvironments }) {
+  const gt = useGT();
+  const { scope, environment } = useSettingsScope();
+  const summaries = useLastCleanups(environments);
+  return (
+    <SettingsRow
+      title={gt`Last cleanup`}
+      description={summaries.map(({ environment: machine, label, description }) => (
+        <span key={machine.environmentId} className="block">
+          {summaries.length > 1 ? gt`${{ label }}: ${{ description }}` : description}
+        </span>
+      ))}
+      control={
+        <Button
+          render={
+            <Link
+              to="/settings/worktrees"
+              hash="storage-delete-now"
+              search={{
+                machine: scope.environmentIds.length === 1 ? environment?.environmentId : undefined,
+              }}
+            />
+          }
+          size="sm"
+          variant="outline"
+        >
+          <T>Open cleanup</T>
+        </Button>
+      }
+    />
+  );
+}
+
+/** Files that expire, then the database: its size, what trims it, and what it can give back. */
 export function StorageCleanupSections() {
   const gt = useGT();
   const { scope, connectedEnvironments, targets } = useSettingsScope();
@@ -981,29 +1103,46 @@ export function StorageCleanupSections() {
   if (scope.kind === "project" || scope.kind === "checkout") return null;
   const update = (patch: Partial<StorageCleanupSettings>, options: SaveOptions) =>
     updateSettings({ storageCleanup: patch }, options);
-  const databaseStorageNotice = (
-    <DatabaseStorageNotice
-      environments={connectedEnvironments.filter(
-        (environment) =>
-          environment.serverConfig?.environment.capabilities.databaseStorage === true,
-      )}
-    />
+  const databases = connectedEnvironments.filter(
+    (environment) => environment.serverConfig?.environment.capabilities.databaseStorage === true,
+  );
+  const cleanupMachines = connectedEnvironments.filter(supportsCleanupRun);
+  const canDeleteToolCalls =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.deleteOldToolCalls === true,
+    );
+  // Machines report reclaimable space after the page renders, so that notice goes last to push nothing down.
+  const databaseSections = (
+    <>
+      {databases.length > 0 || canDeleteToolCalls ? (
+        <SettingsSection
+          id="storage-database-usage"
+          title={gt`Database`}
+          description={gt`Every thread, with its messages, tool calls and reasoning.`}
+        >
+          {databases.length > 0 ? <DatabaseUsageRows environments={databases} /> : null}
+          {canDeleteToolCalls ? <DeleteOldToolCallsRow /> : null}
+        </SettingsSection>
+      ) : null}
+      <DatabaseStorageNotice environments={databases} />
+    </>
   );
   if (!supportsStorageCleanup(connectedEnvironments)) {
     return (
       <>
-        <SettingsSection id="storage-artifacts" title={gt`Storage`} variant="plain">
+        <SettingsSection id="storage-artifacts" title={gt`Artifacts and logs`} variant="plain">
           <StorageCleanupScopeNotice />
         </SettingsSection>
-        {databaseStorageNotice}
+        {databaseSections}
       </>
     );
   }
 
-  // Machines report their databases after the page renders, so the notice goes last to push nothing down.
   return (
     <>
-      <SettingsSection id="storage-artifacts" title={gt`Storage`}>
+      <SettingsSection id="storage-artifacts" title={gt`Artifacts and logs`}>
         <AnimatedHeight>
           <SettingsRow
             title={gt`Delete old browser artifacts`}
@@ -1038,9 +1177,9 @@ export function StorageCleanupSections() {
             }
           />
         </AnimatedHeight>
-        <DeleteOldToolCallsRow />
+        {cleanupMachines.length > 0 ? <LastCleanupRow environments={cleanupMachines} /> : null}
       </SettingsSection>
-      {databaseStorageNotice}
+      {databaseSections}
     </>
   );
 }

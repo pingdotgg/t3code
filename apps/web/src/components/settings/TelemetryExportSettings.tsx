@@ -199,7 +199,7 @@ function TelemetryExportForm() {
 
   return (
     <form
-      className="grid gap-4 py-4"
+      className="divide-y divide-border/50"
       onSubmit={async (event) => {
         event.preventDefault();
         if (!environment || saving) return;
@@ -222,18 +222,20 @@ function TelemetryExportForm() {
         }
       }}
     >
-      <p className="text-xs text-muted-foreground">
+      <p className="max-w-2xl py-3 text-pretty text-xs text-muted-foreground">
         <T>
           Send traces, metrics, and logs to your own OTLP HTTP receiver. Changes apply after the
           server restarts. Environment variables win over these.
         </T>
       </p>
       {!canEdit && (
-        <SettingsNote>
-          {environment
-            ? gt`This connection lacks permission to change settings on ${{ environment: environment.label }}.`
-            : gt`This connection lacks permission to change settings on the selected environment.`}
-        </SettingsNote>
+        <div className="py-3">
+          <SettingsNote>
+            {environment
+              ? gt`This connection lacks permission to change settings on ${{ environment: environment.label }}.`
+              : gt`This connection lacks permission to change settings on the selected environment.`}
+          </SettingsNote>
+        </div>
       )}
       {SIGNALS.map((descriptor) => {
         const { key, label, signal } = descriptor;
@@ -247,15 +249,20 @@ function TelemetryExportForm() {
             }
           : check;
         return (
-          <div key={key} className="grid gap-1.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5">
-                {status && <ConnectionStatusDot dotClassName={status.dot} />}
-                <Label htmlFor={key}>{messages(label)}</Label>
-              </div>
-              {status && <span className="text-xs text-muted-foreground">{status.label}</span>}
+          <div
+            key={key}
+            className="grid gap-x-8 gap-y-2 py-3.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-center"
+          >
+            <div className="min-w-0 space-y-1">
+              <Label htmlFor={key}>{messages(label)}</Label>
+              {status && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <ConnectionStatusDot dotClassName={status.dot} />
+                  {status.label}
+                </p>
+              )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex min-w-0 gap-2">
               <Input
                 id={key}
                 size="sm"
@@ -291,7 +298,7 @@ function TelemetryExportForm() {
               )}
             </div>
             {(saved[key] !== (running?.[key] ?? "") || override?.variable) && (
-              <p className="break-all text-xs text-muted-foreground">
+              <p className="break-all text-xs text-muted-foreground sm:col-start-2">
                 {override?.variable ? (
                   running?.[key] ? (
                     <T>
@@ -318,7 +325,7 @@ function TelemetryExportForm() {
           </div>
         );
       })}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 py-3">
         <p role="status" className="text-xs text-muted-foreground">
           {message}
         </p>

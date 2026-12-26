@@ -10,7 +10,7 @@ import {
   type ClientSettingsPatch,
   type SnapShotShortcut,
 } from "@t3tools/contracts/settings";
-import { PlayIcon } from "lucide-react";
+import { ScanLineIcon, PlayIcon } from "lucide-react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useContext, useRef, useState } from "react";
@@ -48,7 +48,9 @@ import {
 } from "./SnapShotSettings.logic";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { SettingsEmpty } from "./SettingsEmpty";
+import { EmptyMedia } from "../ui/empty";
+import { SettingsStatusDot } from "./SettingsStatusDot";
+import { SnapShotShortcutKeys } from "../desktop/SnapShotShortcutKeys";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { SelectButton } from "../ui/select";
@@ -159,6 +161,16 @@ export function SnapShotSettings() {
       : soundSelection === "soft-pop"
         ? gt`Whoosh (Default)`
         : gt({ context: "name of a camera-shutter sound" })`Click`;
+
+  const statusTone =
+    refreshError || state?.message
+      ? "warning"
+      : settings.snapShotEnabled &&
+          !setupBusy &&
+          (state?.shortcutVerified ||
+            snapShotSetupComplete(state, settings.snapShotIncludeAccessibility))
+        ? "success"
+        : "muted";
 
   const setup = async (action: DesktopSnapShotSetupAction) => {
     if (!bridge || setupBusy) return;
@@ -369,25 +381,37 @@ export function SnapShotSettings() {
     >
       <SettingsSection id="snap-shot" title={gt`SnapShots`} hideTitle>
         {unavailableMessage ? (
-          <SettingsEmpty>
-            <T>
-              SnapShots capture the window you're using and attach it to your draft.{" "}
-              <Var>{unavailableMessage}</Var>
-            </T>
-          </SettingsEmpty>
+          <div className="flex flex-col items-center py-16 text-center">
+            <EmptyMedia variant="icon">
+              <ScanLineIcon aria-hidden />
+            </EmptyMedia>
+            <p className="max-w-sm text-pretty text-sm text-muted-foreground">
+              <T>
+                SnapShots capture the window you're using and attach it to your draft.{" "}
+                <Var>{unavailableMessage}</Var>
+              </T>
+            </p>
+          </div>
         ) : (
           <>
             <SettingsRow
               {...setting("snap-shot-enabled")}
               description={snapShotDescription(state, messages)}
               status={
-                bridge
-                  ? setupBusy && !wizard
-                    ? gt`Updating capture settings…`
-                    : refreshError
-                      ? `${refreshError.title}. ${refreshError.message}`
-                      : snapShotStatus(state, settings.snapShotEnabled, messages)
-                  : undefined
+                bridge ? (
+                  <span role="status" className="flex items-baseline gap-1.5">
+                    <span className="flex -translate-y-px">
+                      <SettingsStatusDot tone={statusTone} />
+                    </span>
+                    <span>
+                      {setupBusy && !wizard
+                        ? gt`Updating capture settings…`
+                        : refreshError
+                          ? `${refreshError.title}. ${refreshError.message}`
+                          : snapShotStatus(state, settings.snapShotEnabled, messages)}
+                    </span>
+                  </span>
+                ) : undefined
               }
               control={
                 <>
@@ -395,7 +419,7 @@ export function SnapShotSettings() {
                   !snapShotSetupComplete(state, settings.snapShotIncludeAccessibility) ? (
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant={state && !captureSetupAccessReady(state) ? "default" : "outline"}
                       disabled={setupBusy}
                       onClick={() => void openSetup()}
                     >
@@ -415,27 +439,16 @@ export function SnapShotSettings() {
                 </>
               }
             />
+            {!settings.snapShotEnabled && captureAvailable && state?.mode === "direct" ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3.5 text-xs text-muted-foreground">
+                <SnapShotShortcutKeys shortcut={savedShortcut} />
+                <span className="min-w-48 flex-1 text-pretty">
+                  {gt`Once it’s on, press these keys in any app to attach its window to your draft.`}
+                </span>
+              </div>
+            ) : null}
             {settings.snapShotEnabled && captureAvailable ? (
               <>
-                <SettingsRow
-                  {...setting("snap-shot-accessibility")}
-                  description={gt`Adds the text and controls of apps that share them.`}
-                  status={snapShotAccessibilityUnavailableMessage(state, messages)}
-                  control={
-                    <Switch
-                      checked={
-                        !snapShotAccessibilityUnavailableMessage(state, messages) &&
-                        settings.snapShotIncludeAccessibility
-                      }
-                      disabled={
-                        !captureAvailable ||
-                        Boolean(snapShotAccessibilityUnavailableMessage(state, messages))
-                      }
-                      aria-label={gt`Include app text in snapshots`}
-                      onCheckedChange={(checked) => void saveIncludeAccessibility(checked)}
-                    />
-                  }
-                />
                 <SettingsRow
                   {...setting("snap-shot-shortcut")}
                   description={
@@ -503,89 +516,21 @@ export function SnapShotSettings() {
                   }
                 />
                 <SettingsRow
-                  {...setting("snap-shot-sound")}
-                  description={gt`Plays when capture starts.`}
-                  control={
-                    <Menu>
-                      <MenuTrigger
-                        aria-label={gt`Snapshot sound: ${{ sound: soundLabel }}`}
-                        render={<SelectButton size="sm" />}
-                        disabled={!captureAvailable}
-                      >
-                        {soundSelection === "off" ? (
-                          gt({ context: "snapshot sound turned off" })`Off`
-                        ) : soundSelection === "soft-pop" ? (
-                          <T>
-                            Whoosh <span className="text-muted-foreground">(Default)</span>
-                          </T>
-                        ) : (
-                          gt({ context: "name of a camera-shutter sound" })`Click`
-                        )}
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        <MenuRadioGroup
-                          onValueChange={(value) =>
-                            void save(snapShotSoundPatch(value as SnapShotSoundSelection))
-                          }
-                          value={soundSelection}
-                        >
-                          <MenuRadioItem closeOnClick value="off">
-                            {gt({ context: "snapshot sound turned off" })`Off`}
-                          </MenuRadioItem>
-                          <div className={soundOptionRowClassName}>
-                            <MenuRadioItem closeOnClick value="soft-pop">
-                              <T>
-                                Whoosh <span className="text-muted-foreground">(Default)</span>
-                              </T>
-                            </MenuRadioItem>
-                            <MenuItem
-                              aria-label={gt`Play Whoosh`}
-                              closeOnClick={false}
-                              onClick={() => playSnapShotSound("soft-pop")}
-                            >
-                              <PlayIcon />
-                            </MenuItem>
-                          </div>
-                          <div className={soundOptionRowClassName}>
-                            <MenuRadioItem closeOnClick value="camera-shutter">
-                              {gt({ context: "name of a camera-shutter sound" })`Click`}
-                            </MenuRadioItem>
-                            <MenuItem
-                              aria-label={gt`Play Click`}
-                              closeOnClick={false}
-                              onClick={() => playSnapShotSound("camera-shutter")}
-                            >
-                              <PlayIcon />
-                            </MenuItem>
-                          </div>
-                        </MenuRadioGroup>
-                      </MenuPopup>
-                    </Menu>
-                  }
-                />
-                <SettingsRow
-                  {...setting("snap-shot-flash")}
-                  description={gt`Show a gentle cue on the captured window.`}
-                  status={feedbackUnavailable}
+                  {...setting("snap-shot-accessibility")}
+                  description={gt`Adds the text and controls of apps that share them.`}
+                  status={snapShotAccessibilityUnavailableMessage(state, messages)}
                   control={
                     <Switch
-                      checked={!feedbackUnavailable && settings.snapShotFlash}
-                      disabled={!captureAvailable || Boolean(feedbackUnavailable)}
-                      aria-label={gt`Flash captured window`}
-                      onCheckedChange={(checked) => void save({ snapShotFlash: checked })}
-                    />
-                  }
-                />
-                <SettingsRow
-                  {...setting("snap-shot-animations")}
-                  description={gt`Animate captured windows into your draft.`}
-                  status={feedbackUnavailable}
-                  control={
-                    <Switch
-                      checked={!feedbackUnavailable && settings.snapShotAnimations}
-                      disabled={!captureAvailable || Boolean(feedbackUnavailable)}
-                      aria-label={gt`Animate snapshots`}
-                      onCheckedChange={(checked) => void save({ snapShotAnimations: checked })}
+                      checked={
+                        !snapShotAccessibilityUnavailableMessage(state, messages) &&
+                        settings.snapShotIncludeAccessibility
+                      }
+                      disabled={
+                        !captureAvailable ||
+                        Boolean(snapShotAccessibilityUnavailableMessage(state, messages))
+                      }
+                      aria-label={gt`Include app text in snapshots`}
+                      onCheckedChange={(checked) => void saveIncludeAccessibility(checked)}
                     />
                   }
                 />
@@ -594,6 +539,97 @@ export function SnapShotSettings() {
           </>
         )}
       </SettingsSection>
+      {!unavailableMessage && settings.snapShotEnabled && captureAvailable ? (
+        <SettingsSection id="snap-shot-feedback" title={gt`Capture feedback`}>
+          <SettingsRow
+            {...setting("snap-shot-sound")}
+            description={gt`Plays when capture starts.`}
+            control={
+              <Menu>
+                <MenuTrigger
+                  aria-label={gt`Snapshot sound: ${{ sound: soundLabel }}`}
+                  render={<SelectButton size="sm" />}
+                  disabled={!captureAvailable}
+                >
+                  {soundSelection === "off" ? (
+                    gt({ context: "snapshot sound turned off" })`Off`
+                  ) : soundSelection === "soft-pop" ? (
+                    <T>
+                      Whoosh <span className="text-muted-foreground">(Default)</span>
+                    </T>
+                  ) : (
+                    gt({ context: "name of a camera-shutter sound" })`Click`
+                  )}
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuRadioGroup
+                    onValueChange={(value) =>
+                      void save(snapShotSoundPatch(value as SnapShotSoundSelection))
+                    }
+                    value={soundSelection}
+                  >
+                    <MenuRadioItem closeOnClick value="off">
+                      {gt({ context: "snapshot sound turned off" })`Off`}
+                    </MenuRadioItem>
+                    <div className={soundOptionRowClassName}>
+                      <MenuRadioItem closeOnClick value="soft-pop">
+                        <T>
+                          Whoosh <span className="text-muted-foreground">(Default)</span>
+                        </T>
+                      </MenuRadioItem>
+                      <MenuItem
+                        aria-label={gt`Play Whoosh`}
+                        closeOnClick={false}
+                        onClick={() => playSnapShotSound("soft-pop")}
+                      >
+                        <PlayIcon />
+                      </MenuItem>
+                    </div>
+                    <div className={soundOptionRowClassName}>
+                      <MenuRadioItem closeOnClick value="camera-shutter">
+                        {gt({ context: "name of a camera-shutter sound" })`Click`}
+                      </MenuRadioItem>
+                      <MenuItem
+                        aria-label={gt`Play Click`}
+                        closeOnClick={false}
+                        onClick={() => playSnapShotSound("camera-shutter")}
+                      >
+                        <PlayIcon />
+                      </MenuItem>
+                    </div>
+                  </MenuRadioGroup>
+                </MenuPopup>
+              </Menu>
+            }
+          />
+          <SettingsRow
+            {...setting("snap-shot-flash")}
+            description={gt`Show a gentle cue on the captured window.`}
+            status={feedbackUnavailable}
+            control={
+              <Switch
+                checked={!feedbackUnavailable && settings.snapShotFlash}
+                disabled={!captureAvailable || Boolean(feedbackUnavailable)}
+                aria-label={gt`Flash captured window`}
+                onCheckedChange={(checked) => void save({ snapShotFlash: checked })}
+              />
+            }
+          />
+          <SettingsRow
+            {...setting("snap-shot-animations")}
+            description={gt`Animate captured windows into your draft.`}
+            status={feedbackUnavailable}
+            control={
+              <Switch
+                checked={!feedbackUnavailable && settings.snapShotAnimations}
+                disabled={!captureAvailable || Boolean(feedbackUnavailable)}
+                aria-label={gt`Animate snapshots`}
+                onCheckedChange={(checked) => void save({ snapShotAnimations: checked })}
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
       {wizard && state ? (
         <SnapShotSetupDialog
           state={state}

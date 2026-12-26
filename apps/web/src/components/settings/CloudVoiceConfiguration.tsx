@@ -64,6 +64,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { OpenRouterSignIn } from "./OpenRouterSignIn";
 import { Skeleton } from "../ui/skeleton";
+import { Spinner } from "../ui/spinner";
 import { SettingsNote } from "./SettingsNote";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceSelect } from "./SecretSourceInput";
@@ -366,26 +367,34 @@ export function CloudVoiceConfiguration({
         {!remove && (
           <DialogPanel>
             {!connected ? (
-              <p>
+              <p className="text-sm text-muted-foreground">
                 <T>
                   Connect to <Var>{environment.label}</Var> with dictation access to continue.
                 </T>
               </p>
             ) : AsyncResult.isFailure(presence) && saved === undefined ? (
-              <Button size="sm" variant="outline" onClick={refresh}>
-                <T>Retry loading API key</T>
-              </Button>
+              <SettingsNote
+                tone="danger"
+                action={
+                  <Button size="sm" variant="outline" onClick={refresh}>
+                    <T>Retry loading API key</T>
+                  </Button>
+                }
+              >
+                <T>Couldn’t check for a saved API key.</T>
+              </SettingsNote>
             ) : routed &&
               AsyncResult.isSuccess(presence) &&
               presence.value &&
               saved === undefined ? (
-              <p>
+              <p className="text-sm text-muted-foreground">
                 <T>
                   Update <Var>{environment.label}</Var> to use OpenRouter dictation.
                 </T>
               </p>
             ) : saved === undefined ? (
-              <p role="status">
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner size="sm" aria-hidden />
                 <T>Checking for an API key…</T>
               </p>
             ) : routed ? (
@@ -413,7 +422,7 @@ export function CloudVoiceConfiguration({
                   {editingKey ? (
                     keyField
                   ) : !saved ? (
-                    <p>
+                    <p className="text-sm text-muted-foreground">
                       <T>
                         Ask an administrator on <Var>{environment.label}</Var> to add an API key.
                       </T>
@@ -440,7 +449,7 @@ export function CloudVoiceConfiguration({
                 {keyField}
               </form>
             ) : !saved ? (
-              <p>
+              <p className="text-sm text-muted-foreground">
                 <T>
                   Ask an administrator on <Var>{environment.label}</Var> to add an API key.
                 </T>

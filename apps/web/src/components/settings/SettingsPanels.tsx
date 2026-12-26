@@ -1,3 +1,4 @@
+import { ChatWidthPreview, DiffLayoutPreview } from "./LayoutPreviews";
 import { NotificationRows } from "./NotificationRows";
 import { SettingsEnvironmentPicker } from "./SettingsScopeSentence";
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
@@ -1118,6 +1119,7 @@ export function ChatSettingsPanel() {
           settingKey="chatWidth"
           description={gt`How wide messages and the composer grow on a large screen.`}
           options={CHAT_WIDTH_OPTIONS}
+          renderPreview={(width) => <ChatWidthPreview width={width} />}
         />
         <DeviceSelectRow
           id="html-preview-width"
@@ -1211,6 +1213,7 @@ export function DiffsSettingsPanel() {
           settingKey="diffLayout"
           description={gt`The button in the diff toolbar changes this too.`}
           options={DIFF_LAYOUT_OPTIONS}
+          renderPreview={(layout) => <DiffLayoutPreview split={layout === "split"} />}
         />
         <DeviceSelectRow
           id="diff-color-scheme"

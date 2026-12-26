@@ -66,6 +66,7 @@ export function SettingsSidebarNav({
 
   const [collapsedPath, setCollapsedPath] = useState<string | null>(null);
   const openSection = (to: SettingsPath) => {
+    setCollapsedPath(null);
     onNavigate?.();
     void navigate({ to, hash: "", replace: true, hashScrollIntoView: false });
   };
@@ -88,6 +89,7 @@ export function SettingsSidebarNav({
                 <h3 id={`settings-nav-${group.id}`}>
                   <button
                     type="button"
+                    data-settings-group={group.id}
                     aria-expanded={open}
                     onClick={() => {
                       if (active) setCollapsedPath(open ? activePath : null);

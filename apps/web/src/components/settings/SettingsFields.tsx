@@ -2,6 +2,8 @@ import { DEFAULT_UNIFIED_SETTINGS, type ClientSettings } from "@t3tools/contract
 import { T, useGT, useMessages, type Msg } from "gt-react";
 import type { ReactNode } from "react";
 
+import { CheckIcon } from "lucide-react";
+import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -80,6 +82,7 @@ export function DeviceSelectRow<Key extends ClientSettingKey<string>>({
   options,
   label,
   icon,
+  renderPreview,
   ...row
 }: {
   readonly id: SettingsSearchItemId;
@@ -88,6 +91,7 @@ export function DeviceSelectRow<Key extends ClientSettingKey<string>>({
   readonly label?: string;
   /** Goes before the chosen value. */
   readonly icon?: ReactNode;
+  readonly renderPreview?: (value: ClientSettings[Key] & string) => ReactNode;
   /** Replaces the search title where the section already gives the context. */
   readonly title?: string;
   readonly description?: ReactNode;
@@ -112,26 +116,71 @@ export function DeviceSelectRow<Key extends ClientSettingKey<string>>({
           />
         )
       }
+      stacked={Boolean(renderPreview)}
       control={
-        <Select
-          value={value}
-          onValueChange={(next) => {
-            const option = options.find((candidate) => candidate.value === next);
-            if (option) updateSettings({ [settingKey]: option.value });
-          }}
-        >
-          <SelectTrigger size="sm" aria-label={label ?? setting.title}>
-            {icon}
-            <SelectValue>{selected ? m(selected.label) : null}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
+        renderPreview ? (
+          <div
+            role="group"
+            aria-label={label ?? setting.title}
+            className={cn(
+              "grid w-full gap-2",
+              options.length === 2
+                ? "grid-cols-1 @min-[36rem]/settings-row:grid-cols-2"
+                : "grid-cols-1 @min-[28rem]/settings-row:grid-cols-3",
+            )}
+          >
             {options.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {m(option.label)}
-              </SelectItem>
+              <button
+                type="button"
+                key={option.value}
+                aria-pressed={option.value === value}
+                onClick={() => updateSettings({ [settingKey]: option.value })}
+                className={cn(
+                  "flex min-w-0 cursor-pointer flex-col gap-2 rounded-lg border border-foreground/10 p-2 text-muted-foreground outline-none hover:bg-foreground/3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-foreground/50 aria-pressed:bg-foreground/4 aria-pressed:text-foreground",
+                  options.length === 3 &&
+                    "@max-[28rem]/settings-row:flex-row @max-[28rem]/settings-row:items-center",
+                )}
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "w-full",
+                    options.length === 3 &&
+                      "@max-[28rem]/settings-row:w-1/3 @max-[28rem]/settings-row:shrink-0",
+                  )}
+                >
+                  {renderPreview(option.value)}
+                </span>
+                <span className="flex w-full items-center justify-center gap-1.5 text-xs font-medium wrap-anywhere">
+                  {value === option.value ? (
+                    <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+                  ) : null}
+                  {m(option.label)}
+                </span>
+              </button>
             ))}
-          </SelectPopup>
-        </Select>
+          </div>
+        ) : (
+          <Select
+            value={value}
+            onValueChange={(next) => {
+              const option = options.find((candidate) => candidate.value === next);
+              if (option) updateSettings({ [settingKey]: option.value });
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={label ?? setting.title}>
+              {icon}
+              <SelectValue>{selected ? m(selected.label) : null}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {options.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {m(option.label)}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        )
       }
     />
   );
