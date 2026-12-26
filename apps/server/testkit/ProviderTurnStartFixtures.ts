@@ -54,6 +54,7 @@ const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const layerNoScriptRunner = Layer.succeed(
   ProjectSetupScriptRunner.ProjectSetupScriptRunner,
   ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+    forgetSetup: () => Effect.void,
     runForThread: () => Effect.succeed({ status: "no-script" as const }),
   }),
 );

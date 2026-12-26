@@ -1581,6 +1581,7 @@ it.layer(
                   manager.write(input).pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
               }),
             ),
+            TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
             layerProjectServices.pipe(
               Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
               Layer.provide(ServerSettings.layerTest()),

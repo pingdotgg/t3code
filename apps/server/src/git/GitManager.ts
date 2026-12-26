@@ -4641,6 +4641,7 @@ export const make = Effect.gen(function* () {
 
         // Setup can disrupt other threads using this worktree; rerun only when the checkout moved.
         if (refreshed.moved) {
+          yield* projectSetupScriptRunner.forgetSetup(worktreePath);
           yield* maybeRunSetupScript(worktreePath);
         }
 

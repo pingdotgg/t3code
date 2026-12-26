@@ -1250,6 +1250,11 @@ const make = Effect.gen(function* () {
                 projectId: input.projectId,
                 projectCwd: project.workspaceRoot,
                 worktreePath,
+                ...(reused !== undefined
+                  ? { existingSetup: "replace" as const }
+                  : tracked
+                    ? {}
+                    : { existingSetup: "skip" as const }),
                 canWriteCommand: projectCommandsNow.pipe(
                   Effect.map((policy) => policy === "permitted"),
                 ),

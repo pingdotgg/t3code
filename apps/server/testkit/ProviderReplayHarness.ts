@@ -427,6 +427,7 @@ export function layerWithRegistry<Error>(
       Layer.succeed(
         ProjectSetupScriptRunner.ProjectSetupScriptRunner,
         ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+          forgetSetup: () => Effect.void,
           runForThread:
             options.worktreeSetup?.run ?? (() => Effect.succeed({ status: "no-script" as const })),
         }),

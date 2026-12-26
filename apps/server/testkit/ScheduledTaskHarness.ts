@@ -340,6 +340,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
           ),
         ),
         Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
+          forgetSetup: () => Effect.void,
           runForThread: () => Effect.succeed({ status: "no-script" as const }),
         }),
         Layer.succeed(

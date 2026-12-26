@@ -310,6 +310,7 @@ const layerStartupDependencies = (options: {
         Layer.succeed(
           ProjectSetupScriptRunner.ProjectSetupScriptRunner,
           ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+            forgetSetup: () => Effect.void,
             runForThread: () => Effect.succeed({ status: "no-script" }),
           }),
         ),

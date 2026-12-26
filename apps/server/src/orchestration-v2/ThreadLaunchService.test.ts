@@ -99,6 +99,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
       ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
+        forgetSetup: () => Effect.void,
         runForThread: (input) => {
           setupCalls.push(input);
           return options.runSetup?.(input) ?? Effect.succeed({ status: "no-script" as const });
@@ -790,6 +791,7 @@ const launchInExistingTaskFolder = <E>(
           branch,
           current,
         });
+        assert.equal(fixture.setupCalls.at(-1)?.existingSetup, "skip");
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
