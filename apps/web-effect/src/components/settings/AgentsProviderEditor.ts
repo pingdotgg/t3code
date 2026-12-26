@@ -49,6 +49,7 @@ import { SettingsSelect } from "./DataSelect.ts";
 import {
   Button,
   Checkbox,
+  CopyButton,
   Input,
   LinkButton,
   LucideIcon,
@@ -1129,6 +1130,19 @@ export const AccountRow = (
                 .on("click", Msg.PressedOpenSignIn({ instanceId }))
                 .children(Icons.externalLink(h, 12), m(msg("Open browser")))
             : null,
+          // apps/web's CopySignInLinkButton: a copied link still records consent, as opening it does.
+          state.url
+            ? CopyButton(h, {
+                key: `copy-sign-in:${instanceId}`,
+                text: state.url,
+                label: m(msg("Copy sign-in link")),
+                iconOnly: true,
+                size: "icon-sm",
+                disabled: pending,
+                onCopied: Msg.PressedOpenSignIn({ instanceId }),
+                onFailed: () => Msg.FailedCopySignInLink(),
+              })
+            : null,
           Button(h, {
             variant: "ghost-muted",
             size: "compact",
@@ -1173,7 +1187,20 @@ export const AccountRow = (
                 disabled: pending,
                 onPress: Msg.PressedSignOut({ instanceId }),
               }).children(m(msg("Sign out")))
-            : null,
+            : signedIn && live.signOutBlocked
+              ? Tooltip.Trigger(h, {
+                  key: `sign-out-blocked:${instanceId}`,
+                  label: m(live.signOutBlocked),
+                  render: (trigger) =>
+                    Button(h, {
+                      variant: "ghost-muted",
+                      size: "compact",
+                      disabled: true,
+                      focusableWhenDisabled: true,
+                      element: trigger(h.button),
+                    }).children(m(msg("Sign out"))),
+                })
+              : null,
         ],
     children: active ? [AuthFlow(h, m, row, model, label)] : [],
   });

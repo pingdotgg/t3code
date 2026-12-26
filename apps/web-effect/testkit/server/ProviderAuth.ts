@@ -102,6 +102,18 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
     host.pushServerConfig({ version: 1, type: "providerStatuses", payload: { providers } });
     return set({ ...stateOf(instanceId), phase: "succeeded", interaction: null });
   };
+  // A sign-out leaves the provider unauthenticated, as the server's logout does.
+  const logouts = answer(ctx.host, WS_METHODS.providerAuthLogout, ({ instanceId }) => {
+    const { host } = ctx;
+    const providers = host.serverConfig.providers.map((provider) =>
+      provider.instanceId === instanceId
+        ? { ...provider, auth: { status: "unauthenticated" as const } }
+        : provider,
+    );
+    host.serverConfig = { ...host.serverConfig, providers };
+    host.pushServerConfig({ version: 1, type: "providerStatuses", payload: { providers } });
+    return set(idle(instanceId));
+  });
   const responses = answer(ctx.host, WS_METHODS.providerAuthRespond, ({ instanceId }) =>
     signedIn(instanceId),
   );
@@ -140,7 +152,7 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
       { phase: "finished" as const, profile: transferredProfile(options.chatGptAccount) },
     ];
   });
-  return { starts, responses, completions, imports, handoffs, current: stateOf };
+  return { starts, logouts, responses, completions, imports, handoffs, current: stateOf };
 };
 
 export type FakeProviderAuth = ReturnType<typeof install>;

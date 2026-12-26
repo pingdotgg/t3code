@@ -155,6 +155,7 @@ it("providers: typed credentials, callback URLs and variable values are cleared 
     acpPreparing: null,
     acpPrepareError: null,
     removal: null,
+    confirmSignOut: null,
     variableDraft: { instanceId, name: "API_KEY", value: FAKE_SECRET, sensitive: true },
     customModelDraft: null,
     customModelEdit: null,

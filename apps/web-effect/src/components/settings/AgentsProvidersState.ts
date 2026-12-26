@@ -8,6 +8,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { AgentsAuthState } from "../../domain/settings/AgentsModel.ts";
+import * as ConfirmDialog from "../../ui/ConfirmDialog.ts";
 import { CustomModelDraft as EditDraft } from "./AgentsCustomModelDraft.ts";
 import { AgentsAcpAgent, AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
 
@@ -119,6 +120,10 @@ export const ProvidersSettingsModel = Schema.Struct({
   /** Why the registry agent picked last could not be prepared. */
   acpPrepareError: Schema.NullOr(Schema.String),
   removal: Schema.NullOr(Removal),
+  /** apps/web asks before signing out, since that stops threads that share the sign-in. */
+  confirmSignOut: ConfirmDialog.State(
+    Schema.Struct({ instanceId: ProviderInstanceId, name: Schema.String }),
+  ),
   variableDraft: Schema.NullOr(VariableDraft),
   customModelDraft: Schema.NullOr(CustomModelDraft),
   /** The saved custom model open in apps/web's CustomModelEditor (name and composer options). */
@@ -220,6 +225,10 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedOpenSignIn: Instance,
   PressedCancelSignIn: Instance,
   PressedSignOut: Instance,
+  ConfirmedSignOut: {},
+  CancelledSignOut: {},
+  CompletedSignOut: { ...Instance, state: AgentsAuthState, title: Schema.String },
+  FailedCopySignInLink: {},
   ChangedAuthMethod: { ...Instance, methodId: Schema.String },
   PressedRemoveAuthMethod: { ...Instance, methodId: Schema.String },
   FailedAuthTerminal: { ...Instance, reason: Schema.Literals(["load", "respond"]) },

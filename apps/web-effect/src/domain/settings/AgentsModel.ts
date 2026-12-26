@@ -74,6 +74,8 @@ export const AgentsLiveProvider = Schema.Struct({
   authLabel: Schema.NullOr(Schema.String),
   authEmail: Schema.NullOr(Schema.String),
   canLogout: Schema.Boolean,
+  /** Why signing out is unavailable here (client-runtime's providerSignOutBlocked), untranslated. */
+  signOutBlocked: Schema.optionalKey(Schema.NullOr(Schema.String)),
   canAuthenticate: Schema.Boolean,
   documentationUrl: Schema.NullOr(Schema.String),
   models: Schema.Array(AgentsProviderModel),

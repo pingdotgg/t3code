@@ -8,6 +8,7 @@ import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -370,4 +371,128 @@ it.effect(
         }),
       ),
     ),
+);
+
+const copilotSettings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  providerInstances: {
+    [ProviderInstanceId.make("githubCopilot")]: {
+      driver: ProviderDriverKind.make("githubCopilot"),
+      enabled: true,
+    },
+  },
+};
+
+const signedInCopilot = (canLogout: boolean) =>
+  provider({
+    instanceId: "githubCopilot",
+    displayName: "GitHub Copilot",
+    auth: { status: "authenticated", canLogout },
+    setup: { canAuthenticate: true, canInstall: false },
+  });
+
+it.effect(
+  "signing out of GitHub Copilot asks first, saying what else it signs out, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const auth = (yield* PlayServers).primary.providerAuth;
+      yield* play.click(HtmlLocator.role("button", { name: "Select GitHub Copilot" }));
+      const confirm = HtmlLocator.role("alertdialog");
+      yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+      yield* play
+        .expect(
+          Locator.inside(
+            confirm,
+            Locator.text("This stops running threads that share this sign-in.", { exact: false }),
+          ),
+        )
+        .toExist();
+      yield* play
+        .expect(
+          Locator.inside(
+            confirm,
+            Locator.text("This also signs out Copilot in the terminal", { exact: false }),
+          ),
+        )
+        .toExist();
+      yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Cancel" })));
+      assert.lengthOf(auth.logouts, 0);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Sign out" }));
+      yield* play.click(Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out" })));
+      yield* play.expect(Locator.text("Signed out of GitHub Copilot", { exact: false })).toExist();
+      assert.lengthOf(auth.logouts, 1);
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [codex, signedInCopilot(true)],
+            settings: copilotSettings,
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "GitHub Copilot on a GitHub CLI login offers Sign out disabled, saying why (#65757)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Select GitHub Copilot" }));
+      // Disabled but focusable, so its tooltip can say why.
+      const signOut = Locator.and(
+        HtmlLocator.role("button", { name: "Sign out" }),
+        Locator.attr("aria-disabled", "true"),
+      );
+      yield* play.expect(signOut).toExist();
+      yield* play.fire(signOut, "pointerenter");
+      yield* play.fire(signOut, "pointermove");
+      yield* TestClock.adjust("1 second");
+      yield* play
+        .expect(Locator.text("Copilot is using your GitHub CLI login", { exact: false }))
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: { providers: [codex, signedInCopilot(false)], settings: copilotSettings },
+        }),
+      ),
+    ),
+);
+
+it.effect("a browser sign-in offers to copy its link, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "Select Claude" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Copy sign-in link" })).toExist();
+  }).pipe(
+    Effect.provide(
+      providersApp("/settings/providers", {
+        providerAuth: {
+          interactions: {
+            claudeAgent: {
+              type: "browser",
+              id: "claude-browser",
+              url: "https://claude.example.com/sign-in",
+              requiresConsent: false,
+            },
+          },
+        },
+        serverConfig: {
+          providers: [
+            codex,
+            provider({
+              instanceId: "claudeAgent",
+              displayName: "Claude",
+              auth: { status: "unauthenticated" },
+              setup: { canAuthenticate: true, canInstall: false },
+            }),
+          ],
+        },
+      }),
+    ),
+  ),
 );
