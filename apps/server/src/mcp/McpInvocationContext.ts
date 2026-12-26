@@ -101,8 +101,8 @@ export const withShortWorkflowNames = (
   run: OrchestrationV2WorkflowOrigin,
 ): OrchestrationV2WorkflowOrigin => ({
   ...run,
-  workflow: graphemePrefix(run.workflow, WORKFLOW_NAME_MAX_LENGTH).trim(),
-  step: graphemePrefix(run.step, WORKFLOW_NAME_MAX_LENGTH).trim(),
+  workflow: graphemePrefix(run.workflow.trim(), WORKFLOW_NAME_MAX_LENGTH).trim(),
+  step: graphemePrefix(run.step.trim(), WORKFLOW_NAME_MAX_LENGTH).trim(),
 });
 
 /**
