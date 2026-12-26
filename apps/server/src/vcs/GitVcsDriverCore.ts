@@ -80,6 +80,7 @@ import {
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
   linkedAdminDir,
+  PAUSED_OPERATION_STATES,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
 } from "./worktreeRemoval.ts";
@@ -11349,13 +11350,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     // A concurrent commit can leave status clean. Recheck the detached HEAD under Git's lock
     // and hold it through removal. Reftable uses a placeholder HEAD and ignores this lock.
-    const head = path.join(path.dirname(marker), "HEAD");
+    const admin = path.dirname(marker);
+    const head = path.join(admin, "HEAD");
     const lock = `${head}.lock`;
     yield* Effect.acquireUseRelease(
       fileSystem.writeFile(lock, new Uint8Array(), { flag: "wx" }),
       () =>
         Effect.gen(function* () {
           if ((yield* readBoundedMetadataFile(head, 128)) !== `${commit}\n`) return;
+          const entries = yield* fileSystem.readDirectory(admin);
+          if (PAUSED_OPERATION_STATES.some((state) => entries.includes(state))) return;
           yield* removeWorktree({ cwd, path: folder });
         }),
       () => fileSystem.remove(lock).pipe(Effect.ignore),

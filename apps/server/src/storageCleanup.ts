@@ -74,6 +74,7 @@ import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
   linkedAdminDir,
+  PAUSED_OPERATION_STATES,
   REMOVAL_MARK,
   removeLinkedWorktree,
   removeWorktreeRebuildableFolders,
@@ -130,19 +131,6 @@ const formatDays = (count: number | null) => (count === 1 ? "1 day" : `${count} 
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
 const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
-// What Git keeps in its directory while an operation is paused. Status can be clean meanwhile,
-// with local edits only in the operation's autostash.
-const PAUSED_OPERATION_STATES = [
-  "rebase-merge",
-  "rebase-apply",
-  "MERGE_HEAD",
-  "MERGE_AUTOSTASH",
-  "CHERRY_PICK_HEAD",
-  "REVERT_HEAD",
-  // Holds the rest of a multi-commit pick or revert after `git commit` ends a conflict.
-  "sequencer",
-  "BISECT_LOG",
-];
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
