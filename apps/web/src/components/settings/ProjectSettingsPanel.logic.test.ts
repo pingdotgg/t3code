@@ -152,20 +152,22 @@ describe("project removal", () => {
     );
   });
 
-  it("hands each removed checkout's unsent work to one still there, on its own machine first", () => {
+  it("moves unsent work only to a checkout the removal keeps, on its own machine first", () => {
     const clone = { ...remote, id: ProjectId.make("clone") };
     const checkouts = [local, remote, clone];
-    const { nextCheckout } = planProjectRemoval({
-      members: checkouts,
-      groupMemberCount: 3,
-      hasOtherMembers: false,
-      checkouts,
-      displayName: "Repo",
-      threads: [],
-    });
-    expect(nextCheckout(remote)).toBe(clone);
-    // Should the last removal fail, the work is with the checkout that stayed.
-    expect(nextCheckout(clone)).toBe(local);
-    expect(nextCheckout(local)).toBeUndefined();
+    const plan = (members: typeof checkouts) =>
+      planProjectRemoval({
+        members,
+        groupMemberCount: 3,
+        hasOtherMembers: false,
+        checkouts,
+        displayName: "Repo",
+        threads: [],
+      });
+    expect(plan([remote]).nextCheckout(remote)).toBe(clone);
+    expect(plan([remote, clone]).nextCheckout(remote)).toBe(local);
+    // A move to a checkout that goes next would upload the files to its machine.
+    const wholeProject = plan(checkouts);
+    expect(checkouts.map(wholeProject.nextCheckout)).toEqual([undefined, undefined, undefined]);
   });
 });

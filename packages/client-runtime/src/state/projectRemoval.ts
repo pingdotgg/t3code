@@ -113,15 +113,14 @@ export function planProjectRemoval<
         };
   };
 
-  let left = options.checkouts;
-  /** Call once a member is gone: the checkout its unsent work moves to, if any is left by then. */
-  const nextCheckout = (removed: Pick<EnvironmentProject, "id" | "environmentId">) => {
-    left = left.filter(
-      (checkout) => checkout.environmentId !== removed.environmentId || checkout.id !== removed.id,
-    );
+  // Never a member: a draft moved to one would upload its files to a machine about to lose it.
+  const kept = options.checkouts.filter(
+    (checkout) => !memberKeys.has(`${checkout.environmentId}:${checkout.id}`),
+  );
+  /** The checkout a removed member's unsent work moves to, if this removal leaves one. */
+  const nextCheckout = (removed: Pick<EnvironmentProject, "id" | "environmentId">) =>
     // Uploads stay usable only on their own machine, so prefer another checkout there.
-    return left.find((checkout) => checkout.environmentId === removed.environmentId) ?? left[0];
-  };
+    kept.find((checkout) => checkout.environmentId === removed.environmentId) ?? kept[0];
 
   return {
     projectThreads,
