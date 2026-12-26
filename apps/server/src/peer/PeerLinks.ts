@@ -381,6 +381,22 @@ const make = Effect.gen(function* () {
       Effect.map((rows) => Option.fromNullishOr(rows[0])),
     );
 
+  /**
+   * Like `toLink`, but a link whose token is gone counts as expired too: only a
+   * new pairing code brings it back. An unreadable token leaves the link as stored.
+   */
+  const toCheckedLink = Effect.fn("PeerLinks.toCheckedLink")(function* (row: PeerLinkRow) {
+    const link = yield* toLink(row);
+    const token = yield* secrets.get(row.secret_name).pipe(Effect.option);
+    if (Option.isNone(token) || Option.isSome(token.value)) return link;
+    // A renewal since the row was read points it at a new token and removes the old one.
+    const latest = yield* readRow(link.environmentId);
+    if (Option.isSome(latest) && latest.value.secret_name !== row.secret_name) {
+      return yield* toLink(latest.value);
+    }
+    return { ...link, expiresAt: link.linkedAt };
+  });
+
   /** Signs in to the peer's `/mcp` with a pairing code: register, decide, exchange. */
   const signIn = Effect.fn("PeerLinks.signIn")(
     function* (origin: string, input: PeerLinkCreateInput, clientName: string) {
@@ -580,7 +596,7 @@ const make = Effect.gen(function* () {
             input.expectedLabel ?? input.expectedEnvironmentId,
           );
     const row = yield* readRow(peer.environmentId);
-    const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
+    const stored = Option.isSome(row) ? yield* toCheckedLink(row.value) : undefined;
     const current =
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
@@ -706,7 +722,7 @@ const make = Effect.gen(function* () {
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
-    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const links = yield* Effect.forEach(yield* readRows, toCheckedLink);
     const now = yield* DateTime.now;
     if (disabled !== undefined) {
       return links.map((link) => ({
@@ -735,7 +751,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeedNone,
-          onSome: (row) => Effect.asSome(toLink(row)),
+          onSome: (row) => Effect.asSome(toCheckedLink(row)),
         }),
       ),
     );
