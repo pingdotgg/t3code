@@ -140,4 +140,30 @@ describe("Arrange threads drops", () => {
     });
     expect(result?.kind === "plan" ? result.planned.plan.kind : result?.kind).toBe("move-active");
   });
+
+  it("drops on the Active header below the groups Active lists first", () => {
+    const settled = { ...pinned("s", key4), pinnedAt: null, pinOrderKey: null };
+    const grouped = {
+      ...pinned("x", key1, true),
+      pinnedAt: null,
+      pinOrderKey: null,
+      activeOrderKey: key1,
+    };
+    const model = threadArrangementDropModel({
+      sections: { pinned: [], active: [grouped], snoozed: null, settled: [settled] },
+      activeGrouped: true,
+      allThreads: [grouped, settled],
+    });
+    const result = resolveThreadArrangementDrop({
+      model,
+      activeKey: "env:s",
+      overKey: "active",
+      activeAutoSorted: false,
+      activeGrouped: true,
+      reorderableKeys: new Set(["env:s", "env:x"]),
+      configLoaded: () => true,
+      groupsEnabled: () => true,
+    });
+    expect(result?.kind === "plan" ? result.planned.plan.kind : result?.kind).toBe("move-active");
+  });
 });

@@ -272,6 +272,8 @@ export function ThreadArrangementSheet() {
   }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
   const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
+  // The rows the order hold refreshes against: unpinned members of pinned groups hold no place.
+  const heldRows = { pinned: sections.arrangeablePinned, active: sections.active };
   const listedSettled = useMemo(
     () => sections.settled.filter(isListedSettled),
     [sections.settled, isListedSettled],
@@ -363,7 +365,7 @@ export function ThreadArrangementSheet() {
     }
     return drop.kind === "lifecycle"
       ? moveThread(drop.thread, { section: "active", targetId: null, placement: "before" })
-      : dropThread(drop.planned, sections);
+      : dropThread(drop.planned, heldRows);
   };
 
   const containerRef = useRef<ViewRef | null>(null);
@@ -731,7 +733,7 @@ export function ThreadArrangementSheet() {
                         menuItems={menuItems}
                         onMenuSelect={(id) => {
                           const step = id === "up" ? headingUp : id === "down" ? headingDown : null;
-                          if (step) void dropThread(step.planned, sections);
+                          if (step) void dropThread(step.planned, heldRows);
                         }}
                       />
                     </>
