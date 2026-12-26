@@ -61,7 +61,8 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   expect(microphone.port.postMessage.mock.calls.every(([data]) => typeof data === "number")).toBe(
     true,
   );
-  transcription.process([[new Float32Array(24_000)]]);
+  // Noise suppression leaves a faint tail after the microphone goes silent.
+  transcription.process([[new Float32Array(24_000).fill(1e-5)]]);
   transcription.port.onmessage?.({ data: "check-sound" });
   expect(transcription.port.postMessage).toHaveBeenLastCalledWith("silence");
   microphone.port.onmessage?.({ data: "stop" });
