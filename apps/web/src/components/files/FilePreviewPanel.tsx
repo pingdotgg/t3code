@@ -769,6 +769,10 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
+  /** Saved offset still waiting for the view to grow tall enough or finish loading. */
+  pendingRestoreTop: number | null;
+  restoreComplete: boolean | undefined;
+  cancelRestoreListeners: (() => void) | null;
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
@@ -800,9 +804,22 @@ function useFileLineReveal(
       scrollTop: saved?.scrollTop ?? 0,
       scrollContainer: null,
       restoreFrameId: null,
+      pendingRestoreTop: null,
+      restoreComplete: undefined,
+      cancelRestoreListeners: null,
       revealedScrollTop: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
+
+    const cancelPendingRestore = () => {
+      if (state.restoreFrameId !== null) {
+        cancelAnimationFrame(state.restoreFrameId);
+        state.restoreFrameId = null;
+      }
+      state.cancelRestoreListeners?.();
+      state.pendingRestoreTop = null;
+      state.restoreComplete = undefined;
+    };
 
     const cancelPendingReveal = () => {
       if (state.frameId !== null) {
@@ -810,17 +827,14 @@ function useFileLineReveal(
         state.frameId = null;
       }
       state.cancelGuard?.();
-      if (state.restoreFrameId !== null) {
-        cancelAnimationFrame(state.restoreFrameId);
-        state.restoreFrameId = null;
-      }
+      cancelPendingRestore();
     };
 
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
       // A view torn down before its restore ran never showed the saved offset, so keep it.
-      const restorePending = state.restoreFrameId !== null;
+      const restorePending = state.pendingRestoreTop !== null;
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
       // A rebuilt view estimates its line heights again, so a saved offset no longer points at
@@ -850,22 +864,62 @@ function useFileLineReveal(
     }
 
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
+      cancelPendingRestore();
       state.scrollContainer = scrollContainer;
-      const savedScrollTop = state.scrollTop;
       // A pending line reveal owns the scroll position.
       if (
-        savedScrollTop > 0 &&
+        state.scrollTop > 0 &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
+        state.pendingRestoreTop = state.scrollTop;
+        const onUserScroll = () => cancelPendingRestore();
+        const onScroll = () => {
+          if (scrollContainer.scrollTop !== 0) cancelPendingRestore();
+        };
+        scrollContainer.addEventListener("wheel", onUserScroll, { passive: true });
+        scrollContainer.addEventListener("touchstart", onUserScroll, { passive: true });
+        scrollContainer.addEventListener("scroll", onScroll, { passive: true });
+        const cleanup = () => {
+          scrollContainer.removeEventListener("wheel", onUserScroll);
+          scrollContainer.removeEventListener("touchstart", onUserScroll);
+          scrollContainer.removeEventListener("scroll", onScroll);
+          if (state.cancelRestoreListeners === cleanup) state.cancelRestoreListeners = null;
+        };
+        state.cancelRestoreListeners = cleanup;
+      }
+    }
+
+    if (scrollContainer && state.pendingRestoreTop !== null) {
+      if (revealLine !== null && state.handledRequestId !== revealRequestId) {
+        cancelPendingRestore();
+      } else if (state.restoreFrameId === null || complete !== state.restoreComplete) {
+        if (state.restoreFrameId !== null) {
+          cancelAnimationFrame(state.restoreFrameId);
+          state.restoreFrameId = null;
+        }
+        state.restoreComplete = complete;
+        const targetScrollTop = state.pendingRestoreTop;
         const restoreScroll = (attempt: number) => {
           state.restoreFrameId = requestAnimationFrame(() => {
             state.restoreFrameId = null;
-            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
+            if (state.pendingRestoreTop !== targetScrollTop) return;
+            if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) {
+              cancelPendingRestore();
+              return;
+            }
             // Wait for the virtualizer to size the file so the offset is not clamped.
             const fits =
-              scrollContainer.scrollHeight - scrollContainer.clientHeight >= savedScrollTop;
-            if (fits || attempt >= REVEAL_MAX_ATTEMPTS) {
-              scrollContainer.scrollTop = savedScrollTop;
+              scrollContainer.scrollHeight - scrollContainer.clientHeight >= targetScrollTop;
+            if (fits) {
+              cancelPendingRestore();
+              scrollContainer.scrollTop = targetScrollTop;
+              return;
+            }
+            if (attempt >= REVEAL_MAX_ATTEMPTS) {
+              // Keep waiting for the full download to arrive before clamping to a partial preview.
+              if (complete === false) return;
+              cancelPendingRestore();
+              scrollContainer.scrollTop = targetScrollTop;
               return;
             }
             restoreScroll(attempt + 1);
