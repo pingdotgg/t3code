@@ -1008,6 +1008,7 @@
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
   "d08ccb18ce9f350f": "The environment HTTP connection is not ready.",
+  "758c8f730c4e347f": "Archived threads can't receive messages. Unarchive the thread to send this.",
   "bc5b3e98befaf0e5": ["Environment ", ["environmentId"], " is offline."],
   "a73d2c3ed489108b": ["Environment ", ["environmentId"], " is blocked."],
   "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],

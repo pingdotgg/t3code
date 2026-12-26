@@ -1152,6 +1152,7 @@ function ThreadRouteContent(
     if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
       thread: selectedThread,
+      archived: selectedThread.archivedAt !== null,
       resumableRunId: composer.resumableRunId,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
@@ -1283,6 +1284,7 @@ function ThreadRouteContent(
         ? () => void handleMergeBack()
         : undefined,
     currentBranch: selectedThread?.branch ?? null,
+    selectedThread,
     tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
     gitStatus: gitStatus.data,
     gitOperationLabel: gitState.gitOperationLabel,

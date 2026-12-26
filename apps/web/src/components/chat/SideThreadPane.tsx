@@ -25,6 +25,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
+import { useClosesWhenArchived } from "../../hooks/useClosesWhenArchived";
 import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -181,12 +182,14 @@ export default function SideThreadPane(props: {
     shell === null ? threadId : null,
   );
   useOpenThreadFamily(threadRef, bootstrapComplete && shell === null);
+  const closesWhenArchived = useClosesWhenArchived(threadRef, bootstrapComplete && shell !== null);
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: shell !== null,
     serverThreadDeleted: shell?.deletedAt != null,
     unlistedThreadDetail: unlistedDetail,
     draftThreadExists: false,
+    closesWhenArchived,
   });
   const loadFailure = useThreadLoadFailure(
     shell === null ? threadRef : null,

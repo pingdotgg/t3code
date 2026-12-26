@@ -13,6 +13,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../../i18n/messages.ts";
 import { useInspectorPane } from "../../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../../routes.ts";
+import { useThreadShellOrDetail } from "../../../state/threadShellOrDetail.ts";
 import { GroupedRow, GroupedSection } from "../../../ui/Grouped.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
@@ -61,6 +62,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   }));
   const git = useThreadGit(threadRef);
   const { status, target } = git;
+  const thread = useThreadShellOrDetail(threadRef, git.shell);
   const busy = git.operationLabel !== null;
   const isRepo = status?.isRepo ?? true;
   const [refreshing, setRefreshing] = useState(false);
@@ -138,7 +140,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: resolveCheckoutBranch(status, git.shell?.branch ?? null) ?? m(msg("Detached HEAD")),
+          text: resolveCheckoutBranch(status, thread?.branch ?? null) ?? m(msg("Detached HEAD")),
           subtitle: git.operationLabel ?? statusSummary(status, m),
         }}
         actions={{

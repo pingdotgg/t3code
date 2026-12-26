@@ -8,6 +8,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { GitRunStackedActionResult, VcsStatusResult } from "@t3tools/contracts/git";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
@@ -48,6 +49,8 @@ export type ThreadGitMenuProps = {
   readonly environmentId: EnvironmentId | string;
   readonly threadId: ThreadId | string;
   readonly currentBranch: string | null;
+  /** From `useThreadSelection`: the lists leave an archived thread out, and this still has its links. */
+  readonly selectedThread: Pick<EnvironmentThreadShell, "projectId" | "pullRequests"> | null;
   readonly hasThread?: boolean;
   /** The project tracks repositories besides its folder, which then need not be one itself. */
   readonly tracksRepositories?: boolean;
@@ -87,16 +90,22 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       ? { environmentId: resolvedEnvironmentId, threadId: ThreadId.make(String(threadId)) }
       : null;
   const thread = useThreadShell(threadRef);
+  const linkedThread = thread ?? props.selectedThread;
   const runtime = useRemoteEnvironmentRuntime(resolvedEnvironmentId);
   const supportsPullRequestLinks = (runtime?.serverConfig ?? null) !== null;
   const reconciledPullRequests = useReconciledThreadPullRequests(
-    thread?.environmentId ?? null,
-    thread?.pullRequests ?? NO_LINKED_PULL_REQUESTS,
+    resolvedEnvironmentId,
+    linkedThread?.pullRequests ?? NO_LINKED_PULL_REQUESTS,
   );
   const linkedPullRequests = supportsPullRequestLinks
     ? reconciledPullRequests
     : NO_LINKED_PULL_REQUESTS;
-  const openPullRequest = useOpenPullRequest({ context: thread ?? undefined });
+  const openPullRequest = useOpenPullRequest({
+    context:
+      linkedThread && resolvedEnvironmentId
+        ? { environmentId: resolvedEnvironmentId, projectId: linkedThread.projectId }
+        : undefined,
+  });
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
   const currentBranchLabel =

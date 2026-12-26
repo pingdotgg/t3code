@@ -36,6 +36,8 @@ export function resolveThreadRouteRenderState(input: {
   serverThreadDeleted: boolean;
   unlistedThreadDetail: EnvironmentThreadState;
   draftThreadExists: boolean;
+  /** This view has shown the thread while it was listed, so archiving it closes the view. */
+  closesWhenArchived: boolean;
   /** The app has no enabled connection to the thread's environment, so its shell never goes live. */
   environmentUnreachable?: boolean;
 }): ThreadRouteRenderState {
@@ -45,12 +47,13 @@ export function resolveThreadRouteRenderState(input: {
   // Lists leave some threads out, and only a live list proves one is gone. Until then a saved
   // conversation opens as a listed thread does.
   const saved = Option.getOrUndefined(input.unlistedThreadDetail.data)?.thread;
+  const savedOpens =
+    saved?.deletedAt === null && (saved.archivedAt === null || !input.closesWhenArchived);
   if (
     !input.bootstrapComplete &&
     !input.serverThreadExists &&
     input.unlistedThreadDetail.status !== "deleted" &&
-    saved?.deletedAt === null &&
-    saved.archivedAt === null
+    savedOpens
   ) {
     return "ready";
   }
@@ -63,14 +66,12 @@ export function resolveThreadRouteRenderState(input: {
   if (input.serverThreadExists || input.unlistedThreadDetail.status === "deleted") {
     return "missing";
   }
-  // Shell membership can lag a new thread; its detail decides.
-  const projection = Option.getOrNull(input.unlistedThreadDetail.data);
-  if (projection === null) {
+  // The shell lags a new thread and leaves archived ones out; the detail decides. Its sync status
+  // does not count, so a resync keeps the conversation on screen.
+  if (saved === undefined) {
     return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
   }
-  return projection.thread.deletedAt !== null || projection.thread.archivedAt !== null
-    ? "missing"
-    : "ready";
+  return savedOpens ? "ready" : "missing";
 }
 
 export function buildThreadRouteParams(ref: ScopedThreadRef): {
