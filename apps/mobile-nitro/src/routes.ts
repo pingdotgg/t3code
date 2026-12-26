@@ -86,6 +86,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly number: number;
     readonly title: string;
     readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
+    /** The link that opened it, when it names a tab, file, line or comment to show. */
+    readonly navigationUrl?: string;
   };
   /** A pull request's changed files; `PullRequestDiff` shows them, opened at `path`. */
   PullRequestFiles: DetailRoutes["PullRequest"];

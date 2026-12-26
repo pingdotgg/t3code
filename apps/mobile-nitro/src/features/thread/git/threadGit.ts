@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   changeRequestTerminologyFor,
@@ -475,6 +476,7 @@ export function openThreadPullRequest(
     number: link.number,
     title: `#${link.number}`,
     ...(link.host === undefined ? {} : { host: link.host }),
+    ...(parsePullRequestAnchor(url) === null ? {} : { navigationUrl: url }),
   });
 }
 

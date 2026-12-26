@@ -25,17 +25,24 @@ import {
 } from "@t3tools/client-runtime/state/pull-requests";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
+import {
+  parsePullRequestAnchor,
+  pullRequestAnchorMatchesUrl,
+  pullRequestLinkCommit,
+  resolvePullRequestReviewAnchor,
+} from "@t3tools/shared/pullRequestAnchor";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  PullRequestActivity,
-  PullRequestComment,
-  PullRequestCommit,
-  PullRequestConversationThread,
-  PullRequestDetail,
-  PullRequestListEntry,
-  PullRequestStack,
-  PullRequestSummary,
+import {
+  pullRequestConversationThreads,
+  type PullRequestActivity,
+  type PullRequestComment,
+  type PullRequestCommit,
+  type PullRequestConversationThread,
+  type PullRequestDetail,
+  type PullRequestListEntry,
+  type PullRequestStack,
+  type PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts/pullRequestReviewGuide";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -48,6 +55,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -738,6 +746,17 @@ const activityVisibility = Atom.make({
   resolved: DEFAULT_ACTIVITY_FILTER.resolved,
 }).pipe(Atom.keepAlive);
 
+const SHOW_EVERYTHING = { bots: true, resolved: true };
+
+/** Where a link lands. One commit's diff has no screen here, so its link lists the commits. */
+function linkDestination(url: string | undefined, artifactsTab: boolean) {
+  const anchor = parsePullRequestAnchor(url, artifactsTab);
+  if (anchor === null) return null;
+  if (anchor.kind === "diff" || anchor.kind === "code")
+    return pullRequestLinkCommit(url) === null ? "diff" : "commits";
+  return anchor.kind;
+}
+
 /** apps/mobile's usePullRequestMaintainerEdits: the toggle, kept until a host reading has it. */
 function useMaintainerEdits(
   params: PullRequestParams,
@@ -849,7 +868,11 @@ export function PullRequestScreen() {
   const connected = permissions.connected;
   const action = usePullRequestAction(params, pr, permissions);
   const maintainerEdits = useMaintainerEdits(params, pr, permissions.canEditMaintainerEdits);
-  const [chosenSection, setSection] = useState<Section>("overview");
+  const linkUrl = params.navigationUrl;
+  const [opensAt] = useState(() => linkDestination(linkUrl, false));
+  const [chosenSection, setSection] = useState<Section>(
+    opensAt === "timeline" || opensAt === "commits" ? "activity" : "overview",
+  );
   const guidesEnabled = useReviewGuidesEnabled(params);
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
   const artifacts = useMemo(
@@ -862,10 +885,19 @@ export function PullRequestScreen() {
       : chosenSection;
   const guide = useReviewGuide(params, section === "guide");
   const stackState = usePullRequestStack(params, pr);
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const visibility = useAtomValue(activityVisibility);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(
+    () => new Set(opensAt === "checks" ? ["checks"] : []),
+  );
+  // A comment link shows bots and resolved threads on this screen until the reader filters.
+  const [linkVisibility, setLinkVisibility] = useState(
+    opensAt === "timeline" ? SHOW_EVERYTHING : null,
+  );
+  const savedVisibility = useAtomValue(activityVisibility);
+  const visibility = linkVisibility ?? savedVisibility;
   const newestFirst = useAtomValue(preferencesAtom).pullRequestNewestFirst;
-  const [kind, setKind] = useState(DEFAULT_ACTIVITY_FILTER.kind);
+  const [kind, setKind] = useState<ActivityFilter["kind"]>(
+    opensAt === "commits" ? "commits" : DEFAULT_ACTIVITY_FILTER.kind,
+  );
   const filter: ActivityFilter = useMemo(
     () => ({ kind, newestFirst, ...visibility }),
     [kind, newestFirst, visibility],
@@ -1326,6 +1358,68 @@ export function PullRequestScreen() {
     [],
   );
   const artifactsEnabled = !!artifacts;
+  const loaded = baseDetail !== null;
+  const followedLink = useRef<string | null>(null);
+  const followLink = useEffectEvent(() => {
+    if (linkUrl === undefined || followedLink.current === linkUrl) return;
+    const to = linkDestination(linkUrl, !loaded || artifactsEnabled);
+    if (to === "artifacts" && !loaded) return;
+    followedLink.current = linkUrl;
+    if (to === "diff") navigation.push("PullRequestDiff", { ...params, path: "" });
+    else if (to === "artifacts") setSection("artifacts");
+  });
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- only the loaded pull request says whether the linked Artifacts tab exists
+    followLink();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reruns when the pull request loads
+  }, [linkUrl, loaded]);
+  const [linkedRow, setLinkedRow] = useState<string | null>(null);
+  const revealedLink = useRef<string | null>(null);
+  const revealLinkedActivity = useEffectEvent(() => {
+    if (linkUrl === undefined || activity === null || revealedLink.current === linkUrl) return;
+    revealedLink.current = linkUrl;
+    const target = parsePullRequestAnchor(linkUrl);
+    if (target?.kind !== "timeline") return;
+    const anchor = resolvePullRequestReviewAnchor(
+      target.anchor,
+      activity.comments,
+      activity.reviewThreads,
+    );
+    const thread = pullRequestConversationThreads(activity).find((candidate) =>
+      candidate.comments.some((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url)),
+    );
+    if (thread) {
+      navigation.push("PullRequestDiscussion", { ...params, discussionId: thread.id });
+      return;
+    }
+    const comment = activity.comments.find((candidate) =>
+      pullRequestAnchorMatchesUrl(anchor, candidate.url),
+    );
+    if (!comment) return;
+    const key = `comment:${comment.id}`;
+    setExpanded((current) => new Set(current).add(key));
+    setLinkedRow(key);
+  });
+  const activityLoaded = activity !== null;
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- the linked comment is only known once the activity is read
+    revealLinkedActivity();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- reruns when the activity loads
+  }, [linkUrl, activityLoaded]);
+  // The list holds an anchored row in place, so it lets go once the row is reached.
+  useEffect(() => {
+    if (linkedRow === null) return;
+    const timer = setTimeout(() => setLinkedRow(null), 400);
+    return () => clearTimeout(timer);
+  }, [linkedRow]);
+  // A tab picked while a link waits for the pull request wins over it.
+  const selectSection = useCallback(
+    (next: Section) => {
+      followedLink.current = linkUrl ?? null;
+      setSection(next);
+    },
+    [linkUrl],
+  );
   const overview: OverviewContextValue = useMemo(
     () => ({
       params,
@@ -1334,7 +1428,7 @@ export function PullRequestScreen() {
       permissions,
       action,
       section,
-      selectSection: setSection,
+      selectSection,
       artifactsEnabled,
       guidesEnabled,
       stack: stackState,
@@ -1351,6 +1445,7 @@ export function PullRequestScreen() {
       permissions,
       pr,
       section,
+      selectSection,
       stackState,
       toggleExpanded,
     ],
@@ -1362,8 +1457,10 @@ export function PullRequestScreen() {
   const actions: ScreenActions = useMemo(
     () => ({
       setFilter: (next) => {
-        if (next.bots !== filter.bots || next.resolved !== filter.resolved)
+        if (next.bots !== filter.bots || next.resolved !== filter.resolved) {
           appAtomRegistry.set(activityVisibility, { bots: next.bots, resolved: next.resolved });
+          setLinkVisibility(null);
+        }
         if (next.newestFirst !== filter.newestFirst)
           void savePreferences({ pullRequestNewestFirst: next.newestFirst });
         setKind(next.kind);
@@ -1413,9 +1510,12 @@ export function PullRequestScreen() {
         contentPadding={{ left: insets.left, right: insets.right, bottom: 24 }}
         refreshControl={{ refreshing, onRefresh }}
         layout={{ flex: 1 }}
+        {...(linkedRow === null
+          ? {}
+          : { anchorItem: { type: "eventComment" as const, key: linkedRow } })}
       />
     ),
-    [insets.left, insets.right, onRefresh, refreshing, rows],
+    [insets.left, insets.right, linkedRow, onRefresh, refreshing, rows],
   );
 
   const canUseInspector = useCanUseSplitInspector();

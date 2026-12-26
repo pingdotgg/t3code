@@ -5,6 +5,11 @@ import {
 } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import {
+  parsePullRequestAnchor,
+  pullRequestDiffPathMatches,
+  resolvePullRequestAnchorRange,
+} from "@t3tools/shared/pullRequestAnchor";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -163,10 +168,26 @@ export function PullRequestDiffScreen() {
     }
   };
 
-  const targetPath = params.path || null;
+  // Other screens open files with the link's params spread in; only the link's own entry follows it.
+  const linkUrl = params.path === "" ? params.navigationUrl : undefined;
+  const linkAnchor = useMemo(() => {
+    const anchor = parsePullRequestAnchor(linkUrl);
+    return anchor?.kind === "diff" ? anchor : null;
+  }, [linkUrl]);
+  const linkPath = useMemo(
+    () =>
+      linkAnchor !== null && diff.parsed.kind === "files"
+        ? diff.parsed.files.find((file) => pullRequestDiffPathMatches(linkAnchor.digest, file.path))
+            ?.path
+        : undefined,
+    [linkAnchor, diff.parsed],
+  );
+  const targetPath = linkPath ?? (params.path || null);
   const target = targetPath ? data.files.find((file) => file.path === targetPath) : undefined;
   const needsTargetPage =
-    targetPath !== null && target === undefined && !(hideTests && isTestChangedFile(targetPath));
+    targetPath === null
+      ? linkAnchor !== null
+      : target === undefined && !(hideTests && isTestChangedFile(targetPath));
   const { loadMore } = diff;
   // The opened file may sit on a later page. With no file shown (every loaded file is a hidden
   // test), the empty state has no scroll to load more from.
@@ -178,10 +199,28 @@ export function PullRequestDiffScreen() {
   const collapsedIds = data.files
     .filter((file) => folds.get(file.id) ?? (file.id !== target?.id && viewedIds.includes(file.id)))
     .map((file) => file.id);
-  const focusedRowIds = useMemo(
-    () => guideFocusedRows(data.rows, target?.id, params.focus).map((row) => row.id),
-    [data.rows, target?.id, params.focus],
-  );
+  const linkRange = linkAnchor?.range ?? null;
+  const focusedRowIds = useMemo(() => {
+    const range =
+      linkRange &&
+      resolvePullRequestAnchorRange(linkRange, (line) =>
+        data.rows.some(
+          (row) =>
+            row.fileId === target?.id && row.change === "delete" && row.oldLineNumber === line,
+        ),
+      );
+    const focus =
+      params.focus ??
+      (range
+        ? {
+            side: range.side === "left" ? ("old" as const) : ("new" as const),
+            start: range.start,
+            end: range.end,
+            endSide: range.endSide === "left" ? ("old" as const) : ("new" as const),
+          }
+        : undefined);
+    return guideFocusedRows(data.rows, target?.id, focus).map((row) => row.id);
+  }, [data.rows, target?.id, params.focus, linkRange]);
   // Android counts only the rows it draws, iOS every row.
   const countedRows =
     Platform.OS === "android"
