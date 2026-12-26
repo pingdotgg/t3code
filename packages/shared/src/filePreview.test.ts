@@ -90,6 +90,11 @@ describe("workspace file previews", () => {
       "archive",
     );
   });
+  it("keeps the mobile text-to-native fallback for Windows tarballs", () => {
+    const file = { name: "source.tgz", mimeType: "application/x-compressed" };
+    expect(filePreviewKind(file, { richDocuments: false })).toBe("text");
+    expect(filePreviewKind({ ...file, name: "other.bin" })).toBe("text");
+  });
   it("previews a .woff font that Chromium labels application/font-woff", () => {
     expect(filePreviewKind({ name: "Inter.woff", mimeType: "application/font-woff" })).toBe("font");
     expect(
@@ -356,6 +361,7 @@ describe("attachment preview classification", () => {
     ["image.bmp", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
     ["archive.zip", "application/zip", "archive"],
+    ["source.TGZ", "application/x-compressed", "archive"],
     ["misleading.json", "application/pdf", "pdf"],
   ])("classifies %s (%s) as %s", (name, mimeType, expected) => {
     expect(filePreviewKind({ name, mimeType })).toBe(expected);

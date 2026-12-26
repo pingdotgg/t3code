@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import type { ServerConfig } from "@t3tools/contracts/server";
 
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { ZipTreeRow } from "@t3tools/client-runtime/zip/tree";
 
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
@@ -157,6 +158,7 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 }));
 
 import { ZipArchiveView } from "./ZipArchiveView";
+import { nativeViewerKind } from "./AttachmentDocumentBody";
 import { AttachmentFileScreen } from "./AttachmentFileScreen";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
@@ -214,6 +216,16 @@ function setup() {
     },
   };
 }
+
+it.each([
+  ["source.TGZ", "application/x-compressed", "text"],
+  ["backup.tar.gz", "application/gzip", "archive"],
+  ["data.sqlite", "application/vnd.sqlite3", "sqlite"],
+] as const)("does not auto-open %s based on its file type alone", (name, mimeType, expected) => {
+  const kind = filePreviewKind({ name, mimeType }, { richDocuments: false });
+  expect(kind).toBe(expected);
+  expect(nativeViewerKind(kind)).toBeNull();
+});
 
 it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();

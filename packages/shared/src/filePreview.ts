@@ -80,6 +80,9 @@ export function filePreviewKind(
       ? "text"
       : "unsupported";
   }
+  // Windows Chrome labels picked tarballs this way. Keep mobile's text-to-native fallback.
+  if (richDocuments && mime === "application/x-compressed" && extension === ".tgz")
+    return "archive";
   const binary = binaryPreviewKind(file);
   if (binary) return binary;
   if (mime === "application/pdf") return "pdf";
