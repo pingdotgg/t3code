@@ -943,7 +943,7 @@ function tidyMarkdown(markdown: string): string {
   return parts
     .map((part, index) => {
       if (index % 2 === 1) return part;
-      let prose = part.replace(/[ \t]+(?=\n)/g, "").replace(/\n{3,}/g, "\n\n");
+      let prose = part.replace(/(?<![ \t])[ \t]+(?=\n)/g, "").replace(/\n{3,}/g, "\n\n");
       if (index === 0) prose = prose.trimStart();
       if (index === last) prose = prose.trimEnd();
       return prose;
