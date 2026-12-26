@@ -602,6 +602,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
+          next: expect.stringContaining("t3_thread_organize unsettle"),
         });
         const missing = yield* harness.call("unlink_pull_request", {
           url: "https://github.com/t3tools/t3code/pull/9",
@@ -621,12 +622,42 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           repository: "t3tools/t3code",
           number: 5,
           wasLinked: true,
+          next: expect.stringContaining("t3_thread_organize unsettle"),
         });
         expect(
           yield* harness
             .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
             .pipe(Effect.flip),
         ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
+      }),
+    );
+
+    it.effect("unlinks a PR linked by URL when named by its Bitbucket web path", () =>
+      Effect.gen(function* () {
+        const url = "https://acme.test/bitbucket/projects/WEB/repos/shop/pull-requests/7";
+        const project = makeProject({
+          canonicalKey: "acme.test/web/shop",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://acme.test/bitbucket/scm/web/shop.git",
+          },
+          provider: SourceControlProviderKind.make("bitbucket-data-center"),
+          displayName: "WEB/shop",
+          webUrl: "https://acme.test/bitbucket/projects/WEB/repos/shop",
+        });
+        const linking = yield* makeHarness({ project });
+        const { host, repository } = yield* linking.call("link_pull_request", { url });
+        const harness = yield* makeHarness({
+          project,
+          thread: makeThread([{ ...makeLink(7), host, repository, url }]),
+        });
+        expect(
+          yield* harness.call("unlink_pull_request", {
+            repository: "bitbucket/projects/WEB/repos/shop",
+            number: 7,
+          }),
+        ).toMatchObject({ host: "acme.test", repository: "web/shop", wasLinked: true });
       }),
     );
 
@@ -1543,7 +1574,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           draft: true,
           private: true,
         });
-        expect(result).toMatchObject({ number: 43, created: true });
+        expect(result).toMatchObject({
+          number: 43,
+          created: true,
+          next: expect.stringContaining("unlink_pull_request"),
+        });
         expect(opened).toEqual([{ cwd: "/workspace/worktree", draft: true, private: true }]);
         expect(yield* Ref.get(harness.commands)).toMatchObject([
           { type: "thread.pull-request.link", number: 43, source: "created" },
