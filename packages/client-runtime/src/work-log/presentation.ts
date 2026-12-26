@@ -1163,18 +1163,64 @@ export function toolGroupSummaryKind(
 const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
+const arithmetic = /^[+-]?(?:[\w.]+|\([^*\n`]+\))[ \t]*[-+*/%=][ \t]*[^\s*`]+$/;
+const numericBase = /[\d)\]}]/;
+const numericExponent = /^[+-]?(?:\.?\d|\()/;
+
+const wildcardPath = /^[\\/][^\s*]*(?:\*\*[\\/]|\*(?!\*))/;
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
+const thoughtMarkerPattern = new RegExp(
+  codeSpanPattern.source + String.raw`|\n|(?<!\*)\*{2,3}(?!\*)`,
+  "g",
+);
+
+// Distinguish adjacent powers (2**3+4**-5) and chains (2**3.5**2) from words like pre**commit-hook**s.
+function connectsPowers(text: string, left: number, right: number): boolean {
+  const rest = text.slice(right + 2);
+  if (!/^[+-]?(?:[\w(]|\.\d)/.test(rest)) return false;
+  const gap = text.slice(left + 2, right);
+  const numeric = numericBase.test(text[left - 1]!) && numericExponent.test(rest);
+  if (arithmetic.test(gap)) {
+    return numeric || !/^[a-z]\w*[-+/][\w-]+$/i.test(gap) || /^\w[-+/]\w$/.test(gap);
+  }
+  if (!numeric && !/^[+-]?\.?\d/.test(rest)) return false;
+  return (gap.trim() !== "" && Number.isFinite(Number(gap))) || /^[+-]?\(.+\)$/.test(gap);
+}
+
+// A heading still needs a closer after the powers. Keep the one in `**API**s + x**n`.
+function powerEnd(text: string, start: number, inHeading: boolean): number {
+  const from = start + 2;
+  const numeric = numericBase.test(text[start - 1]!);
+  let last = start;
+  for (const match of text.slice(from).matchAll(thoughtMarkerPattern)) {
+    if (match[0].includes("\n")) break;
+    if (match[0] !== "**") continue;
+    const index = from + match.index;
+    if (connectsPowers(text, last, index)) {
+      last = index;
+      continue;
+    }
+    if (!inHeading || (last === start && !numericExponent.test(text.slice(from)))) break;
+    const prev = text[index - 1]!;
+    const next = text[index + 2] ?? "";
+    if (numeric && isPathSeparator(next) && (isBlank(prev) || isPunctuation(prev))) continue;
+    if (numeric && numericBase.test(prev) && numericExponent.test(text.slice(index + 2))) {
+      last = index;
+      continue;
+    }
+    if (!isBlank(prev) && prev !== "/" && (isBlank(next) || /[\p{Pe}\p{Pf}\p{Po}]/u.test(next)))
+      return index;
+    break;
+  }
+  return !inHeading && last > start ? last + 2 : start;
+}
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
 // a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
 // `**/*.ts, **/foo/** and dist/**` is three globs.
-function stripBoldMarkers(text: string): string {
+export function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
-  const codeSpans = [...text.matchAll(codeSpanPattern)].map(
-    (match) => [match.index, match.index + match[0].length] as const,
-  );
-  let codeSpan = 0;
   const removed = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
@@ -1185,6 +1231,7 @@ function stripBoldMarkers(text: string): string {
     path: boolean;
     unclosed: boolean;
   }> = [];
+  let skipUntil = 0;
   let scanned = 0;
   // A thought is read while it streams, so bold that has not closed yet is still bold.
   const endParagraph = () => {
@@ -1196,11 +1243,10 @@ function stripBoldMarkers(text: string): string {
     pathPairs = [];
     pathRuns = [];
   };
-  for (const match of text.matchAll(/(?<!\*)\*{2,3}(?!\*)/g)) {
+  for (const match of text.matchAll(thoughtMarkerPattern)) {
+    if (match[0][0] !== "*") continue;
     const index = match.index;
     const end = index + match[0].length;
-    while (codeSpan < codeSpans.length && codeSpans[codeSpan]![1] <= index) codeSpan++;
-    if (codeSpan < codeSpans.length && index > codeSpans[codeSpan]![0]) continue;
     if (/\n[ \t]*\n/.test(text.slice(scanned, index))) endParagraph();
     scanned = end;
     const prev = text[index - 1] ?? "";
@@ -1212,7 +1258,16 @@ function stripBoldMarkers(text: string): string {
       !isBlank(next) && (!isPunctuation(next) || isBlank(prev) || isPunctuation(prev));
     const rightFlanking =
       !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
+    if (index < skipUntil) continue;
     const opener = openers.at(-1);
+    // Distinguish `**/src/*.ts**` from the globstar in `**Checking **/*.ts files**`.
+    if (opener?.certain && leftFlanking && wildcardPath.test(text.slice(end))) continue;
+    const withinWord = opener && !opener.certain && !/\s/.test(text.slice(opener.end, index));
+    if (!withinWord && match[0].length === 2 && /[\w)\]}]/.test(prev)) {
+      skipUntil = powerEnd(text, index, opener?.certain ?? false);
+      if (index < skipUntil) continue;
+      if (!opener?.certain && !leftFlanking && numericExponent.test(text.slice(end))) continue;
+    }
     if (opener && rightFlanking) {
       const inner = text.slice(opener.end, index);
       const certain = opener.certain || (!leftFlanking && prev !== "/");
