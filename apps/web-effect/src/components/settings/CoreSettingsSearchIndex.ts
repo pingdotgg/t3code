@@ -89,6 +89,8 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Project overview"),
     to: "projects",
     searchTerms: [
+      msg("Project icon"),
+      msg("Checkouts"),
       msg("Pin"),
       msg("Pinned projects come first in project pickers."),
       msg("name icon emoji image checkout remove delete"),

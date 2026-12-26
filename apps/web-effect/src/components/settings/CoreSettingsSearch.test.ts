@@ -14,4 +14,11 @@ describe("settings search", () => {
     const ids = searchSettings("full resolution").map((item) => item.id);
     assert.include(ids, "resize-image-attachments");
   });
+
+  it("finds a project's checkouts, as apps/web (#65029)", () => {
+    assert.include(
+      searchSettings("checkouts").map((item) => item.id),
+      "project-overview",
+    );
+  });
 });
