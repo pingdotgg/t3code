@@ -429,6 +429,29 @@ describe("rankPlacementProfile", () => {
     },
   );
 
+  it.each([
+    { left: "above it", used: 60, id: "api_credit", state: "ok" },
+    { left: "at it", used: 80, id: "api_credit", state: "over_threshold" },
+    { left: "spent", used: 100, id: "api_credit", state: "exhausted" },
+    // A plan's API credit pays for everything but Claude Code.
+    { left: "unusable", used: 0, id: "api_credit_without_claude_code", state: "unavailable" },
+  ])("keeps an API key's credit minimum with the credit $left", ({ used, id, state }) => {
+    const decision = rank({
+      rule: { minCreditPercent: 20 },
+      entries: [
+        { selection: david, enabled: true },
+        { selection: one, enabled: true },
+      ],
+      accounts: [
+        account("david", david.model, [{ id, kind: "other", label: "Credit", usedPercent: used }]),
+        account("one", one.model, windows(10, 10)),
+      ],
+    });
+    const own = decision.ranked.find((entry) => entry.selection.model === david.model);
+    expect(own?.state).toBe(state);
+    expect(decision.next).toEqual(state === "ok" ? david : one);
+  });
+
   it("leaves a minimum room for the pace of the threads running there", () => {
     const own = (running: number, minSessionPercent: number, session: number) =>
       rank({

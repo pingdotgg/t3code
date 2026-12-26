@@ -1574,6 +1574,7 @@
   "d86e0df3c9fdfcb2": "Behalte einen Teil des Kontingents eines Kontos für dich. Bevor ein Konto unter sein Minimum fällt, wechseln Threads in einem Profil zum nächsten Konto oder pausieren, bis das Limit zurückgesetzt wird. Ein Modell, das du außerhalb eines Profils auswählst, ignoriert diese Regeln.",
   "35909301b5036b4a": "5-Stunden-Minimum",
   "62bfb671379a9844": "Wochenminimum",
+  "9cdcd9b7b37742c4": "Guthabenminimum",
   "4e24c9a14defef79": "Angesparten Reset einplanen",
   "2223cdcdbe414216": [["count"], " angespart · wird bei 0 % Wochenlimit oder 30 Sekunden vor Ablauf genutzt"],
   "a8c6d7ce0c39c8e8": "5-Stunden-Fenster automatisch starten",

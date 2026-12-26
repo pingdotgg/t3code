@@ -12332,6 +12332,7 @@
   "783bc75769839629": "Add account",
   "35909301b5036b4a": "5-hour minimum",
   "62bfb671379a9844": "Weekly minimum",
+  "9cdcd9b7b37742c4": "Credit minimum",
   "4e24c9a14defef79": "Schedule banked reset",
   "e791916a6beab422": ["Schedule banked reset for ", ["account"]],
   "2223cdcdbe414216": [["count"], " banked · used at 0% weekly or 30 seconds before expiry"],

@@ -12866,6 +12866,7 @@
   "783bc75769839629": "Añadir cuenta",
   "35909301b5036b4a": "Mínimo de 5 horas",
   "62bfb671379a9844": "Mínimo semanal",
+  "9cdcd9b7b37742c4": "Mínimo de crédito",
   "4e24c9a14defef79": "Programar restablecimiento acumulado",
   "e791916a6beab422": ["Programar restablecimiento acumulado para ", ["account"]],
   "2223cdcdbe414216": [["count"], " acumulados · se usa al 0 % del límite semanal o 30 segundos antes de caducar"],

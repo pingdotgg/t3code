@@ -31,8 +31,11 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
-import { API_CREDIT_WINDOW_ID } from "@t3tools/shared/usageLimits";
-import { ANTIGRAVITY_SUMMARY_URL,antigravitySummaryWindows } from "./antigravityHubLimits.ts";
+import {
+  API_CREDIT_WINDOW_ID,
+  API_CREDIT_WITHOUT_CLAUDE_CODE_WINDOW_ID,
+} from "@t3tools/shared/usageLimits";
+import { ANTIGRAVITY_SUMMARY_URL, antigravitySummaryWindows } from "./antigravityHubLimits.ts";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
 export interface CliproxyHub {
@@ -440,6 +443,7 @@ const decodeClaudeCredit = Schema.decodeUnknownEffect(
       granted_amount: Schema.Number.check(Schema.isGreaterThan(0)),
       currency: Schema.Literal("USD"),
       renews_at: Schema.optional(Schema.NullOr(Schema.String)),
+      covers_claude_code: Schema.optional(Schema.Boolean),
     }),
   ),
 );
@@ -448,15 +452,16 @@ const centsToDollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 /** A Claude API key with prepaid credit instead of plan windows. */
 const CLAUDE_API_HUB: HubProvider = {
   driver: ProviderDriverKind.make("claudeAgent"),
-  header: () => ({ "Content-Type": "application/json" }),
+  header: () => ({ Authorization: "Bearer $TOKEN$", "Content-Type": "application/json" }),
   read: Effect.fnUntraced(function* ({ call, checkedAt }) {
     const credit = yield* decodeClaudeCredit(yield* call(CLAUDE_CREDIT_URL));
     const left = Math.max(0, credit.amount);
+    const forClaudeCode = credit.covers_claude_code !== false;
     const renews = credit.renews_at ? DateTime.make(credit.renews_at) : Option.none();
     const window: ServerProviderUsageWindow = {
-      id: API_CREDIT_WINDOW_ID,
+      id: forClaudeCode ? API_CREDIT_WINDOW_ID : API_CREDIT_WITHOUT_CLAUDE_CODE_WINDOW_ID,
       kind: "other",
-      label: `Credit · ${centsToDollars(left)} of ${centsToDollars(credit.granted_amount)}`,
+      label: `Credit · ${centsToDollars(left)} of ${centsToDollars(credit.granted_amount)}${forClaudeCode ? "" : " · not for Claude Code"}`,
       usedPercent: clampPercent(100 - (left / credit.granted_amount) * 100),
       ...(Option.isSome(renews) ? { resetsAt: DateTime.formatIso(renews.value) } : {}),
     };
