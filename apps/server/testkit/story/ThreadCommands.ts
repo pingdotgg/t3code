@@ -27,6 +27,7 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -514,11 +515,36 @@ export const Thread = {
       }),
   }),
 
+  prepare: (threadId: ThreadId, action: "fail" | "retry" | "release"): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "prepared-run." + action,
+    threadId,
+    build: Effect.fn("Story.Thread.prepare")(function* (ctx, tid) {
+      const run = yield* orFail(
+        (yield* projectionOf(ctx.orchestrator, tid)).runs[0],
+        "Thread.prepare: no initial run",
+      );
+      const ids = { commandId: ctx.nextCommandId(action), threadId: tid, runId: run.id };
+      return action === "fail"
+        ? {
+            ...ids,
+            type: "prepared-run.fail" as const,
+            failure: makeProviderFailure({
+              message: "git worktree add failed.",
+              class: "validation_error",
+              retryable: false,
+            }),
+          }
+        : { ...ids, type: `prepared-run.${action}` as const };
+    }),
+  }),
+
   /** `as` names the child thread so later steps can address it before its id is known. */
   delegate: (
     parentThreadId: ThreadId,
     task: string,
     options: {
+      readonly worktree?: boolean;
       readonly as?: ThreadId;
       readonly remoteChild?: OrchestrationV2RemoteTaskChild;
       readonly completionWake?: "always" | "settled_only";
@@ -556,6 +582,9 @@ export const Thread = {
         return {
           ...request,
           type: "delegated_task.request" as const,
+          ...(options.worktree
+            ? { workspaceStrategy: { type: "worktree", baseRef: "main" } as const }
+            : {}),
           runtimeMode: "full-access" as const,
           interactionMode: "default" as const,
           createdBy: "agent" as const,

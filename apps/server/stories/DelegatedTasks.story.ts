@@ -1,6 +1,8 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -19,6 +21,57 @@ describe("Spec: Delegated Completion Delivery", () => {
   });
 
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
+
+  it.effect.each(["delivered", "claimed"] as const)(
+    "[#65341] wakes the parent with the retried worktree result after a %s failure wake",
+    (initial) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const worktreePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-delegated-retry-" });
+        const parent = Thread.ref("setup-parent");
+        const child = Thread.ref("setup-child");
+        const failureWake = [
+          Story.turnStarts(parent, /git worktree add failed/),
+          Story.emit(Provider.turnCompleted(parent)),
+        ];
+        yield* story(
+          Story.runningTurn(parent, "delegate work"),
+          Story.when(Thread.delegate(parent, "review diff", { as: child, worktree: true })),
+          Story.emit(Provider.turnCompleted(parent)),
+          Story.when(Thread.prepare(child, "fail")),
+          ...(initial === "delivered" ? failureWake : []),
+          Story.projection(parent, (p) => {
+            assert.equal(p.subagents[0]?.completionDelivery?.state, initial);
+            assert.equal(p.subagents[0]?.status, "failed");
+          }),
+          Story.when(Thread.prepare(child, "retry")),
+          Story.projection(parent, (p) => {
+            assert.include(p.subagents[0], { status: "running", result: null });
+          }),
+          Story.when(Thread.updateMetadata(child, { branch: "task", worktreePath })),
+          Story.when(Thread.prepare(child, "release")),
+          Story.turnStarts(child, /review diff/),
+          Story.emit(Provider.assistantMessage(child, "REVIEW_COMPLETE")),
+          Story.emit(Provider.turnCompleted(child)),
+          Story.runs(child, ["completed"]),
+          ...(initial === "claimed" ? failureWake : []),
+          Story.turnStarts(parent, /REVIEW_COMPLETE/),
+          Story.emit(Provider.turnCompleted(parent)),
+          Story.reconcile("startup"),
+          Story.runs(parent, ["completed", "completed", "completed"]),
+          Story.projection(parent, (p) => {
+            assert.lengthOf(p.subagents, 1);
+            const task = p.subagents[0]!;
+            assert.include(task, { status: "completed", result: "REVIEW_COMPLETE" });
+            assert.equal(task.completionDelivery?.state, "delivered");
+            assert.deepEqual(
+              p.messages.flatMap((m) => m.delegatedCompletion?.taskIds ?? []),
+              [task.id, task.id],
+            );
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect("waits for an unread child steer before waking the parent", () => {
     const parent = Thread.ref("steer-parent");
