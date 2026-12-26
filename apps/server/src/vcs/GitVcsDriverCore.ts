@@ -3387,9 +3387,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // object ID, or has no loose file because it is packed or unborn (a packed ref is never
   // symbolic). Undefined defers every other layout or state to Git.
   const readCurrentBranchFromMetadata = Effect.fn("GitVcsDriver.readCurrentBranchFromMetadata")(
-    function* (cwd: string, repository: CheckoutLayout) {
+    function* (cwd: string, repository: CheckoutLayout, knownHead?: string) {
       const { gitCommonDir } = repository;
-      const head = yield* readCheckoutHead(cwd, repository);
+      const head = knownHead ?? (yield* readCheckoutHead(cwd, repository));
       if (!head) return undefined;
       const branch = /^ref: refs\/heads\/([^\n]+)\n?$/.exec(head)?.[1];
       const components = branch?.split("/") ?? [];
@@ -3581,7 +3581,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const head = yield* readCheckoutHead(cwd, layout);
       if (!head) return null;
       const detached = /^(?:[a-f0-9]{40}|[a-f0-9]{64})\n?$/.test(head);
-      if (!detached && !head.startsWith("ref: refs/heads/")) return null;
+      // A symbolic branch can change targets without changing HEAD. Let Git resolve the chain.
+      if (!detached && (yield* readCurrentBranchFromMetadata(cwd, layout, head)) === undefined)
+        return null;
       const common = layout.gitCommonDir;
       if (yield* fileSystem.exists(path.join(common, "reftable"))) return null;
       const prefixes = new Set([
