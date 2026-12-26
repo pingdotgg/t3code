@@ -48,6 +48,7 @@ import { trackHostComposition } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import { isWaylandSession } from "../snapShot/snapShot.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
@@ -60,6 +61,7 @@ import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
+import { offerReloadWhenUnresponsive } from "./UnresponsiveReload.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 import { renderHtml } from "../DesktopHtml.ts";
 import connectingTemplate from "./connecting.html?raw";
@@ -501,6 +503,11 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const env = yield* HostProcess.Environment;
   const isWsl = environment.platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP);
+  // Chromium reads the Wayland clipboard with no timeout, so pasting from an owner that stopped
+  // answering freezes the page for as long as that owner stays stopped.
+  const pasteCanHang = isWaylandSession(environment.platform, env);
+  const askToReload = (owner: Electron.BrowserWindow, options: Electron.MessageBoxOptions) =>
+    Electron.dialog.showMessageBox(owner, options);
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
   const electronMenu = yield* ElectronMenu.ElectronMenu;
@@ -1015,6 +1022,8 @@ export const make = Effect.gen(function* () {
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
       popout.webContents.on("before-input-event", quitShortcutHandler);
+      // A pop-out shares this window's renderer, so a paste in it hangs both.
+      if (pasteCanHang) offerReloadWhenUnresponsive(popout, askToReload);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
@@ -1278,6 +1287,7 @@ export const make = Effect.gen(function* () {
         );
       },
     );
+    if (pasteCanHang) offerReloadWhenUnresponsive(window, askToReload);
     window.webContents.on("render-process-gone", (_event, details) => {
       closeThreadPopouts();
       const recoverable =
