@@ -88,7 +88,7 @@ const makeLayerGuest = () => {
   );
   const layerRelayClient = Layer.unwrap(
     Effect.map(ServerConfig.ServerConfig, (config) =>
-      RelayClient.layerCloudflared({ baseDir: config.baseDir }),
+      RelayClient.layerCloudflared({ baseDir: config.baseDir, stateDir: config.stateDir }),
     ),
   );
   const layerConnect = Layer.effect(

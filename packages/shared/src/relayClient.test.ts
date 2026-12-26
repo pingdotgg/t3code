@@ -140,6 +140,7 @@ describe("RelayClient", () => {
       const clock = yield* Clock.Clock;
       const manager = yield* RelayClient.makeCloudflaredRelayClient({
         baseDir,
+        stateDir: `${baseDir}/userdata`,
         releaseAsset: testReleaseAsset,
       });
       const installing = yield* manager.install.pipe(
@@ -173,6 +174,7 @@ describe("RelayClient", () => {
       yield* fileSystem.writeFileString(`${lockPath}/2147483647-exited-installer`, "");
       const manager = yield* RelayClient.makeCloudflaredRelayClient({
         baseDir,
+        stateDir: `${baseDir}/userdata`,
         releaseAsset: testReleaseAsset,
       });
 
@@ -187,7 +189,10 @@ describe("RelayClient", () => {
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
       const lockPath = `${baseDir}/tools/cloudflared/${RelayClient.CLOUDFLARED_VERSION}/linux-x64/cloudflared.lock`;
       const downloading = yield* Deferred.make<void>();
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
+      const manager = yield* RelayClient.makeCloudflaredRelayClient({
+        baseDir,
+        stateDir: `${baseDir}/userdata`,
+      });
       const installing = yield* manager
         .installWithProgress((event) =>
           event.type === "progress" && event.stage === "downloading"
@@ -224,6 +229,7 @@ describe("RelayClient", () => {
         const bytes = new TextEncoder().encode("test-cloudflared-binary");
         const manager = yield* RelayClient.makeCloudflaredRelayClient({
           baseDir,
+          stateDir: `${baseDir}/userdata`,
           releaseAsset: {
             url: "https://example.test/cloudflared",
             sha256: Hex.encode(sha256(bytes)),
@@ -284,6 +290,7 @@ describe("RelayClient", () => {
         const scanning = yield* Deferred.make<void>();
         const manager = yield* RelayClient.makeCloudflaredRelayClient({
           baseDir,
+          stateDir: `${baseDir}/userdata`,
           releaseAsset: testReleaseAsset,
         }).pipe(
           Effect.provideService(
@@ -322,6 +329,7 @@ describe("RelayClient", () => {
       });
       const manager = yield* RelayClient.makeCloudflaredRelayClient({
         baseDir,
+        stateDir: `${baseDir}/userdata`,
         releaseAsset: {
           url: "https://example.test/cloudflared",
           sha256: Hex.encode(sha256(new TextEncoder().encode("expected"))),
@@ -368,6 +376,7 @@ describe("RelayClient", () => {
         : executablePath;
       const manager = yield* RelayClient.makeCloudflaredRelayClient({
         baseDir,
+        stateDir: `${baseDir}/userdata`,
       });
 
       const resolveWithStaleConfig = manager.resolve.pipe(
@@ -462,7 +471,10 @@ describe("RelayClient", () => {
             versions[managed] = "2026.10.0";
             versions[oldPath] = "2026.10.2";
             versions[newPath] = "2026.10.3";
-            const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
+            const manager = yield* RelayClient.makeCloudflaredRelayClient({
+              baseDir,
+              stateDir: `${baseDir}/userdata`,
+            });
             const env = { PATH: `${baseDir}/old:${baseDir}/new` };
             expect(
               yield* manager.resolve.pipe(
@@ -510,7 +522,10 @@ describe("RelayClient", () => {
               yield* fileSystem.writeFileString(olderBackupFile, "keep-older");
               yield* fileSystem.writeFileString(newerBackupFile, "keep-newer");
               yield* fileSystem.writeFileString(nonDirectoryVersion, "not-a-release-dir");
-              const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
+              const manager = yield* RelayClient.makeCloudflaredRelayClient({
+                baseDir,
+                stateDir: `${baseDir}/userdata`,
+              });
               const resolveWith = manager.resolve.pipe(
                 Effect.provideService(
                   ConfigProvider.ConfigProvider,
@@ -553,15 +568,25 @@ describe("RelayClient", () => {
     );
   });
 
-  it.effect("launches every managed release from one path on Windows", () =>
+  it.effect("launches every managed release from one path per server on Windows", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-cloudflared-test-" });
-      const manager = yield* RelayClient.makeCloudflaredRelayClient({ baseDir });
-      const launch = Effect.fnUntraced(function* (version: string) {
+      const server = yield* RelayClient.makeCloudflaredRelayClient({
+        baseDir,
+        stateDir: `${baseDir}/userdata`,
+      });
+      const devServer = yield* RelayClient.makeCloudflaredRelayClient({
+        baseDir,
+        stateDir: `${baseDir}/dev`,
+      });
+      const launch = Effect.fnUntraced(function* (
+        relayClient: RelayClient.RelayClientShape,
+        version: string,
+      ) {
         const executablePath = `${baseDir}/tools/cloudflared/${version}/win32-x64/cloudflared.exe`;
         yield* writeExecutable(executablePath, `cloudflared ${version}`);
-        return yield* manager.launchPath({
+        return yield* relayClient.launchPath({
           status: "available",
           source: "managed",
           executablePath,
@@ -569,16 +594,14 @@ describe("RelayClient", () => {
         });
       });
 
-      const before = yield* launch("2026.10.4");
-      expect(yield* fileSystem.readFileString(before)).toBe("cloudflared 2026.10.4");
-      const after = yield* launch("2026.12.20");
-      expect(after).toBe(before);
-      expect(yield* fileSystem.readFileString(after)).toBe("cloudflared 2026.12.20");
+      const first = yield* launch(server, "2026.9.1");
+      expect(yield* fileSystem.readFileString(first)).toBe("cloudflared 2026.9.1");
+      expect(yield* launch(server, "2026.10.4")).toBe(first);
+      expect(yield* launch(server, "2026.12.20")).toBe(first);
 
-      yield* manager.pruneManagedVersions;
-      expect(yield* fileSystem.readDirectory(`${baseDir}/tools/cloudflared/win32-x64`)).toEqual([
-        "cloudflared.exe",
-      ]);
+      const dev = yield* launch(devServer, "2026.10.4");
+      expect(yield* fileSystem.readFileString(dev)).toBe("cloudflared 2026.10.4");
+      expect(yield* fileSystem.readFileString(first)).toBe("cloudflared 2026.12.20");
     }).pipe(Effect.scoped, Effect.provide(layerInstallRuntime("win32"))),
   );
 

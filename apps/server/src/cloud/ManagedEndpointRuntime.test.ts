@@ -64,7 +64,7 @@ const layerRelayClientAvailable = Layer.unwrap(
         }),
       ),
     );
-    return RelayClient.layerCloudflared({ baseDir }).pipe(
+    return RelayClient.layerCloudflared({ baseDir, stateDir: path.join(baseDir, "userdata") }).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, versionProbeSpawner),

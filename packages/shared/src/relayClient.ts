@@ -150,7 +150,6 @@ const INSTALL_VALIDATION_TIMEOUT = "2 minutes";
 
 const ACTIVATE_RETRY_COUNT = 40;
 const ACTIVATE_RETRY_DELAY = "250 millis";
-const REPLACED_LAUNCH_SUFFIX = ".old";
 
 const trimmedString = (name: string) =>
   Config.String(name).pipe(
@@ -169,6 +168,8 @@ const CloudflaredConfig = Config.all({
 
 export interface CloudflaredRelayClientOptions {
   readonly baseDir: string;
+  /** Only one server at a time runs on a state directory, while servers can share `baseDir`. */
+  readonly stateDir: string;
   readonly releaseAsset?: CloudflaredReleaseAsset;
 }
 
@@ -301,8 +302,8 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     path.join(managedRoot, version, `${platform}-${arch}`, executableFileName(platform));
   const managedPath = managedPathFor(CLOUDFLARED_VERSION);
   const windowsLaunchPath = path.join(
-    managedRoot,
-    `${platform}-${arch}`,
+    options.stateDir,
+    "relay-client",
     executableFileName(platform),
   );
 
@@ -469,14 +470,6 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
         ),
       );
     }
-    if (platform !== "win32") return;
-    const launchDirectory = path.dirname(windowsLaunchPath);
-    const names = yield* fileSystem
-      .readDirectory(launchDirectory)
-      .pipe(Effect.orElseSucceed(() => []));
-    for (const name of names.filter((name) => name.endsWith(REPLACED_LAUNCH_SUFFIX))) {
-      yield* fileSystem.remove(path.join(launchDirectory, name)).pipe(Effect.ignore);
-    }
   }).pipe(Effect.withSpan("cloudflared.pruneManagedVersions"));
 
   // Node can finish an in-flight rename after interruption. Wait for each attempt before
@@ -506,18 +499,15 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       return;
     }
     yield* fileSystem.makeDirectory(path.dirname(windowsLaunchPath), { recursive: true });
-    const id = yield* random.uuidV4();
-    const stagedPath = `${windowsLaunchPath}.${id}.tmp`;
+    const stagedPath = `${windowsLaunchPath}.tmp`;
     yield* Effect.addFinalizer(() =>
       fileSystem.remove(stagedPath, { force: true }).pipe(Effect.ignore),
     );
     yield* fileSystem.copyFile(source, stagedPath).pipe(Effect.uninterruptible);
     if (Option.isSome(current)) {
       // Windows refuses to overwrite a running executable but lets it be renamed.
-      yield* renameWhenUnlocked(
-        windowsLaunchPath,
-        `${windowsLaunchPath}.${id}${REPLACED_LAUNCH_SUFFIX}`,
-      );
+      // The next update replaces the renamed file, which has stopped by then.
+      yield* renameWhenUnlocked(windowsLaunchPath, `${windowsLaunchPath}.old`);
     }
     yield* renameWhenUnlocked(stagedPath, windowsLaunchPath);
   }, Effect.scoped);
