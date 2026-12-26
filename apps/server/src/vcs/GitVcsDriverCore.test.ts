@@ -10885,8 +10885,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(pop.exitCode, 1);
         const unmerged = yield* git(cwd, ["ls-files", "--unmerged"]);
 
-        // A selected file staged and then reverted has nothing to commit despite the conflict.
         const unchangedHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const filePaths = ["README.md"];
+        const preview = yield* driver.prepareCommitContext(cwd, filePaths).pipe(Effect.flip);
+        assert.include(preview.detail, "unresolved merge conflicts in README.md");
+        const refused = yield* driver
+          .commit(cwd, "Unresolved", "", { stage: { filePaths } })
+          .pipe(Effect.flip);
+        assert.equal(refused.detail, preview.detail);
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), unchangedHead);
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+
+        // A selected file staged and then reverted has nothing to commit despite the conflict.
         yield* writeTextFile(cwd, "same.txt", "staged\n");
         yield* git(cwd, ["add", "same.txt"]);
         yield* git(cwd, ["restore", "--source=HEAD", "--worktree", "--", "same.txt"]);

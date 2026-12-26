@@ -5829,7 +5829,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
       // read-tree and reset drop force-added ignored files, and add -A then refuses them.
-      const readStagedIgnored = Effect.fnUntraced(function* () {
+      const checkSelectedPaths = Effect.fnUntraced(function* () {
         // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
         const chunks: Array<Array<string>> = [];
         let chunkLength = 0;
@@ -5844,6 +5844,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             chunkLength += pathspec.length + 1;
           }
         }
+        yield* Effect.forEach(chunks, (chunk) => checkCommitConflictMarkers(cwd, env, chunk), {
+          concurrency: 4,
+          discard: true,
+        });
         const outputs = yield* Effect.forEach(
           chunks,
           (chunk) =>
@@ -5879,7 +5883,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
       let stagedIgnored: Map<string, string>;
       if (env) {
-        stagedIgnored = yield* readStagedIgnored();
+        stagedIgnored = yield* checkSelectedPaths();
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
           cwd,
@@ -5964,7 +5968,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
-        stagedIgnored = yield* readStagedIgnored();
+        stagedIgnored = yield* checkSelectedPaths();
         // A deletion already staged no longer matches git add unless we restore its index entry.
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
@@ -6003,12 +6007,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }
       return { ...selection, filePaths, fromStdin };
-    } else {
-      // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
+    }
+    yield* checkCommitConflictMarkers(cwd, env);
+    yield* runGit("GitVcsDriver.commit.addAll", cwd, [...config, "add", "-A"], env ? { env } : {});
+  });
+
+  // read-tree, reset and add can all discard the conflict stages needed to check the markers.
+  const checkCommitConflictMarkers = Effect.fn("GitVcsDriver.commit.checkConflictMarkers")(
+    function* (cwd: string, env?: NodeJS.ProcessEnv, paths: readonly string[] = []) {
       const unmergedPaths = (yield* runGitStdoutWithOptions(
         "GitVcsDriver.commit.unmergedPaths",
         cwd,
-        ["-c", "diff.relative=false", "diff", "--name-only", "--diff-filter=U", "-z"],
+        [
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--name-only",
+          "--diff-filter=U",
+          "-z",
+          "--",
+          ...paths,
+        ],
         env ? { env } : {},
       ))
         .split("\0")
@@ -6101,14 +6120,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         }
       }
-      yield* runGit(
-        "GitVcsDriver.commit.addAll",
-        cwd,
-        [...config, "add", "-A"],
-        env ? { env } : {},
-      );
-    }
-  });
+    },
+  );
 
   // Git commits the full index, including staged submodule updates and paths outside cwd.
   const commitDiff = [
