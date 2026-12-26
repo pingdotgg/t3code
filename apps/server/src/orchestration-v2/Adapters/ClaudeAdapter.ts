@@ -18968,7 +18968,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (source == null) return false;
           if (yield* sourceBusy(source, providerThread)) return true;
           const live = yield* Ref.get(queryContext);
-          if (live?.nativeThreadId !== source) return false;
+          // After a Stop or crash, only the resumed source tells Claude which work ended with it.
+          if (live?.nativeThreadId !== source) return true;
           // Work can arrive while the ports are scanned.
           return (
             (yield* live.query.hasListeningServer) || (yield* sourceBusy(source, providerThread))

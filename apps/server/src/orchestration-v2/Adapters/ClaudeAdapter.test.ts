@@ -11539,6 +11539,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       yield* h.harness.awaitMatchingEvent(
         () => h.harness.eventsOf("provider_session.updated").length > updates,
       );
+      // Only a turn on the resumed session tells Claude which work ended with its process.
+      assert.isTrue(yield* blocked);
       yield* h.startWakeTurn("Background task stopped.", {
         providerTurnOrdinal: 2,
         nativeThreadHasTurns: true,
