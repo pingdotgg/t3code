@@ -642,7 +642,7 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
       }
       const plugin = enabled.get(name);
       if (plugin !== undefined && plugin.directory === target) {
-        occupied.add(normalizeEntryName(name));
+        enabled.delete(name);
         if (plugin.disabledByDefault) enableByDefault.push(name);
         continue;
       }
