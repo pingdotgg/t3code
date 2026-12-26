@@ -171,8 +171,14 @@ export const RelayManagedEndpointProviderKind = Schema.Literals([
   "manual",
   "cloudflare_tunnel",
   "t3_relay",
+  "cabricode_tunnel",
 ]);
 export type RelayManagedEndpointProviderKind = typeof RelayManagedEndpointProviderKind.Type;
+
+/** Whether the relay provisions a tunnel for this kind, whichever connector runs it. */
+export function isManagedTunnelProviderKind(kind: RelayManagedEndpointProviderKind): boolean {
+  return kind === "cloudflare_tunnel" || kind === "cabricode_tunnel";
+}
 
 export const RelayManagedEndpoint = Schema.Struct({
   httpBaseUrl: TrimmedNonEmptyString,

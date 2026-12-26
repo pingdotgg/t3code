@@ -1,0 +1,35 @@
+{
+  "name": "@cabricode/cloud",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@better-auth/api-key": "catalog:",
+    "@better-auth/drizzle-adapter": "catalog:",
+    "@better-auth/oauth-provider": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-pg": "catalog:",
+    "@noble/curves": "catalog:",
+    "@noble/hashes": "catalog:",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "better-auth": "catalog:",
+    "drizzle-orm": "1.0.0-rc.5",
+    "effect": "catalog:",
+    "jose": "catalog:",
+    "pg": "catalog:",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@electric-sql/pglite": "0.3.15",
+    "@types/node": "catalog:",
+    "@types/pg": "8.23.1",
+    "@types/ws": "catalog:",
+    "auth": "catalog:",
+    "drizzle-kit": "1.0.0-rc.5",
+    "vite-plus": "catalog:"
+  }
+}

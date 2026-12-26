@@ -10,6 +10,7 @@
     "i18n:generate": "gt generate"
   },
   "dependencies": {
+    "@better-auth/electron": "catalog:",
     "@clerk/electron": "catalog:",
     "@clerk/electron-passkeys": "catalog:",
     "@crowecawcaw/xa11y": "0.15.4",
@@ -20,6 +21,7 @@
     "@t3tools/shared": "workspace:*",
     "@t3tools/ssh": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
+    "better-auth": "catalog:",
     "dbus-next": "0.10.2",
     "effect": "catalog:",
     "electron": "44.13.3",

@@ -24,6 +24,15 @@
       // The grader loads these answers by path, as the server loads a definitions file.
       "entry": ["workflow-authoring/fixtures/*.ts"],
     },
+    "fork-tests": {
+      // Declared for the suites Phase 0 adds; remove each entry with its first import.
+      "ignoreDependencies": [
+        "@cabricode/cloud",
+        "@cabricode/issue-tracker-cabricode",
+        "@electric-sql/pglite",
+        "@t3tools/shared",
+      ],
+    },
     "scripts": {
       // Knip loads its preprocessor through a CLI option; native verification and
       // worktree setup (from t3.json) run directly. release-desktop.yml bundles the
@@ -55,6 +64,31 @@
       // The `t3` npm package's files: copied into the package, never imported.
       "ignore": ["npm-launcher/**"],
     },
+    "apps/cloud": {
+      // Declared for the services Phase 0 adds; remove each entry with its first import.
+      "ignoreDependencies": [
+        "@better-auth/api-key",
+        "@better-auth/drizzle-adapter",
+        "@better-auth/oauth-provider",
+        "@effect/platform-node",
+        "@effect/sql-pg",
+        "@effect/vitest",
+        "@electric-sql/pglite",
+        "@noble/curves",
+        "@noble/hashes",
+        "@t3tools/shared",
+        "@types/pg",
+        "@types/ws",
+        "auth",
+        "better-auth",
+        "drizzle-kit",
+        "drizzle-orm",
+        "effect",
+        "jose",
+        "pg",
+        "ws",
+      ],
+    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
@@ -77,6 +111,8 @@
       // Native and disk-loaded provider packages stay external to the bundle; the
       // CLI archive and desktop sidecar stage them from this manifest.
       "ignoreDependencies": [
+        // Until IssueTrackerRegistry.ts registers the driver.
+        "@cabricode/issue-tracker-cabricode",
         "@effect/platform-node-shared",
         "@t3tools/web",
         "ffi-rs",
@@ -108,9 +144,17 @@
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
-      "ignoreDependencies": ["playwright-core", "electron-builder"],
+      // Better Auth is unused until it replaces Clerk here.
+      "ignoreDependencies": [
+        "playwright-core",
+        "electron-builder",
+        "@better-auth/electron",
+        "better-auth",
+      ],
     },
     "apps/web": {
+      // Until Better Auth replaces Clerk here.
+      "ignoreDependencies": ["better-auth"],
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
       "entry": [
@@ -149,7 +193,10 @@
         "src/features/browser/preview-stream.browser.ts!",
       ],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
+      // Better Auth is unused until it replaces Clerk here.
       "ignoreDependencies": [
+        "@better-auth/expo",
+        "better-auth",
         "@expo-google-fonts/dm-sans",
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
@@ -187,6 +234,16 @@
     "packages/*": {
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
+    },
+    "packages/contracts": {
+      "includeEntryExports": true,
+      // Until the tunnel client and server read its path, header and token type.
+      "ignoreIssues": { "src/cabricodeTunnel.ts": ["exports"] },
+    },
+    "packages/issue-tracker-cabricode": {
+      "includeEntryExports": true,
+      // Until the driver implements the tracker port.
+      "ignoreDependencies": ["@t3tools/source-control-core"],
     },
     "packages/shared": {
       "includeEntryExports": true,
