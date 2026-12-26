@@ -1322,7 +1322,9 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  // A closed panel can still be marked maximized, for when it opens again.
+  const shouldUsePlanSidebarSheet =
+    prefersPlanSidebarSheet && !(rightPanelState.isOpen && rightPanelState.maximized === true);
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)

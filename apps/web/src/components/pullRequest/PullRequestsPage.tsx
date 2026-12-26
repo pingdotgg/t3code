@@ -1179,20 +1179,26 @@ export function PullRequestsPage() {
   );
   const rightPanelAvailable = selectedPullRequestSurface !== null;
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
-  const [maximized, setMaximized] = useState(false);
-  const rightPanelMaximized = rightPanelState.isOpen && maximized;
-  if (!rightPanelState.isOpen && maximized) setMaximized(false);
+  const [maximizedBy, setMaximizedBy] = useState<"reader" | "guide" | null>(null);
+  const rightPanelMaximized = rightPanelState.isOpen && maximizedBy !== null;
+  // The reader's maximize returns when the panel opens again; a guide's, or one whose last tab
+  // closed, ends with the panel.
+  if (
+    !rightPanelState.isOpen &&
+    (maximizedBy === "guide" || (maximizedBy === "reader" && !rightPanelAvailable))
+  )
+    setMaximizedBy(null);
   const toggleRightPanelMaximized = () => {
     if (rightPanelState.isOpen) {
-      setMaximized((value) => !value);
+      setMaximizedBy((by) => (by === null ? "reader" : null));
       return;
     }
     // A closed panel opens straight into maximized.
     if (!rightPanelAvailable) return;
     toggleRightPanel();
-    setMaximized(true);
+    setMaximizedBy("reader");
   };
-  const onGuideShown = () => setMaximized(true);
+  const onGuideShown = () => setMaximizedBy((by) => by ?? "guide");
   // updateSearch leaves selectedUrl out, so a reload does not reveal the link again.
   const consumeLinkedUrl = useEffectEvent(() => updateSearch({}));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked pull request in the right panel store

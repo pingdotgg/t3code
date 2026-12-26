@@ -538,6 +538,8 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
+    // Only an empty panel the user closed keeps its size; closing the last tab forgets the thread.
+    (next.maximized === undefined || current.surfaces.length > 0) &&
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined &&
     next.proactiveSubagentsKey === undefined &&
@@ -602,12 +604,22 @@ const updateThread = (
   return { byThreadKey, threadPanelVisibilityByThreadKey };
 };
 
+/** A panel that opens without the user asking for it then must not cover the chat. */
+const openedBesideChat = (
+  current: ThreadRightPanelState,
+  next: ThreadRightPanelState,
+): ThreadRightPanelState => {
+  if (current.isOpen || !next.isOpen || next.maximized === undefined) return next;
+  const { maximized: _maximized, ...rest } = next;
+  return rest;
+};
+
 const automaticUpdate = (
   state: RightPanelStoreState,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Partial<RightPanelStoreState> => ({
-  ...updateThread(state, threadKey, updater),
+  ...updateThread(state, threadKey, (current) => openedBesideChat(current, updater(current))),
 });
 
 // A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
@@ -632,6 +644,8 @@ const panelPages = new Map<string, () => void>();
 let panelPagesShown = 0;
 let openingInPlace = false;
 let openedPanelPage: (() => void) | undefined;
+// The panels as they were when the user started the open that is finishing now.
+let panelsAtOpenStart: RightPanelStoreState["byThreadKey"] | undefined;
 
 /**
  * Sends the user to the page with `ref`'s panel, through `show`, when they open something in that
@@ -660,13 +674,20 @@ export function openPanelInPlace<T>(open: () => T): T {
 /**
  * Call when the user starts a panel open that has to wait, and finish it through the result. If a
  * workflow run began showing a thread meanwhile, the open started on the page the user left, so it
- * stays in place.
+ * stays in place. If the user closed the panel meanwhile, it opens beside the chat.
  */
 export function startPanelOpen(): (open: () => void) => void {
   const startedAt = panelPagesShown;
+  const panels = useRightPanelStore.getState().byThreadKey;
   return (open) => {
-    if (startedAt === panelPagesShown) open();
-    else openPanelInPlace(open);
+    const outer = panelsAtOpenStart;
+    panelsAtOpenStart = panels;
+    try {
+      if (startedAt === panelPagesShown) open();
+      else openPanelInPlace(open);
+    } finally {
+      panelsAtOpenStart = outer;
+    }
   };
 }
 
@@ -687,9 +708,11 @@ const userActionOnThread = (
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
   closesView: boolean,
 ): Partial<RightPanelStoreState> => {
+  const openAtStart = panelsAtOpenStart?.[threadKey]?.isOpen === true;
   const updated = updateThread(state, threadKey, (current) => {
-    const next = updater(current);
-    if (next === current) return current;
+    const updatedThread = updater(current);
+    if (updatedThread === current) return current;
+    const next = openAtStart ? openedBesideChat(current, updatedThread) : updatedThread;
     const removedDevices = current.surfaces.filter(
       (surface) =>
         surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
