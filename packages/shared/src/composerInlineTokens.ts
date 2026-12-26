@@ -420,6 +420,11 @@ export function restoreTrailingTokenSpace(
   return !endsInToken(text) && endsInToken(`${text} `) ? `${text} ` : text;
 }
 
+/** Whether the text holds an `@`-file mention, also one that ends it. */
+export function promptMentionsFile(text: string): boolean {
+  return collectMentionTokens(`${text} `).length > 0;
+}
+
 /** Shows each `@`-file link by its file name, as its composer chip does, for one-line previews. */
 export function composerFileLinksToPlainText(text: string): string {
   let result = "";

@@ -26,6 +26,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { getClientSettings } from "../../hooks/useSettings";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -43,6 +44,7 @@ const resources = vi.hoisted(() => ({
     >(),
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
   links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
+  openScratchProject: vi.fn<(id: EnvironmentId) => Promise<EnvironmentProject | null>>(),
 }));
 // The machines each environment links to, as the composer's send guard reads them.
 vi.mock(import("../../state/peerLinks"), async (original) => ({
@@ -88,7 +90,9 @@ vi.mock("../../state/entities", () => ({
       (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
     ) ?? null,
 }));
-vi.mock("../../hooks/useScratchProject", () => ({ useScratchProject: () => ({}) }));
+vi.mock("../../hooks/useScratchProject", () => ({
+  useScratchProject: () => ({ openScratchProject: resources.openScratchProject }),
+}));
 
 vi.mock(import("../../state/vcs"), async (original) => {
   const { vcsEnvironment } = await original();
@@ -288,8 +292,18 @@ function Harness(props: HarnessProps) {
 }
 
 function RoutingProbe({ input, onPrepared }: HarnessProps) {
-  const routing = useDraftEnvironmentRouting(input);
   const draft = useComposerDraftStore((state) => state.getDraftSession(input.draftId!));
+  const routing = useDraftEnvironmentRouting(
+    // A move here re-renders with the moved draft, and giving up stops balancing, as in ChatView.
+    input.activeProjectIsScratch
+      ? {
+          ...input,
+          draftThread: draft,
+          automaticEnvironment:
+            input.automaticEnvironment && draft?.environmentSelection !== "manual",
+        }
+      : input,
+  );
   const selections = useAtomValue(
     draftFanoutSelectionsAtom(
       scopedThreadKey(scopeThreadRef(draft!.environmentId, draft!.threadId)),
@@ -765,4 +779,141 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     envMode: "worktree",
     branch: "origin/release/next",
   });
+});
+
+/** A No project draft on the primary machine, with Auto balance on and no folder on the other. */
+function scratchSetup(weights: Readonly<Record<string, number>>) {
+  const routing = setup();
+  const { a, draftId, store } = routing;
+  const scratchOn = (environmentId: EnvironmentId): EnvironmentProject => ({
+    environmentId,
+    id: ProjectId.make(`scratch-${environmentId}`),
+    title: "No project",
+    workspaceRoot: `/home/${environmentId}/.t3/scratch`,
+    isScratch: true,
+    // No repository file decides the workspace.
+    defaultThreadEnvMode: "local",
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: "2026-11-10T01:00:00.000Z",
+    updatedAt: "2026-11-10T01:00:00.000Z",
+  });
+  const local = scratchOn(a);
+  resources.projects = [local];
+  resources.openScratchProject.mockReset().mockImplementation(async (environmentId) => {
+    const project = scratchOn(environmentId);
+    resources.projects = [...resources.projects, project];
+    return project;
+  });
+  store.clearDraftThread(draftId);
+  store.setProjectDraftThreadId(scopeProjectRef(a, local.id), draftId, {});
+  store.setPrompt(draftId, "Keep this prompt");
+  const input: typeof routing.input = {
+    ...routing.input,
+    draftThread: store.getDraftSession(draftId),
+    activeProjectIsScratch: true,
+    loadBalancingSettings: { loadBalancingWeights: weights },
+    logicalProjectEnvironments: routing.input.logicalProjectEnvironments.map((environment) => ({
+      ...environment,
+      projectId: environment.environmentId === a ? local.id : null,
+    })),
+  };
+  return { ...routing, input, scratchOn };
+}
+
+it("moves a No project draft to the balanced machine and opens a folder only there", async () => {
+  const { b, draftId, input, store, scratchOn } = scratchSetup({ "machine-b": 100 });
+  const opening = Promise.withResolvers<void>();
+  resources.openScratchProject.mockImplementation(async (environmentId) => {
+    await opening.promise;
+    const project = scratchOn(environmentId);
+    resources.projects = [...resources.projects, project];
+    return project;
+  });
+  await using screen = await render(<Harness input={input} />);
+  await vi.waitFor(() => expect(resources.openScratchProject).toHaveBeenCalled());
+  // Written while the other machine is still opening the folder.
+  store.setPrompt(draftId, "Keep this prompt too");
+  store.addFiles(draftId, [
+    {
+      type: "file",
+      id: "notes",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+      file: new File(["notes"], "notes.txt", { type: "text/plain" }),
+    },
+  ]);
+  await act(async () => opening.resolve());
+  await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
+  expect(store.getDraftSession(draftId)).toMatchObject({
+    projectId: "scratch-machine-b",
+    environmentSelection: "auto",
+    loadBalancedEnvironmentId: b,
+  });
+  expect(resources.openScratchProject.mock.calls.map(([id]) => id)).toEqual([b]);
+  expect(store.getComposerDraft(draftId)).toMatchObject({
+    prompt: "Keep this prompt too",
+    files: [{ name: "notes.txt" }],
+  });
+});
+
+it.each([
+  { name: "no machine qualifies", weights: { "machine-a": 0, "machine-b": 0 }, opens: 0 },
+  { name: "the balanced one cannot open a folder", weights: { "machine-b": 100 }, opens: 1 },
+])("sends a No project draft from the primary machine when $name", async ({ weights, opens }) => {
+  const { a, draftId, input, store } = scratchSetup(weights);
+  resources.openScratchProject.mockResolvedValue(null);
+  resources.refreshSelection.mockResolvedValue(null);
+  const onPrepared = vi.fn<NonNullable<HarnessProps["onPrepared"]>>();
+  await using screen = await render(<Harness input={input} onPrepared={onPrepared} />);
+  await vi.waitFor(() =>
+    expect(store.getDraftSession(draftId)?.environmentSelection).toBe(opens ? "manual" : "auto"),
+  );
+  await screen.getByRole("button", { name: "Send" }).click();
+  // Null sends as is: the machine that could not open a folder left the draft on manual.
+  await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(opens ? null : true));
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(resources.openScratchProject).toHaveBeenCalledTimes(opens);
+});
+
+it("keeps a No project draft whose prompt mentions a file before the balanced machine is ready", async () => {
+  const { a, b, draftId, input, store, scratchOn } = scratchSetup({ "machine-b": 100 });
+  const opening = Promise.withResolvers<EnvironmentProject>();
+  resources.openScratchProject.mockReturnValue(opening.promise);
+  await using screen = await render(<Harness input={input} />);
+  await vi.waitFor(() => expect(resources.openScratchProject).toHaveBeenCalled());
+  store.setPrompt(draftId, "Summarize @notes.txt");
+  // ChatView stops balancing a draft that mentions a file.
+  await screen.rerender(
+    <Harness input={{ ...input, automaticEnvironment: false, composerHasAttachments: true }} />,
+  );
+  const project = scratchOn(b);
+  resources.projects = [...resources.projects, project];
+  await act(async () => opening.resolve(project));
+  await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
+it("never moves a No project draft to a Manual only machine while the primary is offline", async () => {
+  const { a, draftId, input, store } = scratchSetup({ "machine-b": 0 });
+  await using screen = await render(<Harness input={input} />);
+  await screen.rerender(<Harness input={withOfflineMachine(input, a)} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(resources.openScratchProject).not.toHaveBeenCalled();
+});
+
+it("remembers the last Run on choice for No project drafts", async () => {
+  const { a, b, draftId, input, store } = scratchSetup({ "machine-b": 100 });
+  store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
+  await using screen = await render(<Harness input={input} />);
+  expect(getClientSettings().loadBalancingNoProject).toBe(false);
+  await screen.getByRole("button", { name: "Auto balance" }).click();
+  await vi.waitFor(() => expect(getClientSettings().loadBalancingNoProject).toBe(true));
+  await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
+  await screen.getByRole("button", { name: `Switch to ${a}` }).click();
+  await expect.element(screen.getByText(a, { exact: true })).toBeInTheDocument();
+  expect(store.getDraftSession(draftId)?.environmentSelection).toBe("manual");
+  expect(getClientSettings().loadBalancingNoProject).toBe(false);
 });
