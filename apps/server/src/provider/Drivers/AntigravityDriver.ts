@@ -102,6 +102,7 @@ import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
@@ -416,6 +417,10 @@ export const AntigravityDriver: ProviderDriver<
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const credentialsPath = environment?.findLast(
+      (entry) => entry.name.toUpperCase() === "GOOGLE_APPLICATION_CREDENTIALS",
+    )?.value;
     const settings = { ...config, enabled } satisfies AntigravitySettings;
     const auth: AntigravityAuthConfig = {
       authMethod: settings.authMethod,
@@ -423,17 +428,17 @@ export const AntigravityDriver: ProviderDriver<
       apiKey: settingsSecretLiteral(settings.apiKey),
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
+      googleApplicationCredentials:
+        typeof credentialsPath === "string"
+          ? expandHomePath(credentialsPath.trim(), homeDirectory)
+          : undefined,
     };
     const authConfigIssue = antigravityAuthConfigIssue(auth);
     const processEnvironment = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
     const hostPlatform = yield* HostProcess.Platform;
-    const userHome = resolveAntigravityUserHome(
-      hostPlatform,
-      processEnvironment,
-      yield* HostProcess.HomeDirectory,
-    );
+    const userHome = resolveAntigravityUserHome(hostPlatform, processEnvironment, homeDirectory);
     const directories = yield* resolveAntigravityInstanceDirectories(
       host.paths.stateDir,
       instanceId,

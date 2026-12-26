@@ -98,6 +98,7 @@ export interface AntigravityAuthConfig {
   readonly apiKey: string;
   readonly gcpProject: string;
   readonly gcpLocation: string;
+  readonly googleApplicationCredentials?: string | undefined;
 }
 
 const ANTIGRAVITY_PERSONAL_AUTH: AntigravityAuthConfig = {
@@ -233,7 +234,9 @@ function antigravityEnvironment(
       ? { GEMINI_API_KEY: auth.apiKey }
       : auth.authMethod === "agent-platform" && auth.apiKey
         ? { GOOGLE_API_KEY: auth.apiKey }
-        : {};
+        : auth.authMethod === "agent-platform" && auth.googleApplicationCredentials
+          ? { GOOGLE_APPLICATION_CREDENTIALS: auth.googleApplicationCredentials }
+          : {};
   return {
     ...environment,
     ...credential,

@@ -1421,6 +1421,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           ),
           Stream.run(fs.sink(archivePath, { flag: resumed ? "a" : "w", mode: 0o600 })),
         );
+        yield* SubscriptionRef.update(state, (current) => ({
+          ...current,
+          downloadedBytes,
+          totalBytes: totalBytes ?? downloadedBytes,
+        }));
       });
       // A dropped connection resumes right away while bytes keep arriving; attempts
       // that make no progress back off and give up after DOWNLOAD_STALLED_RETRIES.

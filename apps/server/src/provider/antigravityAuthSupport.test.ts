@@ -127,12 +127,18 @@ describe("Antigravity process environment", () => {
     expect(geminiKey.GOOGLE_API_KEY).toBeUndefined();
     expect(geminiKey.GOOGLE_CLOUD_PROJECT).toBeUndefined();
 
-    const vertexKey = spawnFor({
+    const platform = {
       authMethod: "agent-platform",
-      apiKey: "vertex-secret",
-      gcpProject: "",
-      gcpLocation: "",
-    });
+      apiKey: "",
+      gcpProject: "proj",
+      gcpLocation: "us-central1",
+      googleApplicationCredentials: "/instance/service-account.json",
+    } as const;
+    expect(spawnFor(platform).GOOGLE_APPLICATION_CREDENTIALS).toBe(
+      platform.googleApplicationCredentials,
+    );
+    const vertexKey = spawnFor({ ...platform, apiKey: "vertex-secret" });
+    expect(vertexKey.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
     expect(vertexKey.GOOGLE_API_KEY).toBe("vertex-secret");
     expect(vertexKey.GEMINI_API_KEY).toBeUndefined();
 

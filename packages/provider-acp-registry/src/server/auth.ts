@@ -293,7 +293,12 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       Effect.forever,
       Effect.forkScoped,
     );
-    if ((yield* Deferred.await(exited)) !== 0)
+    const exitCode = yield* Deferred.await(exited).pipe(
+      Effect.onExit((exit) =>
+        Exit.isSuccess(exit) && exit.value === 0 ? context.credentialsChanged : Effect.void,
+      ),
+    );
+    if (exitCode !== 0)
       return yield* new ProviderSetupError({
         instanceId: options.instanceId,
         operation: "start",
@@ -377,13 +382,14 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           if (method.type === undefined || method.type === "agent") {
             if (!runtime.authenticate)
               return yield* failure("start", "This runtime does not support explicit ACP sign-in.");
-            yield* runtime
-              .authenticate(methodId)
-              .pipe(
-                Effect.mapError((cause) =>
-                  failure("start", "The ACP agent could not complete sign-in.", cause),
-                ),
-              );
+            yield* runtime.authenticate(methodId).pipe(
+              Effect.mapError((cause) =>
+                failure("start", "The ACP agent could not complete sign-in.", cause),
+              ),
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) ? context.credentialsChanged : Effect.void,
+              ),
+            );
           }
           // Legacy env_var methods use the secret-backed environment fields in
           // provider settings. Never send their ID to authenticate.
