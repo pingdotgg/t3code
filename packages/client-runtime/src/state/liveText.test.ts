@@ -1,19 +1,16 @@
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 
 import { makeLiveTextAtomFamily } from "./liveText.ts";
 
-beforeEach(() => {
-  vi.useFakeTimers();
-});
-afterEach(() => {
-  vi.useRealTimers();
-});
-
-function setup() {
+it("holds streamed text in the background and shows the latest as the app returns", () => {
   const listeners = new Set<() => void>();
   let foreground = true;
+  const setForeground = (next: boolean) => {
+    foreground = next;
+    for (const listener of listeners) listener();
+  };
   const source = Atom.make<string | null>("");
   const liveText = makeLiveTextAtomFamily({
     isForeground: () => foreground,
@@ -25,38 +22,18 @@ function setup() {
   const registry = AtomRegistry.make();
   const seen: Array<string | null> = [];
   registry.subscribe(liveText, (text) => seen.push(text));
-  return {
-    seen,
-    stream: (text: string) => registry.set(source, text),
-    setForeground: (next: boolean) => {
-      foreground = next;
-      for (const listener of listeners) listener();
-    },
-  };
-}
 
-it("publishes the first delta at once, then the latest text once per interval", () => {
-  const { seen, stream } = setup();
-  stream("a");
-  expect(seen).toEqual(["a"]);
-  stream("ab");
-  vi.advanceTimersByTime(60);
-  stream("abc");
-  vi.advanceTimersByTime(39);
-  expect(seen).toEqual(["a"]);
-  vi.advanceTimersByTime(1);
-  expect(seen).toEqual(["a", "abc"]);
-  expect(vi.getTimerCount()).toBe(0);
-});
+  registry.set(source, "a");
+  registry.set(source, "ab");
+  expect(seen).toEqual(["a", "ab"]);
 
-it("holds the text in the background and shows the latest as it returns", () => {
-  const { seen, stream, setForeground } = setup();
-  stream("a");
-  stream("ab");
   setForeground(false);
-  stream("abc");
-  vi.advanceTimersByTime(60_000);
-  expect(seen).toEqual(["a"]);
+  registry.set(source, "abc");
+  registry.set(source, "abcd");
+  expect(seen).toEqual(["a", "ab"]);
+
   setForeground(true);
-  expect(seen).toEqual(["a", "abc"]);
+  expect(seen).toEqual(["a", "ab", "abcd"]);
+  registry.set(source, "abcde");
+  expect(seen).toEqual(["a", "ab", "abcd", "abcde"]);
 });

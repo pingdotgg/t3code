@@ -104,7 +104,7 @@ export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId
 
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
 
-/** The streamed text of `source`, paced for a row to draw and held while the app is in the background. */
+/** The streamed text of `source`, held while the app is in the background. */
 export const liveTextAtom = makeLiveTextAtomFamily({
   isForeground: () => currentAppState() !== "background",
   subscribe: onAppStateChange,
