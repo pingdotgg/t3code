@@ -354,11 +354,13 @@ export function evaluatePullRequestWatch(
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  // Without a viewer or author there is no "own" login, so nothing counts as the viewer's own
+  // remark — otherwise a deleted author's remark would compare undefined !== undefined and drop.
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
+      (own === undefined || remark.author?.login.toLowerCase() !== own)
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;

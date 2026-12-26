@@ -874,6 +874,17 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(unreadable.next, failed, noRemarks).changes, []);
   });
 
+  it("reports remarks from deleted authors even when the read has no viewer", () => {
+    const ghost = { ...remark("reviewer", "2026-10-02T12:05:00Z"), author: null };
+    // No viewer (credential lookup failed) and a deleted PR author: both sides go undefined, so
+    // the own-remark filter must not classify an unknown author as the viewer's own remark.
+    const read = detail({ viewer: undefined, author: null });
+    const report = evaluatePullRequestWatch(watch(), read, [ghost]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [ghost] }]);
+    assert.equal(report.next.remarksThrough, "2026-10-02T12:05:00Z");
+    assert.deepEqual(evaluatePullRequestWatch(report.next, read, [ghost]).changes, []);
+  });
+
   it("reports remarks from others once and never the agent's own", () => {
     const comments = [
       remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),
