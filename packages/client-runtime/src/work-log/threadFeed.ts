@@ -25,6 +25,7 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
+import { nodesKeepAttempts } from "./attemptNodes.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
@@ -3409,8 +3410,6 @@ interface ThreadFeedBuild {
   readonly locale: string | undefined;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
-  /** Nodes that rows named before the thread had them. */
-  readonly missingNodeIds: ReadonlySet<OrchestrationV2ExecutionNode["id"]>;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
@@ -3457,29 +3456,6 @@ function setMapsEqual<K, V>(
   return true;
 }
 
-/**
- * Whether every row still belongs to the same attempt. Each tool updates its node as it starts and
- * ends, but a row's attempt depends only on where nodes sit in the tree.
- */
-function nodesKeepAttempts(
-  previous: Pick<ThreadFeedBuild, "nodes" | "missingNodeIds">,
-  nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined,
-): boolean {
-  if (previous.nodes === nodes) return true;
-  if (previous.nodes === undefined || nodes === undefined) return false;
-  if (nodes.length < previous.nodes.length) return false;
-  return nodes.every((node, index) => {
-    const known = previous.nodes![index];
-    if (known === undefined) return !previous.missingNodeIds.has(node.id);
-    return (
-      known === node ||
-      (known.id === node.id &&
-        known.rootNodeId === node.rootNodeId &&
-        known.parentNodeId === node.parentNodeId)
-    );
-  });
-}
-
 /** Index of the first entry that differs, or the shorter length when one extends the other. */
 function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>): number {
   const limit = Math.min(previous.length, next.length);
@@ -3521,12 +3497,6 @@ export function buildThreadFeed(
     | Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>
     | undefined;
   let nodeById: Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode> | undefined;
-  const missingNodeIds = new Set<OrchestrationV2ExecutionNode["id"]>();
-  const findNode = (id: OrchestrationV2ExecutionNode["id"]) => {
-    const node = nodeById!.get(id);
-    if (node === undefined) missingNodeIds.add(id);
-    return node;
-  };
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
     if (attemptByRootNodeId === undefined) {
@@ -3541,7 +3511,7 @@ export function buildThreadFeed(
     }
     const firstAttempt = attemptByRootNodeId.get(item.nodeId);
     if (firstAttempt?.runId === item.runId) return firstAttempt.id;
-    let node = findNode(item.nodeId);
+    let node = nodeById!.get(item.nodeId);
     if (node === undefined) return null;
     const firstRootAttempt = attemptByRootNodeId.get(node.rootNodeId);
     if (firstRootAttempt?.runId === item.runId) return firstRootAttempt.id;
@@ -3552,7 +3522,7 @@ export function buildThreadFeed(
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt.id;
-      node = findNode(nodeId);
+      node = nodeById!.get(nodeId);
       if (node === undefined) return null;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt.id;
@@ -3595,7 +3565,7 @@ export function buildThreadFeed(
     anchoredMessages.length === 0 &&
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
-    nodesKeepAttempts(previous, options?.nodes) &&
+    nodesKeepAttempts(previous.nodes, options?.nodes, previous.rows) &&
     mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
@@ -3612,7 +3582,6 @@ export function buildThreadFeed(
     cache!.feedBuild = { ...previous!, nodes: options?.nodes };
     return previous!.feed;
   }
-  if (restartIndex !== -1) for (const id of previous!.missingNodeIds) missingNodeIds.add(id);
   const restart = restartIndex === -1 ? null : previous!.restarts[restartIndex]!;
   const prefix = restart === null ? [] : previous!.feed.slice(0, restart.feedLength);
   const restarts = restart === null ? [] : previous!.restarts.slice(0, restartIndex + 1);
@@ -3839,7 +3808,6 @@ export function buildThreadFeed(
             locale,
             attempts: options?.attempts,
             nodes: options?.nodes,
-            missingNodeIds,
             foldedAnswerRunIdByMessageId,
             delegatedChildrenByRun,
             feed,

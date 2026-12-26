@@ -963,6 +963,7 @@ const UserMessage = memo(function UserMessage(props: {
 
 const noStreamingText = Atom.make<string | null>(null);
 const noThread = Atom.make(null);
+const selectThreadTitle = (shell: { readonly title: string } | null) => shell?.title.trim();
 
 const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -1651,10 +1652,11 @@ const WorkRow = memo(function WorkRow(props: {
   );
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
   const readTarget = threadReadTarget(item, threadRef.environmentId);
-  const readShell = useAtomValue(
+  const readShellTitle = useAtomValue(
     readTarget === null ? noThread : environmentThreadShells.quietThreadShellAtom(readTarget.ref),
+    selectThreadTitle,
   );
-  const readTitle = readTarget === null ? null : readShell?.title.trim() || readTarget.title;
+  const readTitle = readShellTitle || readTarget?.title;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
