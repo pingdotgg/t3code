@@ -943,8 +943,9 @@ describe("evaluatePullRequestWatch", () => {
   it("reports a CodeRabbit limit notice only when its failed checks are news", () => {
     const limit =
       "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n> [!WARNING]\n> ## Review limit reached\n";
-    const docs = "Failed checks (1 warning)\n| Docstring Coverage |";
-    const title = "Failed checks (1 warning)\n| Title check |";
+    const checks = "<!-- pre_merge_checks_walkthrough_start -->\n";
+    const docs = `${checks}Failed checks (1 warning)\n| Docstring Coverage |`;
+    const title = `${checks}Failed checks: 1 warning\n| Title check |`;
     let watching = watch();
     const wakes = [
       docs,
@@ -983,7 +984,7 @@ describe("evaluatePullRequestWatch", () => {
 The guide gains a section called Failed checks.
 <!-- walkthrough_end -->
 <!-- pre_merge_checks_walkthrough_start -->
-| Title check | Passed |
+| Title check | Passed | The title names the Failed checks section. |
 <!-- pre_merge_checks_walkthrough_end -->`,
       ),
       kind: "issue-comment" as const,
@@ -997,7 +998,7 @@ The guide gains a section called Failed checks.
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
       limitNotice,
-      `${limitNotice.padEnd(2_500)}\n<summary>❌ Failed checks (1 warning)</summary>`,
+      `${limitNotice.padEnd(2_500)}\n<!-- pre_merge_checks_walkthrough_start -->\n<summary>❌ Failed checks (1 warning)</summary>`,
       `${limitMarker}\n\n> [!IMPORTANT]\n> ## Review skipped\n> \n> Too many files!`,
       codeRabbitReply("Unable to review.", "Action not completed"),
       codeRabbitReply("Here is the answer to your question."),
