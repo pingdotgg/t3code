@@ -127,6 +127,8 @@ interface PageRefs {
   frameChanges: number;
   /** `frameChanges` as of each frame's own last change. */
   readonly changedAt: WeakMap<Frame, number>;
+  /** Frames detached so far. */
+  detached: number;
   /** `frameChanges` when the snapshot that issued `refs` began. */
   issuedAt: number;
 }
@@ -154,13 +156,17 @@ const refsFor = (page: Page) => {
       refs: new Map(),
       frameChanges: 0,
       changedAt: new WeakMap(),
+      detached: 0,
       issuedAt: 0,
     };
     state = created;
     pageRefs.set(page, state);
     const changed = (frame: Frame) => void created.changedAt.set(frame, ++created.frameChanges);
     page.on("framenavigated", changed);
-    page.on("framedetached", changed);
+    page.on("framedetached", (frame) => {
+      created.detached += 1;
+      changed(frame);
+    });
   }
   return state;
 };
@@ -372,6 +378,7 @@ type FrameValues = ReadonlyArray<ReadonlyArray<string> | undefined>;
  */
 const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observed: Set<string>) => {
   const openedAt = state.frameChanges;
+  const detachedAt = state.detached;
   const frames = page.frames();
   const owners = new Map<Frame, CDPSession | "page world" | "unreadable" | "parent">(
     await Promise.all(
@@ -448,9 +455,13 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
     return { frames: owned, read };
   };
   const documents: Array<Promise<JSHandle>> = [];
-  const pageWorldReader = (frame: Frame) => {
+  const documentOf = (frame: Frame) => {
     const document = frame.evaluateHandle("document");
     documents.push(document);
+    return document;
+  };
+  const pageWorldReader = (frame: Frame) => {
+    const document = documentOf(frame);
     const read = async (): Promise<FrameValues> => [
       (await (await document).evaluate(DOTTED_SCRIPT)) as Array<string>,
     ];
@@ -464,14 +475,22 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
       return ownerOf(frame) === "page world" ? [pageWorldReader(frame)] : [];
     }),
   ];
+  // CDP and Playwright don't share frame ids, so frames that share a session and have changed before
+  // are told apart by a handle on their document. One that isn't there by the first read is no proof.
+  const arrived = new Map<Frame, JSHandle>();
+  for (const frame of frames) {
+    if (owners.get(frame) !== "parent" || !state.changedAt.has(frame)) continue;
+    void documentOf(frame).then((handle) => arrived.set(frame, handle), Function.constVoid);
+  }
+  let identified: ReadonlyMap<Frame, JSHandle> | undefined;
   const changed = (frame: Frame) => (state.changedAt.get(frame) ?? 0) > openedAt;
   const sameFrames = () => {
     const now = page.frames();
     return now.length === frames.length && now.every((frame, i) => frame === frames[i]);
   };
   return {
-    read: (before?: ReadonlyArray<FrameValues | undefined>) =>
-      Promise.all(
+    read: async (before?: ReadonlyArray<FrameValues | undefined>) => {
+      const read = await Promise.all(
         readers.map((reader, i) => {
           if (before && !before[i]?.[0]) return undefined;
           const values = reader.read().then((found) => {
@@ -480,24 +499,33 @@ const openReaders = async (page: Page, cdp: CDPSession, state: PageRefs, observe
           });
           return i === 0 ? values : answered(values);
         }),
-      ),
-    /** Whether a frame came, went or navigated, or couldn't be read, since the readers opened. */
-    disturbed: (after: ReadonlyArray<FrameValues | undefined>) =>
-      state.frameChanges !== openedAt ||
+      );
+      identified ??= new Map(arrived);
+      return read;
+    },
+    /** Whether a document came or went, or couldn't be read, since the readers opened. */
+    disturbed: (last: ReadonlyArray<FrameValues | undefined>) =>
+      state.detached !== detachedAt ||
       !sameFrames() ||
       frames.some((frame) => ownerOf(frame) === "unreadable") ||
-      after.some((values) => !values?.[0] || values.includes(undefined)),
+      last.some((values) => !values?.[0] || values.includes(undefined)),
     changed: (frame: Frame) => !frames.includes(frame) || changed(frame),
-    /** Whether the document a frame shows is one that `after` read. */
-    verified: (frame: Frame, after: ReadonlyArray<FrameValues | undefined>) => {
+    /** Whether a frame still shows the document it had before the tree was taken. */
+    verified: async (frame: Frame, last: ReadonlyArray<FrameValues | undefined>) => {
       const i = readers.findIndex((reader) => reader.frames.includes(frame));
-      const values = after[i];
+      const values = last[i];
       if (!values?.[0]) return false;
       const { frames: owned } = readers[i]!;
       if (frame === owned[0]) return true;
-      // CDP and Playwright don't share frame ids, so a lost document is matched to a changed frame.
+      if (changed(frame)) {
+        const same = identified
+          ?.get(frame)
+          ?.evaluate((each) => each === (globalThis as { document?: unknown }).document);
+        return same !== undefined && (await answered(same)) === true;
+      }
+      // Every document that is gone must be explained by a frame that changed.
       const lost = values.filter((each) => each === undefined).length;
-      return changed(frame) ? lost === 0 && sameFrames() : lost <= owned.filter(changed).length;
+      return lost <= owned.filter(changed).length;
     },
     [Symbol.dispose]: () => {
       for (const document of documents)
@@ -911,6 +939,13 @@ const renderingOf = async (input: SnapshotInput) => {
   };
 };
 
+/** Lines of a tree or of page text, without the refs and boxes that move while the text stays. */
+const textLines = (text: string) =>
+  text
+    .replace(/ \[(?:ref=(?:f\d+)?e\d+|box=-?\d+,-?\d+,\d+,\d+)\]/g, "")
+    .split("\n")
+    .map((line) => line.trim());
+
 const capture = async (
   input: SnapshotInput,
   deadline: number,
@@ -945,15 +980,17 @@ const capture = async (
   using readers = await track("frames", () => openReaders(input.page, input.cdp, state, observed));
   const before = await track("frames", () => readers.read());
   if (!before[0]?.[0]) throw pageChanged();
-  // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
-  const pageAndScreenshot = Promise.all([
+  const readPage = () =>
     track(
       "page state",
       () =>
         input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
           Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
         >,
-    ),
+    );
+  // Bracket the tree with value reads to detect changes; await tree completion before retrying failed captures.
+  const pageAndScreenshot = Promise.all([
+    readPage(),
     // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
     track("screenshot", () =>
       metadataOnly
@@ -973,13 +1010,15 @@ const capture = async (
   ]);
   void pageAndScreenshot.catch(Function.constVoid);
   // Leaves time for the second read; a frame that never loads holds the tree until then.
-  const tree = await track("accessibility tree", () =>
-    input.page.ariaSnapshot({
-      mode: "ai",
-      boxes: true,
-      timeout: Math.max(1, deadline - Date.now() - 2_000),
-    }),
-  );
+  const readTree = () =>
+    track("accessibility tree", () =>
+      input.page.ariaSnapshot({
+        mode: "ai",
+        boxes: true,
+        timeout: Math.max(1, deadline - Date.now() - 2_000),
+      }),
+    );
+  const tree = await readTree();
   const checkedAt = state.frameChanges;
   const [after, viewportTree] = await Promise.all([
     track("frames", () => readers.read(before)),
@@ -993,8 +1032,20 @@ const capture = async (
     ),
   );
   if (revalued) throw pageChanged();
-  if (readers.disturbed(after)) {
-    // Only frames whose content is in the tree have to be verified, so hidden ones may come and go.
+  const [page, { full, data }] = await pageAndScreenshot;
+  // The page state and screenshot can finish after the second read, on documents it didn't see.
+  const last =
+    state.frameChanges === checkedAt ? after : await track("frames", () => readers.read());
+  if (!last[0]?.[0]) throw pageChanged();
+  if (readers.disturbed(last)) {
+    // A document that is gone may have held a password nobody read. Mask what the present ones
+    // hold, then keep only text that is still shown, so nothing copied from a lost one slips out.
+    const reread = await track("frames", async () => {
+      using current = await openReaders(input.page, input.cdp, state, observed);
+      return await current.read();
+    });
+    if (!reread[0]?.[0]) throw pageChanged();
+    // Frames that show nothing in the tree may come and go; the others must keep their document.
     for (const [, ref] of tree.matchAll(/^\s*- iframe .*?\[ref=(\S+?)\].*:$/gm)) {
       const [iframe] =
         (await track("frames", () =>
@@ -1002,24 +1053,13 @@ const capture = async (
         )) ?? [];
       const frame = iframe && (await track("frames", () => iframe.contentFrame()));
       void iframe?.dispose().catch(Function.constVoid);
-      if (!frame || !readers.verified(frame, after))
+      if (!frame || !(await track("frames", () => readers.verified(frame, last))))
         throw !frame || readers.changed(frame) ? pageChanged() : frameUnanswered();
     }
-    // The page may repeat a password from a frame that appeared meanwhile.
-    await track("frames", () =>
-      answered(
-        (async () => {
-          using current = await openReaders(input.page, input.cdp, state, observed);
-          await current.read();
-        })(),
-      ),
-    );
-  }
-  const [page, { full, data }] = await pageAndScreenshot;
-  // The page state and screenshot can finish after the second read, on a document it didn't see.
-  if ((state.changedAt.get(input.page.mainFrame()) ?? 0) > checkedAt) {
-    const [late] = await track("frames", () => readers.read());
-    if (!late?.[0]) throw pageChanged();
+    const [shownTree, shownPage] = await Promise.all([readTree(), readPage()]);
+    const shown = new Set([shownTree, shownPage.title, shownPage.visibleText].flatMap(textLines));
+    const taken = [tree, page.title, page.visibleText].flatMap(textLines);
+    if (taken.some((line) => !shown.has(line))) throw pageChanged();
   }
   if (state.generation !== generation) throw pageChanged();
   state.issuedAt = issuedAt;
