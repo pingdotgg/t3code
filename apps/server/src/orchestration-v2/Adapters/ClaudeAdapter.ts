@@ -3346,38 +3346,25 @@ const CLAUDE_T3_MCP_SERVER = "t3-code";
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = `mcp__${CLAUDE_T3_MCP_SERVER}__*`;
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
-export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> =
-  McpProviderSession.T3_MCP_READ_ONLY_TOOLS.map((tool) => `mcp__${CLAUDE_T3_MCP_SERVER}__${tool}`);
+const claudeT3McpTools = (tools: ReadonlyArray<string>): ReadonlyArray<string> =>
+  tools.map((tool) => `mcp__${CLAUDE_T3_MCP_SERVER}__${tool}`);
 
-// Read-only plus caller-scoped thread/preview tools and device listing/screenshots allowed
-// below Full access. Leaves out `writesEnvironment` tools by default (safe when bypass is
-// disabled on Full-access threads, where the server still accepts those tools).
-export const CLAUDE_BELOW_FULL_ACCESS_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> =
-  McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS.map(
-    (tool) => `mcp__${CLAUDE_T3_MCP_SERVER}__${tool}`,
-  );
-
-// Used only when the thread's stored mode causes `McpToolAccess.writesEnvironment` to refuse
-// those ten tools on the server, avoiding prompts for calls that can only fail.
-export const CLAUDE_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> =
-  McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS.map(
-    (tool) => `mcp__${CLAUDE_T3_MCP_SERVER}__${tool}`,
-  );
+export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS = claudeT3McpTools(
+  McpProviderSession.T3_MCP_READ_ONLY_TOOLS,
+);
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 
-// allowedTools pre-approves calls; tools controls availability. Pre-approve all T3 tools only when
-// permissionMode is bypassPermissions; read-only sandboxes get annotated read-only tools, modes
-// where the server refuses `writesEnvironment` include those ten tools to avoid pointless prompts,
-// and downgraded Full-access threads leave them out so Claude asks before running them.
+// allowedTools pre-approves calls; tools controls availability. Below Full access, T3 tools that
+// act outside the thread are left out, so Claude's permission mode decides about them.
 
 export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
+  /** Whether Claude really runs without prompts; its own settings can rule that out. */
   readonly fullAccess?: boolean;
-  /** True only when `runtimeMode !== "full-access" || interactionMode === "plan"` on the thread. */
+  /** Whether the thread's own mode makes the server refuse `writesEnvironment` tools. */
   readonly serverRefusesEnvironmentWrites?: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
 }): {
@@ -3394,9 +3381,11 @@ export function claudeMcpQueryOverrides(input: {
     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
     : input.fullAccess === true
       ? [CLAUDE_T3_MCP_TOOL_WILDCARD]
-      : input.serverRefusesEnvironmentWrites === true
-        ? CLAUDE_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_T3_MCP_ALLOWED_TOOLS
-        : CLAUDE_BELOW_FULL_ACCESS_T3_MCP_ALLOWED_TOOLS;
+      : claudeT3McpTools(
+          input.serverRefusesEnvironmentWrites === true
+            ? McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS
+            : McpProviderSession.T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS,
+        );
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
   return {

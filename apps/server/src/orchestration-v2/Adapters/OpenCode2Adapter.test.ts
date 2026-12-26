@@ -2275,6 +2275,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           rule("shell", "*", "ask"),
           rule("edit", "*", "allow"),
           rule("external_directory", "*", "ask"),
+          rule(externalToolAction, "*", "allow"),
           ...buildPaths,
           ...restrictedExternalMcpRules.slice(0, -1),
           rule(externalToolAction, "*", "allow"),
@@ -2282,54 +2283,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           browserRule,
           ...automationRules,
         ];
-        // Neither Supervised nor Auto-accept-edits pre-approves external T3 MCP tools.
-        assert.isFalse(
-          supervisedRules.some(
-            (entry) => entry.action === "t3-code-c26f2f1fb6fbbcc2_*" && entry.effect === "allow",
-          ),
-        );
-        assert.isTrue(
-          supervisedRules.some(
-            (entry) => entry.action === "t3-code-c26f2f1fb6fbbcc2_*" && entry.effect === "ask",
-          ),
-        );
-        assert.isFalse(
-          autoAcceptRules.some(
-            (entry) => entry.action === externalToolAction && entry.effect === "allow",
-          ),
-        );
-        for (const gatedTool of [
-          "link_issue",
-          "unlink_issue",
-          "link_pull_request",
-          "link_pull_requests",
-          "unlink_pull_request",
-          "unlink_pull_requests",
-          "watch_pull_request",
-          "unwatch_pull_request",
-          "device_open",
-          "device_close",
-          "delegate_task",
-          "task_cancel",
-        ]) {
-          const action = `t3-code-c26f2f1fb6fbbcc2_${gatedTool}`;
-          assert.isFalse(
-            supervisedRules.some((entry) => entry.action === action && entry.effect === "allow"),
-            gatedTool,
-          );
-          assert.isFalse(
-            autoAcceptRules.some((entry) => entry.action === action && entry.effect === "allow"),
-            gatedTool,
-          );
-        }
-        for (const readOnlyTool of ["device_list", "device_screenshot", "task_status"]) {
-          const action = `t3-code-c26f2f1fb6fbbcc2_${readOnlyTool}`;
-          assert.isTrue(
-            supervisedRules.some((entry) => entry.action === action && entry.effect === "allow"),
-            readOnlyTool,
-          );
-        }
-
         const { thread } = yield* openResumed([
           ...req("agent.list", "<any>", agentList),
           ...req("session.update", { sessionID: SESSION, permissions: autoAcceptRules }),

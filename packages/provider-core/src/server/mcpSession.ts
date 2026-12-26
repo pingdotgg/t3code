@@ -18,7 +18,7 @@ export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );
 
-// Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
+// Matches the toolkits' Tool.Readonly annotations; ClaudeAdapter.test.ts checks this.
 export const T3_MCP_READ_ONLY_TOOLS = [
   "orchestrator_capabilities",
   "list_scheduled_tasks",
@@ -42,10 +42,9 @@ export const T3_MCP_READ_ONLY_TOOLS = [
   "t3_submit_output",
 ] as const;
 
-// Tools wrapped in `McpToolAccess.writesEnvironment`, which the server always refuses when
-// runtimeMode !== "full-access" || interactionMode === "plan". Pre-approving them only in those
-// modes avoids prompting the user for calls that can only fail, while keeping them gated when a
-// Full-access thread is downgraded by provider settings (where the server still accepts them).
+// The `McpToolAccess.writesEnvironment` tools. The server refuses them below Full access and in Plan
+// mode, so a prompt there would ask about a call that can only fail. Never pre-approve them on a
+// Full-access thread that provider settings downgraded: the server still accepts them.
 export const T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS = [
   "t3_project_create",
   "t3_project_update",
@@ -59,10 +58,9 @@ export const T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS = [
   "t3_theme_set",
 ] as const;
 
-// Read-only plus caller-scoped thread/preview tools and read-only device tools allowed below
-// Full access. Excludes external-acting, cross-thread/remote writing, delegation, device
-// lifecycle, and `writesEnvironment` tools (safe when bypass is disabled on Full-access Claude).
-// Keep in sync with McpHttpServer toolkits; ClaudeAdapter.test.ts enforces full coverage.
+// T3 tools that run without a prompt below Full access: reads, and changes that stay in the calling
+// thread. An allow rule sees only the name, so a tool that can reach further for some arguments is
+// left out. ClaudeAdapter.test.ts fails until a new tool is put on one side.
 export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   ...T3_MCP_READ_ONLY_TOOLS,
   "tool_search",
@@ -96,8 +94,7 @@ export const T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS = [
   "t3_preview_close",
 ] as const;
 
-// Use only when `runtimeMode !== "full-access" || interactionMode === "plan"`, where the server's
-// `McpToolAccess.writesEnvironment` check refuses the ten environment-writing tools directly.
+// Only for threads whose own mode is below Full access or Plan.
 export const T3_MCP_BELOW_FULL_ACCESS_WITH_SERVER_REFUSED_TOOLS = [
   ...T3_MCP_BELOW_FULL_ACCESS_ALLOWED_TOOLS,
   ...T3_MCP_SERVER_REFUSED_BELOW_FULL_ACCESS_TOOLS,

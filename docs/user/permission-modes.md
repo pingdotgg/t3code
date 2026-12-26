@@ -13,6 +13,8 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
+Below **Full access**, Claude and OpenCode 2 use T3 Code's own tools for reading and for work inside the thread without asking. Tools that act outside it, such as merging a pull request, creating an issue, starting another thread, or delegating a task, go through the mode's approval.
+
 ## Remembering T3 Code tool approvals
 
 When Codex asks to run a built-in T3 Code tool, such as starting a delegate, choose **Always allow in this project** to remember your approval for that tool and Codex instance. New threads in the same project use the saved approval.
