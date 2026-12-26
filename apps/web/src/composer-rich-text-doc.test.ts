@@ -495,6 +495,25 @@ describe("composer rich text document model", () => {
     expect(roundTrip(stored).value).toBe(stored);
   });
 
+  // regression: #65693 sending right after typing the closing fence sent it as code in a longer fence
+  it("ends a block at a closing fence typed as its last line", () => {
+    const doc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        {
+          type: "codeBlock",
+          attrs: { language: "ts", fence: "```", close: "\n```" },
+          content: [{ type: "text", text: "const a = 1;\n```" }],
+        },
+        { type: "paragraph", content: [{ type: "text", text: "after" }] },
+      ],
+    });
+    const map = serializeEditorDoc(doc);
+    expect(map.value).toBe("```ts\nconst a = 1;\n```\nafter");
+    const end = doc.firstChild!.nodeSize - 1;
+    expect(flatToPm(map, pmToFlat(map, end))).toBe(end);
+  });
+
   it("keeps a chip's source in a fence as literal text", () => {
     const value = "```\nsee @b.md and $babysit now model:codex/gpt-6.1 ok\n```\nafter";
     const known = () => ({ label: "Babysit", description: null });

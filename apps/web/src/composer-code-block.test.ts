@@ -9,6 +9,7 @@ import {
   exitCodeBlockOnClosingFence,
   exitCodeBlockOnTrailingBlankLines,
   indentedNewlineInCodeBlock,
+  pairInsertedCodeFence,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import StarterKit from "@tiptap/starter-kit";
 
@@ -169,5 +170,107 @@ describe("convertCodeFenceOnEnter", () => {
     expect(block.attrs).toMatchObject({ fence, language, close: `\n${fence}` });
     expect(block.textContent).toBe("");
     expect(editor.state.selection.from).toBe(1);
+  });
+});
+
+describe("pairing code fences", () => {
+  const line = (text: string) => ({
+    type: "paragraph",
+    ...(text ? { content: [{ type: "text", text }] } : {}),
+  });
+  const pastedOpener = { type: "codeBlock", attrs: { language: "ts", fence: "```", close: "" } };
+
+  /** An editor with the caret at the end of top-level block `at`. */
+  function fenceEditor(content: ReadonlyArray<object>, at: number) {
+    const editor = new Editor({ extensions, content: { type: "doc", content: [...content] } });
+    let end = 0;
+    for (let index = 0; index <= at; index += 1) end += editor.state.doc.child(index).nodeSize;
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, end - 1)),
+    );
+    return editor;
+  }
+  const dispatchTo = (editor: Editor) => (tr: Parameters<typeof editor.view.dispatch>[0]) =>
+    editor.view.dispatch(tr);
+  const enter = (editor: Editor) => convertCodeFenceOnEnter(editor.state, dispatchTo(editor));
+  const insert = (editor: Editor, text: string, source: "typing" | "paste") =>
+    pairInsertedCodeFence(editor.state, text, source, dispatchTo(editor));
+  const blocks = (editor: Editor) =>
+    editor.state.doc.content.content.map((node) => `${node.type.name}:${node.textContent}`);
+  const markdown = (editor: Editor) => serializeEditorDoc(editor.state.doc).value;
+
+  // regression: #65693 Enter on the opening fence made an empty block above the code
+  it("wraps the lines down to a closing fence when Enter completes the opening one", () => {
+    const editor = fenceEditor([line("```ts"), line("const a = 1;"), line("b"), line("```")], 0);
+    expect(enter(editor)).toBe(true);
+    expect(blocks(editor)).toEqual(["codeBlock:const a = 1;\nb"]);
+    expect(markdown(editor)).toBe("```ts\nconst a = 1;\nb\n```");
+    expect(editor.state.selection.from).toBe(1);
+  });
+
+  it.each([
+    ["a literal opening fence", line("```ts")],
+    ["an opening fence pasted on its own", pastedOpener],
+  ])("closes %s when Enter completes the closing fence", (_name, opener) => {
+    const editor = fenceEditor([opener, line("one"), line("```")], 2);
+    expect(enter(editor)).toBe(true);
+    expect(blocks(editor)).toEqual(["codeBlock:one", "paragraph:"]);
+    expect(markdown(editor)).toBe("```ts\none\n```\n");
+    expect(editor.state.selection.$from.parent).toBe(editor.state.doc.lastChild);
+  });
+
+  it("closes the fence above on the last typed marker, before Enter", () => {
+    const editor = fenceEditor([line("```ts"), line("one"), line("``"), line("after")], 2);
+    expect(insert(editor, "`", "typing")).toBe(true);
+    expect(blocks(editor)).toEqual(["codeBlock:one", "paragraph:", "paragraph:after"]);
+    expect(editor.state.selection.$from.parent).toBe(editor.state.doc.child(1));
+  });
+
+  it("closes the fence above with a pasted closing fence", () => {
+    const editor = fenceEditor([pastedOpener, line("one"), line("")], 2);
+    expect(insert(editor, "```", "paste")).toBe(true);
+    expect(markdown(editor)).toBe("```ts\none\n```\n");
+  });
+
+  it("wraps the lines below a pasted opening fence", () => {
+    const editor = fenceEditor([line(""), line("one"), line("~~~")], 0);
+    expect(insert(editor, "~~~py", "paste")).toBe(true);
+    expect(markdown(editor)).toBe("~~~py\none\n~~~");
+  });
+
+  it("leaves a typed opening fence literal until Enter, so it can take a language", () => {
+    const editor = fenceEditor([line("``"), line("one"), line("```")], 0);
+    expect(insert(editor, "`", "typing")).toBe(false);
+  });
+
+  it.each([
+    ["finished", { close: "\n```" }, ""],
+    ["filled", { close: "" }, "code"],
+  ])("starts a new block below a %s one", (_name, attrs, code) => {
+    const above = {
+      type: "codeBlock",
+      attrs: { fence: "```", ...attrs },
+      ...(code ? { content: [{ type: "text", text: code }] } : {}),
+    };
+    const editor = fenceEditor([above, line("one"), line("``")], 2);
+    expect(insert(editor, "`", "typing")).toBe(false);
+    editor.view.dispatch(editor.state.tr.insertText("`"));
+    expect(enter(editor)).toBe(true);
+    expect(blocks(editor)).toEqual([`codeBlock:${code}`, "paragraph:one", "codeBlock:"]);
+  });
+
+  it("closes the first open fence above, as the sent Markdown is read", () => {
+    const editor = fenceEditor([line("```a"), line("x"), line("```b"), line("y"), line("``")], 4);
+    expect(insert(editor, "`", "typing")).toBe(true);
+    expect(markdown(editor)).toBe("```a\nx\n```b\ny\n```\n");
+    expect(blocks(editor)).toEqual(["codeBlock:x\n```b\ny", "paragraph:"]);
+  });
+
+  it("needs a closing fence as long as the opening one", () => {
+    const editor = fenceEditor([line("````"), line("one"), line("``")], 2);
+    expect(insert(editor, "`", "typing")).toBe(false);
+    editor.view.dispatch(editor.state.tr.insertText("``"));
+    expect(enter(editor)).toBe(true);
+    expect(markdown(editor)).toBe("````\none\n````\n");
   });
 });

@@ -1356,3 +1356,52 @@ it.each([
     expect(editor.state.selection.anchor).toBe(collapsed ? end : 1);
   },
 );
+
+// regression: #65693 a fence completed around existing lines left them outside an empty block
+describe("code fences around existing lines", () => {
+  const paste = (editor: Editor, text: string) =>
+    act(async () => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+  const blockNames = (editor: Editor) =>
+    editor.state.doc.content.content.map((node) => node.type.name);
+
+  it("wraps them when Enter completes the opening fence above a typed closing one", async () => {
+    await using screen = await mountEditor("\nconst a = 1;\n");
+    const { editor } = screen;
+    await focusAt(editor, "end");
+    await userEvent.keyboard("```");
+    expect(blockNames(editor)).toEqual(["paragraph", "paragraph", "paragraph"]);
+    await focusAt(editor, 1);
+    await userEvent.keyboard("```ts{Enter}");
+    expect(blockNames(editor)).toEqual(["codeBlock"]);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\nconst a = 1;\n```");
+  });
+
+  it("wraps them as the closing fence is typed, and goes on below the block", async () => {
+    await using screen = await mountEditor("\none\n");
+    const { editor } = screen;
+    await focusAt(editor, 1);
+    await userEvent.keyboard("```ts");
+    await focusAt(editor, "end");
+    await userEvent.keyboard("```");
+    expect(blockNames(editor)).toEqual(["codeBlock", "paragraph"]);
+    await userEvent.keyboard("after");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```\nafter");
+  });
+
+  it("wraps them when the fences are pasted one at a time", async () => {
+    await using screen = await mountEditor("\none\n");
+    const { editor } = screen;
+    await focusAt(editor, 1);
+    await paste(editor, "```ts");
+    await focusAt(editor, "end");
+    await paste(editor, "```");
+    expect(blockNames(editor)).toEqual(["codeBlock", "paragraph"]);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("```ts\none\n```\n");
+  });
+});

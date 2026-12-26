@@ -131,6 +131,7 @@ import {
   exitCodeBlockOnTrailingBlankLines,
   indentCodeBlock,
   indentedNewlineInCodeBlock,
+  pairInsertedCodeFence,
   selectionInOneCodeBlock,
 } from "@t3tools/client-runtime/composer-editor/code-block";
 import {
@@ -1642,6 +1643,18 @@ function ComposerPromptEditorTiptapInner(
       );
       return true;
     }
+    if (
+      richText &&
+      !literalText &&
+      !onNewLine &&
+      (pastedText[0] === "`" || pastedText[0] === "~") &&
+      !paste.context?.records.length &&
+      pairInsertedCodeFence(view.state, pastedText.replace(/\r?\n$/, ""), "paste", (tr) =>
+        view.dispatch(markAsClipboardEdit(tr, "paste")),
+      )
+    ) {
+      return true;
+    }
     // Shown Markdown source is parsed when the caret leaves, so paste one line into it as text.
     const sourceType = view.state.schema.marks[MARKDOWN_SOURCE_MARK];
     const { from: pasteFrom, to: pasteTo, $from: $pasteFrom } = view.state.selection;
@@ -2089,6 +2102,15 @@ function ComposerPromptEditorTiptapInner(
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
           const { selection } = view.state;
+          if (
+            (text === "`" || text === "~") &&
+            selection.empty &&
+            selection.from === inputFrom &&
+            inputFrom === inputTo &&
+            pairInsertedCodeFence(view.state, text, "typing", (tr) => view.dispatch(tr))
+          ) {
+            return true;
+          }
           const textSelection =
             selection instanceof AllSelection
               ? TextSelection.between(selection.$from, selection.$to)

@@ -1,4 +1,4 @@
-import type { ContentMatch, NodeType } from "@tiptap/pm/model";
+import type { ContentMatch, Node as ProseMirrorNode, NodeType } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
@@ -181,6 +181,147 @@ export function indentCodeBlock(
   return true;
 }
 
+interface FenceLine {
+  readonly pos: number;
+  readonly end: number;
+}
+
+interface OpenFence extends FenceLine {
+  readonly fence: string;
+  readonly language: string;
+}
+
+/** The Markdown source of a top-level paragraph that starts with a fence marker, else null. */
+function fenceLineSource(doc: ProseMirrorNode, node: ProseMirrorNode, pos: number): string | null {
+  if (node.type.name !== "paragraph") return null;
+  const lead = node.firstChild?.text?.slice(0, 3);
+  if (lead !== "```" && lead !== "~~~") return null;
+  return serializeSelection(doc, pos + 1, pos + 1 + node.content.size);
+}
+
+/**
+ * The fence still open at top-level `index`, reading the literal fence lines above it in order as
+ * the draft's Markdown is parsed. A code block ends the search, so blocks that hold code stay as
+ * they are; an empty unclosed one is an opening fence pasted on its own.
+ */
+function openFenceAbove(doc: ProseMirrorNode, index: number, pos: number): OpenFence | null {
+  const lines: Array<FenceLine & { readonly line: string }> = [];
+  let open: OpenFence | null = null;
+  let start = pos;
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const node = doc.child(at);
+    start -= node.nodeSize;
+    const end = start + node.nodeSize;
+    if (node.type.spec.code === true) {
+      if (node.content.size === 0 && !node.attrs.close) {
+        const { fence, language } = node.attrs;
+        open = { pos: start, end, fence: String(fence), language: String(language) };
+      }
+      break;
+    }
+    const line = fenceLineSource(doc, node, start);
+    if (line !== null) lines.push({ pos: start, end, line });
+  }
+  for (const { line, ...at } of lines.reverse()) {
+    if (open) {
+      if (isClosingFence(line, open.fence)) open = null;
+      continue;
+    }
+    const opening = parseOpeningFence(line);
+    if (opening) open = { ...at, ...opening };
+  }
+  return open;
+}
+
+/** The first literal closing fence below top-level `index`, unless a code block comes first. */
+function closingFenceBelow(
+  doc: ProseMirrorNode,
+  index: number,
+  pos: number,
+  fence: string,
+): (FenceLine & { readonly line: string }) | null {
+  let start = pos;
+  for (let at = index + 1; at < doc.childCount; at += 1) {
+    const node = doc.child(at);
+    if (node.type.spec.code === true) return null;
+    const line = fenceLineSource(doc, node, start);
+    if (line !== null && isClosingFence(line, fence)) {
+      return { pos: start, end: start + node.nodeSize, line };
+    }
+    start += node.nodeSize;
+  }
+  return null;
+}
+
+/**
+ * Pairs a fence line that fills the caret's top-level paragraph with the fence it completes, so
+ * the lines between them become one block as they do when the draft's Markdown is parsed.
+ */
+function pairCodeFence(state: EditorState, line: string, mayOpen: boolean): Transaction | null {
+  const { $from, empty } = state.selection;
+  const codeBlock = state.schema.nodes.codeBlock;
+  // List and quote serializers cannot write fences, so allow only top-level paragraphs.
+  if (!empty || !codeBlock || $from.parent.type.name !== "paragraph" || $from.depth !== 1) {
+    return null;
+  }
+  const typed = parseOpeningFence(line);
+  if (!typed) return null;
+  const { doc } = state;
+  const pos = $from.before();
+  const end = $from.after();
+  const index = $from.index(0);
+  const block = (opening: OpenFence, close: string, bodyTo: number) => {
+    const body = opening.end < bodyTo ? serializeSelection(doc, opening.end, bodyTo) : "";
+    return codeBlock.create(
+      { language: opening.language, fence: opening.fence, close: `\n${close}` },
+      body ? state.schema.text(body) : null,
+    );
+  };
+
+  const opener = isClosingFence(line, typed.fence) ? openFenceAbove(doc, index, pos) : null;
+  if (opener && isClosingFence(line, opener.fence)) {
+    // The fence's line stays, emptied, as the place to go on writing below the block.
+    const closed = block(opener, line, pos);
+    const transaction = state.tr.replaceWith(opener.pos, end, [
+      closed,
+      state.schema.nodes.paragraph!.create(),
+    ]);
+    return transaction.setSelection(
+      TextSelection.create(transaction.doc, opener.pos + closed.nodeSize + 1),
+    );
+  }
+  const closer = mayOpen ? closingFenceBelow(doc, index, end, typed.fence) : null;
+  if (!closer) return null;
+  const transaction = state.tr.replaceWith(
+    pos,
+    closer.end,
+    block({ pos, end, ...typed }, closer.line, closer.pos),
+  );
+  return transaction.setSelection(TextSelection.create(transaction.doc, pos + 1));
+}
+
+/**
+ * Pairs a fence that `inserted` completes at the end of a line holding nothing else. A typed
+ * marker only closes: an opening fence may still get its language, so it waits for Enter.
+ */
+export function pairInsertedCodeFence(
+  state: EditorState,
+  inserted: string,
+  source: "typing" | "paste",
+  dispatch: (transaction: Transaction) => void,
+): boolean {
+  const { $from } = state.selection;
+  const typedSoFar = $from.parent.textContent;
+  // Chips have no text, so a line holding one is longer than its text.
+  if ($from.parentOffset !== typedSoFar.length || $from.parent.content.size !== typedSoFar.length) {
+    return false;
+  }
+  const transaction = pairCodeFence(state, `${typedSoFar}${inserted}`, source === "paste");
+  if (!transaction) return false;
+  dispatch(transaction.scrollIntoView());
+  return true;
+}
+
 /** Tiptap's input rules only fire on a space, leaving a fence followed by Enter literal. */
 export function convertCodeFenceOnEnter(
   state: EditorState,
@@ -190,19 +331,23 @@ export function convertCodeFenceOnEnter(
   // List and quote serializers cannot write fences, so allow only top-level paragraphs.
   if (!empty || $from.parent.type.name !== "paragraph" || $from.depth !== 1) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  const opening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
+  const line = serializeSelection(state.doc, $from.start(), $from.end());
+  const opening = parseOpeningFence(line);
   const codeBlock = state.schema.nodes.codeBlock;
   if (!opening || !codeBlock) return false;
 
   if (dispatch) {
     const blockStart = $from.before();
     const { fence, language } = opening;
-    const transaction = state.tr.replaceWith(
-      blockStart,
-      blockStart + $from.parent.nodeSize,
-      codeBlock.create({ language, fence, close: `\n${fence}` }),
-    );
-    transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1));
+    const paired = pairCodeFence(state, line, true);
+    const transaction =
+      paired ??
+      state.tr.replaceWith(
+        blockStart,
+        blockStart + $from.parent.nodeSize,
+        codeBlock.create({ language, fence, close: `\n${fence}` }),
+      );
+    if (!paired) transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1));
     dispatch(transaction.scrollIntoView());
   }
   return true;

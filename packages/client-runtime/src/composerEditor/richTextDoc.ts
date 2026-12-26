@@ -458,13 +458,16 @@ function codeBlockSource(
   const language = typeof attrs.language === "string" ? attrs.language : "";
   let close = typeof attrs.close === "string" ? attrs.close : "";
   const content = node.textContent;
+  const lines = content.split("\n");
+  const closes = (line: string) => isClosingFence(line.replace(/^ {1,3}/, ""), fence);
+  // A closing fence typed as the last line ends the block, as it does once Enter is pressed on it.
+  if (isClosingFence(lines.at(-1)!, fence) && lines.findIndex(closes) === lines.length - 1) {
+    return { open: `${fence}${language}\n`, content, close: "" };
+  }
   // Use a longer fence when code contains a closing fence.
   const longest = Math.max(
     0,
-    ...content
-      .split("\n")
-      .filter((line) => isClosingFence(line.replace(/^ {1,3}/, ""), fence))
-      .map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
+    ...lines.filter(closes).map((line) => /^ {0,3}([`~]+)/.exec(line)![1]!.length),
   );
   if (longest > 0) {
     fence = fence[0]!.repeat(longest + 1);
