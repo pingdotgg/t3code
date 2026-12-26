@@ -40,7 +40,13 @@ describe("Spec: Provider Sessions", () => {
       let generation: number | undefined;
       const story = Story.make({
         name: "session-shared-settings-edit",
-        providers: { codex: { driver: "codex", sharedSessionGeneration: () => generation } },
+        providers: {
+          codex: {
+            driver: "codex",
+            backgroundTasksEndWithProcess: true,
+            sharedSessionGeneration: () => generation,
+          },
+        },
       });
       const t1 = Thread.ref("settings-edit-busy");
       const t2 = Thread.ref("settings-edit-idle");
@@ -48,25 +54,29 @@ describe("Spec: Provider Sessions", () => {
         Story.projection(threadId, (p) => {
           assert.equal(p.providerThreads[0]?.providerSessionId, id);
         });
-      const nextTurn = (threadId: typeof t1, text: string) => [
+      const nextTurn = (threadId: typeof t1, text: string, prompt: string | RegExp = text) => [
         Story.when(Thread.send(threadId, text)),
         // The old session closes the conversation before the new one resumes it.
         Story.call(Provider.unloadThread, { threadId }),
         Story.succeed(Provider.unloadThread),
-        Story.call(Provider.startTurn, { threadId, text }),
+        Story.call(Provider.startTurn, { threadId, text: prompt }),
         Story.succeed(Provider.startTurn),
         Story.emit(Provider.turnRunning(threadId)),
       ];
       const old = "provider-session:provider-instance:codex:shared";
       return story(
         Story.runningTurn(t2, "before the edit"),
+        Story.emit(
+          Provider.backgroundTasks(t2, [{ taskId: "build", kind: "command", awaited: true }]),
+        ),
         Story.emit(Provider.turnCompleted(t2)),
         Story.runningTurn(t1, "long turn"),
         Story.projection(t1, () => {
           generation = 1;
         }),
 
-        nextTurn(t2, "after the edit"),
+        // The move ends the background command, so the prompt tells the agent.
+        nextTurn(t2, "after the edit", /cancelled before it finished[^]*build[^]*after the edit/),
         sessionIs(t2, `${old}:1`),
         sessionIs(t1, old),
         Story.emit(Provider.turnCompleted(t1)),

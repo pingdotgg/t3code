@@ -1729,6 +1729,7 @@ export const layer: Layer.Layer<
             threadId: projection.thread.id,
             detail: "The provider's settings changed.",
             handoffProviderThread: providerThread,
+            noteLostWork: true,
           }),
         );
         if (detached._tag === "Failure") {
@@ -1740,6 +1741,11 @@ export const layer: Layer.Layer<
           });
           return;
         }
+        // The detach can have ended background tasks this thread listed.
+        const { providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+          "providerThreads",
+        ]);
+        const current = providerThreads.find(({ id }) => id === providerThread.id);
         const updatedAt = yield* DateTime.now;
         const moved = yield* eventSink.writeIfRunCurrent({
           threadId: projection.thread.id,
@@ -1754,7 +1760,11 @@ export const layer: Layer.Layer<
               driver: providerThread.driver,
               providerInstanceId: providerThread.providerInstanceId,
               occurredAt: updatedAt,
-              payload: { ...providerThread, providerSessionId: currentSessionId, updatedAt },
+              payload: {
+                ...(current ?? providerThread),
+                providerSessionId: currentSessionId,
+                updatedAt,
+              },
             },
           ],
         });
