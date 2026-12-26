@@ -3958,12 +3958,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           threadId,
           runId: (yield* thread.runFor("dropped")).id,
         });
-        const { projectId } = (yield* orchestrator.getThreadProjection(threadId)).thread;
         // closeThread runs this in the background; joining it here ends the test on a dropped request.
         const close = yield* threadManagement
           .closeAfterRun({
             action: "settle",
-            projectId,
             threadId,
             runId: (yield* thread.runFor("finish")).id,
           })
@@ -5792,17 +5790,18 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.isUndefined((yield* shellOf(threadId))?.pendingProjectMove);
       assert.deepEqual(yield* projections.getRecoveryThreadIds("workspace-moves"), []);
       assert.isTrue((yield* move).deferred);
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("move-after-turn-queue"),
-        threadId,
-        messageId: MessageId.make("move-after-turn-queue"),
-        text: "Work in the next project.",
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "user",
-        creationSource: "web",
-      });
+      yield* tasks.runNow({ id: task.id });
+      const awaitTask = (state: "queued" | "ended") =>
+        tasks.subscribeList().pipe(
+          Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+          Stream.filter((current) =>
+            state === "queued"
+              ? current?.lastRunQueued === true
+              : current?.lastRunQueued !== true && current?.lastRunInProgress !== true,
+          ),
+          Stream.runHead,
+        );
+      yield* awaitTask("queued");
       const eventSink = yield* EventSink.EventSinkV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const run = projection.runs[0]!;
@@ -5865,6 +5864,26 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.isUndefined(after.thread.pendingProjectMove);
       assert.equal(after.checkpointScopes.at(-1)?.cwd, second);
       assert.equal((yield* tasks.find(task.id))?.projectId, projectId);
+      const occurrence = after.runs.at(-1)!;
+      const endedAt = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("move-after-turn-occurrence-ended"),
+            type: "run.updated",
+            threadId,
+            runId: occurrence.id,
+            occurredAt: endedAt,
+            payload: {
+              ...occurrence,
+              status: "completed",
+              startedAt: endedAt,
+              completedAt: endedAt,
+            },
+          },
+        ],
+      });
+      yield* awaitTask("ended");
     }).pipe(Effect.scoped),
   );
 
