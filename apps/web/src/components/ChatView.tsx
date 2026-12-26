@@ -4348,9 +4348,11 @@ export default function ChatView(props: ChatViewProps) {
                       ? "approval"
                       : activePendingUserInput !== null ||
                           // A secret request has no runtime request; the shell carries it.
-                          activeThreadShell?.hasPendingUserInput === true
+                          activeThreadShell?.source.pendingRuntimeRequest?.kind === "user_input"
                         ? "input"
-                        : null
+                        : activeThreadShell?.hasPendingUserInput === true
+                          ? "action"
+                          : null
                   }
                   awaitingRequestId={
                     activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null

@@ -305,7 +305,8 @@ interface MessagesTimelineProps {
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
   isCompacting?: boolean;
-  awaitingUser?: "approval" | "input" | null;
+  /** "action" is a background wait only the user can end; it has no card to answer. */
+  awaitingUser?: "approval" | "input" | "action" | null;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
@@ -1581,7 +1582,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isCompacting: compactionAwaitingRow,
     isRevertingCheckpoint,
     backgroundWorktreeSetup,
-    awaitingUser: awaitingUser !== null,
+    awaitingUser: awaitingUser === "approval" || awaitingUser === "input",
     isPreparingWorktree,
     providerStartingLabel,
     providerStarting,
@@ -1594,7 +1595,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const activityAnnouncer = (
     <ThreadActivityAnnouncer
       threadKey={announceTurnStatus ? listIdentityKey : null}
-      status={awaitingUser ?? (isWorking ? "working" : "idle")}
+      status={
+        awaitingUser === "action" ? "input" : (awaitingUser ?? (isWorking ? "working" : "idle"))
+      }
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}
       runStatus={announcedRun?.status ?? null}
