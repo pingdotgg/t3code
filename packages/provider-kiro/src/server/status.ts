@@ -52,7 +52,7 @@ const VERSION_PROBE_TIMEOUT_MS = 10_000;
 
 /**
  * The agent picker is not a model trait, but the composer reads options per
- * model, so every model, custom ones included, carries it.
+ * model, so every model, custom ones included, carries it, scoped to the thread.
  */
 const kiroModels = (
   settings: KiroSettings,
@@ -325,6 +325,7 @@ function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | unde
     id: KIRO_AGENT_CONFIG_ID,
     label: "Agent",
     type: "select",
+    scope: "thread",
     options: choices,
     ...(defaultAgent !== undefined && choices.some((choice) => choice.isDefault)
       ? { currentValue: defaultAgent }

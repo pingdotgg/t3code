@@ -25,6 +25,8 @@ import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  normalizeSelectionOptions,
+  withThreadScopedOptions,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -1333,7 +1335,15 @@ export function ExistingThreadSettingsRouteScreen({
       onPromptChange={(text) => setComposerDraftText(draftKey, text)}
       reportedModelSelection={reportedModelSelection}
       onSelectModel={(option) => {
-        const selection = withStoredThreadModelOptions(option, selectedThread.modelSelection);
+        const selection = normalizeSelectionOptions(
+          withThreadScopedOptions(
+            withStoredThreadModelOptions(option, selectedThread.modelSelection),
+            modelSelection,
+            option.capabilities,
+          ),
+          option.providerDriver,
+          option.capabilities,
+        );
         rememberModelOptions(selection);
         updateModelSelection(selection);
       }}

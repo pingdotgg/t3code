@@ -5,7 +5,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -202,4 +202,93 @@ it("keeps a started thread's hidden model when its checked row is picked again",
   for (const [call] of setModelSelection.mock.calls) {
     expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
   }
+});
+
+it("keeps the thread's agent when a model is picked, and restores that model's effort", async () => {
+  const { setModelSelection } = setup();
+  setModelSelection.mockResolvedValue(AsyncResult.success(undefined));
+  const kiro = ProviderInstanceId.make("kiro");
+  const agent = {
+    id: "mode",
+    label: "Agent",
+    type: "select" as const,
+    scope: "thread" as const,
+    options: [
+      { id: "kiro_default", label: "Default", isDefault: true },
+      { id: "kiro_planner", label: "Plan" },
+    ],
+  };
+  const effort = {
+    id: "reasoningEffort",
+    label: "Reasoning",
+    type: "select" as const,
+    options: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High", isDefault: true },
+    ],
+  };
+  const capabilities = createModelCapabilities({ optionDescriptors: [effort, agent] });
+  const kiroProviders: ReadonlyArray<ServerProvider> = [
+    {
+      ...providers[0]!,
+      instanceId: kiro,
+      driver: ProviderDriverKind.make("kiro"),
+      models: [
+        { slug: "sonnet", name: "Sonnet", isCustom: false, capabilities },
+        { slug: "opus", name: "Opus", isCustom: false, capabilities },
+      ],
+    },
+  ];
+  // Another thread last used Opus with the Plan agent and Low effort.
+  useComposerDraftStore.setState({
+    stickyOptionsByModelByProvider: {
+      [kiro]: {
+        opus: [
+          { id: "reasoningEffort", value: "low" },
+          { id: "mode", value: "kiro_planner" },
+        ],
+      },
+    },
+  });
+  const saved = (thread: EnvironmentThreadShell, modelSelection: unknown) =>
+    vi.waitFor(() =>
+      expect(setModelSelection).toHaveBeenCalledWith(
+        expect.objectContaining({ input: { threadId: thread.id, modelSelection } }),
+      ),
+    );
+  const defaultAgentThread = {
+    environmentId,
+    id: ThreadId.make("thread-kiro-default-agent"),
+    modelSelection: createModelSelection(kiro, "sonnet"),
+  } as EnvironmentThreadShell;
+  appAtomRegistry.set(shellAtom(defaultAgentThread.id), defaultAgentThread);
+  {
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <Picker thread={defaultAgentThread} runtime={null} model="opus" providers={kiroProviders} />
+      </AppAtomRegistryProvider>,
+    );
+    await page.getByRole("button", { name: "Pick the model" }).click();
+    await saved(
+      defaultAgentThread,
+      createModelSelection(kiro, "opus", [{ id: "reasoningEffort", value: "low" }]),
+    );
+  }
+
+  const planThread = {
+    environmentId,
+    id: ThreadId.make("thread-kiro-plan-agent"),
+    modelSelection: createModelSelection(kiro, "opus", [{ id: "mode", value: "kiro_planner" }]),
+  } as EnvironmentThreadShell;
+  appAtomRegistry.set(shellAtom(planThread.id), planThread);
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker thread={planThread} runtime={null} model="sonnet" providers={kiroProviders} />
+    </AppAtomRegistryProvider>,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  await saved(
+    planThread,
+    createModelSelection(kiro, "sonnet", [{ id: "mode", value: "kiro_planner" }]),
+  );
 });

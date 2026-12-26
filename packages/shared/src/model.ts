@@ -607,6 +607,30 @@ export function normalizeSelectionOptions(
     : { instanceId: selection.instanceId, model: selection.model };
 }
 
+/**
+ * `next` with `current`'s values for the options that belong to the thread (`scope: "thread"`), so
+ * picking another model on the same provider instance does not change them.
+ */
+export function withThreadScopedOptions(
+  next: ModelSelection,
+  current: ModelSelection | null | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  if (!current || current.instanceId !== next.instanceId) return next;
+  const threadIds = new Set(
+    (capabilities?.optionDescriptors ?? [])
+      .filter((descriptor) => descriptor.scope === "thread")
+      .map(({ id }) => id),
+  );
+  if (threadIds.size === 0) return next;
+  const options = [
+    ...(next.options ?? []).filter(({ id }) => !threadIds.has(id)),
+    ...(current.options ?? []).filter(({ id }) => threadIds.has(id)),
+  ];
+  const { options: _, ...rest } = next;
+  return options.length > 0 ? { ...rest, options } : rest;
+}
+
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,

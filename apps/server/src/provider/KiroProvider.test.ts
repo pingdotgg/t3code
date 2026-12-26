@@ -221,6 +221,15 @@ describe("KiroProvider", () => {
           ["my-model", ["vibe", "reviewer"]],
         ],
       );
+      // The agent belongs to the thread, so picking another model keeps it.
+      assert.deepEqual(
+        snapshot.models.map(
+          (model) =>
+            model.capabilities?.optionDescriptors?.find((descriptor) => descriptor.id === "mode")
+              ?.scope,
+        ),
+        ["thread", "thread", "thread", "thread"],
+      );
     }),
   );
 
