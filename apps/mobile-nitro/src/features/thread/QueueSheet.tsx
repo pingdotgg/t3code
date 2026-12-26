@@ -249,9 +249,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSteer =
-          !workspaceMissing &&
-          (workflow?.canPromoteToSteer ?? false) &&
-          (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
+          !workspaceMissing && (workflow?.canPromoteToSteer ?? false) && !startsOwnTurn;
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =

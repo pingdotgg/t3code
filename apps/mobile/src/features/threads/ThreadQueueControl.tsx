@@ -330,7 +330,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             !workspaceMissing &&
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
-            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
+            !queuedRuns[index]!.startsOwnTurn,
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,

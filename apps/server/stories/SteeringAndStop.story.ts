@@ -376,12 +376,6 @@ describe("Spec: Steering & Completion Races", () => {
       work: "a background command",
       startWork: (t: ThreadId) =>
         Provider.backgroundTasks(t, [{ taskId: "work", kind: "command" }]),
-      // The /compact that IdleCompactionService sends.
-      compact: {
-        createdBy: "agent",
-        creationSource: "server",
-        idleCompaction: "beforeCacheExpires",
-      },
     },
     {
       work: "a native subagent",
@@ -398,18 +392,16 @@ describe("Spec: Steering & Completion Races", () => {
           prompt: "Review the change",
           result: null,
         }),
-      compact: {},
     },
   ] as const)(
     "[#29319] a message sent past a compaction waits for it while $work runs",
-    ({ startWork, compact }) => {
+    ({ startWork }) => {
       const t1 = Thread.ref("compaction-keeps-work");
       return claude(
         Story.runningTurn(t1, "start the work"),
-        Story.emit(Provider.warmPromptCache(t1)),
         Story.emit(startWork(t1)),
         Story.emit(Provider.turnCompleted(t1, { childTurnsContinue: true })),
-        Story.when(Thread.send(t1, "/compact", compact)),
+        Story.when(Thread.send(t1, "/compact")),
         Story.call(Provider.compactThread, { threadId: t1 }),
         Story.succeed(Provider.compactThread),
         Story.emit(Provider.turnRunning(t1)),

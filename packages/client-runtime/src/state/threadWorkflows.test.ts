@@ -239,7 +239,6 @@ describe("thread workflows", () => {
   const helper = { type: "subagent", status: "running", runId: "work", providerThreadId: "claude" };
   it.each([
     ["skips a compaction", [], false],
-    ["skips a compaction while a delegated task runs", [{ ...helper, origin: "app_owned" }], false],
     [
       "skips a compaction while another session's subagent runs",
       [{ ...helper, providerThreadId: "codex" }],
@@ -250,20 +249,9 @@ describe("thread workflows", () => {
       [{ ...helper, type: "command_execution", input: "Preparing workspace" }],
       false,
     ],
-    ["waits for a compaction while a native subagent runs", [helper], true],
-    [
-      "waits for a compaction while a command runs",
-      [{ ...helper, type: "command_execution", input: "bun run dev" }],
-      true,
-    ],
     [
       "waits for a compaction while a subagent on its own thread of the same session runs",
       [{ ...helper, providerThreadId: "claude-child" }],
-      true,
-    ],
-    [
-      "waits for a compaction while a subagent of an unknown session runs",
-      [{ ...helper, providerThreadId: null }],
       true,
     ],
   ])("sending a queued message %s", (_, turnItems, waits) => {

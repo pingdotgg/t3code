@@ -14615,7 +14615,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       return yield* unattendedRefusal;
     }
-    const alreadyFirst =
+    const isAlreadyFirst = () =>
       queuedRunsInDeliveryOrder(projection).find(
         (run) => !isAutomaticCompletionRun(projection, run),
       )?.id === queuedRun.id;
@@ -14644,7 +14644,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItems,
           runs: projection.runs,
         });
-      if (waitsForCompaction && alreadyFirst) {
+      if (waitsForCompaction && isAlreadyFirst()) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -14721,7 +14721,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
-      if (!stops && alreadyFirst) {
+      if (!stops && isAlreadyFirst()) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,

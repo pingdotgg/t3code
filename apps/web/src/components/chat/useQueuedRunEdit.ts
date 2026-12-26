@@ -587,7 +587,7 @@ export function useQueuedRunEdit(input: {
       workflow.activeRun === null ||
       !workflow.canPromoteToSteer ||
       queued.stopBlocksPromotion ||
-      (queued.startsOwnTurn && !workflow.promoteSkipsCompaction)
+      queued.startsOwnTurn
     ) {
       return;
     }

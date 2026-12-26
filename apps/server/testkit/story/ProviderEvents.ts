@@ -22,7 +22,6 @@ import type {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -203,31 +202,6 @@ export const ProviderEvents = {
             },
           };
         }),
-      }),
-    ),
-
-  /** Usage large enough for idle compaction, in a prompt cache that expires an hour from now. */
-  warmPromptCache: (threadId: ThreadId) =>
-    builder(
-      threadId,
-      "warm prompt cache",
-      Effect.fn("Story.Provider.warmPromptCache")(function* (turn) {
-        const event = providerTurn(turn, "running", null, COMPACTION_SUGGESTION_MIN_TOKENS);
-        const promptCacheExpiresAt = DateTime.formatIso(
-          DateTime.add(yield* DateTime.now, { hours: 1 }),
-        );
-        return {
-          events: [
-            {
-              ...event,
-              providerTurn: {
-                ...event.providerTurn,
-                tokenUsage: { ...event.providerTurn.tokenUsage!, promptCacheExpiresAt },
-              },
-            },
-          ],
-          ingested: providerTurnIs(turn, "running"),
-        };
       }),
     ),
 
