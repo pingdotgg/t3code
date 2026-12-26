@@ -16,7 +16,6 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
@@ -81,7 +80,15 @@ class T3NativeControlsModule : Module() {
       }
     }
 
-    defineMediaLibrary()
+    // Off the shared module queue: copying a long video must not hold up other native calls.
+    AsyncFunction("saveToMediaLibrary").Coroutine { uri: String, mimeType: String, name: String ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        withContext(Dispatchers.IO) { saveToMediaLibrary(context, Uri.parse(uri), mimeType, name) }
+      } else {
+        error("Saving to the gallery needs Android 10 or later.")
+      }
+    }
 
     OnActivityResult { _, (requestCode) ->
       if (requestCode == 7343) {
@@ -120,23 +127,6 @@ class T3NativeControlsModule : Module() {
         ?.filesDir
         ?.resolve("t3-showcase-ready")
         ?.writeText(scene)
-    }
-  }
-
-  private fun ModuleDefinitionBuilder.defineMediaLibrary() {
-    // Off the shared module queue: copying a long video must not hold up other native calls.
-    AsyncFunction("saveToMediaLibrary").Coroutine { uri: String, mimeType: String, name: String ->
-      val context = appContext.reactContext ?: error("The app is not active.")
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        withContext(Dispatchers.IO) { saveToMediaLibrary(context, Uri.parse(uri), mimeType, name) }
-      } else {
-        error("Saving to the gallery needs Android 10 or later.")
-      }
-    }
-
-    AsyncFunction("saveRemoteVideo").Coroutine { url: String, mimeType: String, name: String ->
-      val context = appContext.reactContext?.applicationContext ?: error("The app is not active.")
-      withContext(Dispatchers.IO) { downloadVideoToMovies(context, url, mimeType, name) }
     }
   }
 

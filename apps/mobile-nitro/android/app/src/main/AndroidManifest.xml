@@ -6,6 +6,7 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 
   <!-- Google Play treats hardware implied by a permission as required unless it is marked optional,
        and then hides the app on devices without it. -->
@@ -149,5 +150,9 @@
     <receiver
       android:name="com.margelo.nitro.app.t3platform.T3AgentActivityExpiryReceiver"
       android:exported="false" />
+    <service
+      android:name="com.margelo.nitro.app.t3uikit.BackgroundTransferJob"
+      android:exported="false"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
   </application>
 </manifest>

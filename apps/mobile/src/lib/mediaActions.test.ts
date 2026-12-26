@@ -9,7 +9,8 @@ const state = vi.hoisted(() => ({
   download: vi.fn(),
   downloadPreview: vi.fn(),
   saveImage: vi.fn(),
-  saveRemoteVideo: vi.fn(),
+  beginTransfer: vi.fn(),
+  endTransfer: vi.fn(),
   shareLocal: vi.fn(),
   shareDraft: vi.fn(),
   navigate: vi.fn(),
@@ -69,8 +70,8 @@ vi.mock("./saveToMediaLibrary", () => ({
   mediaLibraryKind: (mimeType: string) =>
     mimeType === "image/png" ? "image" : mimeType === "video/mp4" ? "video" : null,
   saveToMediaLibrary: state.saveImage,
-  saveRemoteVideoToMediaLibrary: state.saveRemoteVideo,
 }));
+vi.mock("./backgroundTransfer", () => ({ beginBackgroundTransfer: state.beginTransfer }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
   NotificationFeedbackType: { Success: "success" },
@@ -113,8 +114,8 @@ beforeEach(() => {
   state.download.mockReset().mockResolvedValue(undefined);
   state.downloadPreview.mockReset();
   state.saveImage.mockReset().mockResolvedValue(undefined);
-  state.saveRemoteVideo.mockReset().mockResolvedValue("unavailable");
-  state.toast.mockReset();
+  state.endTransfer.mockReset();
+  state.beginTransfer.mockReset().mockResolvedValue(state.endTransfer);
   state.shareLocal.mockReset().mockResolvedValue(undefined);
   state.shareDraft.mockReset().mockResolvedValue(undefined);
   state.navigate.mockReset();
@@ -178,33 +179,56 @@ it("saves a host image from its downloaded file, then removes the file", async (
   expect(state.saveImage).toHaveBeenCalledWith("file:///cache/image.png", "image/png", "image.png");
 });
 
-it("leaves a host video to the system downloader instead of downloading it in the app", async () => {
-  state.sessions.set(environmentId, granted);
-  state.refresh.mockResolvedValue("https://host.test/clip.mp4");
-  state.saveRemoteVideo.mockResolvedValue("saved");
-
-  await useMediaActions({ ...hostSource(), name: "clip.mp4", mimeType: "video/mp4" })
-    .actions.find(({ id }) => id === "save-to-library")!
-    .run();
-
-  expect(state.saveRemoteVideo).toHaveBeenCalledWith(
-    "https://host.test/clip.mp4",
-    "video/mp4",
-    "clip.mp4",
-  );
-  expect(state.downloadPreview).not.toHaveBeenCalled();
-  expect(state.saveImage).not.toHaveBeenCalled();
-  expect(state.toast).toHaveBeenCalledWith("Saved to Movies/T3 Code", 0);
+const videoSource = (): MediaActionsSource => ({
+  ...hostSource(),
+  name: "clip.mp4",
+  mimeType: "video/mp4",
 });
 
-it("reports nothing when the user cancels the system download", async () => {
+it("holds a background transfer for a host video save from before the URL lookup", async () => {
   state.sessions.set(environmentId, granted);
-  state.saveRemoteVideo.mockResolvedValue("cancelled");
+  const ended = Promise.withResolvers<void>();
+  state.endTransfer.mockImplementation(ended.resolve);
+  state.refresh.mockImplementation(async () => {
+    expect(state.beginTransfer).toHaveBeenCalledWith("clip.mp4");
+    return "https://host.test/clip.mp4";
+  });
+  state.downloadPreview.mockImplementation(async () => {
+    expect(state.endTransfer).not.toHaveBeenCalled();
+    return { uri: "file:///cache/clip.mp4", dispose: vi.fn() };
+  });
 
-  await useMediaActions({ ...hostSource(), name: "clip.mp4", mimeType: "video/mp4" })
+  await useMediaActions(videoSource())
+    .actions.find(({ id }) => id === "save-to-library")!
+    .run();
+
+  expect(state.saveImage).toHaveBeenCalledWith("file:///cache/clip.mp4", "video/mp4", "clip.mp4");
+  await ended.promise;
+  expect(state.endTransfer).toHaveBeenCalledOnce();
+});
+
+it("releases the background transfer when the video's URL lookup fails", async () => {
+  state.sessions.set(environmentId, granted);
+  const ended = Promise.withResolvers<void>();
+  state.endTransfer.mockImplementation(ended.resolve);
+  state.refresh.mockResolvedValue(null);
+
+  await useMediaActions(videoSource())
     .actions.find(({ id }) => id === "save-to-library")!
     .run();
 
   expect(state.downloadPreview).not.toHaveBeenCalled();
-  expect(state.toast).not.toHaveBeenCalled();
+  await ended.promise;
+  expect(state.endTransfer).toHaveBeenCalledOnce();
+});
+
+it("holds no background transfer for an image save", async () => {
+  state.sessions.set(environmentId, granted);
+  state.downloadPreview.mockResolvedValue({ uri: "file:///cache/image.png", dispose: vi.fn() });
+
+  await useMediaActions(hostSource())
+    .actions.find(({ id }) => id === "save-to-library")!
+    .run();
+
+  expect(state.beginTransfer).not.toHaveBeenCalled();
 });

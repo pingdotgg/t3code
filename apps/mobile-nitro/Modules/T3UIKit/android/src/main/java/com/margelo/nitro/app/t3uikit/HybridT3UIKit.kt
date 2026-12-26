@@ -677,16 +677,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val video = baseMime.startsWith("video/")
       val kind = if (video) "video" else "image"
       val context = AndroidHost.context
-      val safeName = name.substringAfterLast('/').ifBlank { if (video) "video.mp4" else "image.png" }
-      val saved = withContext(Dispatchers.IO) {
-        val parsed = Uri.parse(url)
-        val remote = parsed.scheme == "http" || parsed.scheme == "https"
-        if (video && remote) {
-          val outcome = downloadVideoToMovies(context.applicationContext, url, baseMime, safeName)
-          // A failed system download falls through to the in-process one below.
-          if (outcome != "failed") return@withContext outcome == "saved"
-        }
+      withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
+        val safeName = name.substringAfterLast('/').ifBlank { if (video) "video.mp4" else "image.png" }
         val values = ContentValues().apply {
           put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
           put(MediaStore.MediaColumns.MIME_TYPE, baseMime)
@@ -704,6 +697,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         val target =
           resolver.insert(collection, values)
             ?: error("Could not create the $kind in the gallery.")
+        val parsed = Uri.parse(url)
+        val remote = parsed.scheme == "http" || parsed.scheme == "https"
+        // Before the connection opens: Android only accepts the job while the app is on screen.
+        val transfer = if (video && remote) beginBackgroundTransfer(context, safeName) else 0
         runCatching {
           if (remote) {
             val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -736,13 +733,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             null,
             null,
           )
-        }.onFailure {
+        }.also { endBackgroundTransfer(context, transfer) }.onFailure {
           resolver.delete(target, null, null)
           throw it
         }
-        true
       }
-      if (saved && toastMessage.isNotBlank()) {
+      if (toastMessage.isNotBlank()) {
         mainHandler.post {
           Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
         }

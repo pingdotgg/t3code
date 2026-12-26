@@ -15,11 +15,8 @@ import {
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
 } from "../../lib/attachmentDownload";
-import {
-  mediaLibraryKind,
-  saveRemoteVideoToMediaLibrary,
-  saveToMediaLibrary,
-} from "../../lib/saveToMediaLibrary";
+import { beginBackgroundTransfer } from "../../lib/backgroundTransfer";
+import { mediaLibraryKind, saveToMediaLibrary } from "../../lib/saveToMediaLibrary";
 import { assetEnvironment } from "../../state/assets";
 import { usePreparedConnection } from "../../state/session";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -50,6 +47,8 @@ export function useFileChipShare(
     if (mode === "save-to-library" && libraryKind === null) return;
     const request = new AbortController();
     requestRef.current = request;
+    // Not awaited: the URL lookup and the download start at once, and the job covers both.
+    const transfer = libraryKind === "video" ? beginBackgroundTransfer(source.name) : null;
     void (async () => {
       if (httpBaseUrl === null) throw new Error(gt`Reconnect to the environment and try again.`);
       const result = await createUrl(
@@ -61,22 +60,18 @@ export function useFileChipShare(
         result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
       if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
       if (mode === "save-to-library") {
-        const system = await saveRemoteVideoToMediaLibrary(url, source.mimeType, source.name);
-        if (system === "cancelled") return;
-        if (system === "unavailable") {
-          const file = await downloadAttachmentForPreview({
-            url,
-            attachment: source,
-            signal: request.signal,
-          });
-          if (!file) return;
-          const saved = request.signal.aborted
-            ? null
-            : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
-          file.dispose();
-          if (saved === null) return;
-          if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
-        }
+        const file = await downloadAttachmentForPreview({
+          url,
+          attachment: source,
+          signal: request.signal,
+        });
+        if (!file) return;
+        const saved = request.signal.aborted
+          ? null
+          : await settlePromise(() => saveToMediaLibrary(file.uri, source.mimeType, source.name));
+        file.dispose();
+        if (saved === null) return;
+        if (AsyncResult.isFailure(saved)) throw squashAtomCommandFailure(saved);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         if (Platform.OS === "android") {
           const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
@@ -107,6 +102,7 @@ export function useFileChipShare(
         }
       })
       .finally(() => {
+        void transfer?.then((end) => end());
         if (requestRef.current === request) {
           requestRef.current = null;
         }

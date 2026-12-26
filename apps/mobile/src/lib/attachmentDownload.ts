@@ -28,7 +28,7 @@ const EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
   "application/pdf": ".pdf",
 };
 
-export function downloadFileName(name: string, mimeType?: string): string {
+function downloadFileName(name: string, mimeType?: string): string {
   const basename = name.split(/[\\/]/).at(-1) ?? "";
   const sanitized = Array.from(basename, (character) => {
     const codePoint = character.codePointAt(0)!;
