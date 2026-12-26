@@ -220,6 +220,7 @@ import {
   planSidebarGroupMove,
   planSidebarThreadDrop,
   resolveAdjacentThreadId,
+  resolveForwardNavigationCandidates,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
@@ -1923,38 +1924,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
-    const orderedKeys = orderedThreadKeysRef.current;
-    const settledKeys = settledThreadKeysRef.current;
-    const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
-    const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
-    const nextCardRefs =
-      currentIndex === -1
-        ? []
-        : [
-            ...orderedKeys.slice(currentIndex + 1),
-            ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
-          ].flatMap((key) => {
-            const thread = threadByKeyRef.current.get(key);
-            return thread &&
-              !settledKeys.has(key) &&
-              !snoozedKeys.has(key) &&
-              !coParkingKeys?.has(key)
-              ? [scopeThreadRef(thread.environmentId, thread.id)]
-              : [];
-          });
+    const nextCandidates = resolveForwardNavigationCandidates({
+      orderedKeys: orderedThreadKeysRef.current,
+      currentKey: anchorKey ?? threadKey,
+      settledKeys: settledThreadKeysRef.current,
+      snoozedKeys: snoozedThreadKeysRef.current,
+      coParkingKeys,
+      wrap,
+    }).flatMap(({ key, snoozed }) => {
+      const thread = threadByKeyRef.current.get(key);
+      return thread ? [{ ref: scopeThreadRef(thread.environmentId, thread.id), snoozed }] : [];
+    });
     return () => {
-      // Another client can delete, settle or snooze a candidate while the park is pending.
+      // Another client can delete, settle, wake or snooze a candidate while the park is pending.
       const now = new Date().toISOString();
-      const nextRef = nextCardRefs.find((ref) => {
+      const next = nextCandidates.find(({ ref, snoozed }) => {
         const thread = readThreadShell(ref);
         return (
           thread !== null &&
           thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, { now })
+          effectiveSnoozed(thread, { now }) === snoozed
         );
       });
-      if (nextRef) navigateToThread(nextRef);
+      if (next) navigateToThread(next.ref);
       else if (shell) {
         void handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
