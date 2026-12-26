@@ -809,9 +809,12 @@ export const RevealCitation = Mount.makeStream(
         const api = highlightApi();
         if (viewport === null) return;
         let observer: MutationObserver | null = null;
+        let resizes: ResizeObserver | null = null;
         const stop = () => {
           observer?.disconnect();
           observer = null;
+          resizes?.disconnect();
+          resizes = null;
         };
         const reveal = (href: string) => {
           const citation = parseAssistantCitationHref(href);
@@ -822,7 +825,11 @@ export const RevealCitation = Mount.makeStream(
           if (source === undefined) return false;
           const range = resolveAssistantCitationRange(source, citation);
           const rect = (range ?? source).getBoundingClientRect();
-          if (rect.height <= 0) return false;
+          // A row can render before it is sized, as a page's frame does, with no DOM change after.
+          if (rect.height <= 0) {
+            resizes?.observe(source);
+            return false;
+          }
           const box = viewport.getBoundingClientRect();
           viewport.scrollTop += rect.top - box.top - Math.min(120, viewport.clientHeight / 3);
           // The highlight outlives this mount, which ends as soon as it reports.
@@ -840,13 +847,12 @@ export const RevealCitation = Mount.makeStream(
         // The list renders the cited row after its jump lands, so wait for it to appear.
         const start = (href: string) => {
           stop();
-          if (href === "" || reveal(href)) return;
-          observer = new MutationObserver(() => {
-            if (reveal(href)) {
-              observer?.disconnect();
-              observer = null;
-            }
-          });
+          const retry = () => {
+            if (reveal(href)) stop();
+          };
+          resizes = new ResizeObserver(retry);
+          observer = new MutationObserver(retry);
+          if (href === "" || reveal(href)) return stop();
           observer.observe(viewport, { subtree: true, childList: true, characterData: true });
         };
         yield* Effect.acquireRelease(
