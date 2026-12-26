@@ -300,6 +300,19 @@ version_t3() {
   case "$1" in "$2"/*) ;; *) return 1 ;; esac
   case "${1#"$2"/}" in */*/*) return 1 ;; */t3) return 0 ;; *) return 1 ;; esac
 }
+# Whether version $1 is older than $2 by major.minor.patch. A nightly counts as its own x.y.z.
+version_older() {
+  older_a="${1%%-*}." older_b="${2%%-*}."
+  for _ in 1 2 3; do
+    part_a="${older_a%%.*}" part_b="${older_b%%.*}"
+    case "$part_a" in "" | *[!0-9]*) return 1 ;; esac
+    case "$part_b" in "" | *[!0-9]*) return 1 ;; esac
+    [ "$part_a" -lt "$part_b" ] && return 0
+    [ "$part_a" -gt "$part_b" ] && return 1
+    older_a="${older_a#*.}" older_b="${older_b#*.}"
+  done
+  return 1
+}
 slot_empty=true
 if [ -e "${bin_dir}/t3" ] || [ -L "${bin_dir}/t3" ]; then
   slot_empty=false
@@ -327,6 +340,18 @@ if [ -e "${bin_dir}/t3" ] || [ -L "${bin_dir}/t3" ]; then
     fi
   fi
   "$owned" || fail "another t3 is already at ${bin_dir}/t3. Remove it and run this again, or run ${target_dir}/t3 directly."
+  # regression: #66527
+  # The desktop app keeps its t3 current, and an older build cannot open the database the app
+  # migrated. The default channel keeps a newer desktop t3; asking for a channel or version does not.
+  if [ "$existing" = "${t3_home}/bin/t3" ] && [ -z "${T3CODE_CHANNEL:-}" ] && [ -z "${T3CODE_VERSION:-}" ]; then
+    desktop_version="$("$existing" --version 2>/dev/null | sed -n 's/^t3 v\([0-9][^ ]*\)$/\1/p' | head -n 1 || true)"
+    if [ -n "$desktop_version" ] && version_older "$version" "$desktop_version"; then
+      if "$interactive"; then printf '\r\033[2K' >&2; fi
+      printf "  Kept the desktop app's t3 %s, which is newer than %s.\\n" "$desktop_version" "$version"
+      printf '  Set T3CODE_CHANNEL or T3CODE_VERSION to replace it.\n\n'
+      exit 0
+    fi
+  fi
 fi
 launcher_tmp="$(mktemp "${bin_dir}/.t3.XXXXXX")"
 trap 'rm -f "$launcher_tmp"' EXIT
