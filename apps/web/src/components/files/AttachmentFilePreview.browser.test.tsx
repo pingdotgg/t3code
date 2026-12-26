@@ -762,7 +762,7 @@ describe("document output sanitization", () => {
   it("preserves table content and raster data while removing scripts and network resources", () => {
     const wrapped = "data:image/png;base64,iVBORw0K\nGgo=\n";
     const html = sanitizeDocumentHtml(
-      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><ul><li data-odf-bullet="☑">Task</li></ul><div hidden>Parameters</div><a href="https://example.com">Results</a>`,
+      `<script>alert(1)</script><style>@import "https://example.com/style.css";</style><iframe src="https://example.com"></iframe><img src="https://example.com/tracker.png" onerror="alert(1)"><img src="data:image/svg+xml;base64,PHN2Zz4=\n"><img src="data:image/png;base64,iVBORw0KGgo\u00a0="><img src="data:image/png;base64,iVBORw0KGgo="><img src="${wrapped}"><table><tr><td>Research</td></tr></table><ol start="5" reversed="" type="i"><li value="4">Step</li></ol><ul data-odf-unmarked><li>Note</li></ul><ul><li data-odf-bullet="☑">Task</li></ul><div hidden>Parameters</div><div style="display:none">xarray.Dataset</div><p style="color:red">After</p><a href="https://example.com">Results</a>`,
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     expect(doc.querySelector("td")?.textContent).toBe("Research");
@@ -771,7 +771,11 @@ describe("document output sanitization", () => {
     );
     expect(doc.querySelector("ul[data-odf-unmarked] > li")?.textContent).toBe("Note");
     expect(doc.querySelector('li[data-odf-bullet="☑"]')?.textContent).toBe("Task");
-    expect(doc.querySelector("div[hidden]")?.textContent).toBe("Parameters");
+    expect([...doc.querySelectorAll("[hidden]")].map((element) => element.textContent)).toEqual([
+      "Parameters",
+      "xarray.Dataset",
+    ]);
+    expect(doc.querySelector("[style]")).toBeNull();
     expect([...doc.images].map((image) => image.getAttribute("src"))).toEqual([
       "data:image/png;base64,iVBORw0KGgo=",
       wrapped.trim(),
@@ -1189,7 +1193,9 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
 
 it("finds text in a rendered Markdown attachment while focus is on the panel header", async () => {
   const file = new Blob(
-    ["# Notes\n\nThe **quarter**master signs.\n\nA second quartermaster waits.\n"],
+    [
+      "# Notes\n\nThe **quarter**master signs.\n\nA second quartermaster waits.\n\nQuartermaster.\n",
+    ],
     { type: "text/markdown" },
   );
   await using screen = await render(
@@ -1208,14 +1214,32 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
   const find = screen.getByRole("searchbox", { name: "Find in file" });
   await expect.element(find).toHaveFocus();
-  // The first match starts in bold text and ends outside it.
-  await userEvent.keyboard("quartermaster");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("status")).toHaveTextContent("2/2");
-  // The match styles in index.css apply only under this marker.
   const marked = () => document.querySelector("[data-file-find-highlights]");
+  // Whitespace-only queries do not start a search, paint space highlights, or show a count.
+  await userEvent.keyboard("   ");
+  expect(screen.container.querySelector('[role="status"]')).toBeNull();
+  expect(marked()).toBeNull();
+  expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+  await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+  // The first match starts in bold text and ends outside it.
+  await find.fill("quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/3");
+  // The match styles in index.css apply only under this marker.
   expect(marked()?.textContent).toContain("A second quartermaster waits.");
+  // Literal leading/trailing spaces on meaningful queries exclude the standalone "Quartermaster." match.
+  await find.fill(" quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
+  await find.fill("quartermaster ");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/2");
+  await find.fill(" ");
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+  expect(marked()).toBeNull();
+  expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+  await expect.element(screen.getByRole("button", { name: "Next match" })).toBeDisabled();
+  await find.fill("quartermaster");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/3");
   // Finding again from a step button must not make that soon-unmounted button the return target.
   await userEvent.click(screen.getByRole("button", { name: "Next match" }));
   await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
