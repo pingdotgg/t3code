@@ -1294,9 +1294,13 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     );
   });
 
-  it.effect.each(["direct", "steer"] as const)(
-    "after a %s handoff, a late wake ends the replaced session instead of queueing a run",
-    (mode) =>
+  it.effect.each([
+    ["direct", "adapter_buffered"],
+    ["steer", "adapter_buffered"],
+    ["direct", "message_text"],
+  ] as const)(
+    "after a %s handoff, a late %s wake never lets the replaced agent work beside the new one",
+    ([mode, delivery]) =>
       Effect.gen(function* () {
         const wakes =
           yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
@@ -1352,15 +1356,23 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
               threadId: p.thread.id,
               providerThreadId: providerThread.id,
               driver: providerThread.driver,
-              detail: null,
+              detail: "late result",
+              delivery,
             });
           }),
           Story.advance("1 second"),
           Story.projection(t1, (p) => {
-            assert.include([undefined, "stopped"], statusOf(p.providerSessions));
+            const kept = delivery === "message_text";
+            assert.equal(statusOf(p.providerSessions) === "ready", kept);
           }),
           Story.emit(Provider.turnCompleted(t1)),
-          Story.runs(t1, mode === "direct" ? ["completed", "completed"] : ["completed"]),
+          ...(delivery === "message_text"
+            ? [
+                Story.turnStarts(t1, /late result/, { provider: codex }),
+                Story.emit(Provider.turnCompleted(t1)),
+                Story.runs(t1, ["completed", "completed", "completed"]),
+              ]
+            : [Story.runs(t1, mode === "direct" ? ["completed", "completed"] : ["completed"])]),
         );
       }),
   );

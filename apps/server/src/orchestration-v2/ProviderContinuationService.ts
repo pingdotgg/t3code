@@ -170,7 +170,9 @@ export const layer = Layer.effectDiscard(
 
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
-        if (request.delegatedCompletion === undefined) {
+        // A buffered wake is a turn the agent already took by itself. A text wake only brings a
+        // result, such as a subagent's, which the thread's current provider can use.
+        if (request.delegatedCompletion === undefined && request.delivery !== "message_text") {
           const replacedSessionId = yield* sessions.sessionToEndOnWake(request);
           if (replacedSessionId !== undefined) {
             yield* sessions.detach({
