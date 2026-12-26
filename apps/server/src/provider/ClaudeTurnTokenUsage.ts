@@ -52,19 +52,14 @@ function withEarlierSegmentUsage(
 /** Per-model totals from the SDK's `modelUsage`, which grows for the life of one CLI process. */
 export type ClaudeModelLedger = ReadonlyMap<
   string,
-  { readonly input: number; readonly output: number }
+  { readonly input: number; readonly cachedInput: number; readonly output: number }
 >;
-
-export interface ClaudeLedgerUsage {
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-}
 
 /** Unknown when absent or empty: a process that did model work never reports an empty ledger. */
 export function claudeModelLedger(modelUsage: unknown): ClaudeModelLedger | undefined {
   if (typeof modelUsage !== "object" || modelUsage === null) return undefined;
   if (Object.keys(modelUsage).length === 0) return undefined;
-  const ledger = new Map<string, { readonly input: number; readonly output: number }>();
+  const ledger = new Map<string, { input: number; cachedInput: number; output: number }>();
   for (const [model, entry] of Object.entries(modelUsage as Record<string, unknown>)) {
     const fields = (entry ?? {}) as Record<string, unknown>;
     const input = finiteNonNegativeInteger(fields.inputTokens);
@@ -72,7 +67,11 @@ export function claudeModelLedger(modelUsage: unknown): ClaudeModelLedger | unde
     if (input === undefined || output === undefined) return undefined;
     const cacheRead = finiteNonNegativeInteger(fields.cacheReadInputTokens) ?? 0;
     const cacheWrite = finiteNonNegativeInteger(fields.cacheCreationInputTokens) ?? 0;
-    ledger.set(model, { input: input + cacheRead + cacheWrite, output });
+    ledger.set(model, {
+      input: input + cacheRead + cacheWrite,
+      cachedInput: cacheRead,
+      output,
+    });
   }
   return ledger;
 }
@@ -106,45 +105,55 @@ export function claudeReportedContextWindow(
   return windows.get(apiModelId.replace(CLAUDE_1M_SUFFIX, ""));
 }
 
-/** Ledger growth since `previous`. Unknown without a baseline or when a counter goes backwards. */
+/**
+ * Each model's growth since `previous`, without models that stood still. Unknown without a baseline
+ * or when a counter goes backwards.
+ */
 export function claudeLedgerDelta(
   previous: ClaudeModelLedger | undefined,
   current: ClaudeModelLedger | undefined,
-): ClaudeLedgerUsage | undefined {
+): ClaudeModelLedger | undefined {
   if (previous === undefined || current === undefined) return undefined;
-  let inputTokens = 0;
-  let outputTokens = 0;
   for (const [model, before] of previous) {
     const after = current.get(model);
     if (after === undefined || after.input < before.input || after.output < before.output) {
       return undefined;
     }
   }
+  const growth = new Map<string, { input: number; cachedInput: number; output: number }>();
   for (const [model, after] of current) {
     const before = previous.get(model);
-    inputTokens += after.input - (before?.input ?? 0);
-    outputTokens += after.output - (before?.output ?? 0);
+    const input = after.input - (before?.input ?? 0);
+    const output = after.output - (before?.output ?? 0);
+    if (input === 0 && output === 0) continue;
+    const cachedInput = after.cachedInput - (before?.cachedInput ?? 0);
+    growth.set(model, { input, cachedInput: Math.min(input, Math.max(0, cachedInput)), output });
   }
-  return { inputTokens, outputTokens };
+  return growth;
 }
 
 export function addClaudeLedgerUsage(
-  left: ClaudeLedgerUsage | undefined,
-  right: ClaudeLedgerUsage | undefined,
-): ClaudeLedgerUsage | undefined {
-  return left === undefined || right === undefined
-    ? undefined
-    : {
-        inputTokens: left.inputTokens + right.inputTokens,
-        outputTokens: left.outputTokens + right.outputTokens,
-      };
+  left: ClaudeModelLedger | undefined,
+  right: ClaudeModelLedger | undefined,
+): ClaudeModelLedger | undefined {
+  if (left === undefined || right === undefined) return undefined;
+  const sum = new Map(left);
+  for (const [model, usage] of right) {
+    const known = sum.get(model);
+    sum.set(model, {
+      input: usage.input + (known?.input ?? 0),
+      cachedInput: usage.cachedInput + (known?.cachedInput ?? 0),
+      output: usage.output + (known?.output ?? 0),
+    });
+  }
+  return sum;
 }
 
 export interface ClaudeTurnObservations {
   // Models on the turn's root assistant messages.
   readonly rootModels?: ReadonlySet<string>;
   // Ledger growth across every result this turn consumed, including steered segments.
-  readonly ledger?: ClaudeLedgerUsage | undefined;
+  readonly ledger?: ClaudeModelLedger | undefined;
 }
 
 export function normalizeClaudeTurnTokenUsage(
@@ -207,20 +216,39 @@ export function normalizeClaudeTurnTokenUsage(
   }
 
   // The result omits subagent and compaction work that the process-wide ledger records.
+  const ledger = [...(observed.ledger ?? [])];
+  const ledgerInputTokens = ledger.reduce((sum, [, usage]) => sum + usage.input, 0);
+  const ledgerOutputTokens = ledger.reduce((sum, [, usage]) => sum + usage.output, 0);
   const otherUsage =
     observed.ledger !== undefined &&
     inputTokens !== undefined &&
     rawOutputTokens !== undefined &&
-    observed.ledger.inputTokens >= inputTokens &&
-    observed.ledger.outputTokens >= rawOutputTokens
+    ledgerInputTokens >= inputTokens &&
+    ledgerOutputTokens >= rawOutputTokens
       ? {
-          inputTokens: observed.ledger.inputTokens - inputTokens,
-          outputTokens: observed.ledger.outputTokens - rawOutputTokens,
+          inputTokens: ledgerInputTokens - inputTokens,
+          outputTokens: ledgerOutputTokens - rawOutputTokens,
         }
       : undefined;
+  const splitsByModel =
+    otherUsage !== undefined &&
+    (ledger.length > 1 ||
+      otherUsage.inputTokens > 0 ||
+      otherUsage.outputTokens > 0 ||
+      (ledger.length > 0 && observedFields.localCommand === true));
   const commonUsage = {
     ...observedFields,
     ...(otherUsage === undefined ? {} : { otherUsage }),
+    ...(splitsByModel
+      ? {
+          modelUsage: ledger.map(([model, usage]) => ({
+            model,
+            inputTokens: usage.input,
+            cachedInputTokens: usage.cachedInput,
+            outputTokens: usage.output,
+          })),
+        }
+      : {}),
     usageScope: "main_agent",
     ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
     ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),

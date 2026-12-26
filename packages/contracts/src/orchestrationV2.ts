@@ -4575,6 +4575,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
+  getThreadTokenUsage: "orchestration.getThreadTokenUsage",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
@@ -5247,6 +5248,39 @@ export class OrchestrationV2GetNativeChildWorkError extends Schema.TaggedError<O
   }
 }
 
+export const OrchestrationV2GetThreadTokenUsageInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2GetThreadTokenUsageInput =
+  typeof OrchestrationV2GetThreadTokenUsageInput.Type;
+
+/** Tokens the thread's finished turns and its subagents used, by model, largest first. */
+export const OrchestrationV2ThreadTokenUsage = Schema.Struct({
+  models: Schema.Array(
+    Schema.Struct({
+      /** Null for work whose provider did not say which model ran it. */
+      model: Schema.NullOr(TrimmedNonEmptyString),
+      /** Includes cache reads and writes. */
+      inputTokens: NonNegativeInt,
+      cachedInputTokens: NonNegativeInt,
+      outputTokens: NonNegativeInt,
+    }),
+  ),
+});
+export type OrchestrationV2ThreadTokenUsage = typeof OrchestrationV2ThreadTokenUsage.Type;
+
+export class OrchestrationV2GetThreadTokenUsageError extends Schema.TaggedError<OrchestrationV2GetThreadTokenUsageError>()(
+  "OrchestrationV2GetThreadTokenUsageError",
+  {
+    threadId: ThreadId,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to read the thread's token usage.";
+  }
+}
+
 const WORKFLOW_FILE_ERROR_MESSAGES = {
   "invalid-path": "Workflow files must be absolute paths with the expected extension.",
   "root-unavailable": "Workflow file root unavailable.",
@@ -5456,6 +5490,10 @@ export const OrchestrationV2RpcSchemas = {
   getNativeChildWork: {
     input: OrchestrationV2GetNativeChildWorkInput,
     output: OrchestrationV2GetNativeChildWorkResult,
+  },
+  getThreadTokenUsage: {
+    input: OrchestrationV2GetThreadTokenUsageInput,
+    output: OrchestrationV2ThreadTokenUsage,
   },
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,
