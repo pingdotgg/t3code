@@ -117,6 +117,20 @@ function parseOpenCodeMessage(
   };
 }
 
+/**
+ * Adds this reply to `seen` and returns whether it was new. An OpenCode 1 fork copies replies
+ * under new ids and records no lineage, but a copy keeps its creation time in milliseconds,
+ * model, tokens and cost.
+ */
+function firstCopy(seen: Set<string>, record: UsageRecord): boolean {
+  const { totals } = record;
+  const reply = `${record.timestampMs}:${record.model}:${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.cacheCreationTokens}:${totals.outputTokens}:${record.reportedCostUsd}`;
+  const first = !seen.has(reply) && (record.dedupeKey === null || !seen.has(record.dedupeKey));
+  seen.add(reply);
+  if (record.dedupeKey !== null) seen.add(record.dedupeKey);
+  return first;
+}
+
 export interface OpenCodeUsageReadResult {
   readonly files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[];
   readonly missing: boolean;
@@ -450,11 +464,7 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   let snapshotChanged = false;
   const append = (records: UsageRecord[], record: UsageRecord | null) => {
     if (record === null || record.timestampMs < sinceMs) return;
-    if (record.dedupeKey !== null) {
-      if (seen.has(record.dedupeKey)) return;
-      seen.add(record.dedupeKey);
-    }
-    records.push(record);
+    if (firstCopy(seen, record)) records.push(record);
   };
 
   const databases = yield* fileSystem.readDirectory(root).pipe(
@@ -533,7 +543,8 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
           .pipe(Effect.map((rows) => new Set(rows.map((row) => row.name))));
       // A fork copies its parent's messages through the boundary under new ids, keeping
       // seq, creation time and data. Resolve each fork to its last copied seq so a copy
-      // names its original as (session, seq). A fork whose boundary is gone keeps its usage.
+      // names its original as (session, seq). Copies in a fork whose boundary is gone are left to
+      // firstCopy.
       const forks = new Map<
         string,
         { readonly parent: string; readonly lastCopiedSeq: number; readonly created: number }
@@ -959,12 +970,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
               const seen = new Set<string>();
               const dedupedFiles = diskFiles.map(({ path: filePath, records }) => ({
                 path: filePath,
-                records: records.filter((record) => {
-                  if (record.dedupeKey === null) return true;
-                  if (seen.has(record.dedupeKey)) return false;
-                  seen.add(record.dedupeKey);
-                  return true;
-                }),
+                records: records.filter((record) => firstCopy(seen, record)),
               }));
               const hasMissingTables = diskFiles.some((file) => file.missingTables);
               if (dedupedFiles.some((file) => file.records.length > 0)) {

@@ -116,7 +116,7 @@ const recordedForkDatabase = Effect.fn(function* (
 });
 
 describe("readOpenCodeUsage", () => {
-  it.effect("counts migrated OpenCode messages once and sees subsequent WAL writes", () =>
+  it.effect("counts copied OpenCode messages once and sees subsequent WAL writes", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -140,6 +140,10 @@ describe("readOpenCodeUsage", () => {
       const legacy = path.join(dir, "storage", "message", message.sessionID);
       yield* fileSystem.makeDirectory(legacy, { recursive: true });
       yield* fileSystem.writeFileString(path.join(legacy, "msg-1.json"), JSON.stringify(message));
+      // OpenCode 1 forks copy a reply under a new id.
+      const copy = JSON.stringify({ ...message, id: "msg-copy", sessionID: "session-fork" });
+      yield* insert("msg-copy", "session-fork", copy);
+      yield* fileSystem.writeFileString(path.join(legacy, "msg-copy.json"), copy);
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           readerWorkers.enabled = true;
