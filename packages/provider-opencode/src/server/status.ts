@@ -826,27 +826,32 @@ export interface OpenCode2Workspace {
 }
 
 /**
- * Runs `onScanned` for each location whose scan ends, which OpenCode announces once, after loading
- * the location, as `command.updated` plus `skill.updated`.
+ * OpenCode announces each scan as `command.updated` plus `skill.updated`.
+ * A directory can close and reopen on the same server.
  */
 export const followOpenCode2Scans = <E>(
   events: Stream.Stream<
     { readonly type: string; readonly location?: { readonly directory?: string } | undefined },
     E
   >,
-  onScanned: (directory: string) => Effect.Effect<void>,
+  onChange: (directory: string, state: "scanned" | "shutdown") => Effect.Effect<void>,
 ) => {
   const pending = new Map<string, Set<string>>();
   return events.pipe(
     Stream.runForEach((event) => {
       const directory = event.location?.directory;
       if (directory === undefined) return Effect.void;
+      // Updates from opposite sides of a shutdown belong to different scans.
+      if (event.type === "location.shutdown") {
+        pending.delete(directory);
+        return onChange(directory, "shutdown");
+      }
       if (event.type !== "command.updated" && event.type !== "skill.updated") return Effect.void;
       const seen = pending.get(directory) ?? new Set<string>();
       pending.set(directory, seen.add(event.type));
       if (seen.size < 2) return Effect.void;
       pending.delete(directory);
-      return onScanned(directory);
+      return onChange(directory, "scanned");
     }),
     Effect.ignore,
   );
