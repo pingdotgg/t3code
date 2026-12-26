@@ -198,6 +198,16 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           expectSameTokenAs: "coalesced",
         }),
         Auth.expectCounts(relayBox, { relayConnectsDelta: 0 }),
+
+        // A slow descriptor read must not delay the token exchange: each is a tunnel round trip.
+        Auth.setRelayDpop(relayBox, { accessToken: "expired-for-overlap", expiresInMs: -1_000 }),
+        Story.Host.setDescriptorDelay(relayBox, "1 second"),
+        Auth.rememberCounts(relayBox),
+        Auth.startAttempt(relayBox, { as: "overlap", kind: "dpop-http" }),
+        Story.advance("500 millis"),
+        Auth.expectCounts(relayBox, { descriptorFetchesDelta: 1, tokenExchangesDelta: 1 }),
+        Story.advance("1 second"),
+        Auth.expectAttempt("overlap", { sharedToken: { count: 1 } }),
       );
     },
   );
