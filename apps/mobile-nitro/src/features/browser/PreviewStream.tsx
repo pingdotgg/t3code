@@ -288,10 +288,10 @@ function PreviewStreamDocumentView(
     if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
   };
   // A page dialog the user controls opens as a native alert; answering it updates control.
-  const shownDialog = useRef<PreviewStreamControl["dialog"]>(null);
+  const shownDialog = useRef<string | null>(null);
   const answerDialog = async (dialog: NonNullable<PreviewStreamControl["dialog"]>) => {
-    const dismiss = () =>
-      command({ type: "dialog", accept: false, authChallengeId: dialog.authChallengeId });
+    const { dialogId, authChallengeId } = dialog;
+    const dismiss = () => command({ type: "dialog", dialogId, accept: false, authChallengeId });
     if (dialog.type === "prompt") {
       const text = await prompt({
         title: dialog.message,
@@ -299,7 +299,7 @@ function PreviewStreamDocumentView(
         confirmText: m(msg({ context: "accepts a page dialog" })`Accept`),
       });
       if (text === undefined) dismiss();
-      else command({ type: "dialog", accept: true, promptText: text });
+      else command({ type: "dialog", dialogId, accept: true, promptText: text });
       return;
     }
     if (dialog.type === "auth") {
@@ -316,8 +316,9 @@ function PreviewStreamDocumentView(
       else
         command({
           type: "dialog",
+          dialogId,
           accept: true,
-          authChallengeId: dialog.authChallengeId,
+          authChallengeId,
           username: values[0] ?? "",
           password: values[1] ?? "",
         });
@@ -327,16 +328,22 @@ function PreviewStreamDocumentView(
       { title: m(msg({ context: "rejects a page dialog" })`Dismiss`), style: "cancel" },
       { title: m(msg({ context: "accepts a page dialog" })`Accept`) },
     ]);
-    if (index === 1) command({ type: "dialog", accept: true });
+    if (index === 1) command({ type: "dialog", dialogId, accept: true });
     else dismiss();
   };
 
   useEffect(() => {
-    const dialog = control?.controller === "you" && !compact ? control.dialog : null;
-    if (dialog === shownDialog.current) return;
-    shownDialog.current = dialog;
+    // The alert stays up while disconnected.
+    if (control === null) return;
+    const dialog = control.controller === "you" && !compact ? control.dialog : null;
+    const shown = dialog && (dialog.dialogId ?? dialog.message);
+    if (shown === shownDialog.current) return;
+    shownDialog.current = shown;
     if (dialog === null) return;
-    void answerDialog(dialog);
+    // Android drops the alert unanswered on rotation, so taking control again must ask again.
+    void answerDialog(dialog).finally(() => {
+      if (shownDialog.current === shown) shownDialog.current = null;
+    });
   });
 
   const onMessage = (data: string) => {
