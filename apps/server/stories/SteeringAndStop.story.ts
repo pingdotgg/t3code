@@ -434,6 +434,42 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect(
+    "moves a promotion parked before the turn ran first while the provider cannot decide",
+    () => {
+      let reports = 0;
+      const run = Story.make({
+        name: "own-turn-undecided-after-start",
+        providers: {
+          codex: {
+            driver: "codex",
+            // Nothing to decide on before the turn runs, then undecided for the rest of it.
+            needsOwnTurn: ({ text }) => {
+              if (text === "") reports += 1;
+              return Effect.succeed(reports === 0 ? false : ("undecided" as const));
+            },
+          },
+        },
+      });
+      const t1 = Thread.ref("promote-before-running-undecided");
+      return run(
+        Story.when(Thread.create(t1)),
+        Story.when(Thread.send(t1, "first")),
+        Story.call(Provider.startTurn, { threadId: t1 }),
+        Story.when(Thread.queue(t1, "ordinary")),
+        Story.when(Thread.queue(t1, "use $review")),
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "use $review"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "ordinary"),
+      );
+    },
+  );
+
   it.effect("steers a promoted reply whose quoted response names a skill", () => {
     const skillStory = Story.make({
       name: "reply-quotes-skill",

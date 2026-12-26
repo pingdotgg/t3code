@@ -2145,6 +2145,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ThreadId,
     NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
   >();
+  // The attempt whose steers, parked before it ran, were moved first while its agent was undecided.
+  const undecidedSteers = new Map<
+    ThreadId,
+    NonNullable<OrchestrationV2ProviderTurn["runAttemptId"]>
+  >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -14898,8 +14903,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ))) &&
       !(yield* stopReachedRun(command, command.threadId, target.id))
     ) {
-      // Parked already: the agent has not decided since.
-      if (undecided && queuedRun.steerWhenReadyRunId === target.id) return;
       if (yield* limitForbidsParkedSteer) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -14921,18 +14924,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       if (undecided) {
-        // First in the queue, behind the promotions already waiting on this turn.
-        const others = queuedRunsInDeliveryOrder(projection).filter(
-          (run) => run.id !== queuedRun.id && !isAutomaticCompletionRun(projection, run),
+        // First in the queue, behind the promotions that wait on this turn ahead of it.
+        const queue = queuedRunsInDeliveryOrder(projection).filter(
+          (run) => !isAutomaticCompletionRun(projection, run),
         );
-        const waiting = others.filter((run) => run.steerWhenReadyRunId === target.id);
+        const ahead = queue
+          .slice(
+            0,
+            queue.findIndex((run) => run.id === queuedRun.id),
+          )
+          .filter((run) => run.steerWhenReadyRunId === target.id);
         const order = [
-          ...waiting,
+          ...ahead,
           { ...queuedRun, steerWhenReadyRunId: target.id },
-          ...others.filter((run) => run.steerWhenReadyRunId !== target.id),
+          ...queue.filter((run) => run.id !== queuedRun.id && !ahead.includes(run)),
         ];
         for (const [index, run] of order.entries()) {
-          if (run.id !== queuedRun.id && run.queuePosition === index + 1) continue;
+          if (
+            run.queuePosition === index + 1 &&
+            (run.id !== queuedRun.id || queuedRun.steerWhenReadyRunId === target.id)
+          )
+            continue;
           yield* emitEvent({
             type: "run.updated",
             threadId: command.threadId,
@@ -20994,7 +21006,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
-      if (terminal) checkedSteers.delete(threadId);
+      if (terminal) {
+        checkedSteers.delete(threadId);
+        undecidedSteers.delete(threadId);
+      }
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
@@ -21226,8 +21241,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
             if (pending.length === 0 && turn.runAttemptId !== null)
               checkedSteers.set(threadId, turn.runAttemptId);
-            // Promoting now would only park them again; the agent reports the turn once it decides.
-            if (
+            // The agent reports the turn again once it decides. Until then, ones parked before the
+            // turn ran are promoted once, which moves them first so they run next if the turn ends.
+            const undecided =
               pending.length > 0 &&
               run.providerThreadId !== null &&
               (yield* providerAdapters.get(run.providerInstanceId).pipe(
@@ -21239,14 +21255,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     }) ?? Effect.succeed(false),
                 ),
                 Effect.orElseSucceed(() => false),
-              )) === "undecided"
-            )
-              return;
+              )) === "undecided";
+            if (undecided) {
+              if (undecidedSteers.get(threadId) === turn.runAttemptId) return;
+              if (turn.runAttemptId !== null) undecidedSteers.set(threadId, turn.runAttemptId);
+            }
             for (const queued of pending) {
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
                 commandId: CommandId.make(
-                  `command:deferred-steer:${queued.id}:${run.id}:${turn.runAttemptId}`,
+                  `command:deferred-steer${undecided ? "-wait" : ""}:${queued.id}:${run.id}:${turn.runAttemptId}`,
                 ),
                 threadId,
                 queuedRunId: queued.id,

@@ -4473,9 +4473,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       return file;
     });
     const review = yield* install("review");
-    yield* install("guard", "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks: []\n");
+    const hooks = "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks: []\n";
+    yield* install("guard", hooks);
     const reads = yield* Queue.unbounded<void>();
-    const release = yield* Deferred.make<void>();
+    let release = yield* Deferred.make<void>();
+    const holdReads = Effect.gen(function* () {
+      release = yield* Deferred.make<void>();
+    });
     const h = yield* makeClaudeHarness({
       settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
       runtimePolicy: { cwd: homePath },
@@ -4484,7 +4488,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         readFileString: (file, encoding) =>
           file === review
             ? Queue.offer(reads, undefined).pipe(
-                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(Effect.suspend(() => Deferred.await(release))),
                 Effect.andThen(fs.readFileString(file, encoding)),
               )
             : fs.readFileString(file, encoding),
@@ -4515,7 +4519,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         ),
       );
     });
-    return { ...h, needsOwnTurn, runSkill, nextRead: Queue.take(reads), skillsLoaded };
+    const nextRead = Queue.take(reads);
+    return { ...h, install, holdReads, needsOwnTurn, runSkill, nextRead, skillsLoaded };
   });
 
   it.effect("sends a session's first plain prompt while its skills are still read", () =>
@@ -4553,6 +4558,27 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         yield* h.skillsLoaded;
         assert.equal(yield* h.runtime.holdsSkillHooks!, hooks);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("decides a skill's hooks from the turn's own read, not the last turn's list", () =>
+    Effect.gen(function* () {
+      const h = yield* slowSkillHarness();
+      yield* h.startTurn("Warm up.");
+      yield* h.nextRead;
+      yield* h.needsOwnTurn("then go on");
+      yield* h.skillsLoaded;
+      yield* h.finishTurn();
+
+      // The skill stays installed but no longer brings hooks.
+      yield* h.install("guard");
+      yield* h.holdReads;
+      yield* h.startTurn("Check my work.");
+      yield* h.nextRead;
+      yield* h.runSkill("guard");
+      yield* h.needsOwnTurn("then go on");
+      yield* h.skillsLoaded;
+      assert.isFalse(yield* h.runtime.holdsSkillHooks!);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("sends a leading path as literal text without disabling slash commands", () =>

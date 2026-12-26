@@ -7408,7 +7408,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return "";
   });
 
-  const userInvocableSkills = (cwd: string | null, hookSkills?: Set<string>) =>
+  const userInvocableSkills = (
+    cwd: string | null,
+    hookSkillsToUpdate?: () => Set<string> | undefined,
+  ) =>
     discoverClaudeSkills(
       adapterOptions.settings,
       cwd ?? undefined,
@@ -7416,6 +7419,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     ).pipe(
       Effect.tap((skills) =>
         Effect.sync(() => {
+          const hookSkills = hookSkillsToUpdate?.();
           hookSkills?.clear();
           for (const skill of skills) if (skill.addsSessionHooks) hookSkills?.add(skill.name);
         }),
@@ -7549,17 +7553,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         const noteSkillRun = (query: ClaudeLiveQueryContext, name: string) => {
-          if (hookSkills.has(name)) query.hasSkillHooks = true;
-          else if (landedSkillRead !== skillReads) skillsRunDuringRead.add(name);
+          // The hook list is the last turn's until this turn's read lands, which then decides.
+          if (landedSkillRead !== skillReads) skillsRunDuringRead.add(name);
+          else if (hookSkills.has(name)) query.hasSkillHooks = true;
         };
         const loadSkills = Effect.fnUntraced(function* (cwd: string | null) {
           const read = ++skillReads;
-          const hooks = new Set<string>();
-          const skills = yield* userInvocableSkills(cwd, hooks);
+          const skills = yield* userInvocableSkills(cwd, () =>
+            read === skillReads ? hookSkills : undefined,
+          );
           if (read !== skillReads) return skills;
           landedSkillRead = read;
-          hookSkills.clear();
-          for (const name of hooks) hookSkills.add(name);
           if (skillsRunDuringRead.size > 0) {
             const live = yield* Ref.get(queryContext);
             for (const name of skillsRunDuringRead) {
