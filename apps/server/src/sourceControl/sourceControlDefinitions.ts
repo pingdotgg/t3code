@@ -7,12 +7,14 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
-// A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
+// A shell word or separator. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
 // leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
 // unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the
 // wrapper's closing quote in `-lc "gh pr merge 19" > "log"` still ends the word `19`.
 const SHELL_WORD =
-  /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\])+(?:(?<==)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)/gu;
+  /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\;&|])+(?:(?<==)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)|([;&|\n])/gu;
+// A quote before an operator, redirection or comment, as in `"gh pr merge " > log`.
+const CLOSING_QUOTE = /^["'](?:\s*(?:[\n;&|)]|\d*[<>])|\s+#)/u;
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
 // hosts' close commands only Azure's selects one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
@@ -39,16 +41,25 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
-      const args = command.slice(match.index).split(/[;&|\n]/u, 1)[0] ?? "";
+      const args = command.slice(match.index);
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
-      for (const { 0: fragment, 1: double, 2: single, 3: bare, index } of args.matchAll(
-        SHELL_WORD,
-      )) {
+      for (const {
+        0: fragment,
+        1: double,
+        2: single,
+        3: bare,
+        4: separator,
+        index,
+      } of args.matchAll(SHELL_WORD)) {
+        if (separator !== undefined) break;
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = index === end;
         end = index + fragment.length;
+        // In `out="$(gh pr merge)" 2>log && echo "42"` the first quote closes one opened before the
+        // command, so the separator after it is not quoted.
+        if ((continues || CLOSING_QUOTE.test(fragment)) && /[;&|\n]/u.test(fragment)) break;
         if (continues) continue;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
