@@ -78,6 +78,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
 ) {
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
+    // Anthropic drains the 5-hour limit about 1.7x faster under the Agent SDK's own `sdk-ts`.
     CLAUDE_CODE_ENTRYPOINT: "t3-code",
     // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
     // servers that check for it leave out their app-only tools.
