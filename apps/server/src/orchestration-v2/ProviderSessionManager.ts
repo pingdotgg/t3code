@@ -14,6 +14,7 @@ import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   OrchestrationV2RuntimeRequest,
@@ -481,6 +482,7 @@ function sessionScopedArtifactThreadId(
     case "runtime_request.updated":
       return event.runtimeRequest.providerTurnId === null ? event.threadId : undefined;
     case "node.updated":
+      if (event.sessionScoped === true) return event.node.threadId;
       return event.node.runId === null && event.node.runtimeRequestId !== null
         ? event.node.threadId
         : undefined;
@@ -3635,6 +3637,7 @@ export const layerWithOptions = (
               retry: stalled.retry,
               ...(stalled.startedAt === null ? {} : { retryStartedAt: stalled.startedAt }),
               threadDisposition: event.threadDisposition,
+              ...(event.childTurnsContinue ? { childTurnsContinue: true as const } : {}),
               ...(event.retainedRuntimeRequestIds === undefined
                 ? {}
                 : { retainedRuntimeRequestIds: event.retainedRuntimeRequestIds }),
@@ -3769,6 +3772,55 @@ export const layerWithOptions = (
         return { persist, cancel };
       };
 
+      const canIngestSessionArtifact = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+        threadId: ThreadId,
+        event: ProviderAdapter.ProviderAdapterEvent,
+      ) {
+        const key = sessionKey(runtime.providerSessionId);
+        const current = (yield* Ref.get(sessions)).get(key);
+        if (current?.runtime !== runtime) return false;
+        if (
+          !("sessionScoped" in event) ||
+          !event.sessionScoped ||
+          current.attachedThreadIds.has(threadId)
+        )
+          return true;
+
+        const command =
+          event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+            ? event.turnItem
+            : event.type === "node.updated" && event.node.kind === "tool_call"
+              ? event.node
+              : null;
+        if (
+          !command ||
+          command.providerThreadId === null ||
+          isOrchestrationV2WorkActive(command.status)
+        )
+          return false;
+
+        const seen = new Set<ThreadId>();
+        let id = threadId;
+        while (!seen.has(id)) {
+          seen.add(id);
+          const child = yield* projectionStore.findThread(id);
+          if (
+            !child ||
+            !isProviderNativeSubagentThread(child) ||
+            child.providerInstanceId !== runtime.instanceId ||
+            (id === threadId && child.activeProviderThreadId !== command.providerThreadId) ||
+            child.lineage.parentThreadId === null
+          )
+            return false;
+          id = child.lineage.parentThreadId;
+          const latest = (yield* Ref.get(sessions)).get(key);
+          if (latest?.runtime !== runtime) return false;
+          if (latest.attachedThreadIds.has(id)) return true;
+        }
+        return false;
+      });
+
       const startEventPump = (
         entry: LiveSessionEntry,
         sessionClosed: Deferred.Deferred<void>,
@@ -3874,44 +3926,60 @@ export const layerWithOptions = (
                   }
                   // Requests and recovered background commands can arrive before a run subscribes.
                   const threadId = sessionScopedArtifactThreadId(event);
+                  let skipped = false;
                   if (threadId !== undefined) {
                     yield* Effect.gen(function* () {
-                      const current = (yield* Ref.get(sessions)).get(
-                        sessionKey(entry.runtime.providerSessionId),
-                      );
-                      if (
-                        current?.runtime !== entry.runtime ||
-                        ((event.type === "provider_thread.updated" ||
-                          event.type === "subagent.updated" ||
-                          (event.type === "turn_item.updated" && event.sessionScoped === true)) &&
-                          !current.attachedThreadIds.has(threadId))
-                      )
+                      if (!(yield* canIngestSessionArtifact(entry.runtime, threadId, event))) {
+                        skipped = true;
                         return;
-                      yield* providerEventIngestor
-                        .ingestNormalized({
+                      }
+                      const ingest = (artifact: ProviderAdapter.ProviderAdapterEvent) =>
+                        providerEventIngestor.ingestNormalized({
                           providerSessionId: entry.runtime.providerSessionId,
                           providerInstanceId: entry.runtime.instanceId,
                           threadId,
-                          event,
-                        })
-                        .pipe(
-                          Effect.mapError(
-                            (cause) =>
-                              new ProviderAdapter.ProviderAdapterEventStreamError({
-                                driver: entry.runtime.driver,
-                                providerSessionId: entry.runtime.providerSessionId,
-                                raisedByT3: true,
-                                cause,
-                              }),
-                          ),
-                        );
-                    }).pipe(entry.requestEventPermit.withPermits(1));
+                          event: artifact,
+                        });
+                      if (
+                        event.type !== "turn_item.updated" ||
+                        event.turnItem.type !== "command_execution" ||
+                        event.turnItem.exitCode === undefined ||
+                        event.turnItem.output !== undefined
+                      )
+                        return yield* ingest(event);
+                      // Read and keep the stored output in the same transaction as the exit correction.
+                      const item = event.turnItem;
+                      yield* eventSink.withProviderBatch(
+                        Effect.gen(function* () {
+                          const stored = yield* projectionStore.getTurnItem({
+                            threadId,
+                            itemId: item.id,
+                          });
+                          yield* ingest(
+                            stored?.type === "command_execution" && stored.output !== undefined
+                              ? { ...event, turnItem: { ...item, output: stored.output } }
+                              : event,
+                          );
+                        }),
+                      );
+                    }).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new ProviderAdapter.ProviderAdapterEventStreamError({
+                            driver: entry.runtime.driver,
+                            providerSessionId: entry.runtime.providerSessionId,
+                            raisedByT3: true,
+                            cause,
+                          }),
+                      ),
+                      entry.requestEventPermit.withPermits(1),
+                    );
                   } else {
                     yield* publishToSubscribers(entry.eventSubscribers, event);
                   }
                   yield* releaseLiveOutput;
                   if (nativeEvent.type === "turn_item.updated") {
-                    entry.runtime.onTurnItemDelivered?.(nativeEvent.turnItem);
+                    entry.runtime.onTurnItemDelivered?.(nativeEvent.turnItem, skipped);
                   }
                 }),
               ),
