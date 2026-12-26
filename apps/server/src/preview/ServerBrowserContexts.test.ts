@@ -2,7 +2,7 @@
 import * as NodeEvents from "node:events";
 
 import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
-import type { Browser, BrowserContext, BrowserType } from "playwright-core";
+import { chromium, type Browser, type BrowserContext, type BrowserType } from "playwright-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { ServerBrowserContexts } from "./ServerBrowserContexts.ts";
@@ -150,6 +150,19 @@ describe("ServerBrowserContexts", () => {
     await pool.close();
     expect(browser.close).toHaveBeenCalledTimes(1);
     for (const context of browser.created) expect(context.close).toHaveBeenCalled();
+  });
+
+  it("adds to the features Playwright disables instead of replacing them", async () => {
+    launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
+    const browserType = Object.assign(Object.create(chromium), { launch: launches.launch });
+    const pool = new ServerBrowserContexts({ ...options(), browserType });
+    await pool.contextFor("default", "agent");
+    const { args, ignoreDefaultArgs } = launches.launch.mock.calls[0]![0]!;
+    const isFeatures = (arg: string) => arg.startsWith("--disable-features=");
+    const replaced = (ignoreDefaultArgs as string[]).filter(isFeatures);
+    expect(replaced).toEqual([expect.stringContaining("Translate")]);
+    expect(args!.filter(isFeatures)).toEqual([`${replaced[0]},WebAssemblyTrapHandler`]);
+    await pool.close();
   });
 
   it("keeps human profiles persistent without sharing their storage with agents", async () => {

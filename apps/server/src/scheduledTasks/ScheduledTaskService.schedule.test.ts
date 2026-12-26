@@ -228,7 +228,13 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       const { task: edited } = yield* service.upsert({ ...input, sendMode: "auto" });
       expect(edited.createdFrom).toEqual(createdFrom);
       yield* TestClock.adjust("61 seconds");
+      // A finished turn that cannot be decoded does not stop the steer, because it is never read.
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
+        (provider_turn_id, provider_thread_id, thread_id, node_id, ordinal, status, payload_json)
+        VALUES ('provider-turn:old', 'provider-thread:old', ${threadId}, 'node:old', 0, 'completed', '{}')`;
       yield* runPoll();
+      yield* sql`DELETE FROM orchestration_v2_projection_provider_turns
+        WHERE provider_turn_id = 'provider-turn:old'`;
       expect(sentNow).toHaveLength(1);
 
       // Promotion removed the queued run while the unread steer is still in flight; the next
