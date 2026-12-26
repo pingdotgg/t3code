@@ -3600,6 +3600,54 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #66143 a full-access thread loaded in the user's default sandbox, which can fail
+  it.effect("resumes and forks a thread in the full-access sandbox only for full access", () =>
+    Effect.gen(function* () {
+      const loadSandboxes = Effect.fnUntraced(function* (
+        scenario: string,
+        policy: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>,
+      ) {
+        const { harness, thread, controller } = yield* openCodexHarness({ scenario });
+        const runtimePolicy = { ...CODEX_TEST_RUNTIME_POLICY, ...policy };
+        yield* harness.session.ensureThread({
+          threadId: ThreadId.make(`thread-${scenario}`),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy,
+        });
+        yield* harness.session.resumeThread({
+          providerThread: thread.currentProviderThread(),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy,
+        });
+        yield* harness.session.forkThread({
+          sourceProviderThread: thread.currentProviderThread(),
+          sourceProviderTurns: [],
+          targetThreadId: ThreadId.make(`thread-${scenario}-fork`),
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimePolicy,
+        });
+        return (["thread/start", "thread/resume", "thread/fork"] as const).map((method) => {
+          const params = controller.requests().findLast((r) => r.method === method)?.params;
+          assert.isDefined(params);
+          return (params as { readonly sandbox?: string }).sandbox;
+        });
+      });
+      const full = "danger-full-access";
+      // A start that names it makes Codex trust the project in the user's config.
+      assert.deepEqual(yield* loadSandboxes("codex-load-full", {}), [undefined, full, full]);
+      const own = [undefined, undefined, undefined];
+      assert.deepEqual(
+        yield* loadSandboxes("codex-load-approval", { runtimeMode: "approval-required" }),
+        own,
+      );
+      // An explicit policy decides over the mode.
+      assert.deepEqual(
+        yield* loadSandboxes("codex-load-explicit", { sandboxPolicy: { type: "readOnly" } }),
+        own,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15389 archived native Codex sessions resume via thread/unarchive
   it.effect.each([
     {

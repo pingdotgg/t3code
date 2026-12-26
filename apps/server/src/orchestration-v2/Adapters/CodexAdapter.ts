@@ -137,6 +137,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
@@ -1956,6 +1957,22 @@ function codexMcpServerNames(config: {
     all: entries.map(([name]) => name),
     defaultCompactLimit,
   };
+}
+
+/**
+ * Codex reads AGENTS.md on a load in the user's default sandbox unless the load names one, and that
+ * sandbox can fail to start. Not for `thread/start`: Codex would then trust the project for good.
+ */
+function codexFullAccessLoad(
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+): { readonly sandbox?: "danger-full-access" } {
+  if (runtimePolicy === undefined) return {};
+  const { runtimeMode, sandboxPolicy } = runtimePolicy;
+  const fullAccess =
+    sandboxPolicy === undefined
+      ? runtimeMode === "full-access"
+      : Predicate.hasProperty(sandboxPolicy, "type") && sandboxPolicy.type === "dangerFullAccess";
+  return fullAccess ? { sandbox: "danger-full-access" } : {};
 }
 
 function codexThreadRuntimeParams(input: {
@@ -9547,6 +9564,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpServerNames,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
+                ...codexFullAccessLoad(turnInput.runtimePolicy),
               }).pipe(withAppServerDeadline("thread/resume"));
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
@@ -10317,6 +10335,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
                 }),
+                ...codexFullAccessLoad(threadInput.runtimePolicy),
                 ...(threadInput.restartContinuationRunId === undefined ||
                 threadInput.runtimePolicy === undefined
                   ? {}
@@ -11702,6 +11721,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ),
                     mcpServerNames,
                   }),
+                  ...codexFullAccessLoad(threadInput.runtimePolicy),
                 });
               }
               const response = yield* ensureInitialized.pipe(
@@ -11776,6 +11796,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     ? {}
                     : { runtimePolicy: threadInput.runtimePolicy }),
                 }),
+                ...codexFullAccessLoad(threadInput.runtimePolicy),
               });
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(

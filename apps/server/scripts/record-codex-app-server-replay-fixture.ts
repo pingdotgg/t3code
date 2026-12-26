@@ -1281,6 +1281,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
           threadId: firstThread.thread.id,
           excludeTurns: true,
           ...threadRuntimeParams,
+          sandbox: "danger-full-access",
         });
         yield* runTurnStep(client, thread.thread.id, secondStep);
       }).pipe(
@@ -1324,7 +1325,12 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
 
       yield* Effect.gen(function* () {
         const client = yield* initializeClient;
-        const resumeParams = { threadId, excludeTurns: true, ...threadRuntimeParams };
+        const resumeParams = {
+          threadId,
+          excludeTurns: true,
+          ...threadRuntimeParams,
+          sandbox: "danger-full-access" as const,
+        };
         // Fresh app-servers report notLoaded; resume before thread/revert and again on the next turn.
         yield* client.request("thread/read", { threadId, includeTurns: false });
         yield* client.request("thread/resume", resumeParams);
