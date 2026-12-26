@@ -60,7 +60,11 @@ Routes T3 Code finds for a machine you added through T3 Connect still sign in th
 Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) enabled (on Linux, grant [operator permission](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)).
 
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
-- **CLI**: Run `t3 serve --tailscale-serve` or `t3 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
+- **On a CLI host** running T3 Code, run `t3 pair --tailscale`. Scan the QR code with your phone. This can set up a persistent Tailscale Serve route. To choose another HTTPS port, add `--tailscale-serve-port 8443`. To remove the route, run `tailscale serve --https=443 --set-path=/ off` with the port you used. You can also start T3 Code with `t3 serve --tailscale-serve`.
+
+Ask a coding agent on the host to run `t3 pair --tailscale --check --json` first. This checks the running server, Tailscale and the HTTPS route without changing settings or creating a link. Read `ready`, `reason` and `next` to see what to do. If `willConfigureServe` is true, pairing will set up or update the route.
+
+For a private script, `t3 pair --tailscale --json` creates a one-time link and returns its expiration time. Both `pairingUrl` and `appLink` contain a secret. Keep the output out of agent transcripts and logs.
 
 ### Balance new threads across machines
 

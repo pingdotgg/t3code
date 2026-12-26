@@ -16,6 +16,7 @@ import * as NetService from "@t3tools/shared/Net";
 
 import {
   ensureTailscaleServe,
+  isTailscaleOffError,
   manageTailscaleServe,
   parseTailscaleServeRootHolders,
   parseTailscaleServeRoutesTo,
@@ -305,6 +306,7 @@ describe("tailscale", () => {
       assert.notInclude(error.message, "tskey-auth-secret-token-value");
       assert.equal(error.message, "tailscale status exited with code 7.");
       assert.equal(error.stderrDiagnostic, "not-logged-in");
+      assert.isTrue(isTailscaleOffError(error));
       assertCarriesNoSecret(error, "tskey-auth-secret-token-value");
     });
   });

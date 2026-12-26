@@ -201,7 +201,8 @@ function makeSubcommandEntries(
     },
     {
       name: "pair",
-      description: "Mint a pairing token for a running T3 Code server and print it as a QR code.",
+      description:
+        "Pair a device with a running T3 Code server by QR code, or check readiness with --check.",
       load: () => import("./cli/pair.ts").then((m) => m.pairCommand),
     },
     {

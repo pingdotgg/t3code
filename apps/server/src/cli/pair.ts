@@ -14,6 +14,7 @@ import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
+  isTailscaleOffError,
   readTailscaleServeRootHolder,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
@@ -117,6 +118,20 @@ export class TailscaleUnavailableError extends Schema.TaggedError<TailscaleUnava
   override get message(): string {
     return "Could not talk to Tailscale. Is tailscaled running? Try `tailscale status`.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
+class TailscaleOffError extends Schema.TaggedError<TailscaleOffError>()("TailscaleOffError", {}) {
+  override get message(): string {
+    return "Tailscale is off or disconnected. Open Tailscale on this computer, sign in if needed, and connect to your tailnet.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class MagicDnsNameMissingError extends Schema.TaggedError<MagicDnsNameMissingError>()(
@@ -124,7 +139,7 @@ export class MagicDnsNameMissingError extends Schema.TaggedError<MagicDnsNameMis
   {},
 ) {
   override get message(): string {
-    return "This machine has no MagicDNS name. Run `tailscale up` and enable MagicDNS.";
+    return "This machine has no MagicDNS name. Enable MagicDNS for your tailnet and check `tailscale status`.";
   }
 
   override get [CliError.userMessage]() {
@@ -434,12 +449,16 @@ const awaitEnvironmentDescriptor = Effect.fn(function* (baseUrl: string) {
   return last;
 });
 
-const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase")(
+const inspectTailscalePairingRoute = Effect.fn("pair.inspectTailscalePairingRoute")(
   function* (input: { readonly target: DiscoveredPairTarget; readonly servePort: number }) {
-    const notes: Array<string> = [];
     const status = yield* readTailscaleStatus.pipe(
-      Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+      Effect.mapError((cause) =>
+        isTailscaleOffError(cause)
+          ? new TailscaleOffError()
+          : new TailscaleUnavailableError({ cause }),
+      ),
     );
+    if (status.running === false) return yield* new TailscaleOffError();
     if (status.magicDnsName === null) {
       return yield* new MagicDnsNameMissingError();
     }
@@ -461,7 +480,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       }
       // A dev backend also answers /.well-known, but /pair needs the web origin.
       if (input.target.state.devUrl === undefined) {
-        return { baseUrl, notes };
+        return { baseUrl, running: status.running, localTarget: null };
       }
     }
     if (existing._tag === "not-a-t3-server") {
@@ -474,7 +493,6 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     }
     // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
     // config, not the probe, decides whether the port is free.
-    const platform = yield* HostProcess.Platform;
     const holder = yield* readTailscaleServeRootHolder(input.servePort, {
       host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
       port: localTarget.localPort,
@@ -482,6 +500,20 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
+    return { baseUrl, running: status.running, localTarget };
+  },
+);
+
+const publishTailscalePairingRoute = Effect.fn("pair.publishTailscalePairingRoute")(
+  function* (input: {
+    readonly target: DiscoveredPairTarget;
+    readonly servePort: number;
+    readonly baseUrl: string;
+    readonly localTarget: { readonly localPort: number; readonly localHost?: string };
+  }) {
+    const { baseUrl, localTarget } = input;
+    const notes: Array<string> = [];
+    const platform = yield* HostProcess.Platform;
     yield* ensureTailscaleServe({
       localPort: localTarget.localPort,
       servePort: input.servePort,
@@ -514,7 +546,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         "The HTTPS endpoint has not answered yet. First use can take a moment while Tailscale provisions certificates.",
       );
     }
-    return { baseUrl, notes };
+    return notes;
   },
 );
 
@@ -540,6 +572,122 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
       ),
     ),
   );
+});
+
+interface PairRouteFlags {
+  readonly baseDir: Option.Option<string>;
+  readonly tailscale: boolean;
+  readonly tailscaleServePort: number;
+}
+
+const preparePairing = Effect.fn("pair.preparePairing")(function* (flags: PairRouteFlags) {
+  const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
+  const target = yield* discoverPairTarget(explicitBaseDir);
+  // Each protocol keeps auth in its own database, so a token minted here
+  // for another protocol's server would never be accepted by it. Refuse
+  // before any local layer opens (and migrates) that database.
+  const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
+  if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
+    const platform = yield* HostProcess.Platform;
+    const baseDirArgs =
+      explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
+        ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
+        : "";
+    return yield* new IncompatibleServerProtocolError({
+      serverVersion: target.descriptor.serverVersion,
+      serverProtocolVersion,
+      pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+    });
+  }
+
+  const notes: Array<string> = [];
+  if (flags.tailscale) {
+    // Serve stays on after this command exits, so refuse before turning it on.
+    const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
+    if (!ManagedLimits.allowsRemoteClients(policy)) {
+      return yield* ManagedLimits.refuseRemoteClients(
+        policy,
+        "so Tailscale Serve cannot be turned on",
+      );
+    }
+    const route = yield* inspectTailscalePairingRoute({
+      target,
+      servePort: flags.tailscaleServePort,
+    });
+    return { target, baseUrl: route.baseUrl, route, notes };
+  }
+  const pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
+  if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
+    const upCommand = yield* resolveHostCliHint(
+      "up",
+      Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
+    );
+    notes.push(
+      `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
+    );
+  } else if (target.state.privateNetworkOnly) {
+    notes.push(
+      "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
+    );
+  }
+  if (target.variant === "dev" && target.state.devUrl === undefined) {
+    notes.push(
+      "This dev server did not record its web URL; restart it so pairing can go through the web origin.",
+    );
+  }
+  return { target, baseUrl: pairingBaseUrl, route: null, notes };
+});
+
+const encodePairingJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const checkPairing = Effect.fn("pair.checkPairing")(function* (
+  flags: PairRouteFlags & { readonly json: boolean },
+) {
+  const blocked = (reason: string, next: string) =>
+    Effect.succeed({
+      ready: false,
+      reason,
+      ...(reason === "tailscale-off" ? { tailscaleRunning: false } : {}),
+      next,
+    });
+  const result = yield* preparePairing(flags).pipe(
+    Effect.map(({ route, notes }) => {
+      const willConfigureServe = route !== null && route.localTarget !== null;
+      const next = willConfigureServe
+        ? "In a private terminal, omit --check and --json to configure persistent Tailscale Serve and show a one-time QR code."
+        : "In a private terminal, omit --check and --json to show a one-time QR code.";
+      return {
+        ready: true,
+        reason: "ready",
+        ...(route ? { tailscaleRunning: route.running, willConfigureServe } : {}),
+        next: [route?.running ? "Tailscale is on." : null, ...notes, next]
+          .filter(Boolean)
+          .join(" "),
+      };
+    }),
+    Effect.catchTags({
+      NoRunningServerError: (error) =>
+        blocked(
+          "server-not-running",
+          `Start T3 Code on this computer with \`${error.serveCommand}\`.`,
+        ),
+      IncompatibleServerProtocolError: () =>
+        blocked(
+          "incompatible-server",
+          "Use a CLI version that matches the running T3 Code server.",
+        ),
+      ManagedPolicyRefusedError: (error) => blocked("policy-blocked", error.message),
+      TailscaleUnavailableError: (error) => blocked("tailscale-unavailable", error.message),
+      TailscaleOffError: (error) => blocked("tailscale-off", error.message),
+      MagicDnsNameMissingError: (error) => blocked("magicdns-missing", error.message),
+      TailscaleServeNotEnabledError: (error) => blocked("https-disabled", error.message),
+      ServesOtherEnvironmentError: (error) => blocked("other-environment", error.message),
+      ServePortOccupiedError: (error) => blocked("port-in-use", error.message),
+      DevServerNotProxiableError: () =>
+        blocked("unsupported-dev-url", "Pair without --tailscale or use a plain HTTP dev server."),
+    }),
+  );
+  yield* Console.log(flags.json ? encodePairingJson(result) : result.next);
 });
 
 const ttlFlag = Flag.String("ttl").pipe(
@@ -573,75 +721,44 @@ export const pairCommand = Command.make("pair", {
   scopes: authScopesFlag(AuthStandardClientScopes),
   ttl: ttlFlag,
   label: labelFlag,
+  check: Flag.Boolean("check").pipe(
+    Flag.withDescription("Check pairing readiness without changing Serve or issuing a link."),
+    Flag.withDefault(false),
+  ),
+  json: Flag.Boolean("json").pipe(
+    Flag.withDescription("Print JSON. Without --check the output includes a secret pairing link."),
+    Flag.withDefault(false),
+  ),
   tailscale: tailscaleFlag,
   tailscaleServePort: tailscaleServePortFlag,
 }).pipe(
   Command.withDescription(
-    "Mint a pairing token for a running T3 Code server and print it as a QR code.",
+    "Pair a device with a running T3 Code server by QR code, or check readiness with --check.",
   ),
+  Command.withExamples([
+    {
+      command: "t3 pair --tailscale --check --json",
+      description: "Check this host for scripts and agents without creating a link.",
+    },
+    { command: "t3 pair --tailscale", description: "Pair a device using Tailscale HTTPS." },
+  ]),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (flags.check) return yield* checkPairing(flags);
       const cliLogLevel = yield* GlobalFlag.LogLevel;
       const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
 
-      const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
-      const target = yield* discoverPairTarget(explicitBaseDir);
-      // Each protocol keeps auth in its own database, so a token minted here
-      // for another protocol's server would never be accepted by it. Refuse
-      // before any local layer opens (and migrates) that database.
-      const serverProtocolVersion = target.descriptor.orchestrationProtocolVersion ?? 1;
-      if (serverProtocolVersion !== ORCHESTRATION_PROTOCOL_VERSION) {
-        const platform = yield* HostProcess.Platform;
-        const baseDirArgs =
-          explicitBaseDir !== undefined && explicitBaseDir.trim().length > 0
-            ? ` --base-dir ${hostShellWord(platform, explicitBaseDir)}`
-            : "";
-        return yield* new IncompatibleServerProtocolError({
-          serverVersion: target.descriptor.serverVersion,
-          serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
-        });
+      const { target, baseUrl, route, notes } = yield* preparePairing(flags);
+      if (route?.localTarget) {
+        notes.push(
+          ...(yield* publishTailscalePairingRoute({
+            target,
+            baseUrl,
+            servePort: flags.tailscaleServePort,
+            localTarget: route.localTarget,
+          })),
+        );
       }
-
-      const notes: Array<string> = [];
-      let pairingBaseUrl: string;
-      if (flags.tailscale) {
-        // Serve stays on after this command exits, so refuse before turning it on.
-        const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
-        if (!ManagedLimits.allowsRemoteClients(policy)) {
-          return yield* ManagedLimits.refuseRemoteClients(
-            policy,
-            "so Tailscale Serve cannot be turned on",
-          );
-        }
-        const resolved = yield* resolveTailscalePairingBase({
-          target,
-          servePort: flags.tailscaleServePort,
-        });
-        pairingBaseUrl = resolved.baseUrl;
-        notes.push(...resolved.notes);
-      } else {
-        pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
-        if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
-          const upCommand = yield* resolveHostCliHint(
-            "up",
-            Option.filter(flags.baseDir, (dir) => dir.trim().length > 0),
-          );
-          notes.push(
-            `This URL is only reachable from this machine. To reach it from your other devices, run \`${upCommand}\`, or re-run with --tailscale.`,
-          );
-        } else if (target.state.privateNetworkOnly) {
-          notes.push(
-            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use T3 Connect.",
-          );
-        }
-        if (target.variant === "dev" && target.state.devUrl === undefined) {
-          notes.push(
-            "This dev server did not record its web URL; restart it so pairing can go through the web origin.",
-          );
-        }
-      }
-
       const config = yield* makePairServerConfig({ target, logLevel });
       const issued = yield* mintPairingLink({
         config,
@@ -649,7 +766,17 @@ export const pairCommand = Command.make("pair", {
         ttl: flags.ttl,
         label: flags.label,
       });
-      const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const pairingUrl = buildPairingUrl(baseUrl, issued.credential);
+      if (flags.json) {
+        return yield* Console.log(
+          encodePairingJson({
+            pairingUrl,
+            appLink: buildPairingAppLink(pairingUrl),
+            expiresAt: DateTime.formatIso(issued.expiresAt),
+            notes,
+          }),
+        );
+      }
 
       yield* Console.log(
         formatPairOutput({

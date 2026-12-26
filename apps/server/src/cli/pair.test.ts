@@ -113,7 +113,165 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
+function tailscaleStatusSpawner(status: unknown, calls: Array<ReadonlyArray<string>>) {
+  return ChildProcessSpawner.make((command) => {
+    if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected command pipeline");
+    const args = command.args;
+    calls.push(args.map(String));
+    const output = args[0] === "status" ? status : {};
+    if (args[0] !== "status" && !(args[0] === "serve" && args[1] === "status")) {
+      return Effect.die("A readiness check must never change Serve");
+    }
+    return Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.make(new TextEncoder().encode(JSON.stringify(output))),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    );
+  });
+}
+
 describe("t3 pair", () => {
+  it.effect("checks Tailscale readiness without publishing a route or creating credentials", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-check-"));
+      const dir = NodePath.join(baseDir, "userdata");
+      const state = yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3773,
+      });
+      yield* persistServerRuntimeState({ path: NodePath.join(dir, "server-runtime.json"), state });
+      const args = ["pair", "--base-dir", baseDir, "--tailscale", "--tailscale-serve-port", "8443"];
+      const calls: Array<ReadonlyArray<string>> = [];
+      const urls: string[] = [];
+      const connected = {
+        BackendState: "Running",
+        Self: { DNSName: "host.tail.ts.net.", CapMap: { https: null } },
+      };
+      const stopped = { ...connected, BackendState: "Stopped" };
+      const run = (status: unknown, remote: Response, flags: string[]) =>
+        runCli([...args, ...flags]).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            tailscaleStatusSpawner(status, calls),
+          ),
+          Effect.provideService(FetchHttpClient.Fetch, async (input) => {
+            if (String(input).startsWith(state.origin)) return Response.json(testDescriptor);
+            urls.push(String(input));
+            return remote;
+          }),
+        );
+      const check = (status: unknown, remote = new Response(null, { status: 503 })) =>
+        captureStdout(run(status, remote, ["--check", "--json"])).pipe(
+          Effect.map((out) => JSON.parse(out)),
+        );
+      expect(yield* check(stopped)).toMatchObject({
+        ready: false,
+        reason: "tailscale-off",
+        tailscaleRunning: false,
+      });
+      expect(yield* check({ BackendState: "NeedsLogin", Self: null })).toMatchObject({
+        ready: false,
+        reason: "tailscale-off",
+      });
+      expect(yield* check({ BackendState: "Running" })).toMatchObject({
+        ready: false,
+        reason: "magicdns-missing",
+      });
+      expect(yield* check({ ...connected, Self: { ...connected.Self, CapMap: {} } })).toMatchObject(
+        { ready: false, reason: "https-disabled" },
+      );
+      const refused = yield* provideCliTestLayers(
+        run(stopped, new Response(), []).pipe(Effect.flip),
+      );
+      assert.include(String(refused), "Tailscale is off");
+      assert.deepEqual(urls, []);
+      expect(
+        yield* check(connected, Response.json({ ...testDescriptor, environmentId: "another" })),
+      ).toMatchObject({ ready: false, reason: "other-environment" });
+      expect(yield* check(connected, new Response("other app"))).toMatchObject({
+        ready: false,
+        reason: "port-in-use",
+      });
+      expect(yield* check(connected, Response.json(testDescriptor))).toMatchObject({
+        ready: true,
+        tailscaleRunning: true,
+        willConfigureServe: false,
+      });
+      expect(yield* check(connected)).toEqual({
+        ready: true,
+        reason: "ready",
+        tailscaleRunning: true,
+        willConfigureServe: true,
+        next: expect.stringContaining("persistent Tailscale Serve"),
+      });
+      assert.deepEqual(
+        [...new Set(urls)],
+        ["https://host.tail.ts.net:8443/.well-known/t3/environment"],
+      );
+      assert.deepEqual(
+        calls.filter(([subcommand]) => subcommand === "serve"),
+        [["serve", "status", "--json"]],
+      );
+      assert.deepEqual(NodeFS.readdirSync(dir), ["server-runtime.json"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("emits only the one-time URLs, expiration and notes for explicit JSON pairing", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-json-"));
+      yield* persistServerRuntimeState({
+        path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+        state: yield* makePersistedServerRuntimeState({
+          config: { host: "127.0.0.1", devUrl: undefined },
+          port: 3773,
+        }),
+      });
+      const output = yield* captureStdout(
+        runCli([
+          "pair",
+          "--base-dir",
+          baseDir,
+          "--tailscale",
+          "--json",
+          "--scope",
+          "orchestration:read",
+        ]).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            tailscaleStatusSpawner(
+              { BackendState: "Running", Self: { DNSName: "host.tail.ts.net." } },
+              [],
+            ),
+          ),
+          Effect.provideService(FetchHttpClient.Fetch, async () => Response.json(testDescriptor)),
+        ),
+      );
+      const result = JSON.parse(output) as { readonly pairingUrl: string };
+      assert.match(result.pairingUrl, /^https:\/\/host\.tail\.ts\.net\/pair#token=[A-Z2-9]+$/u);
+      expect(result).toEqual({
+        pairingUrl: result.pairingUrl,
+        appLink: buildPairingAppLink(result.pairingUrl),
+        expiresAt: expect.any(String),
+        notes: [],
+      });
+      const listed = yield* captureStdout(
+        runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
+      );
+      expect(JSON.parse(listed)).toMatchObject([{ scopes: ["orchestration:read"] }]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
     withDescriptorServer(
       (origin) =>
@@ -496,33 +654,10 @@ describe("t3 pair", () => {
           }),
         });
         const tailscaleCalls: Array<ReadonlyArray<string>> = [];
-        const spawner = ChildProcessSpawner.make((command) => {
-          const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
-          tailscaleCalls.push(args);
-          const stdout =
-            args[0] === "status"
-              ? `{"Self":{"DNSName":"pair-test.invalid.","CapMap":{"funnel":null}}}`
-              : "";
-          return Effect.succeed(
-            ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(args[0] === "status" ? 0 : 1)),
-              exitStatus: Effect.succeed({
-                _tag: "Exited",
-                code: ChildProcessSpawner.ExitCode(args[0] === "status" ? 0 : 1),
-              }),
-              isRunning: Effect.succeed(false),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.drain,
-              stdout: Stream.make(new TextEncoder().encode(stdout)),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-            }),
-          );
-        });
+        const spawner = tailscaleStatusSpawner(
+          { Self: { DNSName: "pair-test.invalid.", CapMap: { funnel: null } } },
+          tailscaleCalls,
+        );
 
         const error = yield* provideCliTestLayers(
           runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(

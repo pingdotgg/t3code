@@ -146,6 +146,11 @@ export class TailscaleStatusParseError extends Schema.TaggedError<TailscaleStatu
   }
 }
 
+// A missing executable, unreadable status or permission failure says nothing about the daemon.
+export const isTailscaleOffError = (error: TailscaleCommandError | TailscaleStatusParseError) =>
+  error._tag === "TailscaleCommandExitError" &&
+  (error.stderrDiagnostic === "not-running" || error.stderrDiagnostic === "not-logged-in");
+
 const TailscaleStatusSelf = Schema.Struct({
   DNSName: Schema.optional(Schema.Unknown),
   TailscaleIPs: Schema.optional(Schema.Unknown),
@@ -154,7 +159,7 @@ const TailscaleStatusSelf = Schema.Struct({
 
 const TailscaleStatusJson = Schema.Struct({
   BackendState: Schema.optional(Schema.Unknown),
-  Self: Schema.optional(TailscaleStatusSelf),
+  Self: Schema.optional(Schema.NullOr(TailscaleStatusSelf)),
 });
 
 export type TailscaleStatusJson = typeof TailscaleStatusJson.Type;
