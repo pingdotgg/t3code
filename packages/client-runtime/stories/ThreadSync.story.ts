@@ -1,9 +1,9 @@
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
-const { Thread } = Story;
+const { Shell, Thread } = Story;
 const { THREAD_ID } = Thread;
 const THREAD = Thread.projection({ title: "Cached thread" });
 
@@ -71,6 +71,63 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         Thread.awaitHistoryAborted(box, "retried"),
         Thread.awaitTask(box, "retried"),
         Thread.expectHost(box, { subs: { opened: 3, active: 0 } }),
+      );
+    },
+  );
+
+  it.effect(
+    "removes the saved copy of a deleted thread, open or not, and keeps an archived thread's",
+    () => {
+      const box = Shell.box("env-thread-deleted-copy", { serverConfig: paginatedServerConfig });
+      const closed = ThreadId.make("thread-deleted-while-closed");
+      const open = ThreadId.make("thread-deleted-while-open");
+      const archived = ThreadId.make("thread-archived");
+      const read = (threadId: ThreadId) => [
+        Thread.mount(box, threadId),
+        Thread.acceptSub(box, { match: { threadId } }),
+        Thread.push(box, Thread.snapshot(7, Thread.projection({ threadId })), Thread.synced()),
+        Thread.await(box, threadId, { status: "live" }),
+      ];
+      const leave = (threadId: ThreadId) => [
+        Thread.unmount(box, threadId),
+        Thread.awaitSubClosed(box),
+        Story.settle(),
+      ];
+      const expectSaved = (...threadIds: ReadonlyArray<ThreadId>) =>
+        Story.do(`saved copies: ${threadIds.join(", ")}`, (state) => {
+          expect(
+            [...state.storage.threadCache.values()].map((saved) => saved.projection.thread.id),
+          ).toEqual(threadIds);
+        });
+
+      return Story.make({ name: "thread-deleted-copy", hosts: [box] })(
+        Thread.open(box),
+        Shell.open(box),
+        Shell.acceptSub(box),
+        Shell.push(box, Shell.snapshot(7), Shell.synced()),
+        Shell.expectLive(box, { sequence: 7 }),
+
+        ...read(closed),
+        ...leave(closed),
+        ...read(archived),
+        ...leave(archived),
+        expectSaved(closed, archived),
+        Shell.push(
+          box,
+          Shell.threadRemoved(8, archived),
+          Shell.threadRemoved(9, closed, { deleted: true }),
+        ),
+        Shell.expectLive(box, { sequence: 9 }),
+        Story.settle(),
+        expectSaved(archived),
+
+        // The reader leaves before its own delete event arrives.
+        ...read(open),
+        Shell.push(box, Shell.threadRemoved(10, open, { deleted: true })),
+        Shell.expectLive(box, { sequence: 10 }),
+        Story.settle(),
+        ...leave(open),
+        expectSaved(archived),
       );
     },
   );
