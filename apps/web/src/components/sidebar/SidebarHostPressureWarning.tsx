@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  hostReportsMoveBlockers,
+  threadCanBeAskedToMove,
+  threadCanMoveNow,
+} from "@t3tools/client-runtime/state/peerLinks";
 import {
   canHideHostPressureUntilClear,
   type HostPressureHide,
@@ -12,7 +16,11 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
-import { hostPressureMoveRequest } from "@t3tools/client-runtime/host-pressure-relief";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  askThreadToMove,
+  hostPressureMoveRequest,
+} from "@t3tools/client-runtime/host-pressure-relief";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -23,23 +31,28 @@ import {
   type HostPressureKind,
 } from "@t3tools/contracts/resourceTelemetry";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, msg, useGT, useMessages, plural, part } from "gt-react";
 import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
 import { memo, useId, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
+import { newMessageId } from "../../lib/utils";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
+import { peerLinkEnvironment } from "../../state/peerLinks";
+import { useEnvironmentQuery } from "../../state/query";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { useAskThreadToMove } from "../chat/useAskThreadToMove";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { toastManager } from "../ui/toast";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
 type GT = ReturnType<typeof useGT>;
@@ -254,21 +267,59 @@ export function hostPressureAgentUsage(
       )}`;
 }
 
-/** For a thread mid-turn, which Move refuses. Takes its own line, with Force stop beside it. */
+/** For a thread mid-turn, which Move refuses. Opens the thread, where the move card appears. */
 function AskToMove(props: {
   readonly thread: EnvironmentThreadShell;
   readonly request: string;
   readonly onAsked: () => void;
 }) {
-  const { asking, askToMove } = useAskThreadToMove(props.thread);
+  const { thread, request, onAsked } = props;
+  const m = useMessages();
+  const navigate = useNavigate();
+  const interruptTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const [asking, setAsking] = useState(false);
+  const askToMove = async (alreadyStopped = false) => {
+    setAsking(true);
+    const outcome = await askThreadToMove({
+      thread,
+      request,
+      alreadyStopped,
+      messageId: newMessageId(),
+      creationSource: "web",
+      interruptTurn,
+      startTurn,
+    });
+    setAsking(false);
+    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "failed") {
+      // A stopped thread soon leaves the warning, and its button with it.
+      const id = toastManager.add({
+        type: "error",
+        title: m(outcome.title),
+        description: thrownErrorMessage(outcome.error, m) ?? undefined,
+        actionProps: {
+          children: m(msg("Try again")),
+          onClick: () => {
+            toastManager.close(id);
+            void askToMove(outcome.stopped);
+          },
+        },
+      });
+      return;
+    }
+    onAsked();
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+    });
+  };
   return (
     <>
       <span aria-hidden className="basis-full" />
-      <InlineButton
-        tone="muted"
-        disabled={asking}
-        onClick={() => void askToMove(props.request, props.onAsked)}
-      >
+      <InlineButton tone="muted" disabled={asking} onClick={() => void askToMove()}>
         <T>Ask to pause and move</T>
       </InlineButton>
     </>
@@ -296,13 +347,19 @@ function HostPressureAgentRow(props: {
     hostReportsMoveBlockers(configs.get(props.environmentId)) &&
     thread !== null &&
     threadCanMoveNow(thread);
+  // Listing links asks every linked machine whether it answers, so only a thread that may be asked reads them.
+  const askable = movesThreads && thread !== null && threadCanBeAskedToMove(thread);
+  const links = useEnvironmentQuery(
+    askable ? peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }) : null,
+  ).data?.links;
   const moveRequest =
-    movesThreads && threadId !== null
+    askable && threadId !== null
       ? hostPressureMoveRequest({
           environmentId: props.environmentId,
           threadId,
           thread,
           configs,
+          links,
           pressureOf: (id) => pressures.get(id),
           connectionPhase: (id) => presentations.get(id)?.connection.phase,
         })

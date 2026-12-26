@@ -33,6 +33,7 @@ const machine = (label: string) =>
 const request = (
   options: {
     readonly thread?: object;
+    readonly readOnly?: EnvironmentId;
     readonly pressures?: ReadonlyArray<readonly [EnvironmentId, HostPressure]>;
   } = {},
 ) => {
@@ -46,17 +47,23 @@ const request = (
       [tower, machine("Tower")],
       [attic, machine("Attic")],
     ]),
+    links: [tower, attic].map((environmentId) => ({
+      environmentId,
+      status: "reachable",
+      access: environmentId === options.readOnly ? "read-only" : "full-access",
+    })) as never,
     pressureOf: (id) => pressures.get(id),
     connectionPhase: () => "connected",
   });
 };
 
 describe("hostPressureMoveRequest", () => {
-  it("names only the machines with room", () => {
+  it("names only the machines with room that take moves", () => {
     expect(request()).toContain("machines with room: Tower, Attic");
     const one = request({ pressures: [[attic, { ...CALM_HOST_PRESSURE, cpu: "elevated" }]] });
     expect(one).toContain("Start a move to Tower (tower)");
     expect(one).not.toContain("Attic");
+    expect(request({ readOnly: attic })).toBe(one);
   });
 
   it.each([

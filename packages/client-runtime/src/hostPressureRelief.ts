@@ -5,11 +5,13 @@ import {
   hostPressureRanking,
   worstHostPressureLevel,
 } from "@t3tools/contracts/resourceTelemetry";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
 
 import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
+import { scopedThreadKey, scopeThreadRef } from "./environment/index.ts";
 import { offersLinkedEnvironments } from "./linkRequest.ts";
 import type { InterruptThreadTurnInput, StartThreadTurnInput } from "./operations/index.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
@@ -22,14 +24,16 @@ import {
 
 /**
  * The message that asks a working thread's agent to pause and move off its strained machine, or
- * null when it cannot help: no other machine has room, or the thread cannot act on it now. It is
- * sent to the agent, so it stays English.
+ * null when it cannot help: no linked machine that takes moves has room, or the thread cannot act on
+ * it now. It is sent to the agent, so it stays English.
  */
 export function hostPressureMoveRequest(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly thread: EnvironmentThreadShell | null;
   readonly configs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "environment" | "managedPolicy">>;
+  /** The strained machine's links, once known. */
+  readonly links: ReadonlyArray<PeerLinkSummary> | undefined;
   readonly pressureOf: (environmentId: EnvironmentId) => HostPressure | undefined;
   readonly connectionPhase: (
     environmentId: EnvironmentId,
@@ -48,6 +52,10 @@ export function hostPressureMoveRequest(input: {
       id !== environmentId &&
       input.connectionPhase(id) === "connected" &&
       offersLinkedEnvironments(config) &&
+      input.links?.some(
+        (link) =>
+          link.environmentId === id && link.status === "reachable" && link.access !== "read-only",
+      ) === true &&
       // A calm machine reports no pressure; one without the capability never does.
       config.environment.capabilities.hostPressure === true &&
       (there === undefined || worstHostPressureLevel(there) === "none")
@@ -86,13 +94,25 @@ export type AskToMoveOutcome =
       readonly stopped: boolean;
     };
 
+const asking = new Set<string>();
+
 /**
- * Stops the thread, then sends it `request`. A message alone waits for the command the agent runs,
- * which may be what strains the machine. The send also releases follow-ups that an earlier Stop
- * held, which run first; clients cannot see those. A retry passes the failed
- * outcome's `stopped`, so it never stops work resumed since.
+ * Stops the thread first, since a message alone waits for the command that may be the strain. The
+ * send releases follow-ups an earlier Stop held, which clients cannot see. A retry passes the
+ * failure's `stopped`, to spare work resumed since. A second request would replace the move card.
  */
-export async function askThreadToMove<E>(input: {
+export async function askThreadToMove<E>(input: AskToMoveInput<E>): Promise<AskToMoveOutcome> {
+  const key = scopedThreadKey(scopeThreadRef(input.thread.environmentId, input.thread.id));
+  if (asking.has(key)) return { kind: "cancelled" };
+  asking.add(key);
+  try {
+    return await stopThenAsk(input);
+  } finally {
+    asking.delete(key);
+  }
+}
+
+interface AskToMoveInput<E> {
   readonly thread: Pick<
     EnvironmentThreadShell,
     "environmentId" | "id" | "runtimeMode" | "interactionMode"
@@ -103,7 +123,9 @@ export async function askThreadToMove<E>(input: {
   readonly creationSource: NonNullable<StartThreadTurnInput["creationSource"]>;
   readonly interruptTurn: Command<InterruptThreadTurnInput, E>;
   readonly startTurn: Command<StartThreadTurnInput, E>;
-}): Promise<AskToMoveOutcome> {
+}
+
+async function stopThenAsk<E>(input: AskToMoveInput<E>): Promise<AskToMoveOutcome> {
   const { environmentId, id: threadId, runtimeMode, interactionMode } = input.thread;
   if (!input.alreadyStopped) {
     const stop = await input.interruptTurn({ environmentId, input: { threadId } });
@@ -132,7 +154,7 @@ export async function askThreadToMove<E>(input: {
     ? {
         kind: "failed",
         title: msg("The thread was stopped, but asking its agent to move failed"),
-        error: squashAtomCommandFailure(sent),
+        error: isAtomCommandInterrupted(sent) ? undefined : squashAtomCommandFailure(sent),
         stopped: true,
       }
     : { kind: "asked" };

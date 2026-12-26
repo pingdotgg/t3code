@@ -17,7 +17,11 @@ import {
 } from "@t3tools/client-runtime/host-pressure-relief";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  hostReportsMoveBlockers,
+  threadCanBeAskedToMove,
+  threadCanMoveNow,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -37,7 +41,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
-import { useCanMoveThreads } from "../../state/peerLinks.ts";
+import { useCanMoveThreads, usePeerLinks } from "../../state/peerLinks.ts";
 import {
   preferencesAtom,
   preferencesLoadedAtom,
@@ -400,13 +404,17 @@ function HostPressureAgentRow(props: {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const movesThreads = useCanMoveThreads(props.environmentId);
   const canMove = movesThreads && props.canMove && thread !== null && threadCanMoveNow(thread);
+  // Listing links asks every linked machine whether it answers, so only a thread that may be asked reads them.
+  const askable = movesThreads && thread !== null && threadCanBeAskedToMove(thread);
+  const links = usePeerLinks(askable ? props.environmentId : null);
   const moveRequest =
-    movesThreads && threadId !== null
+    askable && threadId !== null
       ? hostPressureMoveRequest({
           environmentId: props.environmentId,
           threadId,
           thread,
           configs,
+          links,
           pressureOf: (id) => configs.get(id)?.hostPressure,
           connectionPhase: (id) => presentations.get(id)?.connection.phase,
         })

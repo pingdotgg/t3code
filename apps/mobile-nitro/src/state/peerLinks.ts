@@ -55,6 +55,14 @@ export function useCanMoveThreads(environmentId: EnvironmentId | null): boolean 
   );
 }
 
+/** `environmentId`'s links, once known. Reading them asks every linked machine whether it answers. */
+export function usePeerLinks(environmentId: EnvironmentId | null) {
+  const links = useAtomValue(
+    environmentId === null ? NO_LINKS : peerLinkEnvironment.list({ environmentId, input: {} }),
+  );
+  return AsyncResult.getOrElse(links, () => null)?.links;
+}
+
 /** apps/mobile's useLinkableMachines: the user's other machines, Connect-only ones included. */
 export function useLinkableMachines(
   environmentId: EnvironmentId,
@@ -62,9 +70,7 @@ export function useLinkableMachines(
 ): ReadonlyArray<LinkableMachine> {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const links = useAtomValue(
-    enabled ? peerLinkEnvironment.list({ environmentId, input: {} }) : NO_LINKS,
-  );
+  const links = usePeerLinks(enabled ? environmentId : null);
   if (!enabled) return [];
   return linkableMachines({
     environments: [...presentations.entries()].map(([id, presentation]) => ({
@@ -72,7 +78,7 @@ export function useLinkableMachines(
       environmentId: id,
     })),
     threadEnvironmentId: environmentId,
-    links: AsyncResult.getOrElse(links, () => null)?.links ?? [],
+    links: links ?? [],
     connect: discovery.environments,
   });
 }

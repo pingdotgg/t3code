@@ -72,8 +72,8 @@ one notice covers them all. On Linux the warning names the agents using the most
 memory or CPU, and you can force stop one there to free the machine for the
 rest. Their threads also show a warning icon in the thread list.
 
-If another connected machine has room, a thread that is busy working also offers
-**Ask to pause and move**. It stops the thread, including its commands,
+If a linked machine you are also connected to has room, a thread that is busy
+working also offers **Ask to pause and move**. It stops the thread, including its commands,
 subagents and delegated tasks, then asks its agent to request a move with what
 is left to do. Confirm the move in the thread and the work continues on the
 other machine. If you decline, the agent stays paused until you message it.
