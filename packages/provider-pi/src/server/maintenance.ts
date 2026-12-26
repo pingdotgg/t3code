@@ -8,12 +8,15 @@ import * as Schema from "effect/Schema";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   makePackageManagedProviderMaintenanceResolver,
+  npmGlobalPrefixFromCommandPath,
   readWrapperScript,
+  runProbe,
   type ProviderMaintenanceCapabilitiesResolver,
   type ProviderMaintenanceResolutionContext,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 
 import { piHome } from "./usage.ts";
 
@@ -29,55 +32,137 @@ const packageManaged = makePackageManagedProviderMaintenanceResolver({
 
 const decodePiGlobalSettings = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ selfUpdateCommand: Schema.optional(Schema.Array(Schema.String)) }),
+    Schema.Struct({
+      selfUpdateCommand: Schema.optional(Schema.Array(Schema.String)),
+      npmCommand: Schema.optional(Schema.Array(Schema.String)),
+    }),
   ),
 );
+
+const readPiGlobalSettings = Effect.fn("PiMaintenance.readPiGlobalSettings")(function* (
+  context: ProviderMaintenanceResolutionContext,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = piHome(context.env, yield* HostProcess.HomeDirectory, context.platform);
+  const agentDir = context.env.PI_CODING_AGENT_DIR
+    ? expandHomePath(context.env.PI_CODING_AGENT_DIR, home)
+    : path.join(home, ".pi", "agent");
+  const settings = yield* fileSystem
+    .readFileString(path.join(agentDir, "settings.json"))
+    .pipe(Effect.orElseSucceed(() => ""));
+  return Option.getOrUndefined(decodePiGlobalSettings(settings));
+});
 
 // Pi runs PI_SELF_UPDATE_COMMAND or the global `selfUpdateCommand` setting for any install.
 const hasConfiguredSelfUpdateCommand = Effect.fn("PiMaintenance.hasConfiguredSelfUpdateCommand")(
   function* (context: ProviderMaintenanceResolutionContext) {
     if (context.env.PI_SELF_UPDATE_COMMAND?.trim()) return true;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = piHome(context.env, yield* HostProcess.HomeDirectory, context.platform);
-    const agentDir = context.env.PI_CODING_AGENT_DIR
-      ? expandHomePath(context.env.PI_CODING_AGENT_DIR, home)
-      : path.join(home, ".pi", "agent");
-    const settings = yield* fileSystem
-      .readFileString(path.join(agentDir, "settings.json"))
-      .pipe(Effect.orElseSucceed(() => ""));
-    const command = Option.getOrUndefined(decodePiGlobalSettings(settings))?.selfUpdateCommand;
-    return (command?.length ?? 0) > 0;
+    return ((yield* readPiGlobalSettings(context))?.selfUpdateCommand?.length ?? 0) > 0;
   },
 );
 
 /**
  * Pi's standalone bun-binary release ships export-html/ beside the executable (npm installs keep it
- * under dist/). Distro packages launch it from a wrapper script that `exec`s the release binary.
+ * under dist/).
  */
 const bunBinaryReleaseDir = Effect.fn("PiMaintenance.bunBinaryReleaseDir")(function* (
-  commandPath: string,
+  binary: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const releaseDir = (binary: string) =>
-    fileSystem.realPath(binary).pipe(
-      Effect.map((real) => path.dirname(real)),
-      Effect.flatMap((dir) =>
-        fileSystem
-          .exists(path.join(dir, "export-html"))
-          .pipe(Effect.map((exists) => (exists ? dir : null))),
-      ),
-      Effect.orElseSucceed(() => null),
-    );
-  const direct = yield* releaseDir(commandPath);
-  if (direct !== null) return direct;
-  const script = yield* readWrapperScript(commandPath);
-  if (!script.startsWith("#!")) return null;
-  const match = /^[ \t]*exec[ \t]+(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(\/\S+))/m.exec(script);
-  const target = match?.[1] ?? match?.[2] ?? match?.[3];
-  return target === undefined ? null : yield* releaseDir(target);
+  return yield* fileSystem.realPath(binary).pipe(
+    Effect.map((real) => path.dirname(real)),
+    Effect.flatMap((dir) =>
+      fileSystem
+        .exists(path.join(dir, "export-html"))
+        .pipe(Effect.map((exists) => (exists ? dir : null))),
+    ),
+    Effect.orElseSucceed(() => null),
+  );
 });
+
+/** Distro packages launch the release from a wrapper script that `exec`s its binary. */
+function execTarget(script: string) {
+  const match = /^[ \t]*exec[ \t]+(?:"(\/[^"\n]+)"|'(\/[^'\n]+)'|(\/\S+))/m.exec(script);
+  return match?.[1] ?? match?.[2] ?? match?.[3];
+}
+
+const PACKAGE_SEGMENT = `/node_modules/${NPM_PACKAGE_NAME}/`;
+// Each alternative is one run to its closing quote or the next space, so a scan is linear.
+const SCRIPT_ABSOLUTE_PATH = /"(\/[^"\n]+)"|'(\/[^'\n]+)'|(?<![^\s=])(\/[^\s"']+)/g;
+const MAX_SCRIPT_PACKAGE_PATHS = 4;
+// Layouts where Pi runs yarn's or bun's updater, and pnpm's global store.
+const OTHER_GLOBAL_LAYOUT =
+  /\/\.?yarn\/|\/install\/global\/node_modules\/|\/global\/[^/]+\/\.pnpm\//;
+
+function packageDirs(targets: ReadonlyArray<string | undefined>) {
+  return targets.flatMap((target) => {
+    const index = target?.lastIndexOf(PACKAGE_SEGMENT) ?? -1;
+    return target === undefined || index < 0
+      ? []
+      : [target.slice(0, index + PACKAGE_SEGMENT.length - 1)];
+  });
+}
+
+const hasGlobalLayout = (dirs: ReadonlyArray<string>) =>
+  dirs.some(
+    (dir) =>
+      npmGlobalPrefixFromCommandPath(`${dir}/`, NPM_PACKAGE_NAME) !== null ||
+      OTHER_GLOBAL_LAYOUT.test(dir),
+  );
+
+/**
+ * Whether a launcher script starts a Pi npm package that no global install owns, as a project
+ * dependency is. `pi update --self` refuses those: Pi updates a package only below `npm root -g`
+ * (`pnpm root -g` in pnpm's layout) or a `<prefix>/lib/node_modules`. Anything this cannot tell
+ * apart keeps Pi's own updater.
+ */
+const launchesUnmanagedNpmInstall = Effect.fn("PiMaintenance.launchesUnmanagedNpmInstall")(
+  function* (script: string, context: ProviderMaintenanceResolutionContext) {
+    if (context.platform === "win32" || context.env.PI_PACKAGE_DIR) return false;
+    const named = Array.from(script.matchAll(SCRIPT_ABSOLUTE_PATH), (m) => m[1] ?? m[2] ?? m[3])
+      .filter((target) => target !== undefined)
+      .filter((target) => target.includes("/node_modules/"))
+      .slice(0, MAX_SCRIPT_PACKAGE_PATHS);
+    const namedDirs = packageDirs(named);
+    if (named.length === 0 || hasGlobalLayout(namedDirs)) return false;
+
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const realPath = (target: string) =>
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => undefined));
+    // `node_modules/.bin/pi` names the package only once its link is followed.
+    const realDirs = packageDirs(yield* Effect.forEach(named, realPath));
+    if (realDirs.length === 0 || hasGlobalLayout(realDirs)) return false;
+    if (context.env.PI_SELF_UPDATE_COMMAND?.trim()) return false;
+    const settings = yield* readPiGlobalSettings(context);
+    if (settings?.selfUpdateCommand?.length) return false;
+
+    const dirs = [...namedDirs, ...realDirs];
+    const pnpm = dirs.some((dir) => /\/\.?pnpm\//.test(dir));
+    const [command = "npm", ...commandArgs] = pnpm ? ["pnpm"] : (settings?.npmCommand ?? []);
+    // Pi asks bun for its global folder when bun stands in for npm.
+    if (command === "bun") return false;
+    // Pi starts the package manager from the same environment, and refuses when it is missing.
+    const installed = yield* resolveCommandPath(command, {
+      env: { ...(yield* HostProcess.Environment), ...context.env },
+    });
+    const output = installed
+      ? yield* runProbe(command, [...commandArgs, "root", "-g"], context.env)
+      : "";
+    // A probe that failed or timed out proves nothing.
+    if (output === null) return false;
+    const root = output.trim() ? path.resolve(output.trim()) : undefined;
+    const roots = root === undefined ? [] : pnpm ? [root, path.dirname(root)] : [root];
+    const candidates = [...roots, ...(yield* Effect.forEach(roots, realPath))];
+    return !candidates.some(
+      (candidate) =>
+        candidate !== undefined &&
+        dirs.some((dir) => dir.startsWith(candidate.endsWith("/") ? candidate : `${candidate}/`)),
+    );
+  },
+);
 
 const decodeReleaseManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -105,8 +190,20 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
   const update = capabilities.update;
   if (!context || update?.lockKey !== `${DRIVER_KIND}-native`) return capabilities;
   // The package-managed resolver may follow a shim, so check the executable it will run.
-  const releaseDir = yield* bunBinaryReleaseDir(update.executable);
-  if (releaseDir === null) return capabilities;
+  const direct = yield* bunBinaryReleaseDir(update.executable);
+  const wrapper = direct === null ? yield* readWrapperScript(update.executable) : "";
+  const script = wrapper.startsWith("#!") ? wrapper : "";
+  const target = execTarget(script);
+  const releaseDir = direct ?? (target === undefined ? null : yield* bunBinaryReleaseDir(target));
+  if (releaseDir === null) {
+    return (yield* launchesUnmanagedNpmInstall(script, context))
+      ? makeManualOnlyProviderMaintenanceCapabilities({
+          provider: DRIVER_KIND,
+          packageName: NPM_PACKAGE_NAME,
+          installPath: context.realCommandPath,
+        })
+      : capabilities;
+  }
   const packageName = (yield* isRebrandedRelease(releaseDir)) ? null : NPM_PACKAGE_NAME;
   if (yield* hasConfiguredSelfUpdateCommand(context)) return { ...capabilities, packageName };
   // `pi update --self` always refuses the bun-binary release.

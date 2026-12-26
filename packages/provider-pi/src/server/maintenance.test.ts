@@ -4,6 +4,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveProviderMaintenanceCapabilitiesEffect } from "@t3tools/provider-core/server/maintenanceResolver";
@@ -12,6 +14,26 @@ import { PiMaintenanceResolver } from "./maintenance.ts";
 const noSpawn = ChildProcessSpawner.make(() =>
   Effect.die("maintenance resolution should not spawn a process here"),
 );
+
+const npmRootSpawner = (root: string) =>
+  ChildProcessSpawner.make(() =>
+    Effect.succeed(
+      ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        unref: Effect.succeed(Effect.void),
+        stdin: Sink.drain,
+        stdout: Stream.encodeText(Stream.make(`${root}\n`)),
+        stderr: Stream.empty,
+        all: Stream.empty,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+      }),
+    ),
+  );
 
 const resolveStandalone = Effect.fn(function* (
   env: NodeJS.ProcessEnv,
@@ -100,6 +122,58 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
         assert.isNull(pi.update);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "keeps Pi's updater for a script around an install below npm's global folder",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pi-maintenance-" });
+        const bin = path.join(root, "bin");
+        yield* fileSystem.makeDirectory(bin);
+        yield* fileSystem.writeFileString(path.join(bin, "npm"), "#!/bin/sh\n");
+        yield* fileSystem.chmod(path.join(bin, "npm"), 0o755);
+        // npm's global folder is <prefix>/lib/node_modules, here a link to a folder without `lib`.
+        yield* fileSystem.makeDirectory(path.join(root, "prefix"));
+        yield* fileSystem.symlink(path.join(root, "tools"), path.join(root, "prefix", "lib"));
+        const resolveLauncher = Effect.fn(function* (
+          installDir: string,
+          env: NodeJS.ProcessEnv = {},
+        ) {
+          const cli = path.join(
+            root,
+            installDir,
+            "node_modules",
+            "@earendil-works",
+            "pi-coding-agent",
+            "dist",
+            "cli.js",
+          );
+          yield* fileSystem.makeDirectory(path.dirname(cli), { recursive: true });
+          yield* fileSystem.writeFileString(cli, "#!/usr/bin/env node\n");
+          const binaryPath = path.join(bin, `pi-${installDir}`);
+          yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec node "${cli}" "$@"\n`);
+          yield* fileSystem.chmod(binaryPath, 0o755);
+          return yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
+            binaryPath,
+            env: { PATH: bin, PI_CODING_AGENT_DIR: path.join(root, "agent"), ...env },
+          }).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              npmRootSpawner(path.join(root, "prefix", "lib", "node_modules")),
+            ),
+          );
+        });
+
+        assert.equal((yield* resolveLauncher("tools")).update?.lockKey, "pi-native");
+        assert.isNull((yield* resolveLauncher("project")).update);
+        const configured = yield* resolveLauncher("project", {
+          PI_SELF_UPDATE_COMMAND: "my-updater",
+        });
+        assert.equal(configured.update?.lockKey, "pi-native");
       }).pipe(Effect.scoped),
   );
 });
