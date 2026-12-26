@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   bulkHideModels,
   foldProviderModels,
+  droppedModelIndex,
   hideModelsPatch,
   listProviderModels,
   moveProviderModel,
@@ -55,6 +56,31 @@ describe("provider models", () => {
       "",
     );
     expect(moveProviderModel(held.rows, "a", 2)).toEqual(["b", "c", "a"]);
+  });
+
+  it("drops a model where the screen showed it when the list changed during the drag", () => {
+    const rows = (slugs: ReadonlyArray<string>, favoriteModels: ReadonlyArray<string> = []) =>
+      listProviderModels(
+        {
+          models: slugs.map((slug) => model(slug)),
+          hiddenModels: [],
+          favoriteModels,
+          modelOrder: slugs,
+        },
+        new Map(),
+        "",
+      ).rows;
+    const shown = rows(["a", "b", "c", "d"]);
+    const drop = (now: ReturnType<typeof rows>, to: number) => {
+      const target = droppedModelIndex(shown, now, "b", to);
+      return target === null ? null : moveProviderModel(now, "b", target);
+    };
+    expect(drop(shown, 2)).toEqual(["a", "c", "b", "d"]);
+    expect(drop(rows(["b", "c", "d"]), 2)).toEqual(["c", "b", "d"]);
+    expect(drop(rows(["a", "b", "d"]), 2)).toBeNull();
+    expect(drop(rows(["new", "a", "b", "c", "d"]), 3)).toEqual(["new", "a", "c", "d", "b"]);
+    expect(drop(rows(["a", "c", "d"]), 2)).toBeNull();
+    expect(drop(rows(["a", "b", "c", "d"], ["b"]), 2)).toBeNull();
   });
 
   it("hides only what the filter leaves, and never folds away favorites or custom models", () => {
