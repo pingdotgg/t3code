@@ -561,11 +561,13 @@ function fileLinkPaths(
 
 /**
  * The latest turn that changed a file link's file, for Open diff. The review screen reads the
- * thread's checkout, so a link outside it offers none.
+ * thread's checkout, so a link outside it offers none. Links count from the shown thread's folder;
+ * one moved back to its project's folder has none, but the reply's own thread may still tell it.
  */
 function latestTurnChangingLinkedFile(
   paths: ReturnType<typeof fileLinkPaths>,
   checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
+  threadRef: ScopedThreadRef,
   diffRef: ScopedThreadRef,
 ) {
   const path = paths?.relativePath ?? paths?.fullPath;
@@ -574,7 +576,12 @@ function latestTurnChangingLinkedFile(
     : findLatestTurnChangingFile(
         checkpoints,
         path,
-        appAtomRegistry.get(environmentThreadDetails.threadAtom(diffRef))?.projection.thread,
+        [threadRef, diffRef]
+          .map(
+            (ref) =>
+              appAtomRegistry.get(environmentThreadDetails.threadAtom(ref))?.projection.thread,
+          )
+          .find((thread) => thread?.workingDirectory !== undefined),
       );
 }
 
@@ -617,7 +624,7 @@ function threadLinkMenusJson(
       target,
       paths && {
         ...paths,
-        changed: latestTurnChangingLinkedFile(paths, checkpoints, diffRef) !== null,
+        changed: latestTurnChangingLinkedFile(paths, checkpoints, threadRef, diffRef) !== null,
       },
     );
     if (ids.length === 0) continue;
@@ -667,6 +674,7 @@ function runLinkMenuAction(
           environmentHomeDirectory(threadRef.environmentId),
         ),
         appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(diffRef)),
+        threadRef,
         diffRef,
       );
       if (found !== null) openDiff(found.summary.checkpointTurnCount, found.path);

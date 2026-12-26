@@ -1293,6 +1293,10 @@ const make = Effect.gen(function* () {
           },
         }));
         if (setup.completion) {
+          // Read now: once the agent starts, the thread can move while the script still runs.
+          const scriptFolders = yield* projections
+            .getThread(threadId)
+            .pipe(Effect.orElseSucceed(() => ({ worktreePath: setup.cwd })));
           const awaitCompletion = Effect.gen(function* () {
             const completion = yield* setup.completion!;
             if (completion.skipped) {
@@ -1300,10 +1304,7 @@ const make = Effect.gen(function* () {
               return;
             }
             // A composer may have scanned the worktree before the script linked its skills.
-            yield* projections.getThread(threadId).pipe(
-              Effect.orElseSucceed(() => ({ worktreePath: setup.cwd })),
-              Effect.flatMap(providerRegistry.rescanWorkspace),
-            );
+            yield* providerRegistry.rescanWorkspace(scriptFolders);
             yield* setupTracker.stageStatus(
               threadId,
               "setup-script",
