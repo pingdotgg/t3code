@@ -57,8 +57,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   updating: Schema.Array(ProviderInstanceId),
   /** "Update all" is running across the connected machines. */
   updatingAll: Schema.Boolean,
-  /** The version advisory popover that is open, as `${instanceId}:list` or `:editor`. */
-  advisoryOpen: Schema.NullOr(Schema.String),
+  /** The provider whose More actions menu is open. */
+  actionsOpen: Schema.NullOr(ProviderInstanceId),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
   auth: Schema.Record(ProviderInstanceId, AgentsAuthState),
@@ -162,10 +162,18 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
       }),
     ),
   },
-  ToggledAdvisory: { key: Schema.String, open: Schema.Boolean },
-  PressedCopyUpdateCommand: { provider: Schema.String, command: Schema.String },
-  CopiedUpdateCommand: { provider: Schema.String },
-  FailedCopyUpdateCommand: { provider: Schema.String, message: Schema.String },
+  ToggledActionsMenu: { instanceId: Schema.NullOr(ProviderInstanceId) },
+  PressedCopyUpdateCommand: {
+    provider: Schema.String,
+    command: Schema.String,
+    installs: Schema.Boolean,
+  },
+  CopiedUpdateCommand: { provider: Schema.String, installs: Schema.Boolean },
+  FailedCopyUpdateCommand: {
+    provider: Schema.String,
+    message: Schema.String,
+    installs: Schema.Boolean,
+  },
   ChangedDisplayName: { ...Instance, value: Schema.String },
   ChangedAccentColor: { ...Instance, value: Schema.String },
   PressedClearAccentColor: Instance,

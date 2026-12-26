@@ -1,7 +1,19 @@
 import { newProviderInstance } from "@t3tools/client-runtime/new-provider";
-import { providerInstanceRemovalPrompt } from "@t3tools/client-runtime/provider-instance-settings";
+import {
+  canManageProviderAccount,
+  missingProviderProgram,
+  providerInstanceRemovalPrompt,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import {
+  getProviderInstanceSummary,
+  installedProviderVersion,
+  providerStatusTone,
+} from "@t3tools/client-runtime/provider-status";
+import {
+  hasProviderCompatibilityWarning,
+  providerVersionState,
+} from "@t3tools/client-runtime/provider-update";
 import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
-import type * as View from "effect/ui/View";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
@@ -18,7 +30,16 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { type SecretReference } from "@t3tools/contracts/secretReference";
 import { type ServerConfig, type ServerProvider } from "@t3tools/contracts/server";
-import { CircleArrowUp, Copy, Download, Plus, RefreshCw, TriangleAlert } from "lucide";
+import {
+  CircleArrowUp,
+  Copy,
+  Download,
+  EllipsisVertical,
+  Info,
+  Plus,
+  RefreshCw,
+  TriangleAlert,
+} from "lucide";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
@@ -36,7 +57,6 @@ import { messagesFor } from "../../i18n/messages.ts";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { projectAgentsEnvironment } from "../../services/SettingsAgentsApi.ts";
-import { Icons } from "../Icons.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import {
   AccountRow,
@@ -56,19 +76,14 @@ import {
   displayModels,
   driverAllowed,
   genericVariables,
-  isProviderUpdateRunning,
   isVariableName,
   managedLocks,
   MAX_CUSTOM_MODEL_LENGTH,
   movedModelOrder,
   addDialogInstanceId,
   addDialogInstanceIdError,
-  providerStatusKey,
-  providerSummary,
-  providerVersionLabel,
   runtimeFields,
   showsCommandArguments,
-  STATUS_DOT_CLASS,
   withAccentColor,
   withConfigValue,
   withCustomModels,
@@ -105,23 +120,14 @@ import {
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { CodexManagedRuntime, CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
-import {
-  canInstallRecommended,
-  canUpdateFromSettings,
-  providerAdvisory,
-  providerRestartNotice,
-  providerUpdateProblem,
-  factsOfProjection,
-  type ProviderAdvisory,
-  type ProviderVersionFacts,
-} from "./AgentsProviderVersion.ts";
+import { factsOfProjection, type ProviderVersionFacts } from "./AgentsProviderVersion.ts";
 import {
   LiveProviderUpdateMachines,
   UpdateAllProviders,
   updatableMachineLine,
   type ProviderUpdateMachine,
 } from "./AgentsProviderUpdates.ts";
-import { AgentsBanner, MONO_SLOT, MonoText } from "./AgentsSettingsUi.ts";
+import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { PROVIDER_PRESENTATION } from "../usage/usagePresentation.ts";
 import { usageAccessReadsText } from "../usage/UsageAccess.ts";
@@ -145,10 +151,13 @@ import {
 } from "./AgentsProviderAddSteps.ts";
 import {
   Alert,
+  AlertDescription,
+  AlertLayout,
+  AlertTitle,
   Badge,
   Button,
   LucideIcon,
-  Popover,
+  Menu,
   Settings,
   Skeleton,
   Spinner,
@@ -284,15 +293,18 @@ class RefreshProviders extends Command.Service<RefreshProviders>()(
 // `switch`: a repeated press replaces a copy still running.
 const CopyUpdateCommand = Command.make(
   "settings/ProvidersSettings/CopyUpdateCommand",
-  { args: { command: Schema.String, provider: Schema.String }, mode: "switch" },
-  ({ command, provider }) =>
+  {
+    args: { command: Schema.String, provider: Schema.String, installs: Schema.Boolean },
+    mode: "switch",
+  },
+  ({ command, provider, installs }) =>
     Effect.tryPromise({
       try: () => navigator.clipboard.writeText(command),
       catch: (cause) => (cause instanceof Error ? cause.message : "Clipboard unavailable"),
     }).pipe(
       Effect.match({
-        onSuccess: () => Msg.CopiedUpdateCommand({ provider }),
-        onFailure: (message) => Msg.FailedCopyUpdateCommand({ provider, message }),
+        onSuccess: () => Msg.CopiedUpdateCommand({ provider, installs }),
+        onFailure: (message) => Msg.FailedCopyUpdateCommand({ provider, message, installs }),
       }),
     ),
 );
@@ -526,6 +538,14 @@ const environmentOf = (queries: {
 };
 
 /** The pushed provider when the page follows the server, else the fetched projection. */
+const pushedProviderOf = (
+  config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  row: AgentsProviderRow,
+) =>
+  AsyncResult.isSuccess(config)
+    ? config.value.providers.find((provider) => provider.instanceId === row.instanceId)
+    : undefined;
+
 const liveProviderOf = (
   config: AsyncResult.AsyncResult<ServerConfig, unknown>,
   row: AgentsProviderRow,
@@ -757,19 +777,26 @@ function overridePatch(
   };
 }
 
-/** apps/web shows the dot only for providers that need attention. */
-const StatusDot = (h: H, row: AgentsProviderRow) => {
-  const key = providerStatusKey(row);
-  return key === "warning" || key === "error"
-    ? h.span
-        .class("flex h-[1.45em] shrink-0 items-center")
-        .children(
-          h.span
-            .attr("aria-hidden", "true")
-            .class("size-1.5 shrink-0 rounded-full", STATUS_DOT_CLASS[key]),
-        )
-    : null;
-};
+const DOT_CLASS = {
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-destructive",
+  muted: "bg-muted-foreground/50",
+} as const;
+
+/** apps/web's providerInstanceView: what the list and the open provider both say about it. */
+const providerView = (
+  m: M,
+  row: AgentsProviderRow,
+  pushed: ServerProvider | undefined,
+  dispatching: boolean,
+) => ({
+  tone: providerStatusTone(pushed, row.enabled),
+  summary: getProviderInstanceSummary(pushed, row.enabled, m),
+  versionLabel: installedProviderVersion(pushed),
+  version: providerVersionState(pushed, { enabled: row.enabled, dispatching }, m),
+  hasCompatibilityWarning: row.enabled && hasProviderCompatibilityWarning(pushed),
+});
 
 const RowIcon = (h: H, row: AgentsProviderRow) =>
   h.span
@@ -785,9 +812,9 @@ const RowIcon = (h: H, row: AgentsProviderRow) =>
     );
 
 const PROVIDER_LIST_CLASS =
-  "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:h-[min(44rem,calc(100dvh-11rem))] @min-[48rem]/providers:min-h-[32rem] @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]";
+  "overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:h-[min(48rem,calc(100dvh-16.5rem))] @min-[48rem]/providers:min-h-[28rem] @min-[48rem]/providers:grid-cols-[15rem_minmax(0,1fr)]";
 const PROVIDER_RAIL_CLASS =
-  "border-b border-border/60 bg-muted/10 @min-[48rem]/providers:flex @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-col @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0";
+  "min-h-0 border-b border-border/60 @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0";
 const SKELETON_ROWS = [0, 1, 2] as const;
 
 /** The page's frame with rows standing in for the providers until the environment answers. */
@@ -803,20 +830,19 @@ const ProvidersSkeleton = (h: H, m: M) =>
         .class(PROVIDER_LIST_CLASS)
         .children(
           h.div.class(PROVIDER_RAIL_CLASS).children(
-            h.div.class("divide-y divide-border/50").children(
+            h.div.class("flex gap-0.5 p-1.5 @min-[48rem]/providers:flex-col").children(
               SKELETON_ROWS.map((row) =>
                 h.div
                   .key(String(row))
-                  .class("flex min-h-18 items-center gap-3 px-3 py-3 sm:px-4")
+                  .class("flex w-56 items-center gap-2 px-2 py-1.5 @min-[48rem]/providers:w-full")
                   .children(
                     Skeleton(h).class("size-5 shrink-0"),
                     h.div
-                      .class("min-w-0 flex-1 space-y-2")
+                      .class("min-w-0 flex-1 space-y-1.5")
                       .children(
-                        Skeleton(h, { shape: "pill" }).class("h-4 w-24"),
-                        Skeleton(h, { shape: "pill" }).class("h-3 w-36"),
+                        Skeleton(h, { shape: "pill" }).class("h-3.5 w-24"),
+                        Skeleton(h, { shape: "pill" }).class("h-3 w-16"),
                       ),
-                    Skeleton(h, { shape: "pill" }).class("h-5 w-9 shrink-0"),
                   ),
               ),
             ),
@@ -832,105 +858,81 @@ const ProvidersSkeleton = (h: H, m: M) =>
     ],
   });
 
+/** apps/web's ProviderInstanceRow: a provider beside the open one, its version and its status. */
 const ListRow = (
   h: H,
   m: M,
   row: AgentsProviderRow,
   selected: boolean,
-  updating: boolean,
-  switchDisabled: boolean,
-  live: ProviderVersionFacts | undefined,
-  openKey: string | null,
+  dispatching: boolean,
+  pushed: ServerProvider | undefined,
 ) => {
-  const summary = providerSummary(row, m);
-  const version = providerVersionLabel(row.live?.version);
-  const advisory = providerAdvisory(live, row.enabled, m);
-  const detail = inlineStatusDetail(m, row, live, summary.detail);
-  const key = providerStatusKey(row);
-  const needsAttention = key === "warning" || key === "error";
-  return h.div
+  const { tone, summary, versionLabel, version, hasCompatibilityWarning } = providerView(
+    m,
+    row,
+    pushed,
+    dispatching,
+  );
+  // Next to a green dot, the plan alone says it is signed in.
+  const plan = version.progress === null ? summary.account : undefined;
+  const versionNotice = version.problem ?? version.advisory?.title;
+  return h.button
     .key(row.instanceId)
-    .attr("data-slot", "settings-row")
+    .attr("type", "button")
+    .attr("aria-current", selected ? "true" : undefined)
     .class(
-      "group relative flex min-h-18 items-center gap-3 px-3 py-3 transition-colors sm:px-4",
+      "flex w-56 shrink-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[48rem]/providers:w-full",
       selected
-        ? "bg-foreground/[0.06] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
-        : "hover:bg-muted/25",
+        ? "bg-foreground/[0.08] forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+        : "hover:bg-foreground/[0.04]",
     )
+    .on("click", Msg.PressedProvider({ instanceId: row.instanceId }))
     .children(
-      h.div
-        .class(
-          "pointer-events-none flex min-w-0 flex-1 items-start gap-3 rounded-md text-left transition-opacity",
-          !row.enabled && !selected ? "opacity-60 group-hover:opacity-100" : "",
-        )
-        .children(
-          h.button
-            .attr("type", "button")
-            .attr("aria-label", m(msg`Select ${{ provider: row.displayName }}`))
-            .attr("aria-pressed", selected ? "true" : "false")
+      h.span
+        .class("flex w-8 shrink-0 justify-center", row.enabled ? "" : "opacity-50")
+        .children(RowIcon(h, row)),
+      h.span.class("min-w-0 flex-1").children(
+        h.span.class("flex items-baseline gap-2").children(
+          h.span
+            .attr("dir", "auto")
             .class(
-              "pointer-events-auto absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "min-w-0 truncate text-sm font-medium",
+              row.enabled ? "text-foreground" : "text-muted-foreground",
             )
-            .on("click", Msg.PressedProvider({ instanceId: row.instanceId })),
-          RowIcon(h, row),
-          h.span.class("min-w-0 flex-1").children(
-            h.span.class("flex min-w-0 items-center gap-2").children(
-              h.span
-                .class("truncate text-sm font-medium text-foreground")
-                .attr("dir", "auto")
-                .children(row.displayName),
-              version
-                ? h.code
-                    .class("max-w-24 shrink-0 truncate text-xs text-muted-foreground")
-                    .children(version)
-                : null,
-              advisory
-                ? AdvisoryPopover(h, m, {
-                    row,
-                    live,
-                    advisory,
-                    updating,
-                    mode: "list",
-                    openKey,
-                  })
-                : null,
-            ),
-            h.span
-              .class(
-                "mt-0.5 flex items-start gap-1.5 text-xs leading-normal text-muted-foreground/80",
-              )
-              .children(
-                updating ? null : StatusDot(h, row),
-                StatusDiagnostic(h, {
-                  key: `list-status-diagnostic-${row.instanceId}`,
-                  detail: statusDiagnostic(row, live, summary.detail),
-                  className: "pointer-events-auto line-clamp-2 [overflow-wrap:anywhere]",
-                  inline: true,
-                  children: h.span
-                    .attr("aria-live", "polite")
-                    .children(
-                      updating
-                        ? m(
-                            msg`Updating · ${{ progress: updateProgressOf(m, live, true) ?? m(msg("Starting update")) }}`,
-                          )
-                        : needsAttention && detail
-                          ? `${summary.headline} · ${detail}`
-                          : summary.headline,
-                    ),
-                }),
-              ),
-          ),
+            .children(row.displayName),
+          versionLabel
+            ? h.span
+                .class("max-w-24 shrink-0 truncate text-xs text-muted-foreground tabular-nums")
+                .children(versionLabel)
+            : null,
+          versionNotice
+            ? [
+                h.span
+                  .attr("aria-hidden", "true")
+                  .class(
+                    "inline-flex shrink-0 self-center",
+                    version.problem !== null || hasCompatibilityWarning
+                      ? "text-warning"
+                      : "text-muted-foreground",
+                  )
+                  .children(LucideIcon(h, CircleArrowUp, { size: 14 })),
+                h.span.class("sr-only").children(versionNotice),
+              ]
+            : null,
         ),
-      h.span.class("relative flex h-5 shrink-0 items-center gap-1").children(
-        Switch(h, {
-          checked: row.enabled,
-          label: m(msg`Enable ${{ provider: row.displayName }}`),
-          disabled: switchDisabled,
-          onToggle: Msg.ToggledProviderEnabled({
-            instanceId: row.instanceId,
-            enabled: !row.enabled,
-          }),
-        }),
+        h.span
+          .class("flex items-center gap-1.5 text-xs text-muted-foreground")
+          .children(
+            h.span
+              .attr("aria-hidden", "true")
+              .class("size-1.5 shrink-0 rounded-full", DOT_CLASS[tone]),
+            plan
+              ? [
+                  h.span.attr("aria-hidden", "true").class("min-w-0 truncate").children(plan),
+                  h.span.class("sr-only").children(summary.headline),
+                ]
+              : h.span.class("min-w-0 truncate").children(version.progress ?? summary.headline),
+          ),
       ),
     );
 };
@@ -962,241 +964,26 @@ const UpdateAllButton = (
   });
 };
 
-/** apps/web's ProviderLastChecked: "Checked 2m ago" from the newest provider check. */
-const LastChecked = (h: H, m: M, checkedAt: string | null, nowMs: number) => {
-  if (checkedAt === null) return null;
-  const relative = formatRelativeTime(checkedAt, nowMs, m);
-  if (relative === null) return h.span.children(m(msg("Checked unavailable")));
-  return h.span.children(
-    relative.suffix === null
-      ? m(msg`Checked ${{ time: relative.value }}`)
-      : MonoText(
-          h,
-          m(
-            msg({
-              context: "the time is an elapsed time such as 5m",
-            })`Checked ${{ time: MONO_SLOT }} ago`,
-          ),
-          relative.value,
-        ),
-  );
-};
-
-/** apps/web's inline status detail: a compatibility problem names itself instead of the message. */
-const inlineStatusDetail = (
-  m: M,
-  row: AgentsProviderRow,
-  live: ProviderVersionFacts | undefined,
-  detail: string | null,
-) => {
-  const compatibility = row.enabled ? live?.compatibilityAdvisory?.status : undefined;
-  if (compatibility === undefined || compatibility === "supported" || compatibility === "unknown") {
-    return detail;
-  }
-  return compatibility === "broken"
-    ? m(msg("Incompatible"))
-    : compatibility === "unsupported"
-      ? m(msg("Unsupported"))
-      : m(msg("Limited support"));
-};
-
-/** What the version action runs, or null when apps/web offers no button for it. */
-const advisoryAction = (
-  row: AgentsProviderRow,
-  live: ProviderVersionFacts | undefined,
-  advisory: ProviderAdvisory,
-) =>
-  advisory.targetVersion !== null
-    ? canInstallRecommended(live)
-      ? Msg.PressedUpdate({
-          instanceId: row.instanceId,
-          driver: row.driver,
-          targetVersion: advisory.targetVersion,
-        })
-      : null
-    : advisory.isReinstall || canUpdateFromSettings(live)
-      ? Msg.PressedUpdate({ instanceId: row.instanceId, driver: row.driver, targetVersion: null })
-      : null;
-
-const updateProgressOf = (m: M, live: ProviderVersionFacts | undefined, updating: boolean) =>
-  updating
-    ? ((live?.updateState?.status === "queued" || live?.updateState?.status === "running"
-        ? live.updateState.message
-        : null) ?? m(msg("Starting update")))
-    : null;
-
-/** apps/web's ProviderVersionUpdateAction: the button, then its progress or problem line. */
-const VersionUpdateAction = (
-  h: H,
-  m: M,
-  options: {
-    readonly advisory: ProviderAdvisory;
-    readonly updating: boolean;
-    readonly progress: string | null;
-    readonly problem: string | null;
-    readonly stretch: boolean;
-    readonly onRun: ProvidersMessage;
-  },
-) => [
-  Button(h, {
-    variant: "outline",
-    size: "xs",
-    disabled: options.updating,
-    onPress: options.onRun,
-  })
-    .class(options.stretch ? "w-full" : "w-fit")
+/** apps/web's ProviderLastChecked: "Checked 2m ago", or "Checking…" while a refresh runs. */
+const LastChecked = (h: H, m: M, checkedAt: string | null, nowMs: number, refreshing: boolean) => {
+  const relative = checkedAt === null ? null : formatRelativeTime(checkedAt, nowMs, m);
+  if (!refreshing && relative === null) return null;
+  return h.span
+    .attr("aria-live", "polite")
+    .class("hidden truncate text-xs text-muted-foreground sm:inline")
     .children(
-      options.updating ? Spinner(h, { resolve: m }) : LucideIcon(h, Download),
-      options.updating
-        ? m(msg("Updating"))
-        : options.advisory.targetVersion
-          ? m(
-              msg`Install ${{ version: providerVersionLabel(options.advisory.targetVersion) ?? options.advisory.targetVersion }}`,
-            )
-          : options.advisory.isReinstall
-            ? m(msg("Reinstall"))
-            : m(msg("Update now")),
-    ),
-  options.progress || options.problem
-    ? h.p
-        .attr("aria-live", "polite")
-        .class(
-          "text-xs leading-snug [overflow-wrap:anywhere]",
-          options.problem && !options.progress ? "text-warning" : "text-muted-foreground",
-        )
-        .children(options.progress ?? options.problem)
-    : null,
-];
-
-/** apps/web's version advisory icon: a popover with the advisory, the update and its command. */
-const AdvisoryPopover = (
-  h: H,
-  m: M,
-  options: {
-    readonly row: AgentsProviderRow;
-    readonly live: ProviderVersionFacts | undefined;
-    readonly advisory: ProviderAdvisory;
-    readonly updating: boolean;
-    readonly mode: "list" | "editor";
-    readonly openKey: string | null;
-  },
-) => {
-  const { row, live, advisory, updating, mode } = options;
-  const key = `${row.instanceId}:${mode}`;
-  const open = options.openKey === key;
-  const progress = updateProgressOf(m, live, updating);
-  const problem = updating ? null : providerUpdateProblem(live);
-  const action = advisoryAction(row, live, advisory);
-  const status = progress ? m(msg("Updating")) : advisory.title;
-  return Popover.Root(h, {
-    key: `advisory-${key}`,
-    props: { open, side: "bottom", align: "end" },
-    onEmit: Popover.events(h, {
-      onOpen: () => Msg.ToggledAdvisory({ key, open: true }),
-      onClose: () => Msg.ToggledAdvisory({ key, open: false }),
-    }),
-    view: (popover) =>
-      h.span
-        .class(
-          mode === "list" ? "pointer-events-auto relative inline-flex shrink-0" : "inline-flex",
-        )
-        .children(
-          Tooltip.Trigger(h, {
-            key: `advisory-tip-${key}`,
-            label: status,
-            render: (trigger) =>
-              Button(h, {
-                variant: "ghost-muted",
-                size: mode === "list" ? "icon-micro" : "icon-xs",
-                element: popover.trigger({ element: trigger(h.button) }),
-              })
-                .attr("aria-label", m(msg`${{ status }}, view details`))
-                .children(
-                  progress
-                    ? Spinner(h, { resolve: m, tone: "muted", size: mode === "list" ? 12 : 14 })
-                    : h.span
-                        .class("inline-flex", advisory.isWarning ? "text-warning" : "")
-                        .children(
-                          LucideIcon(h, advisory.isWarning ? TriangleAlert : CircleArrowUp, {
-                            size: 14,
-                          }),
-                        ),
-                ),
-          }),
-          Popover.Content(h, popover, {
-            popupClass: "w-80",
-            children: [
-              h.div
-                .attr("aria-label", advisory.title)
-                .class("grid min-w-0 gap-3")
-                .children(
-                  h.div
-                    .class("grid gap-0.5")
-                    .children(
-                      h.p
-                        .class("text-sm font-semibold leading-tight text-foreground")
-                        .children(advisory.title),
-                      h.p
-                        .class(
-                          "text-xs leading-snug [overflow-wrap:anywhere]",
-                          advisory.emphasis === "strong" ? "text-warning" : "text-muted-foreground",
-                        )
-                        .children(advisory.detail),
-                    ),
-                  action === null
-                    ? null
-                    : VersionUpdateAction(h, m, {
-                        advisory,
-                        updating,
-                        progress,
-                        problem,
-                        stretch: true,
-                        onRun: action,
-                      }),
-                  action !== null && advisory.updateCommand
-                    ? h.div
-                        .class(
-                          "flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground",
-                        )
-                        .children(
-                          h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
-                          m(msg("or, update manually using")),
-                          h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
-                        )
-                    : null,
-                  advisory.updateCommand
-                    ? h.div
-                        .class(
-                          "flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-2",
-                        )
-                        .children(
-                          h.code
-                            .class("min-w-0 flex-1 truncate font-mono text-2xs text-foreground")
-                            .children(advisory.updateCommand),
-                          Tooltip.Trigger(h, {
-                            key: `copy-update-${key}`,
-                            label: m(msg("Copy command")),
-                            render: (trigger) =>
-                              Button(h, {
-                                variant: "ghost-muted",
-                                size: "icon-xs",
-                                element: trigger(h.button),
-                                onPress: Msg.PressedCopyUpdateCommand({
-                                  provider: row.displayName,
-                                  command: advisory.updateCommand ?? "",
-                                }),
-                              })
-                                .class("shrink-0")
-                                .attr("aria-label", m(msg("Copy update command")))
-                                .children(LucideIcon(h, Copy, { size: 12 })),
-                          }),
-                        )
-                    : null,
-                ),
-            ],
-          }),
-        ),
-  });
+      refreshing || relative === null
+        ? m(msg("Checking…"))
+        : relative.suffix === null
+          ? m(msg`Checked ${{ time: relative.value }}`)
+          : h.span.class("tabular-nums").children(
+              m(
+                msg({
+                  context: "the time is an elapsed time such as 5m",
+                })`Checked ${{ time: relative.value }} ago`,
+              ),
+            ),
+    );
 };
 
 /** apps/web's AcpSessionManagementSection renders nothing an agent can't do. */
@@ -1209,110 +996,6 @@ const showsAcpSessions = (
   live.nativeSessions?.canList === true ||
   (live.auth.canLogout === true && live.setup?.canAuthenticate !== true) ||
   live.configurableProviders === true;
-
-/** apps/web's statusDiagnostic: a compatibility problem's full message, behind its short label. */
-const statusDiagnostic = (
-  row: AgentsProviderRow,
-  live: ProviderVersionFacts | undefined,
-  detail: string | null,
-) => {
-  const key = providerStatusKey(row);
-  const compatibility = row.enabled ? live?.compatibilityAdvisory?.status : undefined;
-  return compatibility !== undefined &&
-    compatibility !== "supported" &&
-    compatibility !== "unknown" &&
-    (key === "warning" || key === "error")
-    ? detail
-    : null;
-};
-
-/** apps/web's ProviderStatusDiagnostic: the status line is the tooltip's focusable trigger. */
-const StatusDiagnostic = (
-  h: H,
-  options: {
-    readonly key: string;
-    readonly detail: string | null;
-    readonly className: string;
-    /** The list row's line sits inside a span, so it stays phrasing content. */
-    readonly inline?: boolean;
-    readonly children: View.Content<ProvidersMessage>;
-  },
-) =>
-  options.detail === null
-    ? (options.inline ? h.span : h.div).class(options.className).children(options.children)
-    : Tooltip.Trigger(h, {
-        key: options.key,
-        label: options.detail,
-        render: (trigger) =>
-          trigger(h.button.attr("type", "button"))
-            .class(
-              options.className,
-              "cursor-default text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            )
-            .children(options.children),
-      });
-
-const StatusRow = (
-  h: H,
-  m: M,
-  row: AgentsProviderRow,
-  live: ProviderVersionFacts | undefined,
-  updating: boolean,
-) => {
-  const summary = providerSummary(row, m);
-  const advisory = providerAdvisory(live, row.enabled, m);
-  const action = advisory === null ? null : advisoryAction(row, live, advisory);
-  const key = providerStatusKey(row);
-  const needsAttention = key === "warning" || key === "error";
-  const detail = inlineStatusDetail(m, row, live, summary.detail);
-  const restartNotice = row.enabled && !updating ? providerRestartNotice(live) : null;
-  const detailNode = detail
-    ? h.span.class("min-w-0 [overflow-wrap:anywhere]").children(`· ${detail}`)
-    : null;
-  return Settings.Row(h, {
-    title: m(msg("Status")),
-    status: [
-      StatusDiagnostic(h, {
-        key: `status-diagnostic-${row.instanceId}`,
-        detail: statusDiagnostic(row, live, summary.detail),
-        className: "flex min-w-0 flex-wrap items-baseline gap-x-1.5",
-        // `contents` keeps the row's wrapping layout on the parts inside.
-        children: h.span
-          .class("contents")
-          .children(
-            row.enabled && row.live?.authStatus === "authenticated" && row.live.authEmail
-              ? [
-                  needsAttention ? StatusDot(h, row) : null,
-                  h.span
-                    .class("min-w-0 max-w-full")
-                    .children(m(msg`Authenticated as ${{ email: row.live.authEmail }}`)),
-                  row.live.authLabel ? h.span.children(`· ${row.live.authLabel}`) : null,
-                  detailNode,
-                ]
-              : [StatusDot(h, row), h.span.children(summary.headline), detailNode],
-          ),
-      }),
-      restartNotice
-        ? h.p
-            .attr("aria-live", "polite")
-            .class("text-xs leading-snug [overflow-wrap:anywhere]")
-            .children(restartNotice)
-        : null,
-      advisory !== null && action !== null
-        ? h.div.class("flex flex-wrap items-center gap-2 pt-1").children(
-            VersionUpdateAction(h, m, {
-              advisory,
-              updating,
-              progress: updateProgressOf(m, live, updating),
-              problem: updating ? null : providerUpdateProblem(live),
-              stretch: false,
-              onRun: action,
-            }),
-          )
-        : null,
-    ],
-  });
-};
 
 /** apps/web's inline ProviderAccentColorPicker: a plus that becomes a swatch once set. */
 const AccentColorPicker = (h: H, row: AgentsProviderRow) =>
@@ -1332,34 +1015,264 @@ const AccentColorPicker = (h: H, row: AgentsProviderRow) =>
 const readsUsage = (driver: string) =>
   Object.values(PROVIDER_PRESENTATION).some((presentation) => presentation.driver === driver);
 
-const IdentityRows = (h: H, m: M, row: AgentsProviderRow) => [
-  Settings.Row(h, {
-    title: m(msg("Display name")),
-    controls: [
-      h.div.class("flex w-full min-w-0 items-center justify-end gap-2 sm:w-auto").children(
-        AccentColorPicker(h, row),
-        CommitInput(h, m, {
-          label: m(msg("Display name")),
-          value: row.instance.displayName ?? "",
-          placeholder: row.driverLabel,
-          onCommit: (value) => Msg.ChangedDisplayName({ instanceId: row.instanceId, value }),
-        }).attr("dir", "auto"),
-      ),
-    ],
-  }),
-  readsUsage(row.driver)
-    ? Settings.Row(h, {
-        title: m(msg("Usage access")),
-        description: usageAccessReadsText(row.driver, m),
-        control: Switch(h, {
-          checked: row.instance.usageAccess === "allowed",
-          label: m(msg`Usage access for ${{ provider: row.displayName }}`),
-          onCheckedChange: (allowed) =>
-            Msg.ToggledUsageAccess({ instanceId: row.instanceId, allowed }),
+/** apps/web's ManualCommand: a command to run by hand, with its copy button. */
+const ManualCommand = (
+  h: H,
+  m: M,
+  options: { readonly command: string; readonly provider: string; readonly installs: boolean },
+) =>
+  h.div
+    .class(
+      "flex w-fit max-w-full min-w-0 items-center gap-1 rounded-md border border-border/70 bg-background/60 py-0.5 pr-0.5 pl-2",
+    )
+    .children(
+      h.code
+        .attr("dir", "ltr")
+        .class("min-w-0 truncate font-mono text-xs text-foreground")
+        .children(options.command),
+      Tooltip.Trigger(h, {
+        key: `copy-command-${options.provider}-${options.installs}`,
+        label: m(msg("Copy command")),
+        render: (trigger) =>
+          Button(h, {
+            variant: "ghost-muted",
+            size: "icon-xs",
+            element: trigger(h.button),
+            onPress: Msg.PressedCopyUpdateCommand({
+              provider: options.provider,
+              command: options.command,
+              installs: options.installs,
+            }),
+          })
+            .attr(
+              "aria-label",
+              options.installs ? m(msg("Copy install command")) : m(msg("Copy update command")),
+            )
+            .children(LucideIcon(h, Copy, { size: 12 })),
+      }),
+    );
+
+/** apps/web's ProviderInstanceDetail header: the name, how it is doing, its menu and switch. */
+const DetailHeader = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  view: ReturnType<typeof providerView>,
+  options: {
+    readonly showEmail: boolean;
+    readonly switchDisabled: boolean;
+    readonly menuOpen: boolean;
+  },
+) => {
+  const email = row.live?.authEmail?.trim();
+  const removal = row.isDefault ? (row.isDirty ? "reset" : null) : "remove";
+  return h.header.class("flex items-center gap-3 px-3 sm:px-4").children(
+    RowIcon(h, row),
+    h.div.class("min-w-0 flex-1").children(
+      h.div
+        .class("flex min-w-0 items-center gap-2")
+        .children(
+          h.h2
+            .attr("dir", "auto")
+            .class("truncate text-base font-semibold text-foreground")
+            .children(row.displayName),
+          row.definition?.badgeLabel
+            ? Badge(h, { variant: "warning", size: "sm" })
+                .class("shrink-0")
+                .children(row.definition.badgeLabel)
+            : null,
+        ),
+      h.div
+        .attr("aria-live", "polite")
+        .class("text-xs text-muted-foreground")
+        .children(
+          h.span.children(view.version.progress ?? view.summary.headline),
+          options.showEmail && email && row.enabled && row.live?.authStatus === "authenticated"
+            ? [h.span.attr("aria-hidden", "true").children(" · "), h.span.children(email)]
+            : null,
+          view.versionLabel
+            ? [
+                h.span.attr("aria-hidden", "true").children(" · "),
+                h.span.class("tabular-nums").children(view.versionLabel),
+              ]
+            : null,
+        ),
+    ),
+    h.div.class("flex shrink-0 items-center gap-2").children(
+      removal === null
+        ? null
+        : Menu.Root(h, {
+            key: `provider-actions-${row.instanceId}`,
+            props: {
+              open: options.menuOpen,
+              items: [
+                {
+                  value: removal,
+                  label:
+                    removal === "remove" ? m(msg("Remove provider")) : m(msg("Reset to defaults")),
+                },
+              ],
+              side: "bottom",
+              align: "end",
+            },
+            onEmit: Menu.events(h, {
+              onOpen: () => Msg.ToggledActionsMenu({ instanceId: row.instanceId }),
+              onClose: () => Msg.ToggledActionsMenu({ instanceId: null }),
+              onPick: () =>
+                removal === "remove"
+                  ? Msg.PressedDelete({ instanceId: row.instanceId })
+                  : Msg.PressedReset({ instanceId: row.instanceId }),
+            }),
+            view: (menu) =>
+              h.div.class("contents").children(
+                Tooltip.Trigger(h, {
+                  key: `provider-actions-tip-${row.instanceId}`,
+                  label: m(msg("More actions")),
+                  render: (trigger) =>
+                    Button(h, {
+                      variant: "ghost-muted",
+                      size: "icon-sm",
+                      element: menu.trigger({ element: trigger(h.button) }),
+                    })
+                      .attr("aria-label", m(msg`More actions for ${{ name: row.displayName }}`))
+                      .children(LucideIcon(h, EllipsisVertical)),
+                }),
+                Menu.Popup(h, menu).children(
+                  Menu.Item(h, menu, { value: removal, variant: "destructive" }).children(
+                    removal === "remove" ? m(msg("Remove provider")) : m(msg("Reset to defaults")),
+                  ),
+                ),
+              ),
+          }),
+      Switch(h, {
+        checked: row.enabled,
+        label: m(msg`Enable ${{ provider: row.displayName }}`),
+        disabled: options.switchDisabled,
+        onToggle: Msg.ToggledProviderEnabled({
+          instanceId: row.instanceId,
+          enabled: !row.enabled,
         }),
-      })
-    : null,
-];
+      }),
+    ),
+  );
+};
+
+/** apps/web's detail alerts: a problem the account rows don't fix, the version's advice, a restart. */
+const DetailAlerts = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  view: ReturnType<typeof providerView>,
+  pushed: ServerProvider | undefined,
+) => {
+  const { tone, summary, version } = view;
+  const { advisory, isReinstall, isUpdating, progress, problem, restartNotice, run } = version;
+  const strongAdvisory = view.hasCompatibilityWarning || isReinstall;
+  // The account rows below offer the install or the sign-in.
+  const fixedByAccountRow =
+    pushed !== undefined &&
+    (pushed.installed
+      ? pushed.auth.status === "unauthenticated" && canManageProviderAccount(pushed)
+      : pushed.setup?.canInstall === true);
+  const showsProblem =
+    (tone === "warning" || tone === "danger") && !fixedByAccountRow && !isReinstall && !progress;
+  const missing = showsProblem ? missingProviderProgram(pushed, row.instance.config, m) : null;
+  const problemDetail = missing?.detail ?? summary.detail;
+  const alerts = [
+    showsProblem
+      ? Alert(h, { variant: tone === "danger" ? "error" : "warning", size: "lg" }).children(
+          AlertLayout(h, {
+            icon: LucideIcon(h, TriangleAlert),
+            alignment: "first-line",
+            content: [
+              AlertTitle(h)
+                .class("text-foreground [overflow-wrap:anywhere]")
+                .children(missing?.title ?? summary.headline),
+              problemDetail
+                ? AlertDescription(h).children(
+                    h.p
+                      .class("text-muted-foreground [overflow-wrap:anywhere]")
+                      .children(problemDetail),
+                    missing?.installCommand
+                      ? ManualCommand(h, m, {
+                          command: missing.installCommand,
+                          provider: row.displayName,
+                          installs: true,
+                        })
+                      : null,
+                  )
+                : null,
+            ],
+          }),
+        )
+      : null,
+    advisory
+      ? Alert(h, { variant: strongAdvisory ? "warning" : "info", size: "lg" })
+          .attr("role", "status")
+          .children(
+            AlertLayout(h, {
+              icon: LucideIcon(h, strongAdvisory ? TriangleAlert : CircleArrowUp),
+              content: [
+                AlertTitle(h).children(advisory.title),
+                AlertDescription(h).children(
+                  advisory.detail
+                    ? h.p.class("[overflow-wrap:anywhere]").children(advisory.detail)
+                    : null,
+                  isReinstall && summary.detail
+                    ? h.p.class("text-xs [overflow-wrap:anywhere]").children(summary.detail)
+                    : null,
+                  problem
+                    ? h.p.class("text-warning [overflow-wrap:anywhere]").children(problem)
+                    : null,
+                  // Shown where T3 Code can't run it, or its own try did not work.
+                  advisory.updateCommand && (run === null || problem)
+                    ? ManualCommand(h, m, {
+                        command: advisory.updateCommand,
+                        provider: row.displayName,
+                        installs: false,
+                      })
+                    : null,
+                ),
+              ],
+              ...(run === null
+                ? {}
+                : {
+                    action: Button(h, {
+                      variant: "outline",
+                      size: "xs",
+                      disabled: isUpdating,
+                      onPress: Msg.PressedUpdate({
+                        instanceId: row.instanceId,
+                        driver: row.driver,
+                        targetVersion: run.targetVersion ?? null,
+                      }),
+                    })
+                      .attr("aria-busy", isUpdating ? "true" : "false")
+                      .children(
+                        isUpdating ? Spinner(h, { resolve: m }) : LucideIcon(h, Download),
+                        isUpdating ? m(msg("Updating")) : run.label,
+                      ),
+                  }),
+            }),
+          )
+      : null,
+    restartNotice
+      ? Alert(h, { variant: "info", size: "lg" })
+          .attr("role", "status")
+          .children(
+            AlertLayout(h, {
+              icon: LucideIcon(h, Info),
+              content: [
+                AlertDescription(h).children(
+                  h.p.class("[overflow-wrap:anywhere]").children(restartNotice),
+                ),
+              ],
+            }),
+          )
+      : null,
+  ].filter((alert) => alert !== null);
+  return alerts.length === 0 ? null : h.div.class("space-y-3 px-3 sm:px-4").children(alerts);
+};
 
 const Editor = (
   h: H,
@@ -1373,9 +1286,8 @@ const Editor = (
   pushed: ServerProvider | undefined,
 ) => {
   const pushedModels = pushed?.models;
-  const version = providerVersionLabel(row.live?.version);
-  const updating = model.updating.includes(row.instanceId) || isProviderUpdateRunning(row);
-  const advisory = providerAdvisory(live, row.enabled, m);
+  const dispatching = model.updating.includes(row.instanceId);
+  const view = providerView(m, row, pushed, dispatching);
   const removal = model.removal?.instanceId === row.instanceId ? model.removal : null;
   // apps/web's providerInstanceRemovalPrompt: the question, then what it removes.
   const removalPrompt =
@@ -1390,11 +1302,12 @@ const Editor = (
           },
           m,
         );
-  const locks = managedLocks(settings?.managedPolicy ?? null, row.driver, m);
+  const policy = settings?.managedPolicy ?? null;
+  const locks = managedLocks(policy, row.driver, m);
   const codexManaged =
     row.driver === "codex" && configValue(row.instance.config, "setupMode") === "managed";
-  // apps/web's setup slot: Antigravity and managed Codex get their own setup, others sign in.
-  const setupRows = [
+  // apps/web's account slot: Antigravity and managed Codex get their own setup, others sign in.
+  const accountRows = [
     // apps/web's CodexSetupSection owns a managed Codex instance's runtime and ChatGPT sign-in.
     codexManaged
       ? CodexSetup(h, {
@@ -1425,115 +1338,111 @@ const Editor = (
       : null,
     ...EnvironmentFields(h, m, row, environment, model, locks),
   ].filter((entry) => entry !== null);
+  const usageRow = readsUsage(row.driver)
+    ? Settings.Row(h, {
+        title: m(msg("Show in Usage")),
+        description: usageAccessReadsText(row.driver, m),
+        control: Switch(h, {
+          checked: row.instance.usageAccess === "allowed",
+          label: m(msg`Show ${{ provider: row.displayName }} in Usage`),
+          onCheckedChange: (allowed) =>
+            Msg.ToggledUsageAccess({ instanceId: row.instanceId, allowed }),
+        }),
+      })
+    : null;
   const fields = runtimeFields(row.definition, row.instance.config, m);
-  return h.div.class("space-y-6 py-4").children(
-    Settings.Section(h, {
-      title: row.displayName,
-      icon: RowIcon(h, row),
-      headerAction: [
-        row.definition?.badgeLabel
-          ? Badge(h, { variant: "warning", size: "sm" }).children(row.definition.badgeLabel)
-          : null,
-        version ? h.code.class("text-xs text-muted-foreground").children(version) : null,
-        advisory
-          ? AdvisoryPopover(h, m, {
-              row,
-              live,
-              advisory,
-              updating,
-              mode: "editor",
-              openKey: model.advisoryOpen,
-            })
-          : null,
-        row.isDirty
-          ? Button(h, {
-              variant: "ghost-muted",
-              size: "icon-xs",
-              onPress: Msg.PressedReset({ instanceId: row.instanceId }),
-            })
-              .attr(
-                "aria-label",
-                m(msg`Reset ${{ provider: row.driverLabel }} provider settings to default`),
-              )
-              .children(Icons.rotateCcw(h, 12))
-          : null,
-        row.isDefault
-          ? null
-          : Button(h, {
-              variant: "ghost-destructive",
-              size: "icon-xs",
-              onPress: Msg.PressedDelete({ instanceId: row.instanceId }),
-            })
-              .attr("aria-label", m(msg`Delete instance ${{ instanceId: row.instanceId }}`))
-              .children(Icons.trash(h, 12)),
-      ],
-      children: [
-        removal
-          ? Alert(h, { variant: "error", size: "sm" })
-              .attr("role", "alertdialog")
-              .attr("aria-label", m(msg("Confirm removal")))
-              .class("m-2 flex flex-wrap items-center justify-between gap-2")
-              .children(
-                h.span
-                  .class("flex min-w-0 flex-col gap-0.5")
-                  .children(
-                    h.span.class("text-foreground").children(removalPrompt?.question ?? ""),
-                    h.span
-                      .class("text-muted-foreground")
-                      .children(removalPrompt?.consequence ?? ""),
-                  ),
-                h.span.class("flex gap-2").children(
-                  Button(h, {
-                    variant: "ghost-muted",
-                    size: "compact",
-                    onPress: Msg.PressedCancelRemoval(),
-                  }).children(m(msg("Cancel"))),
-                  Button(h, {
-                    variant: "destructive-outline",
-                    size: "compact",
-                    onPress: Msg.PressedConfirmRemoval(),
-                  }).children(removal.kind === "delete" ? m(msg("Remove")) : m(msg("Reset"))),
-                ),
-              )
-          : null,
-        StatusRow(h, m, row, live, updating),
-        ...IdentityRows(h, m, row),
-      ],
-    }),
-    setupRows.length > 0
-      ? Settings.Section(h, { title: m(msg("Setup")), children: setupRows })
-      : null,
+  const launchRows =
     row.definition === undefined
-      ? Settings.Section(h, {
-          title: m(msg("Runtime")),
-          children: [
-            Settings.Note(h).children(
-              m(
-                msg`This instance uses ${{ driver: row.driver }}, which is not available in this build. Its configuration is preserved.`,
+      ? [
+          Settings.Row(h, {
+            title: m(msg("Not supported")),
+            description: m(
+              msg`This provider uses ${{ driver: row.driver }}, which this version of T3 Code doesn't include. Its settings are kept.`,
+            ),
+          }),
+        ]
+      : codexManaged
+        ? []
+        : fields.length > 0 || showsCommandArguments(row.definition, row.instance.config)
+          ? RuntimeFields(h, m, row, environment, model, locks)
+          : [];
+  return h.div.class("space-y-6 py-4").children(
+    DetailHeader(h, m, row, view, {
+      showEmail: accountRows.length === 0,
+      switchDisabled: !row.enabled && !driverAllowed(policy, row.driver),
+      menuOpen: model.actionsOpen === row.instanceId,
+    }),
+    removal
+      ? h.div.class("px-3 sm:px-4").children(
+          Alert(h, { variant: "error", size: "sm" })
+            .attr("role", "alertdialog")
+            .attr("aria-label", m(msg("Confirm removal")))
+            .class("flex flex-wrap items-center justify-between gap-2")
+            .children(
+              h.span
+                .class("flex min-w-0 flex-col gap-0.5")
+                .children(
+                  h.span.class("text-foreground").children(removalPrompt?.question ?? ""),
+                  h.span.class("text-muted-foreground").children(removalPrompt?.consequence ?? ""),
+                ),
+              h.span.class("flex gap-2").children(
+                Button(h, {
+                  variant: "ghost-muted",
+                  size: "compact",
+                  onPress: Msg.PressedCancelRemoval(),
+                }).children(m(msg("Cancel"))),
+                Button(h, {
+                  variant: "destructive-outline",
+                  size: "compact",
+                  onPress: Msg.PressedConfirmRemoval(),
+                }).children(removal.kind === "delete" ? m(msg("Remove")) : m(msg("Reset"))),
               ),
             ),
-          ],
+        )
+      : null,
+    DetailAlerts(h, m, row, view, pushed),
+    accountRows.length > 0 || usageRow !== null
+      ? Settings.Section(h, {
+          title: m(msg("Account")),
+          hideTitle: true,
+          children: [...accountRows, usageRow],
         })
-      : codexManaged
-        ? CodexManagedRuntime(h, {
-            key: `codex-runtime:${row.instanceId}`,
-            props: {
-              environmentId: environment.environmentId,
-              instanceId: row.instanceId,
-              homePath: pushed?.runtimePaths?.homePath ?? null,
-              shadowHomePath: pushed?.runtimePaths?.shadowHomePath ?? null,
-              pathsKnown: pushed?.runtimePaths !== undefined,
-            },
-          })
-        : fields.length > 0 || showsCommandArguments(row.definition, row.instance.config)
-          ? Settings.Section(h, {
-              title: m(msg("Runtime")),
-              children: RuntimeFields(h, m, row, environment, model, locks),
-            })
-          : null,
+      : null,
+    codexManaged
+      ? CodexManagedRuntime(h, {
+          key: `codex-runtime:${row.instanceId}`,
+          props: {
+            environmentId: environment.environmentId,
+            instanceId: row.instanceId,
+            homePath: pushed?.runtimePaths?.homePath ?? null,
+            shadowHomePath: pushed?.runtimePaths?.shadowHomePath ?? null,
+            pathsKnown: pushed?.runtimePaths !== undefined,
+          },
+        })
+      : null,
     Settings.Section(h, {
-      title: m(msg("Environment")),
-      children: [VariablesEditor(h, m, row, environment, model, locks)],
+      title: m(msg("Launch settings")),
+      children: [...launchRows, VariablesEditor(h, m, row, environment, model, locks)],
+    }),
+    Settings.Section(h, {
+      title: m(msg("Appearance")),
+      children: [
+        Settings.Row(h, {
+          title: m(msg("Display name")),
+          description: m(msg("Shown in the model picker and in threads.")),
+          controls: [
+            h.div.class("flex w-full min-w-0 items-center justify-end gap-2 sm:w-auto").children(
+              AccentColorPicker(h, row),
+              CommitInput(h, m, {
+                label: m(msg("Display name")),
+                value: row.instance.displayName ?? "",
+                placeholder: row.driverLabel,
+                onCommit: (value) => Msg.ChangedDisplayName({ instanceId: row.instanceId, value }),
+              }).attr("dir", "auto"),
+            ),
+          ],
+        }),
+      ],
     }),
     row.driver === "acpRegistry" && live !== undefined && showsAcpSessions(live)
       ? AcpSessionsSettings(h, {
@@ -1583,7 +1492,7 @@ export const restoreProvidersSettings = (
   refreshing: false,
   updating: [],
   updatingAll: false,
-  advisoryOpen: null,
+  actionsOpen: null,
 });
 
 const ProvidersSettingsDefinition = Html.component({
@@ -1674,7 +1583,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     refreshing: false,
     updating: [],
     updatingAll: false,
-    advisoryOpen: null,
+    actionsOpen: null,
     error: null,
     notice: null,
     auth: {},
@@ -1787,34 +1696,35 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? next
         : next.send(Toast.Owner, Toast.add({ id: "provider-update-all", ...toast }));
     },
-    ToggledAdvisory: ($, { key, open }) =>
-      open
-        ? $.evolve({ advisoryOpen: key })
-        : $.model.advisoryOpen === key
-          ? $.evolve({ advisoryOpen: null })
-          : $.model,
-    PressedCopyUpdateCommand: ($, { provider, command }) =>
-      $.run(CopyUpdateCommand.make({ command, provider })),
-    CopiedUpdateCommand: ($, { provider }) => {
+    ToggledActionsMenu: ($, { instanceId }) => $.evolve({ actionsOpen: instanceId }),
+    PressedCopyUpdateCommand: ($, { provider, command, installs }) =>
+      $.run(CopyUpdateCommand.make({ command, provider, installs })),
+    CopiedUpdateCommand: ($, { provider, installs }) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.send(
         Toast.Owner,
         Toast.add({
           id: "provider-update-command-copied",
           variant: "success",
-          title: m(msg`${{ provider }} update command copied`),
-          description: m(msg("Run it in a terminal when you are ready to update.")),
+          title: installs
+            ? m(msg`${{ provider }} install command copied`)
+            : m(msg`${{ provider }} update command copied`),
+          description: installs
+            ? m(msg("Run it in a terminal, then refresh."))
+            : m(msg("Run it in a terminal when you are ready to update.")),
         }),
       );
     },
-    FailedCopyUpdateCommand: ($, { provider, message }) => {
+    FailedCopyUpdateCommand: ($, { provider, message, installs }) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.send(
         Toast.Owner,
         Toast.add({
           id: "provider-update-command-copy-failed",
           variant: "error",
-          title: m(msg`Could not copy ${{ provider }} update command`),
+          title: installs
+            ? m(msg`Could not copy ${{ provider }} install command`)
+            : m(msg`Could not copy ${{ provider }} update command`),
           description: message,
         }),
       );
@@ -2030,8 +1940,10 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       });
     },
     CompletedMutation: ($, { error }) => $.evolve({ error }),
-    PressedDelete: ($, { instanceId }) => $.evolve({ removal: { instanceId, kind: "delete" } }),
-    PressedReset: ($, { instanceId }) => $.evolve({ removal: { instanceId, kind: "reset" } }),
+    PressedDelete: ($, { instanceId }) =>
+      $.evolve({ actionsOpen: null, removal: { instanceId, kind: "delete" } }),
+    PressedReset: ($, { instanceId }) =>
+      $.evolve({ actionsOpen: null, removal: { instanceId, kind: "reset" } }),
     PressedCancelRemoval: ($) => $.evolve({ removal: null }),
     PressedConfirmRemoval: ($) => {
       const removal = $.model.removal;
@@ -2716,54 +2628,41 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
             return Settings.Section(h, {
               id: "providers",
               title: m(msg("Providers")),
-              titleAction: canAdd
-                ? Tooltip.Trigger(h, {
-                    key: "add-provider-tip",
-                    label: m(msg("Add provider")),
-                    render: (trigger) =>
-                      Button(h, {
-                        variant: "ghost-muted",
-                        size: "icon-xs",
-                        element: trigger(h.button),
-                        onPress: Msg.PressedAddProvider(),
-                      })
-                        .attr("aria-label", m(msg("Add provider")))
-                        .children(LucideIcon(h, Plus)),
-                  })
-                : undefined,
-              headerAction: h.div.class("-me-2 flex min-w-0 items-center gap-2").children(
-                UpdateAllButton(h, m, h.queries.updateMachines, model.updatingAll),
+              headerAction: h.div.class("flex min-w-0 items-center gap-2").children(
+                LastChecked(
+                  h,
+                  m,
+                  shownCheckedAt(environment, model.manualRefresh),
+                  Math.max(model.nowMs, appClockMs(h.reads.now)),
+                  model.refreshing,
+                ),
                 Tooltip.Trigger(h, {
                   key: "refresh-providers-tip",
                   label: m(msg("Refresh provider status")),
                   render: (trigger) =>
                     Button(h, {
                       variant: "ghost-muted",
-                      size: "xs",
+                      size: "icon-xs",
                       element: trigger(h.button),
                       disabled: model.refreshing,
                       onPress: Msg.PressedRefresh(),
                     })
                       .attr("aria-busy", model.refreshing ? "true" : "false")
+                      .attr("aria-label", m(msg("Refresh provider status")))
                       .children(
                         h.span
                           .class(model.refreshing ? "inline-flex animate-spin" : "inline-flex")
                           .children(LucideIcon(h, RefreshCw)),
-                        h.span.class("sr-only").children(m(msg("Refresh provider status"))),
-                        h.span
-                          .class("hidden min-w-0 truncate sm:inline")
-                          .children(
-                            model.refreshing
-                              ? m(msg("Refreshing providers"))
-                              : LastChecked(
-                                  h,
-                                  m,
-                                  shownCheckedAt(environment, model.manualRefresh),
-                                  Math.max(model.nowMs, appClockMs(h.reads.now)),
-                                ),
-                          ),
                       ),
                 }),
+                UpdateAllButton(h, m, h.queries.updateMachines, model.updatingAll),
+                canAdd
+                  ? Button(h, {
+                      variant: "outline",
+                      size: "xs",
+                      onPress: Msg.PressedAddProvider(),
+                    }).children(LucideIcon(h, Plus), m(msg("Add provider")))
+                  : null,
               ),
               children: [
                 policy
@@ -2772,36 +2671,28 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                       .children(m(msg`Managed by ${{ organization: policy.organization }}.`))
                   : null,
                 h.div.class(PROVIDER_LIST_CLASS).children(
-                  h.div.class(PROVIDER_RAIL_CLASS).children(
-                    h.div
-                      .attr("data-provider-list", "")
-                      .class(
-                        "divide-y divide-border/50 overscroll-auto [scrollbar-width:none] @min-[48rem]/providers:min-h-0 @min-[48rem]/providers:flex-1 @min-[48rem]/providers:overflow-y-auto [&::-webkit-scrollbar]:hidden",
-                      )
-                      .children(
-                        rows.map((row) =>
-                          ListRow(
-                            h,
-                            m,
-                            row,
-                            selected?.instanceId === row.instanceId,
-                            model.updating.includes(row.instanceId) || isProviderUpdateRunning(row),
-                            !row.enabled && !driverAllowed(policy, row.driver),
-                            liveProviderOf(h.queries.config, row),
-                            model.advisoryOpen,
+                  rows.length === 0
+                    ? null
+                    : h.div.class(PROVIDER_RAIL_CLASS).children(
+                        h.nav
+                          .attr("aria-label", m(msg("Providers")))
+                          .attr("data-provider-list", "")
+                          .class(
+                            "flex gap-0.5 overflow-x-auto overscroll-auto p-1.5 [scrollbar-width:none] @min-[48rem]/providers:h-full @min-[48rem]/providers:flex-col @min-[48rem]/providers:overflow-x-visible @min-[48rem]/providers:overflow-y-auto [&::-webkit-scrollbar]:hidden",
+                          )
+                          .children(
+                            rows.map((row) =>
+                              ListRow(
+                                h,
+                                m,
+                                row,
+                                selected?.instanceId === row.instanceId,
+                                model.updating.includes(row.instanceId),
+                                pushedProviderOf(h.queries.config, row),
+                              ),
+                            ),
                           ),
-                        ),
-                        !canAdd
-                          ? null
-                          : h.button
-                              .attr("type", "button")
-                              .class(
-                                "flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4",
-                              )
-                              .on("click", Msg.PressedAddProvider())
-                              .children(LucideIcon(h, Plus), m(msg("Add provider"))),
                       ),
-                  ),
                   // Sections sit flat in the card: apps/web's index.css drops the nested card look.
                   h.div
                     .attr("data-provider-detail", "")
@@ -2820,22 +2711,18 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             model,
                             projects,
                             liveProviderOf(h.queries.config, selected),
-                            AsyncResult.isSuccess(h.queries.config)
-                              ? h.queries.config.value.providers.find(
-                                  (provider) => provider.instanceId === selected.instanceId,
-                                )
-                              : undefined,
+                            pushedProviderOf(h.queries.config, selected),
                           )
-                        : h.div
-                            .class("p-6 text-sm text-muted-foreground")
+                        : h.p
+                            .class("px-3 py-6 text-sm text-muted-foreground sm:px-4")
                             .children(
-                              model.selectedInstanceId !== null
-                                ? m(
+                              rows.length > 0
+                                ? m(msg("This provider is no longer available on this device."))
+                                : m(
                                     msg(
-                                      "This provider instance is no longer available on this device.",
+                                      "No providers yet. Add one to start working with an agent.",
                                     ),
-                                  )
-                                : m(msg("No providers configured.")),
+                                  ),
                             ),
                     ),
                 ),

@@ -25,6 +25,13 @@ const claude = provider({
   models: [{ slug: "claude-haiku", name: "Claude Haiku", isCustom: false, capabilities: null }],
 });
 
+/** A provider in the list beside the open one: its name starts the row's label. */
+const providerRow = (name: string) =>
+  Locator.inside(
+    HtmlLocator.role("navigation", { name: "Providers" }),
+    HtmlLocator.role("button", { name: new RegExp(`^${name}`) }),
+  );
+
 const providersApp = (url: string, primary: Omit<PlayHost, "environmentId"> = {}) =>
   Layer.mergeAll(
     makePlayApp({
@@ -40,7 +47,8 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const settings = (yield* PlayServers).primary.settings;
-      yield* play.expect(HtmlLocator.role("button", { name: "Select Codex" })).toExist();
+      yield* play.expect(providerRow("Codex")).toExist();
+      yield* play.click(providerRow("Claude"));
       yield* play.click(HtmlLocator.role("switch", { name: "Enable Claude", checked: true }));
       yield* play
         .expect(HtmlLocator.role("switch", { name: "Enable Claude", checked: false }))
@@ -52,11 +60,7 @@ it.effect(
         .toExist();
       assert.isTrue(settings.providerRefreshes.at(-1)?.reloadSecrets);
 
-      const addProvider = Locator.inside(
-        Locator.attr("data-provider-list"),
-        HtmlLocator.role("button", { name: "Add provider" }),
-      );
-      yield* play.click(addProvider);
+      yield* play.click(HtmlLocator.role("button", { name: "Add provider" }));
       yield* play.click(Locator.text("Show more", { exact: false }));
       yield* play.expect(Locator.text("Or choose from ACP Registry", { exact: false })).toExist();
       yield* play.click(Locator.text("Show less", { exact: false }));
@@ -64,11 +68,59 @@ it.effect(
       yield* play.type(HtmlLocator.label("Label"), "Work");
       yield* play.click(Locator.text("Next", { exact: false }));
       yield* play.click(Locator.text("Add instance", { exact: false }));
-      yield* play.expect(HtmlLocator.role("button", { name: "Select Work" })).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Delete instance codex_work" }));
+      yield* play.expect(providerRow("Work")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Work" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Remove provider" }));
       yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
-      yield* play.expect(HtmlLocator.role("button", { name: "Select Work" })).toHaveCount(0);
+      yield* play.expect(providerRow("Work")).toHaveCount(0);
     }).pipe(Effect.provide(providersApp("/settings/providers"))),
+);
+
+it.effect(
+  "a provider's row names its plan and version, and opens its detail on its account, launch settings and appearance, as apps/web (#65586)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const detail = (locator: Locator.Locator) =>
+        Locator.inside(Locator.attr("data-provider-detail"), locator);
+      // Next to a green dot the plan alone says it is signed in, without its last word.
+      yield* play.expect(providerRow("Codex.*v1\\.0\\.0.*Signed in · ChatGPT Pro 200")).toExist();
+      yield* play
+        .expect(Locator.inside(providerRow("Codex"), Locator.text("ChatGPT Pro 200")))
+        .toExist();
+      yield* play.click(providerRow("Claude"));
+      yield* play
+        .expect(Locator.and(Locator.attr("aria-current", "true"), providerRow("Claude")))
+        .toExist();
+      yield* play.expect(detail(HtmlLocator.role("heading", { name: "Claude" }))).toExist();
+      yield* play.expect(detail(Locator.text("Signed in", { exact: false }))).toExist();
+      yield* play.expect(detail(HtmlLocator.role("region", { name: "Launch settings" }))).toExist();
+      yield* play
+        .expect(detail(Locator.text("Shown in the model picker and in threads.")))
+        .toExist();
+      // A built-in provider with nothing saved has nothing to remove.
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "More actions for Claude" }))
+        .toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [
+              provider({
+                ...CODEX_ENCODED,
+                auth: {
+                  status: "authenticated",
+                  type: "chatgpt",
+                  label: "ChatGPT Pro 200 Subscription",
+                },
+              }),
+              claude,
+            ],
+          },
+        }),
+      ),
+    ),
 );
 
 it.effect(
@@ -76,14 +128,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.expect(Locator.text("Codex CLI went missing.", { exact: false })).toExist();
+      yield* play.expect(providerRow("Codex.*Not installed")).toExist();
       yield* play
-        .expect(
-          Locator.and(
-            Locator.attr("aria-pressed", "true"),
-            HtmlLocator.role("button", { name: "Select Claude" }),
-          ),
-        )
+        .expect(Locator.and(Locator.attr("aria-current", "true"), providerRow("Claude")))
         .toExist();
       // Not installed, it names the machine that would run it, in that name's direction.
       yield* play
@@ -189,7 +236,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Update now" }));
       yield* play.expect(Locator.text("v0.51.0", { exact: false })).toExist();
 
-      yield* play.click(HtmlLocator.role("button", { name: "Select Claude" }));
+      yield* play.click(providerRow("Claude"));
       yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
       yield* play
         .expect(Locator.text("Complete sign-in in the terminal below.", { exact: false }))
@@ -286,7 +333,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      const copilot = HtmlLocator.role("button", { name: "Select GitHub Copilot" });
+      const copilot = providerRow("GitHub Copilot");
       yield* play.expect(copilot).toExist();
       yield* play.click(copilot);
       yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
@@ -340,7 +387,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      const select = HtmlLocator.role("button", { name: "Select Claude" });
+      const select = providerRow("Claude");
       yield* play.expect(select).toExist();
       yield* play.click(select);
       yield* play

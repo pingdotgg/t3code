@@ -20,7 +20,7 @@ const providersApp = Layer.mergeAll(
 const footerButton = (name: string) =>
   Locator.inside(Locator.attr("data-slot", "dialog-footer"), HtmlLocator.role("button", { name }));
 const addProvider = Locator.inside(
-  Locator.attr("data-provider-list"),
+  HtmlLocator.role("region", { name: "Providers" }),
   HtmlLocator.role("button", { name: "Add provider" }),
 );
 
