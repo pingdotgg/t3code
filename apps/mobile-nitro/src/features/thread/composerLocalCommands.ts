@@ -72,7 +72,7 @@ export function useComposerLocalCommands(
     hasThread ? environmentThreadShells.threadShellAtom(threadRef) : NO_SHELL,
   );
   const worktreePending = useAtomValue(
-    hasThread ? environmentThreadDetails.threadAtom(threadRef) : NO_SHELL,
+    hasThread ? environmentThreadDetails.threadOutlineAtom(threadRef) : NO_SHELL,
     (thread) =>
       thread
         ? orchestrationV2WorktreePending(

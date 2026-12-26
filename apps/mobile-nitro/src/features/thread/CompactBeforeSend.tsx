@@ -61,8 +61,7 @@ export function useCompactBeforeSend(
 ) {
   const nowMs = useNowMinuteMs();
   const active = inputs.enabled && inputs.idle;
-  // Subscribe only while idle: compact-before-send is null during active turns, so skipping
-  // threadAtom while streaming avoids walking turnItems on every delta.
+  // Only a send into an idle thread can compact first, so the rows are read only then.
   const tokens = useAtomValue(
     active ? environmentThreadDetails.threadAtom(threadRef) : NO_THREAD,
     (thread) => (active ? tokensFor(thread, inputs, "", new Date(nowMs).toISOString()) : null),

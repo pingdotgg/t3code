@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadOutline } from "@t3tools/client-runtime/state/models";
 import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -27,11 +27,12 @@ import { withTokenStarts } from "../../lib/highlights";
 
 const FOLDED_SCRIPT_LINES = 10;
 
-const NO_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
+const NO_THREAD_ATOM = Atom.make<EnvironmentThreadOutline | null>(null);
 
 export function useWorkflowOpening(ref: ScopedThreadRef | null) {
   const messages = useMessages();
-  const threadAtom = ref === null ? NO_THREAD_ATOM : environmentThreadDetails.threadAtom(ref);
+  const threadAtom =
+    ref === null ? NO_THREAD_ATOM : environmentThreadDetails.threadOutlineAtom(ref);
   // Selected as a primitive so an ordinary thread's updates never change the result.
   const parentId = useAtomValue(threadAtom, (thread) =>
     thread === null
@@ -47,7 +48,7 @@ export function useWorkflowOpening(ref: ScopedThreadRef | null) {
   const parentSubagents = useAtomValue(
     ref === null || parentId === null
       ? NO_THREAD_ATOM
-      : environmentThreadDetails.threadAtom(scopeThreadRef(ref.environmentId, parentId)),
+      : environmentThreadDetails.threadOutlineAtom(scopeThreadRef(ref.environmentId, parentId)),
     (parent) => (parentId === null ? null : (parent?.projection.subagents ?? null)),
   );
   return projection === null
