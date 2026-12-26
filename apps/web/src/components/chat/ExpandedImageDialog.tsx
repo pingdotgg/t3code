@@ -280,7 +280,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         // While drawing, Escape cancels the drawing and nothing else closes the preview.
         if (editing) {
           eventDetails.cancel();
-          if (eventDetails.reason === "escape-key") cancelEdit();
+          if (eventDetails.reason === "escape-key") {
+            // Base UI skips preventDefault on a cancelled close. Chromium would also fire the preview's CloseWatcher.
+            eventDetails.event.preventDefault();
+            cancelEdit();
+          }
           return;
         }
         close();
