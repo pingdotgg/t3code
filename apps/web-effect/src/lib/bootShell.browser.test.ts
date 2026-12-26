@@ -35,6 +35,12 @@ const mountApp = Effect.gen(function* () {
 // The app past its auth check: the sidebar's new-thread action is up.
 const pastAuthCheck = () => document.querySelector('[aria-label="New thread"]') !== null;
 
+// The local server answered: its threads are in the sidebar.
+const serverAnswered = () =>
+  Array.from(document.querySelectorAll("[data-sidebar-row]")).some((row) =>
+    row.textContent?.includes("Try Effect UI"),
+  );
+
 // The local server is starting: its socket never opens.
 const localServerStarting: Omit<PlayHost, "environmentId"> = {
   transport: (host) => {
@@ -55,7 +61,10 @@ it.live(
       yield* Effect.promise(() => expect.poll(pastAuthCheck, SETUP).toBe(true));
       yield* Effect.promise(() =>
         expect
-          .poll(() => shell.querySelector<HTMLElement>("#boot-shell-progress")?.dataset.connecting)
+          .poll(
+            () => shell.querySelector<HTMLElement>("#boot-shell-progress")?.dataset.connecting,
+            SETUP,
+          )
           .toBe("Connecting to environment"),
       );
       expect(shell.isConnected).toBe(true);
@@ -68,7 +77,7 @@ it.live("the desktop's boot shell goes once the local server answers, as apps/we
   Effect.gen(function* () {
     const shell = yield* addBootShell;
     yield* mountApp;
-    yield* Effect.promise(() => expect.poll(pastAuthCheck, SETUP).toBe(true));
+    yield* Effect.promise(() => expect.poll(serverAnswered, SETUP).toBe(true));
     yield* Effect.promise(() => expect.poll(() => shell.isConnected).toBe(false));
   }).pipe(Effect.provide(makeBrowserApp({ desktop: desktop(true) }))),
 );
