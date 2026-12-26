@@ -1,4 +1,7 @@
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import {
+  ASSISTANT_CITATION_CONTEXT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
@@ -265,6 +268,19 @@ function rawTextOffset(text: string, normalizedOffset: number): number {
   return text.length;
 }
 
+/** A context shorter than its limit was cut off by the end of the reply, and an empty one fits
+ * anywhere: a quote that ended the reply is at its saved place only if it still ends it. */
+function isAtSavedPlace(
+  text: string,
+  match: { start: number; end: number },
+  selector: AssistantTextSelector,
+): boolean {
+  if (match.start !== selector.start) return false;
+  // One short of the limit is a context that stopped before a surrogate pair.
+  if (selector.suffix.length >= ASSISTANT_CITATION_CONTEXT_LENGTH - 1) return true;
+  return rawTextOffset(text, match.end + selector.suffix.length) === text.length;
+}
+
 export function resolveAssistantCitationRange(
   root: HTMLElement,
   selector: AssistantTextSelector,
@@ -272,9 +288,9 @@ export function resolveAssistantCitationRange(
   if (excludedAncestor(root) !== null) return null;
   let stream = readAssistantText(root);
   let match = findAssistantCitationText(stream.text, selector);
-  // A quote saved before chip names were kept counts its place and context without them. Such a
-  // quote is not found at its saved place here, and only then is the earlier reading tried.
-  if (match?.start !== selector.start && stream.hasChipNames) {
+  // A quote saved before chip names were kept counts its place and context without them, and only
+  // a quote that is not at its saved place here is tried in that earlier reading.
+  if (stream.hasChipNames && (match === null || !isAtSavedPlace(stream.text, match, selector))) {
     const earlier = withoutChipNames(stream);
     const earlierMatch = findAssistantCitationText(earlier.text, selector);
     if (earlierMatch !== null && (match === null || earlierMatch.start === selector.start)) {

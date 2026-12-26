@@ -1109,6 +1109,22 @@ describe("ChatMarkdown quotes", () => {
     // The heading's saved context also fits the chip that repeats its words.
     const savedHeading = resolveAssistantCitationRange(source, savedQuote("Design Kit"))!;
     expect(heading.contains(savedHeading.startContainer)).toBe(true);
+
+    // A saved quote that ended the reply, with a chip of the same words at its saved place.
+    await using reversed = await render(
+      <div data-assistant-citation-source="reply">
+        <ChatMarkdown
+          cwd="/tmp/project"
+          skills={[{ name: "design-kit", displayName: "Design Kit" }]}
+          text={"# Tools\n\n$design-kit\n\n## Design Kit"}
+        />
+      </div>,
+    );
+    const ending = resolveAssistantCitationRange(
+      reversed.container.querySelector<HTMLElement>("[data-assistant-citation-source]")!,
+      createAssistantTextSelector("Tools\nDesign Kit", 6, 16)!,
+    )!;
+    expect(reversed.container.querySelector("h2")!.contains(ending.startContainer)).toBe(true);
   });
 });
 
