@@ -59,7 +59,7 @@ function cloudVoiceDestination(
   model?: CloudSpeechModelId,
 ): CloudDestination | null {
   if (provider === "openrouter")
-    return model ? { kind: "cloud", environmentId, provider, model } : null;
+    return model ? { kind: "cloud", environmentId, provider, model, retention: "account" } : null;
   return { kind: "cloud", environmentId, provider };
 }
 
@@ -177,6 +177,7 @@ function environmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  const retention = cloud?.provider === "openrouter" ? cloud.retention : undefined;
   const mode = voiceM4aMode(prepared.descriptor?.capabilities);
   const useM4a = mode === "decode" || (mode === "passthrough" && provider !== undefined);
   return createEnvironmentTranscriber({
@@ -221,6 +222,7 @@ function environmentTranscriber(
                 DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
                 canSend,
                 model,
+                retention,
               )
             : transcribeEnvironmentPcm(
                 prepared,

@@ -443,7 +443,7 @@ it.effect(
         return Response.json({ text: "hello" });
       catalogRequests += 1;
       catalogRequested.resolve();
-      return await catalog.promise;
+      return (await catalog.promise).clone();
     });
     const cloudLayer = CloudSpeech.layer.pipe(
       Layer.provide(SecretResolverLayer.layer),
@@ -480,7 +480,8 @@ it.effect(
         provider: "openrouter",
         reason: "model-unavailable",
       });
-      expect(catalogRequests).toBe(1);
+      // One per catalog, both warmed by the key check.
+      expect(catalogRequests).toBe(2);
     }).pipe(Effect.provide(cloudLayer), Effect.provideService(FetchHttpClient.Fetch, upstream));
   },
 );

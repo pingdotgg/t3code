@@ -391,9 +391,11 @@ export const layer = Layer.effect(
         openrouter: Boolean(openrouter),
         elevenlabs: Boolean(elevenlabs),
       };
-      // Warm the public catalog while the user records so stopping does not wait on a cold fetch.
+      // Warm the public catalogs while the user records so stopping does not wait on a cold fetch.
+      // The key check does not say which one the recording will need.
       if (warm === "openrouter" && keys.openrouter) {
         yield* accountModels.pipe(Effect.ignore, Effect.forkIn(scope));
+        yield* zeroRetentionModels.pipe(Effect.ignore, Effect.forkIn(scope));
       }
       return keys;
     });
@@ -846,10 +848,9 @@ export const layer = Layer.effect(
                   }),
               });
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
-        // Always the prewarmed catalog; OpenRouter itself refuses a model that can't honor `zdr`.
         if (
           provider === "openrouter" &&
-          !(yield* accountModels).some((entry) => entry.id === model)
+          !(yield* models(retention)).some((entry) => entry.id === model)
         )
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         const key = yield* resolveKey(

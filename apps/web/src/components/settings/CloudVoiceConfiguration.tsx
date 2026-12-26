@@ -29,6 +29,7 @@ import {
   CLOUD_SPEECH_PROVIDER_NAMES,
   type CloudSpeechModel,
   type CloudSpeechProvider,
+  type OpenRouterRetention,
 } from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -38,6 +39,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useId, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { ensureLocalApi } from "../../localApi";
 import {
   inEnvironmentSpeechRuntime,
   runEnvironmentSpeech,
@@ -131,11 +133,17 @@ function ModelPicker({
 /** The OpenRouter model dictation uses, chosen once OpenRouter is set up on the environment. */
 export function OpenRouterDictationModel({
   environmentId,
+  environmentLabel,
   model,
+  retention,
 }: {
   environmentId: EnvironmentPresentation["environmentId"];
+  environmentLabel: string;
   model: string;
+  retention: OpenRouterRetention | undefined;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const prepared = Option.getOrNull(usePreparedConnection(environmentId));
   const canUse = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const [models, reload] = useCloudRead(canUse ? prepared : null, getCloudSpeechModels);
@@ -147,14 +155,26 @@ export function OpenRouterDictationModel({
         value={model}
         current={model}
         disabled={false}
-        onChange={(next) => {
-          if (next && next !== model)
-            chooseAudioDestination({
-              kind: "cloud",
-              provider: "openrouter",
-              environmentId,
-              model: next,
-            });
+        onChange={async (next) => {
+          if (!next || next === model) return;
+          // Without retention, this choice was made when T3 promised zero data retention.
+          if (
+            !retention &&
+            !(await ensureLocalApi().dialogs.confirm(
+              [
+                gt`Use ${{ name: CLOUD_SPEECH_LABELS.openrouter }} for dictation?`,
+                cloudSpeechDisclosure("openrouter", environmentLabel, messages),
+              ].join("\n"),
+            ))
+          )
+            return;
+          chooseAudioDestination({
+            kind: "cloud",
+            provider: "openrouter",
+            environmentId,
+            model: next,
+            retention: "account",
+          });
         }}
       />
     );
@@ -241,6 +261,7 @@ export function CloudVoiceConfiguration({
           provider: "openrouter",
           environmentId: id,
           model: currentModel ?? DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
+          retention: "account",
         }
       : { kind: "cloud", provider: provider as "openai" | "xai", environmentId: id };
   const enable = () => chooseAudioDestination(destination());

@@ -312,8 +312,17 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                 current={activeModel}
                 disabled={saving}
                 onChange={(next) => {
-                  if (next !== activeModel)
-                    enable(() => chooseVoiceDestination(id, "openrouter", next));
+                  if (next === activeModel) return;
+                  const choose = () => enable(() => chooseVoiceDestination(id, "openrouter", next));
+                  if (active.retention) return choose();
+                  // This choice was made when T3 promised zero data retention.
+                  const label = CLOUD_SPEECH_LABELS.openrouter;
+                  Dialog.confirm({
+                    title: gt`Use ${{ provider: label }} for dictation?`,
+                    message: gt`${{ disclosure: cloudSpeechDisclosure("openrouter", environment.label, messages) }} Select This device to stop sharing.`,
+                    confirmText: gt`Use ${{ provider: label }}`,
+                    onConfirm: choose,
+                  });
                 }}
               />
             ) : (

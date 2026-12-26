@@ -21,6 +21,7 @@ import type {
   SpeechStreamText,
   EnvironmentSpeechStatus,
   CloudSpeechModelId,
+  OpenRouterRetention,
   CloudSpeechProvider,
 } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
@@ -38,6 +39,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly cloudProvider?: CloudSpeechProvider | undefined;
   /** The exact OpenRouter model the grant names; required with that provider. */
   readonly cloudModel?: CloudSpeechModelId | undefined;
+  readonly cloudRetention?: OpenRouterRetention | undefined;
   readonly hasAudioConsent: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
@@ -73,6 +75,7 @@ export function createBrowserVoiceInputPlatform(input: {
                 recordingOptions,
                 input.hasAudioConsent,
                 input.cloudModel,
+                input.cloudRetention,
               )
             : transcribeEnvironmentPcm(
                 input.prepared,

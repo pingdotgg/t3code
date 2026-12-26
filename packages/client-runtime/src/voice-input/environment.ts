@@ -14,6 +14,7 @@ import {
   OpenRouterSignInError,
   SPEECH_STREAM_PATH,
   type CloudSpeechModelId,
+  type OpenRouterRetention,
   type CloudSpeechProvider,
   type EnvironmentSpeechModelDownload,
   type SpeechAcceleration,
@@ -217,8 +218,12 @@ export const transcribeCloudPcm = (
   options: SpeechTranscriptionOptions,
   canSend: () => boolean,
   model?: CloudSpeechModelId,
+  retention?: OpenRouterRetention,
 ) => {
-  const query = model === undefined ? {} : { model, retention: "account" as const };
+  const query = {
+    ...(model === undefined ? {} : { model }),
+    ...(retention === undefined ? {} : { retention }),
+  };
   return request({
     group: "voice",
     prepared,

@@ -99,9 +99,9 @@ export const CloudSpeechModelId = Schema.String.check(
 );
 export type CloudSpeechModelId = typeof CloudSpeechModelId.Type;
 /**
- * Sent by clients whose disclosure says the OpenRouter account's retention settings apply. Older
- * clients promise zero data retention and reject model IDs with a variant, so a request without
- * this keeps both.
+ * Marks a dictation choice made under the disclosure that the OpenRouter account's retention
+ * settings apply. Earlier choices and older clients were promised zero data retention, so an
+ * upload without this keeps it, and older clients get only model IDs without a variant.
  */
 export const OpenRouterRetention = Schema.Literal("account");
 export type OpenRouterRetention = typeof OpenRouterRetention.Type;
