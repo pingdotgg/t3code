@@ -1,5 +1,6 @@
 import { imageMimeType } from "@t3tools/shared/image";
 import type {
+  EnvironmentId,
   MessageId,
   PlanId,
   RunId,
@@ -50,6 +51,8 @@ export interface ChatImageAttachment extends ContractChatImageAttachment {
 }
 
 export interface ChatFileAttachment extends ContractChatFileAttachment {
+  readonly voiceFile?: File;
+  readonly voiceUpload?: { readonly environmentId: EnvironmentId; readonly attachmentId: string };
   readonly previewUrl?: string;
   readonly downloadable?: boolean;
   readonly htmlRender?: boolean;

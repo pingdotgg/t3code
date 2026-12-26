@@ -1551,7 +1551,10 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
+    const optimisticAttachments = optimisticMessageAttachments(
+      composerAttachmentsSnapshot,
+      environmentId,
+    );
     if (!shouldQueueBehindActiveRun) {
       anchorNewTurn(
         scopedThreadKey(scopeThreadRef(activeThread.environmentId, threadIdForSend)),

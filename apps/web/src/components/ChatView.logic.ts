@@ -2,6 +2,7 @@ import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-i
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import type { AssetCreateUrlInput, AssetCreateUrlResult } from "@t3tools/contracts/assets";
@@ -90,6 +91,7 @@ import {
   type DraftThreadState,
 } from "../composerDraftStore";
 import * as Schema from "effect/Schema";
+import { readAttachmentUpload } from "../lib/attachmentUploadQueue";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
@@ -1628,9 +1630,19 @@ export function withMessageContext(input: {
   return { text, context };
 }
 
+function optimisticVoiceSource(attachment: ComposerFileAttachment, environmentId: EnvironmentId) {
+  if (voiceMessageDuration(attachment) === null) return {};
+  if (attachment.file) return { voiceFile: attachment.file };
+  // A restored draft plays from its upload. Its saved id can be expired until the upload is ready.
+  const upload = readAttachmentUpload(attachment.id);
+  if (upload?.status !== "ready" || upload.environmentId !== environmentId) return {};
+  return { voiceUpload: { environmentId, attachmentId: upload.attachmentId } };
+}
+
 /** The attachments the optimistic user row shows before the server echoes the message. */
 export function optimisticMessageAttachments(
   attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
+  environmentId: EnvironmentId,
 ) {
   return attachments.map((attachment) =>
     attachment.type === "image"
@@ -1650,6 +1662,7 @@ export function optimisticMessageAttachments(
           mimeType: attachment.mimeType,
           sizeBytes: attachment.sizeBytes,
           downloadable: false,
+          ...optimisticVoiceSource(attachment, environmentId),
           // The send path tracks and revokes this blob with the image previews.
           ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
             ? { previewUrl: URL.createObjectURL(attachment.file) }
