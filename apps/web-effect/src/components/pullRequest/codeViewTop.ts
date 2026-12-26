@@ -167,6 +167,9 @@ export const trackCodeTop = (
           return;
         }
         if (restore.line !== null && lineFrames++ < LINE_FRAMES) {
+          // A file the list did not bring up, as a list kept across a remount, draws its lines
+          // only near the viewport: the offset alone lands wrong while the files above settle.
+          if (Math.abs(itemTop - viewportTop) > 1) current.scrollTop += itemTop - viewportTop;
           frame = requestAnimationFrame(place);
           return;
         }
