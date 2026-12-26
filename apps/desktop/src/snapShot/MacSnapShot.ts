@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- This macOS platform boundary spawns native capture tools and reads their temporary output with Node.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- This macOS platform boundary spawns native capture tools and polls their temporary output with Node.
 
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
@@ -8,7 +8,9 @@ import { macCapturedWindow, type ActiveWindow } from "./ActiveWindow.ts";
 
 const MAC_SCREEN_CAPTURE_PATH = "/usr/sbin/screencapture";
 const MAC_SCREEN_CAPTURE_TIMEOUT_MS = 15_000;
+const MAC_SCREEN_CAPTURE_POLL_MS = 100;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IEND_CHUNK = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
 
 export type MacSnapShotSource = {
   readonly appIcon?: Electron.NativeImage;
@@ -19,17 +21,30 @@ function macSnapShotArguments(windowId: number, outputPath: string): string[] {
   return ["-l", String(windowId), "-o", "-x", "-t", "png", outputPath];
 }
 
+async function isCompletePng(path: string): Promise<boolean> {
+  const png = await NodeFSP.readFile(path).catch(() => undefined);
+  return png?.subarray(-PNG_IEND_CHUNK.length).equals(PNG_IEND_CHUNK) ?? false;
+}
+
 function runMacSnapShot(windowId: number, outputPath: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    NodeChildProcess.execFile(
+    let saved = false;
+    const child = NodeChildProcess.execFile(
       MAC_SCREEN_CAPTURE_PATH,
       macSnapShotArguments(windowId, outputPath),
       { timeout: MAC_SCREEN_CAPTURE_TIMEOUT_MS },
       (error) => {
-        if (error) reject(error);
+        clearInterval(poll);
+        if (error && !(saved && error.signal === "SIGKILL")) reject(error);
         else resolve();
       },
     );
+    // screencapture tags the saved file through Spotlight and never exits if Spotlight does not
+    // answer. A healthy one exits within milliseconds of saving, so it gets one more poll to do so.
+    const poll = setInterval(async () => {
+      if (!saved) saved = await isCompletePng(outputPath);
+      else child.kill("SIGKILL");
+    }, MAC_SCREEN_CAPTURE_POLL_MS);
   });
 }
 
