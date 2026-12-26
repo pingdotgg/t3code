@@ -1,4 +1,4 @@
-import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useNavigate, useRouter, type AnyRouter, type HistoryState } from "@tanstack/react-router";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
@@ -45,6 +45,7 @@ interface AppModalReturnLocation {
   /** Whether the history entry is exactly `href`, so it can be stepped back to. */
   readonly isHistoryEntry: boolean;
   readonly threadTarget: ThreadRouteTarget | null;
+  readonly deferredVisit: HistoryState["deferredVisit"];
   /** The project importer opened from Settings, directly over its entries. */
   readonly isImporterOverAppModal: boolean;
 }
@@ -121,6 +122,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       href,
       historyIndex,
       isHistoryEntry: href === router.state.location.href,
+      deferredVisit: router.state.location.state.deferredVisit,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
       isImporterOverAppModal: isOverAppModal && isImporterPage(pathname),
     });
@@ -158,12 +160,15 @@ export function useCloseAppModal() {
   return () => {
     const returnLocation = appModalReturnLocations.at(-1);
     const href = returnLocation?.href ?? "/";
+    // A new history entry must preserve the original visit, even after the user has read it.
+    const deferredVisit = returnLocation?.deferredVisit;
+    const target = deferredVisit ? { href, state: { deferredVisit } } : { href };
     const returnIndex = returnLocation?.isHistoryEntry ? returnLocation.historyIndex : Number.NaN;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Written as a negated comparison so a missing (NaN) history index also falls back to
     // client navigation.
     if (!(returnIndex >= initialHistoryIndex && steps > 0))
-      return navigate({ href, replace: true });
+      return navigate({ ...target, replace: true });
     // Stepping back past this document's first entry reloads the page, so return to that entry
     // itself: the modal stays a forward stop rather than becoming a duplicate back stop.
     if (returnIndex === initialHistoryIndex) {
@@ -174,7 +179,7 @@ export function useCloseAppModal() {
     // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
     const unsubscribe = router.history.subscribe(() => {
       unsubscribe();
-      void navigate({ href });
+      void navigate(target);
     });
     router.history.go(-(steps + 1));
   };

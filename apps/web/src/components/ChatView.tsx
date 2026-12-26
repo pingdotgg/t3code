@@ -476,6 +476,8 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
+import { isThreadRoutePathname } from "../threadRoutes";
+import { useRetainedValue } from "./Sidebar.logic";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
@@ -648,6 +650,20 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const routeVisit = useLocation({
+    select: ({ pathname, state }) => {
+      if (embedded || poppedOut || routeKind !== "server") return "direct";
+      if (!isThreadRoutePathname(pathname, routeThreadRef)) return null;
+      return state.deferredVisit?.threadKey === routeThreadKey ? state.deferredVisit.id : "direct";
+    },
+  });
+  // Settings and Usage keep the chat mounted. Keep its visit until another thread replaces it.
+  const visitEntry = useRetainedValue(routeThreadKey, routeVisit);
+  const [visitedEntry, setVisitedEntry] = useState<string>();
+  const beginVisit =
+    visitEntry !== null && visitEntry !== "direct" && visitEntry !== visitedEntry
+      ? () => setVisitedEntry(visitEntry)
+      : undefined;
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -4204,6 +4220,16 @@ export default function ChatView(props: ChatViewProps) {
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        onPointerDownCapture={beginVisit}
+        onWheelCapture={beginVisit}
+        onPasteCapture={beginVisit}
+        onKeyDownCapture={
+          beginVisit &&
+          ((event) => {
+            if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key !== "Shift")
+              beginVisit();
+          })
+        }
         style={
           {
             "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
@@ -5042,7 +5068,10 @@ export default function ChatView(props: ChatViewProps) {
       {embedded || backgroundThread || poppedOut ? null : (
         <ThreadHandoffFollower shell={activeThreadShell} />
       )}
-      <ThreadVisitWatermark threadRef={routeThreadRef} />
+      <ThreadVisitWatermark
+        threadRef={routeThreadRef}
+        deferred={visitEntry === null || !!beginVisit}
+      />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
