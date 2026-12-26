@@ -20,6 +20,7 @@ import {
   offerUndoOnceShown,
   planThreadUndo,
   restoreSnooze,
+  showsSettle,
 } from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
@@ -421,5 +422,23 @@ describe("offerUndoOnceShown", () => {
     expect(await undo).toBe(false);
     expect(await done).toEqual([entries[0]]);
     expect(offers).toEqual([["batch-0", "batch-1"], ["batch-0"]]);
+  });
+});
+
+describe("showsSettle", () => {
+  it.each([
+    ["an awaited command", { taskId: "command", kind: "command", awaited: true }, false],
+    [
+      "a pull request watch",
+      { taskId: "pull-request-watch:github.com/a/b#1", kind: "monitor", awaited: true },
+      true,
+    ],
+  ] as const)("a settle the server could refuse waits for the reply: %s", (_name, task, shows) => {
+    expect(
+      showsSettle({ settledOverride: null })({
+        settledOverride: "settled",
+        pendingBackgroundTasks: [task],
+      }),
+    ).toBe(shows);
   });
 });

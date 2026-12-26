@@ -1,3 +1,8 @@
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
@@ -49,12 +54,24 @@ export function invalidate(kind: string, threadKey: string) {
 
 type ShownThread = ThreadSnoozeShell & { readonly settledOverride: string | null };
 
-/** Call with the row as it is before the settle is sent. */
+/**
+ * Call with the row as it is before the settle is sent. The server refuses to settle over
+ * background work it waits on, so a row that has some does not count until the reply. Work
+ * delegated to another thread looks the same here, though the server accepts it.
+ */
 export function showsSettle(
   before: { readonly settledOverride: string | null } | null | undefined,
 ) {
   const wasSettled = before?.settledOverride === "settled";
-  return (thread: ShownThread): boolean => !wasSettled && thread.settledOverride === "settled";
+  return (
+    thread: Pick<ShownThread, "settledOverride"> &
+      Pick<OrchestrationV2ThreadShell, "pendingBackgroundTasks">,
+  ): boolean =>
+    !wasSettled &&
+    thread.settledOverride === "settled" &&
+    !backgroundWorkHoldsCompletion(
+      (thread.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+    );
 }
 
 export const showsSnooze =
