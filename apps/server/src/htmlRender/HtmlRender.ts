@@ -302,6 +302,16 @@ const blankPlainTextAttrs = (tag: string) =>
   tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
     value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
   );
+const CSS_COMMENT_CONTEXT = new RegExp(
+  String.raw`\\[\s\S]|(?<![\w-])url\((?!\s*["'])\s*(?:\\[\s\S]|[^)\\\r\n\f])*\)?|"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n\f])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n\f])*'?|(\/\*[\s\S]*?(?:\*\/|$))`,
+  "gi",
+);
+const blankCssComments = (css: string) =>
+  css.includes("/*")
+    ? css.replace(CSS_COMMENT_CONTEXT, (source, comment?: string) =>
+        comment === undefined ? source : blank(comment),
+      )
+    : css;
 
 // Text content, comments and text attributes like `title` are visible text, never image references.
 const findLocalImages = (html: string) => {
@@ -356,7 +366,10 @@ const findLocalImages = (html: string) => {
     close.lastIndex = bodyStart;
     const end = close.exec(html);
     const bodyEnd = end?.index ?? html.length;
-    if (code) scan(bodyStart, html.slice(bodyStart, bodyEnd), false);
+    if (code) {
+      const body = html.slice(bodyStart, bodyEnd);
+      scan(bodyStart, name === "style" ? blankCssComments(body) : body, false);
+    }
     tokens.lastIndex = end?.[1]!.toLowerCase() === name ? bodyEnd + end[0].length : bodyEnd;
   }
   return images;
