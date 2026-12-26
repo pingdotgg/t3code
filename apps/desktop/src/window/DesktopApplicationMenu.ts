@@ -87,21 +87,22 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
     ? m(msg({ context: "release track" })`Nightly`)
     : m(msg({ context: "release track" })`Stable`);
 
-const menuCheckLock = Semaphore.makeUnsafe(1);
-
-const checkForUpdatesFromMenu = Effect.gen(function* () {
+const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(function* (
+  checkLock: Semaphore.Semaphore,
+) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const checked = yield* updates.check("menu").pipe(
     Effect.andThen(
-      // Another check may already be running.
+      // Another check may already be running. A background one can go on to download what it
+      // found, so read the state a moment later instead of on the first change.
       Effect.repeat(updates.getState, {
         while: ({ status }) => status === "checking",
         schedule: Schedule.spaced("1 second"),
         times: 90,
       }),
     ),
-    menuCheckLock.withPermitsIfAvailable(1),
+    checkLock.withPermitsIfAvailable(1),
   );
   // While an earlier click waits, show what is known now. "checking" has no dialog of its own.
   let updateState = Option.isSome(checked) ? checked.value : yield* updates.getState;
@@ -191,9 +192,11 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       buttons: [m(msg("OK"))],
     });
   }
-}).pipe(Effect.withSpan("desktop.menu.checkForUpdates"));
+});
 
-const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
+const handleCheckForUpdatesClick = Effect.fn("desktop.menu.handleCheckForUpdatesClick")(function* (
+  checkLock: Semaphore.Semaphore,
+) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const disabledReason = yield* updates.disabledReason;
@@ -214,8 +217,8 @@ const handleCheckForUpdatesMenuClick = Effect.gen(function* () {
   // Opening a window before backend confirmation can strand it on failed auth bootstrap.
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   yield* desktopWindow.activate;
-  yield* checkForUpdatesFromMenu;
-}).pipe(Effect.withSpan("desktop.menu.handleCheckForUpdatesClick"));
+  yield* checkForUpdatesFromMenu(checkLock);
+});
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -229,6 +232,7 @@ export const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
   const runSync = Effect.runSyncWith(context);
+  const updateCheckLock = yield* Semaphore.make(1);
 
   const runMenuEffect = <E>(
     action: string,
@@ -256,7 +260,7 @@ export const make = Effect.gen(function* () {
     );
 
     const checkForUpdatesClick = () => {
-      runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);
+      runMenuEffect("check-for-updates", handleCheckForUpdatesClick(updateCheckLock));
     };
     const settingsClick = () => {
       runMenuEffect("open-settings", dispatchMenuAction("open-settings"));

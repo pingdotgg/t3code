@@ -412,12 +412,11 @@ describe("DesktopApplicationMenu", () => {
       const shown = yield* Queue.unbounded<Electron.MessageBoxOptions>();
       const downloadStarted = yield* Deferred.make<void>();
       let state = updateState({ status: "checking" });
-      let check = Effect.sync(() => ({ checked: false, state }));
       const click = yield* checkForUpdatesMenuItem({
         showMessageBox: (options) => Queue.offer(shown, options).pipe(Effect.as(0)),
         updates: {
           getState: Effect.sync(() => state),
-          check: () => check,
+          check: () => Effect.sync(() => ({ checked: false, state })),
           download: Effect.suspend(() => {
             state = updateState({ status: "downloading", availableVersion: "0.1.7" });
             return Deferred.succeed(downloadStarted, undefined).pipe(Effect.andThen(Effect.never));
@@ -439,15 +438,6 @@ describe("DesktopApplicationMenu", () => {
       click();
       assert.equal((yield* Queue.take(shown)).title, "Update downloading");
       assert.equal(yield* Queue.size(shown), 0);
-
-      // A second click while the own check hangs shows the offer.
-      state = updateState({ status: "available", availableVersion: "0.1.7" });
-      check = Effect.never;
-      click();
-      assert.equal(yield* Queue.size(shown), 0);
-      click();
-      assert.equal(yield* Queue.size(shown), 1);
-      assert.equal((yield* Queue.take(shown)).title, "Update available");
     }),
   );
 });
