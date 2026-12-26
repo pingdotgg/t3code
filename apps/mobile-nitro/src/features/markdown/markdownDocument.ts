@@ -9,6 +9,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  nativeFileLinkMarkdown,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -224,9 +225,8 @@ function multilineFileLinks(
         parseMarkdownFileLink(code) !== null &&
         !/[<>]/.test(code)
       ) {
-        const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
         out += markdown.slice(cursor, tickStart);
-        out += `[${escaped}](<${escaped}>)`;
+        out += nativeFileLinkMarkdown(code);
         cursor = spanEnd;
       }
     }

@@ -7,6 +7,7 @@ import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  nativeFileLinkMarkdown,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -579,7 +580,7 @@ function transformNativeMarkdown(
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
       const code = node.value.replace(INLINE_CODE_LINE_ENDING, " ");
-      const escaped = code.replace(/[\\[\]&|]/g, "\\$&");
+
       if (
         start !== undefined &&
         end !== undefined &&
@@ -591,7 +592,7 @@ function transformNativeMarkdown(
         const edit = {
           start,
           end,
-          content: `[${escaped}](<${escaped}>)`,
+          content: nativeFileLinkMarkdown(code),
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -608,11 +609,11 @@ function transformNativeMarkdown(
         // Source offsets stay valid for paths whose own text needs no Markdown decoding. A drive
         // path's `\` is a separator, never an escape.
         if (raw !== node.value && (isWindowsDrivePath(path) ? /&/ : /[\\&]/).test(path)) continue;
-        const escape = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
+
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${escape(path)}](<${escape(href)}>)`,
+          content: nativeFileLinkMarkdown(path, href),
         };
         edits.push(edit);
         fileEdits.push(edit);

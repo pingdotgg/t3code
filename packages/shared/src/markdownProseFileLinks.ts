@@ -2,14 +2,12 @@ import type { Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { absoluteFilePathMatches } from "./markdownLinks.ts";
+import { absoluteFilePathMatches, nativeFileLinkMarkdown } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { remarkKeepWindowsProsePaths } from "./markdownWindowsPaths.ts";
 import { isWindowsDrivePath } from "./path.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
-
-const escaped = (text: string) => text.replace(/[\\[\]&]/g, "\\$&");
 
 /**
  * Writes each bare absolute file path and `file:///` URL in prose as a Markdown link, for a
@@ -48,7 +46,7 @@ export function markdownWithProseFileLinks(markdown: string, windowsDrivePaths?:
         const opener = raw[index - 2];
         if (before === "(" ? opener === "]" : (before === '"' || before === "'") && opener === "=")
           continue;
-        parts.push(source.slice(cursor, start + index), `[${escaped(path)}](<${escaped(href)}>)`);
+        parts.push(source.slice(cursor, start + index), nativeFileLinkMarkdown(path, href));
         cursor = start + index + path.length;
       }
     } else if (node.type !== "link" && node.type !== "linkReference" && "children" in node) {

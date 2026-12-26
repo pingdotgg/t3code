@@ -339,7 +339,9 @@ describe("markdownLinksJson", () => {
   it("leaves split drive paths as code on a host that cannot open them", () => {
     const markdown = "Open `C:\\Program\nFiles\\app\\a.exe` now";
     expect(markdownWithMultilineFileLinks(markdown, false)).toBe(markdown);
-    expect(markdownWithMultilineFileLinks(markdown)).toContain("](<C:");
+    expect(markdownWithMultilineFileLinks(markdown)).toContain(
+      "[C:&#92;Program Files&#92;app&#92;a.exe](<C:\\\\Program Files\\\\app\\\\a.exe>)",
+    );
     expect(markdownLinksJson("Open `C:/src/app.ts` and `C:\\src\\app.ts`", "#0096af")).toBe("");
   });
 
@@ -384,7 +386,7 @@ describe("markdownLinksJson", () => {
         .replace("/home/user/c%20d.md", "[$&](</home/user/c%2520d.md>)"),
     );
     expect(preparedMarkdown(markdown, false)).toContain(
-      "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
+      "[C:&#92;src&#92;app.ts](<C:\\\\src\\\\app.ts>)",
     );
     const emphasized = "Saved **/home/user/report.md**.";
     expect(preparedMarkdown(emphasized, false, false)).toBe(

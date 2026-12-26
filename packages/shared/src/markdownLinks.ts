@@ -248,6 +248,19 @@ export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
 }
 
+// Native Markdown keeps backslash escapes in drive paths in prose (including link labels).
+// Character references preserve the exact selected text. Destinations use normal Markdown escapes.
+export function nativeFileLinkMarkdown(path: string, href = path): string {
+  const escape = (value: string) => value.replace(/[\\[\]&|]/g, "\\$&");
+  const destination = escape(href);
+  const label = isWindowsDrivePath(path)
+    ? path.replace(/[\\[\]&|_~`*$]/g, (char) => `&#${char.charCodeAt(0)};`)
+    : path === href
+      ? destination
+      : escape(path);
+  return `[${label}](<${destination}>)`;
+}
+
 const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const COUNTRY_HOSTNAME_TLDS = new Set([

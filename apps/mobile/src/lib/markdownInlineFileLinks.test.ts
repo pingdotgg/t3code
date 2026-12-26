@@ -42,7 +42,7 @@ describe("absolute paths in prose", () => {
     const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
       markdownWithInlineFileLinks(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths));
     expect(rewriteFor(undefined)).toBe(
-      String.raw`See [C:\\me\\.t3\\a.png](<C:\\me\\.t3\\a.png>) and [/home/a/b.ts](</home/a/b.ts>).`,
+      String.raw`See [C:&#92;me&#92;.t3&#92;a.png](<C:\\me\\.t3\\a.png>) and [/home/a/b.ts](</home/a/b.ts>).`,
     );
     expect(rewriteFor(false)).toBe(
       String.raw`See C:\me\.t3\a.png and [/home/a/b.ts](</home/a/b.ts>).`,
@@ -87,9 +87,10 @@ describe("inline code that names a file", () => {
       const document = fixture.replaceAll("\n", ending);
       for (let length = 0; length <= document.length; length++) {
         const prefix = document.slice(0, length);
+        // Only the drive path's label differs from the frozen two-pass renderer.
         const expected = previousTableBreaks(
           previousFileLinks(markdownWithHtml(prefix), ENRICHED_INLINE_FILE_LINK_REGEX),
-        );
+        ).replace(String.raw`[C:\\repo\\a.ts]`, "[C:&#92;repo&#92;a.ts]");
         expect(
           markdownForNativeRendering(prefix, ENRICHED_INLINE_FILE_LINK_REGEX),
           JSON.stringify(prefix),
