@@ -514,4 +514,66 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       );
     },
   );
+
+  it.effect(
+    "[#66252] archiving a thread with a running turn interrupts it, terminalizes the run, and leaves no phantom active turn on unarchive",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-running-turn" });
+      const t1 = Thread.ref("archive-running-turn");
+      return story(
+        Story.runningTurn(t1, "keep working"),
+        Story.emit(Provider.commandItem(t1, { id: "archive-cmd", command: "sleep 60" })),
+        Story.when(Thread.archive(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        Story.call(Provider.unloadThread, { threadId: t1 }),
+        Story.succeed(Provider.unloadThread),
+        Story.runs(t1, ["cancelled"]),
+        Story.projection(t1, (p) => {
+          assert.isNotNull(p.thread.archivedAt);
+          assert.equal(p.attempts[0]?.status, "cancelled");
+          assert.equal(p.providerTurns[0]?.status, "cancelled");
+          assert.equal(p.providerThreads[0]?.status, "idle");
+          assert.equal(
+            p.turnItems.find((item) => item.id === "archive-cmd")?.status,
+            "interrupted",
+          );
+        }),
+        Story.when(Thread.unarchive(t1)),
+        Story.shell(t1, (shell) => {
+          assert.isNull(shell.activeRunId);
+        }),
+        Story.runs(t1, ["cancelled"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66252] archiving a thread while a turn is starting cancels the start and never starts the provider turn",
+    () => {
+      const story = Story.make({ name: "lifecycle-archive-starting-turn" });
+      const parent = Thread.ref("archive-starting-parent");
+      const fork = Thread.ref("archive-starting-fork");
+      return story(
+        Story.runningTurn(parent, "seed thread"),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.fork(parent, fork)),
+        Story.when(Thread.send(fork, "start on fork")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+
+        // Archive while the fork's run is still starting before startTurn runs.
+        Story.when(Thread.archive(fork)),
+        Story.runs(fork, ["cancelled"]),
+        Story.projection(fork, (p) => {
+          assert.isNotNull(p.thread.archivedAt);
+          assert.equal(p.attempts[0]?.status, "cancelled");
+        }),
+        Story.when(Thread.unarchive(fork)),
+        Story.shell(fork, (shell) => {
+          assert.isNull(shell.activeRunId);
+        }),
+        Story.runs(fork, ["cancelled"]),
+      );
+    },
+  );
 });

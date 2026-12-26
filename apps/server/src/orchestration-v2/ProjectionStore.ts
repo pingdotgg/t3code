@@ -744,7 +744,7 @@ export interface ProjectionRecordFilter {
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
   readonly turnItemStatuses?: ReadonlyArray<OrchestrationV2TurnItem["status"]>;
-  /** Keep app-owned tasks, live nodes, attempts of queued or preparing runs and workspace preparation commands. */
+  /** Keep live nodes, active provider threads, and the attempts and commands of unfinished runs. */
   readonly archiveWorkOnly?: true;
   readonly omitSettledLeafNodes?: boolean;
   /**
@@ -5396,7 +5396,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           filter?.archiveWorkOnly
             ? sql`AND (type <> 'command_execution' OR run_id IN (
                 SELECT run_id FROM orchestration_v2_projection_runs
-                WHERE thread_id = ${threadId} AND status = 'preparing'
+                WHERE thread_id = ${threadId}
+                  AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
               ))`
             : sql``
         }
@@ -6441,8 +6442,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 filter?.archiveWorkOnly
                   ? sql`AND run_id IN (
                       SELECT run_id FROM orchestration_v2_projection_runs
-                      WHERE thread_id = ${threadId} AND status IN ('queued', 'preparing')
-                    ) AND status IN ('pending', 'running')`
+                      WHERE thread_id = ${threadId}
+                        AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                    ) AND status IN ('pending', 'running', 'superseded')`
                   : sql``
               }
               ${filter?.stopRunIds === undefined || selectedRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(selectedRunIds)}))`}
@@ -6598,7 +6600,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )`
                     : sql``
               }
-              ${filter?.archiveWorkOnly ? sql`AND origin = 'app_owned'` : sql``}
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `
               : sql<PayloadRow>`
@@ -6713,12 +6714,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT payload_json
             FROM orchestration_v2_projection_provider_threads
             WHERE ${
-              filter?.omitSettledSubagentRecords === true
-                ? // A dispatcher's settled tasks' provider threads belong to the child threads;
-                  // only a session this thread also uses is probed when it detaches. Most rows
-                  // lack an owner or session, so ANALYZE rates those indexes as matching every
-                  // row and SQLite scans for an OR of them; each union branch seeks instead.
-                  sql`rowid IN (
+              filter?.archiveWorkOnly === true
+                ? sql`thread_id = ${threadId} AND status = 'active'`
+                : filter?.omitSettledSubagentRecords === true
+                  ? // A dispatcher's settled tasks' provider threads belong to the child threads;
+                    // only a session this thread also uses is probed when it detaches. Most rows
+                    // lack an owner or session, so ANALYZE rates those indexes as matching every
+                    // row and SQLite scans for an OR of them; each union branch seeks instead.
+                    sql`rowid IN (
               SELECT rowid FROM orchestration_v2_projection_provider_threads
               WHERE thread_id = ${threadId}
               UNION
@@ -6747,7 +6750,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND owner.thread_id = ${threadId}
                 )
             )`
-                : sql`(thread_id = ${threadId}
+                  : sql`(thread_id = ${threadId}
                OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
                OR provider_thread_id IN (
                  SELECT provider_thread_id

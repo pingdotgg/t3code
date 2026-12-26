@@ -50,6 +50,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     revokeMcpCredential: Schema.optional(Schema.Boolean),
     handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
     handoffRunId: Schema.optional(RunId),
+    /** Turns the command already ended, which detach can no longer find by status. */
+    interruptProviderTurns: Schema.optional(
+      Schema.Array(Schema.Struct({ id: ProviderTurnId, providerThreadId: ProviderThreadId })),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.apply-model-selection"),

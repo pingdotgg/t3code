@@ -22,6 +22,7 @@ import {
   type OrchestrationV2PromptSuggestion,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -339,6 +340,10 @@ export interface ProviderSessionManagerV2Shape {
     readonly detail?: string;
     readonly revokeMcpCredential?: boolean;
     readonly handoffProviderThread?: OrchestrationV2ProviderThread;
+    /** Turns to interrupt although the projection no longer lists them as running. */
+    readonly interruptProviderTurns?: ReadonlyArray<
+      Pick<OrchestrationV2ProviderTurn, "id" | "providerThreadId">
+    >;
   }) => Effect.Effect<void, ProviderSessionManagerV2Error>;
   /**
    * Holds the session busy for the run's turn while `effect` runs, so a start still waiting on
@@ -4565,9 +4570,10 @@ export const layerWithOptions = (
                     .map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = projection.value.providerTurns.filter(
-                  (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
-                );
+                const activeTurns = [
+                  ...projection.value.providerTurns,
+                  ...(input.interruptProviderTurns ?? []),
+                ].filter((turn) => providerThreads.has(turn.providerThreadId));
                 yield* Effect.forEach(
                   activeTurns,
                   (turn) =>
