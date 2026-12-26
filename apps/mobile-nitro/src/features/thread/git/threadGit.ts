@@ -7,6 +7,7 @@ import {
   type DefaultBranchConfirmableAction,
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
+  resolveGitActionResultDescription,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
   vcsActionLabelText,
@@ -388,7 +389,8 @@ export function runThreadGitAction(
       }
       const { toast } = result.value;
       const prUrl = toast.cta.kind === "open_pr" ? toast.cta.url : undefined;
-      showResult(toast.title, toast.description, prUrl, () => {
+      const description = resolveGitActionResultDescription(result.value) ?? undefined;
+      showResult(toast.title, description, prUrl, () => {
         if (prUrl) void openThreadPullRequest(navigation, target, prUrl);
       });
       return result;

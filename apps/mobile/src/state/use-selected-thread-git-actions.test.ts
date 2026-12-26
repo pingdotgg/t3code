@@ -135,6 +135,8 @@ vi.mock("./vcs", () => ({
           branch: input.featureBranch
             ? { status: "created", name: "feature" }
             : { status: "skipped_not_requested" },
+          commit: { status: "skipped_not_requested" },
+          pr: { status: "skipped_not_requested" },
           toast: { title: "Done", description: "Done", cta: { kind: "none" } },
         });
       },
