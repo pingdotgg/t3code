@@ -142,6 +142,7 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         const resolveLauncher = Effect.fn(function* (
           installDir: string,
           env: NodeJS.ProcessEnv = {},
+          exported = "",
         ) {
           const cli = path.join(
             root,
@@ -155,7 +156,10 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
           yield* fileSystem.makeDirectory(path.dirname(cli), { recursive: true });
           yield* fileSystem.writeFileString(cli, "#!/usr/bin/env node\n");
           const binaryPath = path.join(bin, `pi-${installDir}`);
-          yield* fileSystem.writeFileString(binaryPath, `#!/bin/sh\nexec node "${cli}" "$@"\n`);
+          yield* fileSystem.writeFileString(
+            binaryPath,
+            `#!/bin/sh\n${exported}exec node "${cli}" "$@"\n`,
+          );
           yield* fileSystem.chmod(binaryPath, 0o755);
           return yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
             binaryPath,
@@ -174,6 +178,14 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
           PI_SELF_UPDATE_COMMAND: "my-updater",
         });
         assert.equal(configured.update?.lockKey, "pi-native");
+        // Pi sees what the launcher exports, which the resolver's environment does not hold.
+        for (const exported of [
+          'export PI_SELF_UPDATE_COMMAND="my-updater {installSpec}"\n',
+          `export PI_CODING_AGENT_DIR=${path.join(root, "other-agent")}\n`,
+        ]) {
+          const launcher = yield* resolveLauncher("project", {}, exported);
+          assert.equal(launcher.update?.lockKey, "pi-native");
+        }
       }).pipe(Effect.scoped),
   );
 });

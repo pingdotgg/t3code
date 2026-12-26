@@ -92,6 +92,8 @@ const PACKAGE_SEGMENT = `/node_modules/${NPM_PACKAGE_NAME}/`;
 // Each alternative is one run to its closing quote or the next space, so a scan is linear.
 const SCRIPT_ABSOLUTE_PATH = /"(\/[^"\n]+)"|'(\/[^'\n]+)'|(?<![^\s=])(\/[^\s"']+)/g;
 const MAX_SCRIPT_PACKAGE_PATHS = 4;
+const LAUNCHER_SET_ENVIRONMENT =
+  /PI_SELF_UPDATE_COMMAND|PI_CODING_AGENT_DIR|PI_PACKAGE_DIR|npm_config_/i;
 // Layouts where Pi runs yarn's or bun's updater, and pnpm's global store.
 const OTHER_GLOBAL_LAYOUT =
   /\/\.?yarn\/|\/install\/global\/node_modules\/|\/global\/[^/]+\/\.pnpm\//;
@@ -121,6 +123,8 @@ const hasGlobalLayout = (dirs: ReadonlyArray<string>) =>
 const launchesUnmanagedNpmInstall = Effect.fn("PiMaintenance.launchesUnmanagedNpmInstall")(
   function* (script: string, context: ProviderMaintenanceResolutionContext) {
     if (context.platform === "win32" || context.env.PI_PACKAGE_DIR) return false;
+    // Pi and npm then run in an environment the launcher changed, which this one cannot stand for.
+    if (LAUNCHER_SET_ENVIRONMENT.test(script)) return false;
     const named = Array.from(script.matchAll(SCRIPT_ABSOLUTE_PATH), (m) => m[1] ?? m[2] ?? m[3])
       .filter((target) => target !== undefined)
       .filter((target) => target.includes("/node_modules/"))
