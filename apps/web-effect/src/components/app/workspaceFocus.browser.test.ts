@@ -2,7 +2,6 @@ import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { vi } from "vite-plus/test";
 
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import { WorkspaceFocus, workspaceAreaAttrs } from "./workspaceFocus.ts";
@@ -17,6 +16,17 @@ const area = (parent: HTMLElement, name: string, order: number) => {
   parent.append(element);
   return { element, button };
 };
+
+/**
+ * Settles once focus recovery has run: the browser drops focus from a disabled control when it
+ * next renders, and recovery runs in the frame after that focusout, before a frame asked for later.
+ */
+const recovered = () =>
+  new Promise<void>((resolve) =>
+    document.addEventListener("focusout", () => requestAnimationFrame(() => resolve()), {
+      once: true,
+    }),
+  );
 
 const chat = (parent: HTMLElement) => {
   const conversation = area(parent, "conversation", 1);
@@ -51,11 +61,11 @@ it.effect.each([
         ? own.conversation.element.appendChild(document.createElement("button"))
         : own.send;
       control.focus();
+      const lost = recovered();
       if (change === "disabled") control.disabled = true;
       else control.remove();
-      yield* Effect.promise(() =>
-        vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button)),
-      );
+      yield* Effect.promise(() => lost);
+      expect(document.activeElement).toBe(own.composer.button);
     }),
 );
 
@@ -71,10 +81,12 @@ it.effect("keeps focus in a side chat whose chat was deleted, as apps/web (#6474
     pane.setAttribute("data-side-chat-pane", "side-1");
     const side = chat(pane.appendChild(document.createElement("div")));
     side.composer.button.focus();
+    const lost = recovered();
     // The pane shows "This side chat was deleted." in place of its chat.
     pane.setAttribute("tabindex", "-1");
     side.composer.element.parentElement?.remove();
-    yield* Effect.promise(() => vi.waitFor(() => expect(document.activeElement).toBe(pane)));
+    yield* Effect.promise(() => lost);
+    expect(document.activeElement).toBe(pane);
     expect(main.composer.element.contains(document.activeElement)).toBe(false);
   }),
 );

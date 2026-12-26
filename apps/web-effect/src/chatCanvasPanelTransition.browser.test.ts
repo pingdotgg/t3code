@@ -52,6 +52,23 @@ const panelTransitions = () =>
         animation.playState === "running",
     );
 
+// Each sampled frame moves the panel's transitions on by this much of their 4s, so a slow machine
+// samples as many frames as a fast one. A zero playback rate holds a transition still while it
+// still counts as running, as the app reads it; a paused one would not.
+const STEP_MS = 4000 / 32;
+
+const stepTransition = (transition: CSSTransition) => {
+  transition.playbackRate = 0;
+  const end = Number(transition.effect?.getComputedTiming().endTime ?? 0);
+  const next = Number(transition.currentTime ?? 0) + STEP_MS;
+  if (next < end) {
+    transition.currentTime = next;
+    return;
+  }
+  transition.playbackRate = 1;
+  transition.finish();
+};
+
 interface Frame {
   readonly canvas: number;
   readonly left: number;
@@ -79,10 +96,10 @@ const sampleLane = (): Frame => {
 };
 
 /**
- * Presses `toggle` and samples the lane each frame until the panel's width transition ends. While
- * the canvas resizes, a ResizeObserver made after the app's samples it once the app has written
- * that frame's lane, as it paints; frames where the canvas holds still are sampled in
- * requestAnimationFrame.
+ * Presses `toggle` and samples the lane each frame until the panel's width transition ends, moving
+ * the transition on by `STEP_MS` each frame. While the canvas resizes, a ResizeObserver made after
+ * the app's samples it once the app has written that frame's lane, as it paints; frames where the
+ * canvas holds still are sampled in requestAnimationFrame.
  */
 const toggleAndSample = async (
   toggle: () => void,
@@ -101,6 +118,7 @@ const toggleAndSample = async (
   while (settledFrames < 4 && frames.length < 1000) {
     await nextFrame();
     const running = panelTransitions();
+    running.forEach(stepTransition);
     started ||= running.length > 0;
     settledFrames = started && running.length === 0 ? settledFrames + 1 : 0;
     if (canvas.getBoundingClientRect().width === frames.at(-1)?.canvas) frames.push(sampleLane());
