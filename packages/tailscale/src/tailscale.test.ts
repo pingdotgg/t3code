@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -23,6 +24,7 @@ import {
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
   TailscaleCommandExitError,
+  TailscaleCommandSpawnError,
 } from "./tailscale.ts";
 
 const encoder = new TextEncoder();
@@ -79,10 +81,13 @@ function mockHandle(result: { stdout?: string; stderr?: string; code?: number })
 
 // The executable name depends on the host platform (`tailscale.exe` on
 // Windows), so pin it: these tests assert the posix spelling.
-function layerSpawner(spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) {
+function layerSpawner(
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  platform: NodeJS.Platform = "linux",
+) {
   return Layer.merge(
     Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Layer.succeed(HostProcess.Platform, "linux"),
+    Layer.succeed(HostProcess.Platform, platform),
   );
 }
 
@@ -283,6 +288,124 @@ describe("tailscale", () => {
       assert.equal(disabled.httpsServeEnabled, false);
     }),
   );
+
+  // regression: #38404 - a GUI-launched macOS app has no `tailscale` on PATH, and the App Store
+  // build ships its CLI only inside the app bundle, where it needs TAILSCALE_BE_CLI to act as one.
+  it.effect("falls back to the macOS app CLI when `tailscale` is not on PATH", () => {
+    const spawned: Array<{ command: string; env: unknown; extendEnv: unknown }> = [];
+    const layer = layerSpawner(
+      ChildProcessSpawner.make((command) => {
+        if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+        if (command.command === "tailscale") {
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+              pathOrDescriptor: "tailscale",
+            }),
+          );
+        }
+        spawned.push({
+          command: command.command,
+          env: command.options.env,
+          extendEnv: command.options.extendEnv,
+        });
+        return Effect.succeed(mockHandle({ stdout: tailscaleStatusJson }));
+      }),
+      "darwin",
+    );
+
+    return Effect.gen(function* () {
+      const status = yield* readTailscaleStatus.pipe(Effect.provide(layer));
+      assert.equal(status.magicDnsName, "desktop.tail.ts.net");
+      assert.deepEqual(spawned, [
+        {
+          command: "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+          env: { TAILSCALE_BE_CLI: "1" },
+          extendEnv: true,
+        },
+      ]);
+
+      const missing = layerSpawner(
+        ChildProcessSpawner.make(() =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+            }),
+          ),
+        ),
+        "darwin",
+      );
+      const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(missing));
+      assert.instanceOf(error, TailscaleCommandSpawnError);
+      assert.strictEqual((error as TailscaleCommandSpawnError).executable, "tailscale");
+    });
+  });
+
+  it.effect("reports the macOS app CLI's spawn failure when it exists but cannot spawn", () => {
+    const denied = PlatformError.systemError({
+      _tag: "PermissionDenied",
+      module: "ChildProcess",
+      method: "spawn",
+      pathOrDescriptor: "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    });
+    const layer = layerSpawner(
+      ChildProcessSpawner.make((command) => {
+        if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+        return Effect.fail(
+          command.command === "tailscale"
+            ? PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+                pathOrDescriptor: "tailscale",
+              })
+            : denied,
+        );
+      }),
+      "darwin",
+    );
+
+    return Effect.gen(function* () {
+      const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
+      assert.instanceOf(error, TailscaleCommandSpawnError);
+      assert.strictEqual((error as TailscaleCommandSpawnError).cause, denied);
+      assert.strictEqual(
+        (error as TailscaleCommandSpawnError).executable,
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+      );
+    });
+  });
+
+  it.effect("names the macOS app CLI when it spawns and then exits nonzero", () => {
+    const layer = layerSpawner(
+      ChildProcessSpawner.make((command) => {
+        if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+        if (command.command === "tailscale") {
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+              pathOrDescriptor: "tailscale",
+            }),
+          );
+        }
+        return Effect.succeed(mockHandle({ code: 1, stderr: "not logged in" }));
+      }),
+      "darwin",
+    );
+
+    return Effect.gen(function* () {
+      const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
+      assert.instanceOf(error, TailscaleCommandExitError);
+      assert.strictEqual(error.executable, "/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+      assert.strictEqual(error.exitCode, 1);
+    });
+  });
 
   it.effect("keeps nonzero exit diagnostics structured", () => {
     const layer = layerMockSpawner(() => ({
