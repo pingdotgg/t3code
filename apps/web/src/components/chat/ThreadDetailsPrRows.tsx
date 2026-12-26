@@ -66,6 +66,7 @@ function ThreadDetailsPrLinkRow({
     <ThreadDetailsPrRow
       environmentId={environmentId}
       pr={pr}
+      summary={linked?.summary}
       number={link.number}
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
@@ -196,6 +197,7 @@ export function ThreadDetailsThreadPrRows({
       onOpenLink={openPrLink}
       environmentId={threadRef.environmentId}
       pr={pr}
+      summary={displayed.summary}
       number={number}
       reference={currentLink}
       status={displayed.status}

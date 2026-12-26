@@ -2607,6 +2607,8 @@ const make = Effect.gen(function* () {
     state: value.state,
     isDraft: value.isDraft,
     createdAt: value.createdAt,
+    ...(value.updatedAt === undefined ? {} : { updatedAt: value.updatedAt }),
+    ...(value.observedAt === undefined ? {} : { observedAt: value.observedAt }),
   });
   const previewUncached: PullRequestService["Service"]["preview"] = (input) =>
     requireProject(input).pipe(
@@ -2618,9 +2620,11 @@ const make = Effect.gen(function* () {
           number: input.number,
         }).pipe(
           Effect.mapError(toPullRequestError("preview")),
-          Effect.map((value) =>
+          observeRead,
+          Effect.map(({ value, observedAt }) =>
             previewFields({
               ...value,
+              observedAt,
               projectId: project.project.id,
               repository: project.repository,
             }),

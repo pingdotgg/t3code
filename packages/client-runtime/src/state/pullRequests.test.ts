@@ -641,4 +641,8 @@ it("orders same-dated Azure DevOps draft readings by when the host was read", ()
   const newest = newestThreadPullRequestStatus(published, threads, reading(true, 10));
   expect(withNewerPullRequestDraft(reading(true, 10), newest).isDraft).toBe(false);
   expect(withNewerPullRequestDraft(reading(true, 30), newest).isDraft).toBe(true);
+  // Hover card previews: GitHub's carry no host date, and older servers stamp nothing.
+  const { observedAt, state, isDraft } = reading(true, 10);
+  expect(withNewerPullRequestDraft({ state, isDraft, observedAt }, newest).isDraft).toBe(false);
+  expect(withNewerPullRequestDraft({ state, isDraft }, newest).isDraft).toBe(true);
 });

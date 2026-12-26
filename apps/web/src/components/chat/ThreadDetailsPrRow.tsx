@@ -11,7 +11,7 @@ import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import type { PullRequestRef, PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import {
   ArrowUpRightIcon,
   EyeIcon,
@@ -28,7 +28,7 @@ import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
-import { pullRequestEnvironment, useSharedPullRequestSummary } from "~/state/pullRequests";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   useEnvironmentQueryIsNewer,
@@ -93,6 +93,7 @@ const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown
 export function ThreadDetailsPrRow({
   environmentId,
   pr,
+  summary,
   number,
   reference: linkedReference,
   status,
@@ -105,6 +106,8 @@ export function ThreadDetailsPrRow({
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
+  /** The dated summary `pr` comes from, which a stored detail can predate. */
+  summary?: PullRequestSummary | undefined;
   number: number;
   reference?: Pick<PullRequestRef, "host" | "repository" | "number"> | null;
   status: PrStatusIndicator | null;
@@ -151,8 +154,7 @@ export function ThreadDetailsPrRow({
   const checksQuery = useEnvironmentQueryRefresh(checksAtom);
   const checksAreNewer = useEnvironmentQueryIsNewer(checksAtom, detailAtom);
   const readDetail = resolvePullRequestDetailChecks(detailData, checksData, checksAreNewer);
-  const shared = useSharedPullRequestSummary(environmentId, reference);
-  const detail = readDetail && withNewerPullRequestDraft(readDetail, shared);
+  const detail = readDetail && withNewerPullRequestDraft(readDetail, summary);
   const terminology = sourceControlClients.get(
     detail?.provider ?? project?.repositoryIdentity?.provider,
   ).changeRequest;

@@ -12,6 +12,7 @@ import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requ
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestDetail,
+  PullRequestListEntry,
   PullRequestRef,
   PullRequestSummary,
 } from "@t3tools/contracts/pullRequest";
@@ -108,7 +109,7 @@ export function useReconciledThreadPullRequests(
 }
 
 /** The newest status held for the pull request at `url`: a thread's saved link or a host answer. */
-export function newestKnownPullRequestStatus(
+function newestKnownPullRequestStatus(
   environmentId: EnvironmentId,
   url: string,
 ): ObservedPullRequestStatus | undefined {
@@ -124,32 +125,33 @@ export function newestKnownPullRequestStatus(
   );
 }
 
-/** The detail with a newer draft flag, until the user changes that flag here. */
-export function useDetailWithNewerDraft(
+/**
+ * What a pull request screen shows, the `seed` it opened with and then its `detail`, with the
+ * draft flag of a newer saved link or host answer, until the user changes that flag here.
+ */
+export function useNewerPullRequestDraft<
+  Seed extends PullRequestListEntry | PullRequestSummary | null | undefined,
+>(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
+  seed: Seed,
   detail: PullRequestDetail | null,
-): PullRequestDetail | null {
-  const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const [changedUrl, setChangedUrl] = useState<string | null>(null);
-  // From the click on, the detail carries the user's change, which a link saved before it must
-  // not undo.
-  if (
-    detail !== null &&
-    changedUrl !== detail.url &&
-    edits.some((edit) => edit.isDraft !== undefined)
-  ) {
-    setChangedUrl(detail.url);
-  }
-  // Looked up per detail answer: subscribing would walk every thread on every shell update.
-  return useMemo(
-    () =>
-      detail === null || changedUrl === detail.url
-        ? detail
-        : withNewerPullRequestDraft(
-            detail,
-            newestKnownPullRequestStatus(environmentId, detail.url),
-          ),
-    [changedUrl, detail, environmentId],
+) {
+  const url = (detail ?? seed)?.url;
+  // Looked up once per pull request, as this walks every thread. A later detail is newer anyway.
+  const known = useMemo(
+    () => (url === undefined ? undefined : newestKnownPullRequestStatus(environmentId, url)),
+    [environmentId, url],
   );
+  const edits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
+  const [changedUrl, setChangedUrl] = useState<string>();
+  // From the click on, what is shown carries the user's change, which `known` must not undo.
+  if (url !== undefined && changedUrl !== url && edits.some((edit) => edit.isDraft !== undefined)) {
+    setChangedUrl(url);
+  }
+  const newest = changedUrl === url ? undefined : known;
+  return {
+    seed: useMemo(() => seed && withNewerPullRequestDraft(seed, newest), [seed, newest]),
+    detail: useMemo(() => detail && withNewerPullRequestDraft(detail, newest), [detail, newest]),
+  };
 }

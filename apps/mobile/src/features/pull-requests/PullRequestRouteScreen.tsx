@@ -108,7 +108,7 @@ import { usePullRequestConnected } from "./usePullRequestConnected";
 import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
-import { useDetailWithNewerDraft } from "../../state/pull-request-observations";
+import { useNewerPullRequestDraft } from "../../state/pull-request-observations";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -612,8 +612,12 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
   const live = usePullRequestLiveChecks(params, result.data);
-  const pr = useDetailWithNewerDraft(target.environmentId, target.input, live);
-  const summary = params.initialSummary;
+  const { seed: summary, detail: pr } = useNewerPullRequestDraft(
+    target.environmentId,
+    target.input,
+    params.initialSummary,
+    live,
+  );
   const identity = pr ?? summary;
   const [pickedArtifact, setPickedArtifact] = useState<PullRequestArtifactSelection | null>(null);
   const artifacts = useMemo(

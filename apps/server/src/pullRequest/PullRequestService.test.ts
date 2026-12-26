@@ -2431,7 +2431,7 @@ it.effect("shares artifact reads only for the same page and revision", () =>
   }),
 );
 
-it.effect("preserves check observation time on cache hits and advances it on refresh", () =>
+it.effect("stamps answers with their read time, kept on cache hits and advanced on refresh", () =>
   Effect.gen(function* () {
     let reads = 0;
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
@@ -2439,6 +2439,7 @@ it.effect("preserves check observation time on cache hits and advances it on ref
       projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.succeed(hostedChangeRequest("Improve widget")),
           getChangeRequestChecks: () =>
             Effect.sync(() => {
               reads += 1;
@@ -2456,6 +2457,11 @@ it.effect("preserves check observation time on cache hits and advances it on ref
     yield* TestClock.adjust("15 seconds");
     expect(yield* service.checks(reference)).toMatchObject({ observedAt: 17_000 });
     expect(reads).toBe(2);
+    // Clients order a hover card's preview against saved links by these.
+    expect(yield* service.preview(reference)).toMatchObject({
+      observedAt: 17_000,
+      updatedAt: hostedChangeRequest("Improve widget").updatedAt,
+    });
   }),
 );
 

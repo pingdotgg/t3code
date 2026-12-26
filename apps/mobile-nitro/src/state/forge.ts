@@ -10,7 +10,6 @@ import {
   editHeldPullRequestListEntries,
   patchPullRequestListEntries,
   pullRequestPendingEditsAtom,
-  withNewerPullRequestDraft,
   withObservedPullRequestMergeability,
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -46,10 +45,7 @@ import {
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
-import {
-  newestKnownPullRequestStatus,
-  observePullRequestSummary,
-} from "./pullRequestObservations.ts";
+import { observePullRequestSummary } from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
   readonly environmentId: EnvironmentId;
@@ -199,18 +195,6 @@ export function findCachedPullRequestSummary(
     readonly number: number;
     readonly host?: string;
   },
-): PullRequestListEntry | PullRequestSummary | null {
-  const held = findHeldPullRequestSummary(registry, target);
-  // A listing, or a settled thread's link, can be older than what another thread saved.
-  return (
-    held &&
-    withNewerPullRequestDraft(held, newestKnownPullRequestStatus(target.environmentId, held.url))
-  );
-}
-
-function findHeldPullRequestSummary(
-  registry: AtomRegistry.AtomRegistry,
-  target: Parameters<typeof findCachedPullRequestSummary>[1],
 ): PullRequestListEntry | PullRequestSummary | null {
   const targetHost = target.host?.trim().toLowerCase() || undefined;
   const repoKey = (host: string, repo: string) =>

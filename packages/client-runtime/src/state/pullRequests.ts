@@ -558,20 +558,28 @@ export function newestThreadPullRequestStatus(
   return newest;
 }
 
-/** A detail restored from storage can predate the thread's saved link while its re-read runs. */
+type PullRequestDraftStatus = Pick<
+  PullRequestSummary,
+  "state" | "isDraft" | "updatedAt" | "observedAt"
+>;
+
+/** A reading held by a list, a hover card or storage can predate what is known by now. */
 export function withNewerPullRequestDraft<
-  T extends PullRequestStatusOrder & { readonly isDraft?: boolean | undefined },
->(
-  detail: T,
-  newest: (PullRequestStatusOrder & { readonly isDraft?: boolean | undefined }) | null | undefined,
-): T {
-  return newest?.isDraft !== undefined &&
-    newest.isDraft !== detail.isDraft &&
-    detail.state === "open" &&
-    newest.state === "open" &&
-    comparePullRequestSummaries(detail, newest) > 0
-    ? { ...detail, isDraft: newest.isDraft }
-    : detail;
+  T extends Omit<PullRequestDraftStatus, "updatedAt"> & { readonly updatedAt?: string | undefined },
+>(shown: T, newest: PullRequestDraftStatus | null | undefined): T {
+  if (
+    newest?.isDraft === undefined ||
+    newest.isDraft === shown.isDraft ||
+    shown.state !== "open" ||
+    newest.state !== "open"
+  )
+    return shown;
+  // A preview without a host date is ordered by read time, and one without either by nothing.
+  if (shown.updatedAt === undefined && shown.observedAt === undefined) return shown;
+  const { state, updatedAt = newest.updatedAt, observedAt } = shown;
+  return comparePullRequestSummaries({ state, updatedAt, observedAt }, newest) > 0
+    ? { ...shown, isDraft: newest.isDraft }
+    : shown;
 }
 
 /**

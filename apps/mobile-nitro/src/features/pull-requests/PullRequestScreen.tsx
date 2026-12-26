@@ -85,7 +85,7 @@ import {
   pullRequests,
 } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
-import { useDetailWithNewerDraft } from "../../state/pullRequestObservations.ts";
+import { useNewerPullRequestDraft } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -827,8 +827,7 @@ export function PullRequestScreen() {
     () => resolvePullRequestDetailChecks(baseDetail, checks, true),
     [baseDetail, checks],
   );
-  const pr = useDetailWithNewerDraft(target.environmentId, target.input, live);
-  const summary = useMemo(
+  const seed = useMemo(
     () =>
       params.initialSummary ??
       findCachedPullRequestSummary(appAtomRegistry, {
@@ -846,6 +845,12 @@ export function PullRequestScreen() {
       params.projectId,
       params.repository,
     ],
+  );
+  const { seed: summary, detail: pr } = useNewerPullRequestDraft(
+    target.environmentId,
+    target.input,
+    seed,
+    live,
   );
   const identity: PullRequestHeaderIdentity | null = pr ?? summary;
   const project = useAtomValue(projectAtomOrNone(params.environmentId, params.projectId));
