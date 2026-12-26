@@ -42,7 +42,6 @@ import {
 } from "@t3tools/shared/keybindings";
 import {
   neutralWhenCondition,
-  whenConditionsForOperator,
   type BooleanOperator,
 } from "@t3tools/client-runtime/keybinding-when";
 import {
@@ -495,10 +494,7 @@ function WhenExpressionNodeEditor({
 
   const setOperator = (nextOperator: BooleanOperator) => {
     if (nextOperator === operator) return;
-    const nextNode = buildWhenExpressionGroup(
-      whenConditionsForOperator(children, operator, nextOperator),
-      nextOperator,
-    );
+    const nextNode = buildWhenExpressionGroup(children, nextOperator);
     if (nextNode) onChange(nextNode);
   };
 

@@ -46,17 +46,3 @@ export function canWhenClauseMatch(
 export function neutralWhenCondition(operator: BooleanOperator): KeybindingWhenNode {
   return { type: "identifier", name: operator === "and" ? "true" : "false" };
 }
-
-/** Keeps neutral conditions neutral when their group changes from `from` to `to`. */
-export function whenConditionsForOperator(
-  conditions: ReadonlyArray<KeybindingWhenNode>,
-  from: BooleanOperator,
-  to: BooleanOperator,
-): ReadonlyArray<KeybindingWhenNode> {
-  const neutralName = from === "and" ? "true" : "false";
-  const isNeutral = (node: KeybindingWhenNode) =>
-    node.type === "identifier" && node.name === neutralName;
-  // With no other condition, swapping would flip the whole group, such as "always" to "never".
-  if (conditions.every(isNeutral)) return conditions;
-  return conditions.map((node) => (isNeutral(node) ? neutralWhenCondition(to) : node));
-}
