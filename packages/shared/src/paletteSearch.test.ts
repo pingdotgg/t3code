@@ -254,6 +254,23 @@ describe("scoreThreadSearch", () => {
     expect(scoreThreadSearch("trim lakebed", subject, NOW)).toBeNull();
   });
 
+  it("matches linked pull requests' branches, untitled ones only from the start", () => {
+    const subject = thread("Backlog triage", {
+      branch: "t3/backlog-triage",
+      pullRequests: [
+        { number: 12, title: "Count lost revenue", branch: "feat/cancellation-turnover" },
+        { number: 7, branch: "fix/planning-overlap" },
+      ],
+    });
+    const search = (query: string) => scoreThreadSearch(foldSearchQuery(query), subject, NOW);
+    const branchFor = (query: string) => search(query)?.explain?.()?.text;
+    expect(branchFor("feat/cancellation-turnover")).toBe("feat/cancellation-turnover");
+    expect(branchFor("turnover")).toBe("feat/cancellation-turnover");
+    expect(branchFor("fix/planning-overlap")).toBe("fix/planning-overlap");
+    expect(search("overlap")).toBeNull();
+    expect(search("fix/planning-overlap-2")).toBeNull();
+  });
+
   it("forgives one typo only when nothing matches exactly", () => {
     const threads = [thread("Hosting alternatives to Railway"), thread("Trim MCP model lists")];
     expect(rankTitles("railwya", threads)).toEqual(["Hosting alternatives to Railway"]);

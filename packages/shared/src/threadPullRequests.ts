@@ -23,13 +23,15 @@ export function threadPullRequestUpdatedAtMs(link: ThreadPullRequestLink): numbe
 export interface ThreadSearchPullRequest {
   readonly number: number;
   readonly title: string | null;
+  /** Often differs from the thread's own branch: one thread can open several pull requests. */
+  readonly branch?: string;
   /** `owner/repo#123` and the pull request URL, matched only by a whole query. */
   readonly references: ReadonlyArray<string>;
 }
 
 const SEARCHED_PULL_REQUEST_TITLES = 3;
 
-/** Pull requests thread search matches by number, title, and reference. */
+/** Pull requests thread search matches by number, title, branch, and reference. */
 export function threadSearchPullRequests(thread: {
   readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
@@ -45,8 +47,9 @@ export function threadSearchPullRequests(thread: {
   });
   const branch = thread.branchPullRequest ? [entry(thread.branchPullRequest, null)] : [];
   if (thread.pullRequests !== undefined && thread.pullRequests.length > 0) {
-    // Every pull request matches by number and link, but only the newest few
-    // by title: a triage thread linked to dozens would match almost any word.
+    // Every pull request matches by number, link, and whole branch name, but only
+    // the newest few by words of their title or branch: a triage thread linked to
+    // dozens would match almost any word.
     const newestFirst = visibleThreadPullRequests(thread.pullRequests)
       .map((link, index) => ({ link, index, updatedAt: threadPullRequestUpdatedAtMs(link) }))
       .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
@@ -67,7 +70,10 @@ export function threadSearchPullRequests(thread: {
     return (branchLink ? [] : branch).concat(
       newestFirst.map(({ link }, index) => {
         const title = index < SEARCHED_PULL_REQUEST_TITLES ? link.snapshot?.title : null;
-        const result = entry(link, title ?? null);
+        const result = {
+          ...entry(link, title ?? null),
+          ...(link.snapshot ? { branch: link.snapshot.headBranch } : {}),
+        };
         return branchPullRequest && link === branchLink && link.url !== branchPullRequest.url
           ? { ...result, references: [...result.references, branchPullRequest.url] }
           : result;

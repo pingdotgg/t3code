@@ -265,6 +265,7 @@ describe("threadSearchPullRequests", () => {
       {
         number: 42,
         title: "Fix login crash",
+        branch: "feature",
         references: ["pingdotgg/t3code#42", "https://github.com/pingdotgg/t3code/pull/42"],
       },
     ]);

@@ -2013,6 +2013,8 @@ export interface ThreadSearchSubject {
   readonly pullRequests?: ReadonlyArray<{
     readonly number: number;
     readonly title?: string | null;
+    /** Matched by the whole query, and by its words when the title is set. */
+    readonly branch?: string;
     /** Values such as URLs, matched only by the whole query. */
     readonly references?: ReadonlyArray<string>;
   }>;
@@ -2099,14 +2101,24 @@ function matchReference(
   referenceQuery: string,
   anywhere: boolean,
   thread: ThreadSearchSubject,
-): Omit<SearchFieldsMatch, "contextOnly"> | null {
+): (Omit<SearchFieldsMatch, "contextOnly"> & { readonly branch?: string }) | null {
   if (thread.id && matchesReferenceValue(thread.id, referenceQuery, anywhere)) {
     return { quality: 0.6, wholeWords: false, strong: true, primaryRanges: EMPTY_RANGES };
   }
   const pullRequests = thread.pullRequests;
   if (pullRequests) {
     for (let prIndex = 0; prIndex < pullRequests.length; prIndex++) {
-      const references = pullRequests[prIndex]!.references;
+      const { branch, references } = pullRequests[prIndex]!;
+      // Prefix only: "fix/login-2" is a different branch from "fix/login".
+      if (branch && matchesReferenceValue(branch, referenceQuery, false)) {
+        return {
+          quality: 0.6,
+          wholeWords: false,
+          strong: true,
+          primaryRanges: EMPTY_RANGES,
+          branch,
+        };
+      }
       if (!references) continue;
       for (let refIndex = 0; refIndex < references.length; refIndex++) {
         if (matchesReferenceValue(references[refIndex]!, referenceQuery, anywhere)) {
@@ -2362,6 +2374,11 @@ function matchHint(
       text: `#${pullRequest.number}${pullRequest.title ? ` ${pullRequest.title}` : ""}`,
     })),
     { field: "branch", label: "Branch", text: searchableBranch(thread.branch) },
+    ...(thread.pullRequests ?? []).map((pullRequest) => ({
+      field: "branch" as const,
+      label: "Branch",
+      text: pullRequest.title ? searchableBranch(pullRequest.branch) : null,
+    })),
     { field: "project", label: "Project", text: thread.projectTitle },
     { field: "environment", label: "Environment", text: thread.environmentLabel },
   ];
@@ -2411,7 +2428,10 @@ function threadSearchFields(thread: ThreadSearchSubject): PreparedThreadFields {
   const fields: WeightedSearchField[] = [{ value: thread.title, weight: 1, midWord: true }];
   for (const pullRequest of thread.pullRequests ?? []) {
     fields.push({ value: `#${pullRequest.number}`, weight: 1 });
-    if (pullRequest.title) fields.push({ value: pullRequest.title, weight: 0.5 });
+    if (!pullRequest.title) continue;
+    fields.push({ value: pullRequest.title, weight: 0.5 });
+    const headBranch = searchableBranch(pullRequest.branch);
+    if (headBranch) fields.push({ value: headBranch, weight: 0.5 });
   }
   const branch = searchableBranch(thread.branch);
   if (branch) fields.push({ value: branch, weight: 0.6 });
@@ -2637,9 +2657,11 @@ export function scoreThreadSearch(
   if (!titleShowsMatch) {
     result.explain = () =>
       linkedHint ??
-      (referenceMatch
-        ? { field: "reference", label: "ID or link", text: normalizedQuery, ranges: EMPTY_RANGES }
-        : (checkedHint ?? matchHint(pq.fieldQuery, thread, typos)));
+      (referenceMatch?.branch
+        ? { field: "branch", label: "Branch", text: referenceMatch.branch, ranges: EMPTY_RANGES }
+        : referenceMatch
+          ? { field: "reference", label: "ID or link", text: normalizedQuery, ranges: EMPTY_RANGES }
+          : (checkedHint ?? matchHint(pq.fieldQuery, thread, typos)));
   }
   if (pick !== undefined) {
     result.pickedAt = pick.at;
