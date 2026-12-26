@@ -88,6 +88,8 @@ const reachabilityLayer = (
     readonly resolveExecutable?: SpawnExecutableResolver;
     readonly httpClient?: Layer.Layer<HttpClient.HttpClient>;
     readonly edgeReachable?: boolean;
+    readonly runtimeConfig?: string;
+    readonly requestRecovery?: ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["requestRecovery"];
   } = {},
 ) =>
   ConnectReachability.layer.pipe(
@@ -100,7 +102,7 @@ const reachabilityLayer = (
             inspectConnector: Effect.succeed(options.connector ?? connected),
             readinessChanged: Stream.never,
             recoveryRequests: Stream.never,
-            requestRecovery: () => Effect.void,
+            requestRecovery: options.requestRecovery ?? (() => Effect.void),
             restartConnector,
             tunnelConnected: Stream.never,
             tunnelWanted: Stream.empty,
@@ -111,7 +113,7 @@ const reachabilityLayer = (
           Layer.tap((context) =>
             Context.get(context, ServerSecretStore.ServerSecretStore).set(
               CLOUD_ENDPOINT_RUNTIME_CONFIG,
-              new Uint8Array(),
+              new TextEncoder().encode(options.runtimeConfig ?? ""),
             ),
           ),
           Layer.provide(
@@ -310,6 +312,65 @@ describe("ConnectReachability DNS failures", () => {
           reason: expect.stringContaining(reason),
         });
       }
+    }),
+  );
+
+  it.effect("asks for recovery only while public DNS keeps missing the name", () =>
+    Effect.gen(function* () {
+      const recoveries = yield* Queue.unbounded<unknown>();
+      const config = {
+        providerKind: "cloudflare_tunnel",
+        connectorToken: "token",
+        tunnelId: "tunnel",
+      } as const;
+      const [found, serverFailure, notFound] = [0, 2, 3];
+      let dnsStatus = found;
+      const layer = reachabilityLayer(
+        (request) =>
+          isPublicDnsQuery(request.url)
+            ? Effect.sync(() => ({ status: 200, body: JSON.stringify({ Status: dnsStatus }) }))
+            : lookupFailed("ENOTFOUND"),
+        () => Effect.die("a missing DNS record must not restart the connector"),
+        {
+          runtimeConfig: JSON.stringify(config),
+          requestRecovery: (requested, reason) =>
+            Queue.offer(recoveries, { requested, reason }).pipe(Effect.asVoid),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const { check } = yield* ConnectReachability.ConnectReachability;
+        const checkAfterMinutes = (minutes: number) =>
+          TestClock.adjust(Duration.minutes(minutes)).pipe(Effect.andThen(check));
+
+        // A stale local answer or a public resolver failure is not a missing record.
+        yield* check;
+        yield* checkAfterMinutes(10);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(4);
+        dnsStatus = serverFailure;
+        yield* checkAfterMinutes(1);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(4);
+        expect(yield* Queue.size(recoveries)).toBe(0);
+
+        yield* checkAfterMinutes(1);
+        // The scheduled check may be the one that asks, so wait for its request.
+        const asked = { requested: config, reason: { dnsMissing: true } };
+        expect(yield* Queue.take(recoveries)).toEqual(asked);
+
+        // Public DNS can repeat the old answer for 30 minutes after a repair, and a resolver
+        // failure in between does not make the next request due sooner.
+        dnsStatus = serverFailure;
+        yield* checkAfterMinutes(1);
+        dnsStatus = notFound;
+        yield* check;
+        yield* checkAfterMinutes(28);
+        expect(yield* Queue.size(recoveries)).toBe(0);
+        yield* checkAfterMinutes(1);
+        expect(yield* Queue.take(recoveries)).toEqual(asked);
+      }).pipe(Effect.provide(layer));
     }),
   );
 

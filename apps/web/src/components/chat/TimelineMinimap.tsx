@@ -293,7 +293,12 @@ export function TimelineMinimap({
   return (
     <>
       {createPortal(
-        <div className="pointer-events-none visible sticky bottom-0 z-40 h-0">{hitArea}</div>,
+        <div
+          data-timeline-minimap-portal
+          className="pointer-events-none visible sticky bottom-0 z-40 h-0"
+        >
+          {hitArea}
+        </div>,
         scrollNode,
       )}
       {/* Everything visible is painted outside the scroller, or macOS scroll bounce drags it with the messages. */}

@@ -1319,6 +1319,10 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Providers"),
     to: "/settings/providers",
     searchTerms: [
+      msg("Show in Usage"),
+      msg("Native sessions"),
+      msg({ context: "settings field, the program a provider runs" })`Command`,
+      msg("Display name"),
       msg("ChatGPT account"),
       msg(
         "agents cli codex claude cursor grok fx kiro opencode github copilot antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",

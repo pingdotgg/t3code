@@ -8,7 +8,7 @@ import {
 import type { SidebarProjectGroupingMode, ClientSettings } from "@t3tools/contracts/settings";
 import { isUncPath } from "@t3tools/shared/path";
 
-import type { EnvironmentProject } from "./models.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
 import { scratchProjectDefaultLabel } from "./scratchProjectTitle.ts";
 import { mSource, msg } from "gt-i18n";
@@ -427,6 +427,19 @@ export function pickableProjectGroups<
 
 export function isPickableProjectMember(member: Pick<EnvironmentProject, "archivedAt">): boolean {
   return member.archivedAt == null;
+}
+
+/** Whether a thread can move to this project. Its own project counts only from a worktree. */
+export function isMoveThreadTarget(
+  project: Pick<EnvironmentProject, "id" | "environmentId" | "archivedAt">,
+  environmentId: EnvironmentId,
+  thread: Pick<EnvironmentThreadShell, "projectId" | "worktreePath"> | null | undefined,
+): boolean {
+  return (
+    project.environmentId === environmentId &&
+    isPickableProjectMember(project) &&
+    (project.id !== thread?.projectId || thread.worktreePath !== null)
+  );
 }
 
 function projectFreshnessTime(project: EnvironmentProject): number {
