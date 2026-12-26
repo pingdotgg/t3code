@@ -123,7 +123,10 @@ describe("connection presentation", () => {
       movable: false,
       status: { signal: "disconnected" },
     });
-    expect(handoffDestinations([target], [], "Laptop", false)[0]?.movable).toBe(true);
+    const needsProject = { ...target, projectSelectionRequired: true, reason: "Pick a checkout" };
+    for (const option of handoffDestinations([target, needsProject], [], null, false)) {
+      expect(option).toMatchObject({ movable: true, status: { signal: "attention" } });
+    }
     expect(
       handoffDestinations(
         [{ ...target, reason: "Link expired" }],

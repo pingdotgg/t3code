@@ -208,12 +208,17 @@ export function handoffDestinations(
     const needsConnection = waitForPrompt && !direct;
     const reason = needsConnection ? resolve(msg("Not connected")) : option.reason;
     const projectSelectionRequired = !needsConnection && option.projectSelectionRequired === true;
-    const movable = reason === null || projectSelectionRequired === true;
+    const movable = reason === null || projectSelectionRequired;
     const status: ConnectionSummary =
       reason !== null
-        ? { signal: direct ? "attention" : "disconnected", text: reason }
-        : !direct && host
-          ? { signal: "attention", text: resolve(msg`Reachable from ${{ machine: host }}`) }
+        ? { signal: direct || movable ? "attention" : "disconnected", text: reason }
+        : !direct
+          ? {
+              signal: "attention",
+              text: host
+                ? resolve(msg`Reachable from ${{ machine: host }}`)
+                : resolve(msg("Not connected")),
+            }
           : {
               signal: "connected",
               text: resolve(msg({ context: "connection status" })`Connected`),
