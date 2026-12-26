@@ -53,6 +53,11 @@ describe("chat math parsing", () => {
   it("keeps block syntax inside display blocks as TeX", () => {
     expect(formulas("\\[\nx\n- y\n# z\n\\]\nafter")).toEqual([["display", "x\n- y\n# z"]]);
     expect(formulas("\\[ x\n=\ny \\]")).toEqual([["display", "x =\ny"]]);
+    const fenced = "- First\n-\n- Second \\[x\\]";
+    expect(parse(`\\[Example] A list:\n\`\`\`md\n${fenced}\n\`\`\``).children[1]).toMatchObject({
+      type: "code",
+      value: fenced,
+    });
     expect(formulas("> $$\n> x\n> $$")).toEqual([["display", "x"]]);
     // Same-line content is not a fence; it stays one formula.
     expect(formulas("$$x^2\n+y^2$$")).toEqual([["display", "x^2\n+y^2"]]);

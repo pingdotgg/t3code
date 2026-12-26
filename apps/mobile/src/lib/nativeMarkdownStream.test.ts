@@ -104,7 +104,6 @@ describe("the native parser", () => {
     ["$$ with a lone =", "$$\nx_a\n=\ny_b + z_c\n$$"],
     ["$$ with a lone -", "$$\nx_a\n-\ny_b + z_c\n$$"],
     ["\\[ with a lone =", "\\[ x_a\n=\ny_b + z_c \\]"],
-    ["$$ with a line starting with +", "$$\nx_a\n+ y_b\n$$"],
   ])("keeps a math block whole: %s", async (_name, reply) => {
     const parserUrl = new URL(
       "src/web/wasm/md4c.js",

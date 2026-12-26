@@ -1,5 +1,6 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
+import { markdownWithWholeMathBlocks } from "@t3tools/shared/markdownMathBlocks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
@@ -1070,6 +1071,11 @@ export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
+);
+
+/** The document with the display math md4c would split at a lone `=` or `-` kept whole. */
+export const markdownWithMathBlocks = cached((markdown: string): string =>
+  markdownWithWholeMathBlocks(markdown),
 );
 
 const HTML_IMAGE = /<img\b/i;
