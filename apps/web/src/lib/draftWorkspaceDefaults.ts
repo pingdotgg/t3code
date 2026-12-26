@@ -63,6 +63,9 @@ export function trackPendingDraftCheckout(
     if (!isInProject(state.getDraftSession(draftId), projectRef)) release("moved");
   });
   pendingCheckouts.set(draftId, settled);
+  if (!isInProject(useComposerDraftStore.getState().getDraftSession(draftId), projectRef)) {
+    release("moved");
+  }
   checkoutReady.then(release, () => release(false));
   return isCurrent;
 }

@@ -306,13 +306,21 @@ it("moves the draft the user typed into during a checkout onto the checkout", as
   }>();
   // Like the real handler: a draft with user content is not reused, so a later call opens another.
   state.newThread.mockImplementation(
-    async (projectRef, options?: { branch?: string; worktreePath?: string }) => {
+    async (
+      projectRef,
+      options?: { branch?: string; worktreePath?: string; environmentSelection?: "manual" },
+    ) => {
       const store = useComposerDraftStore.getState();
-      const draftId = DraftId.make(options === undefined ? "draft-opened" : "draft-pointed");
+      const draftId = DraftId.make(
+        options?.branch || options?.worktreePath ? "draft-pointed" : "draft-opened",
+      );
       store.setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
         threadId: ThreadId.make(`thread-${draftId}`),
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,
+        ...(options?.environmentSelection
+          ? { environmentSelection: options.environmentSelection }
+          : {}),
       });
       return { draftId, threadId: ThreadId.make(`thread-${draftId}`) };
     },
