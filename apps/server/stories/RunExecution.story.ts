@@ -864,10 +864,12 @@ describe("Regressions: Run Execution", () => {
     "[#66172] a completed turn survives a transient storage error during finalization and runs queued follow-ups",
     () => {
       const t1 = Thread.ref("finalize-write-retry-queue");
+      const child = Thread.ref("finalize-write-retry-child");
       let snapshotCompletedAt = 0;
       return story(
         Story.runningTurn(t1, "first"),
         Story.when(Thread.queue(t1, "follow-up")),
+        Story.emit(Provider.nativeChild(t1, { child, status: "running" })),
         // With the provider_turn already stored as completed, ingestDelivered writes nothing and
         // the first storage write is finalizeRootRun's writeIfRunCurrent.
         Story.emit(Provider.turnCompletedSnapshot(t1)),
@@ -879,6 +881,9 @@ describe("Regressions: Run Execution", () => {
         Story.advance("10 seconds"),
         Story.failWrites(false),
         Story.advance("30 seconds"),
+        Story.projection(t1, (p) => {
+          assert.equal(p.subagents[0]?.status, "running");
+        }),
         Story.turnStarts(t1, "follow-up"),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["completed", "completed"]),
