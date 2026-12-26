@@ -479,7 +479,7 @@ patchedDependencies:
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
   mdast-util-to-hast@13.2.1: 57ea46c73aea3c876ab8d351fe0482ddd081dcb4a0610576e399dbe5eb59d2b1
   micromark-core-commonmark@2.0.3: 994374df12c668885e1550ae4fd1be3c59b67419c196855b63e4dab9d862a1f8
-  micromark-extension-gfm-autolink-literal@2.1.0: c1e84819e52a79fa7640d2f9b979cdbec1a24818cb07b7360d77359b0a5f5e6e
+  micromark-extension-gfm-autolink-literal@2.1.0: 10729a3abdbb5a507b19210009407fde5f360ee3894c74bf237d4c57f7230493
   micromark-extension-gfm-footnote@2.1.0: 100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2
   micromark-extension-gfm-table@2.1.1: 696bb2bb5049cf01ab0f243b9d54f1059f8754b477bed2d76f1bf6af9d1eba73
   micromark-extension-llm-math@3.1.0: 3652a497931824c56cb3f80628e9ffccc1781ff89ca9e07c08d3395a776e7ff2
@@ -26731,7 +26731,7 @@ snapshots:
       micromark-util-symbol: 2.0.1
       micromark-util-types: 2.0.2
 
-  micromark-extension-gfm-autolink-literal@2.1.0(patch_hash=c1e84819e52a79fa7640d2f9b979cdbec1a24818cb07b7360d77359b0a5f5e6e):
+  micromark-extension-gfm-autolink-literal@2.1.0(patch_hash=10729a3abdbb5a507b19210009407fde5f360ee3894c74bf237d4c57f7230493):
     dependencies:
       micromark-util-character: 2.1.1
       micromark-util-sanitize-uri: 2.0.1
@@ -26780,7 +26780,7 @@ snapshots:
 
   micromark-extension-gfm@3.0.0:
     dependencies:
-      micromark-extension-gfm-autolink-literal: 2.1.0(patch_hash=c1e84819e52a79fa7640d2f9b979cdbec1a24818cb07b7360d77359b0a5f5e6e)
+      micromark-extension-gfm-autolink-literal: 2.1.0(patch_hash=10729a3abdbb5a507b19210009407fde5f360ee3894c74bf237d4c57f7230493)
       micromark-extension-gfm-footnote: 2.1.0(patch_hash=100f6dd7c59d9a24d7ff3547d34c608984e588f86a94a8464e7b1699cdbe71e2)
       micromark-extension-gfm-strikethrough: 2.1.0
       micromark-extension-gfm-table: 2.1.1(patch_hash=696bb2bb5049cf01ab0f243b9d54f1059f8754b477bed2d76f1bf6af9d1eba73)
