@@ -136,9 +136,9 @@ import {
   removeThreadsFromGroup,
   runThreadGroupHeadingAction,
   ungroupThreadGroup,
+  type BulkThreadListHandlers,
   type ThreadGroupHeadingChoice,
 } from "./threadGroupActions";
-import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
   layoutThreadListRowMenuActions,
   resolveThreadListProviderStack,

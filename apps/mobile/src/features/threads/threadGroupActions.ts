@@ -21,7 +21,6 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
-import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
 
@@ -156,6 +155,28 @@ export function ungroupThreadGroup(group: ThreadGroup, m: M) {
       void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
     },
   });
+}
+
+export interface BulkThreadListHandlers {
+  readonly settleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly snoozeThreads: (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    snoozedUntil: string,
+  ) => Promise<number>;
+  readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly unpinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly regenerateThreadTitles: (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+  ) => Promise<number>;
+  readonly markThreadsUnread: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly archiveThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
+  readonly confirmDeleteThreads: (
+    threads: ReadonlyArray<EnvironmentThreadShell>,
+    onDeleted?: (deletedKeys: ReadonlySet<string>) => void,
+    onSettled?: (deletedKeys: ReadonlySet<string>) => void,
+  ) => void;
 }
 
 export type ThreadGroupHeadingChoice =

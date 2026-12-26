@@ -52,29 +52,8 @@ import {
   addThreadsToNewGroup,
   joinThreadGroup,
   removeThreadsFromGroup,
+  type BulkThreadListHandlers,
 } from "./threadGroupActions";
-
-export interface BulkThreadListHandlers {
-  readonly settleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly snoozeThreads: (
-    threads: ReadonlyArray<EnvironmentThreadShell>,
-    snoozedUntil: string,
-  ) => Promise<number>;
-  readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly unpinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly regenerateThreadTitles: (
-    threads: ReadonlyArray<EnvironmentThreadShell>,
-  ) => Promise<number>;
-  readonly markThreadsUnread: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly archiveThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
-  readonly confirmDeleteThreads: (
-    threads: ReadonlyArray<EnvironmentThreadShell>,
-    onDeleted?: (deletedKeys: ReadonlySet<string>) => void,
-    onSettled?: (deletedKeys: ReadonlySet<string>) => void,
-  ) => void;
-}
 
 export interface ThreadListSelectionEnvironments {
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
