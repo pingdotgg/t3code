@@ -46,13 +46,7 @@ import {
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
-import {
-  type ComponentType,
-  type ReactNode,
-  type AnimationEvent,
-  type MouseEvent,
-  type ReactElement,
-} from "react";
+import type { ComponentType, ReactNode, MouseEvent, ReactElement } from "react";
 import { cn } from "../lib/utils";
 import { textDirection } from "../textDirection";
 import {
@@ -111,7 +105,6 @@ export interface PrStatusIndicator {
 export interface TerminalStatusIndicator {
   label: string;
   colorClass: string;
-  pulse: boolean;
 }
 
 export type ThreadPr = VcsStatusResult["pr"];
@@ -1103,18 +1096,7 @@ export function terminalStatusFromRunningIds(
   return {
     label: resolve(msg("Terminal process running")),
     colorClass: "text-teal-600 dark:text-teal-300/90",
-    pulse: true,
   };
-}
-
-function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
-  if (event.animationName !== "status-pulse") return;
-
-  for (const animation of event.currentTarget.getAnimations()) {
-    if ("animationName" in animation && animation.animationName === "status-pulse") {
-      animation.startTime = 0;
-    }
-  }
 }
 
 export function ThreadTerminalStatusButton({
@@ -1166,10 +1148,7 @@ export function ThreadTerminalStatusButton({
       }
       label={label}
     >
-      <TerminalIcon
-        className="size-3.5 motion-safe:animate-status-pulse"
-        onAnimationStart={synchronizeTerminalPulse}
-      />
+      <TerminalIcon className="size-3.5" />
     </SharedTooltipTrigger>
   );
 }
@@ -1378,10 +1357,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           }
           label={terminalStatus.label}
         >
-          <TerminalIcon
-            className={`size-3 ${terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
-            onAnimationStart={synchronizeTerminalPulse}
-          />
+          <TerminalIcon className="size-3" />
         </SharedTooltipTrigger>
       ) : null}
       {isRemoteThread ? (

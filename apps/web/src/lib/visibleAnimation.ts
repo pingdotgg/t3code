@@ -1,3 +1,9 @@
+import {
+  addDocumentVisibilityListener,
+  isDocumentVisible,
+  removeDocumentVisibilityListener,
+} from "./documentVisibility";
+
 interface ObservedAnimation {
   element: HTMLElement | SVGElement;
   document: Document;
@@ -11,9 +17,7 @@ let reducedMotion: MediaQueryList | null = null;
 
 function updateAnimation(animation: ObservedAnimation) {
   const running =
-    animation.intersecting &&
-    animation.document.visibilityState === "visible" &&
-    !reducedMotion?.matches;
+    animation.intersecting && isDocumentVisible(animation.document) && !reducedMotion?.matches;
   animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
   animation.element.style.setProperty(
     "--visible-animation-will-change",
@@ -32,7 +36,7 @@ function releaseVisibility(ownerDocument: Document) {
     return;
   }
   visibilityCounts.delete(ownerDocument);
-  ownerDocument.removeEventListener("visibilitychange", updateAnimations);
+  removeDocumentVisibilityListener(ownerDocument, updateAnimations);
 }
 
 export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
@@ -60,7 +64,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   if (previous?.document !== ownerDocument) {
     if (previous) releaseVisibility(previous.document);
     const count = visibilityCounts.get(ownerDocument) ?? 0;
-    if (count === 0) ownerDocument.addEventListener("visibilitychange", updateAnimations);
+    if (count === 0) addDocumentVisibilityListener(ownerDocument, updateAnimations);
     visibilityCounts.set(ownerDocument, count + 1);
   }
   const animation = { element, document: ownerDocument, intersecting: false };
