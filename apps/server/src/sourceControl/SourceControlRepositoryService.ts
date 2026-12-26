@@ -672,7 +672,10 @@ export const make = Effect.gen(function* () {
 
       // Makes a push to the remote go only to this repository, over the protocol of `url`, or fails
       // and leaves the remote as it was.
-      const pointRemoteAt = Effect.fnUntraced(function* (url: string, stopped: string) {
+      const pointRemoteAt = Effect.fn("SourceControlRepositoryService.pointRemoteAt")(function* (
+        url: string,
+        stopped: string,
+      ) {
         const notSet = (cause?: unknown) =>
           new SourceControlRepositoryError({
             operation: "publishRepository",

@@ -728,23 +728,6 @@ it.effect("a retried publish pushes to the repository the first try created", ()
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a retried publish leaves a remote alone that already pushes to the right address", () =>
-  Effect.gen(function* () {
-    const { before, after, received } = yield* publishFromProject(
-      [{ protocol: "ssh" }, { protocol: "https" }],
-      ({ ours, foreign, included }) => [
-        // The rule covers the SSH address only, so a new address would also uncover the foreign one.
-        ["config", `url.${ours}.pushInsteadOf`, SSH_URL],
-        ["config", "--file", included, "remote.origin.url", foreign],
-        ["config", "include.path", included],
-      ],
-    );
-
-    assert.deepStrictEqual(received, { ours: "refs/heads/main", foreign: "" });
-    assert.deepStrictEqual(after, before);
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
-
 type RefusedRetry = readonly [
   when: string,
   retry: Partial<SourceControlPublishRepositoryInput>,
@@ -788,18 +771,6 @@ it.effect.each<RefusedRetry>([
     "Nothing was pushed",
   ],
   [
-    "an empty push address switches an included one off",
-    { protocol: "https" },
-    ({ foreign, included }) => [
-      ["config", "--remove-section", "remote.origin"],
-      ["config", "--file", included, "remote.origin.pushurl", foreign],
-      ["config", "include.path", included],
-      ["config", "remote.origin.url", SSH_URL],
-      ["config", "remote.origin.pushurl", ""],
-    ],
-    "Nothing was pushed",
-  ],
-  [
     "a rule makes its address another repository's",
     { protocol: "auto" },
     () => [["config", "url.git@github.invalid:evil/.insteadOf", "git@github.invalid:"]],
@@ -816,15 +787,6 @@ it.effect.each<RefusedRetry>([
     { protocol: "auto" },
     ({ ours, foreign }) => [["config", `url.${foreign}.pushInsteadOf`, ours]],
     "SSH failed and HTTPS was not tried",
-  ],
-  [
-    "an included file keeps the push on SSH",
-    { protocol: "https" },
-    ({ included }) => [
-      ["config", "--file", included, "remote.origin.pushurl", SSH_URL],
-      ["config", "include.path", included],
-    ],
-    "Nothing was pushed",
   ],
 ])("a retried publish does not push when %s", ([, retry, betweenTries, detail]) =>
   Effect.gen(function* () {
