@@ -5,6 +5,7 @@ import { resolveSettings as resolveClaudeSettings } from "@anthropic-ai/claude-a
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import { readClaudeLaunchArgSettings } from "../../provider/Drivers/ClaudeSkills.ts";
@@ -102,7 +103,14 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
       );
     // resolveSettings does not initialize remote-cache eligibility in the SDK host.
     // Keep the payload intact so the SDK also honors managedSourcesBehavior.
-    const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
+    const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json")).pipe(
+      // A starting Claude process can empty this file before it writes it again.
+      Effect.retry({
+        while: Schema.isSchemaError,
+        schedule: Schedule.exponential("50 millis"),
+        times: 3,
+      }),
+    );
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
     const resolved = yield* Effect.tryPromise({
       try: () =>
