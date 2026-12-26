@@ -199,6 +199,51 @@ describe("GitCafeSourceControlProvider", () => {
     },
   );
 
+  it.effect("finds a fork pull when the remote and API differ in case", () => {
+    const pull = {
+      number: 7,
+      title: "Change",
+      state: "open",
+      draft: false,
+      sourceBranch: "feature",
+      targetBranch: "main",
+      updatedAt: null,
+    };
+    const client = HttpClient.make((request) => {
+      const body = request.url.endsWith("/pulls/7")
+        ? {
+            ...pull,
+            sourceRepo: { owner: "alice", name: "project" },
+            closedAt: null,
+            mergedAt: null,
+          }
+        : { items: [pull], next: null };
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(encodeJson(body))));
+    });
+    return Effect.gen(function* () {
+      const provider = yield* GitCafeSourceControlProvider.make;
+      const pulls = yield* provider.listChangeRequests({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("gitcafe"),
+            name: "GitCafe",
+            baseUrl: "https://git.cafe",
+          },
+          remoteName: "origin",
+          remoteUrl: "https://git.cafe/team/project.git",
+        },
+        headSelector: "Alice:feature",
+        source: { owner: "Alice", repository: "Alice/Project", refName: "feature" },
+        state: "open",
+      });
+      assert.deepStrictEqual(
+        pulls.map((item) => item.number),
+        [7],
+      );
+    }).pipe(Effect.provide(layerFor(client)));
+  });
+
   it.effect.each([
     ["no context", undefined, "https://git.cafe/fork/project.git"],
     ["an ssh:// remote", "ssh://ssh@git.cafe/team/project.git", "ssh@git.cafe:fork/project.git"],
