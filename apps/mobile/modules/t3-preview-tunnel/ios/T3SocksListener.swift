@@ -150,7 +150,6 @@ private final class T3SocksConnection {
   private var toServer = T3HostSwap(T3Loopback.hostsByStandIn.map { (from: $0.key, to: $0.value) })
   private var toPage = T3HostSwap([])
   private var replyStart: [UInt8] = []
-  private var framesToServer: T3FrameSwap?
 
   init(
     connection: NWConnection,
@@ -215,10 +214,9 @@ private final class T3SocksConnection {
         T3TunnelDiagnostics.shared.note { $0.refused = "\(code)" }
         finish(socksReply(code))
       case .connect(let name, let port, let consumed):
-        // Pages often print `127.0.0.1`, so outside its own replies only URLs swap it.
         toPage = T3HostSwap(
           T3Loopback.hostsByStandIn.map { (from: $0.value, to: $0.key) },
-          addressOnlyInURLs: T3Loopback.hostsByStandIn[name] != "127.0.0.1")
+          fromAddress: T3Loopback.hostsByStandIn[name] == "127.0.0.1")
         received.removeFirst(consumed)
         T3TunnelDiagnostics.shared.note { $0.asked += 1 }
         requestAccess { [weak self] url in
@@ -273,18 +271,10 @@ private final class T3SocksConnection {
 
   /// The page's first bytes decide: a TLS handshake is left alone, anything else is plain HTTP.
   private func swapToServer(_ data: Data) -> Data {
-    if let swapped = framesToServer?.apply(data, toServer) { return swapped }
-    var data = data
     if !toServer.isDecided {
       let plain = data.first != 0x16
       toServer.decide(plain)
       toPage.decide(plain)
-      // A WebSocket opens its own connection with a GET. Renaming its offer to compress messages
-      // keeps the names in them readable.
-      let offer = data.range(of: Data("\r\nSec-WebSocket-Extensions:".utf8))
-      if let offer, data.starts(with: "GET ".utf8) {
-        data.replaceSubrange(offer, with: "\r\nOff-WebSocket-Extensions:".utf8)
-      }
     }
     return toServer.isEnabled ? toServer.apply(data) : data
   }
@@ -296,10 +286,7 @@ private final class T3SocksConnection {
     let upgrade = Array("HTTP/1.1 101".utf8)
     if replyStart.count < upgrade.count {
       replyStart += data.prefix(upgrade.count - replyStart.count)
-      if replyStart == upgrade {
-        toPage.keepNamesOnly()
-        framesToServer = T3FrameSwap()
-      }
+      if replyStart == upgrade { toPage.keepNamesOnly() }
     }
     return toPage.apply(data)
   }
@@ -369,7 +356,7 @@ private func isLetterOrDigit(_ byte: UInt8?) -> Bool {
 /// the Host header always arrives whole.
 struct T3HostSwap {
   private var swaps: [(from: [UInt8], to: [UInt8])]
-  private let addressOnlyInURLs: Bool
+  private let fromAddress: Bool
   // The swaps a byte comes first in, and second in, as one bit each. Checking both at once skips
   // nearly every byte with a single branch that the CPU predicts well.
   private var firsts = [UInt8](repeating: 0, count: 256)
@@ -377,8 +364,8 @@ struct T3HostSwap {
   private(set) var isDecided = false
   private(set) var isEnabled = false
 
-  init(_ swaps: [(from: String, to: String)], addressOnlyInURLs: Bool = false) {
-    self.addressOnlyInURLs = addressOnlyInURLs
+  init(_ swaps: [(from: String, to: String)], fromAddress: Bool = false) {
+    self.fromAddress = fromAddress
     self.swaps = swaps.map { (from: Array($0.from.utf8), to: Array($0.to.utf8)) }
     precondition(
       self.swaps.allSatisfy { $0.from.count == $0.to.count }, "a swap must keep message lengths")
@@ -415,7 +402,12 @@ struct T3HostSwap {
   private func swapName(in bytes: inout [UInt8], at start: Int) -> Int {
     for (from, to) in swaps where bytes[start] == from[0] {
       guard let end = matchEnd(of: from, to: to, in: bytes, at: start) else { continue }
-      if isDigit(from.last), !isWholeAddress(in: bytes, from: start, to: end) { continue }
+      if isDigit(from.last) {
+        let isPattern = end - start > from.count
+        guard namesHost(before: bytes[..<start], after: bytes[end...], isPattern: isPattern),
+          isWholeAddress(in: bytes, from: start, to: end)
+        else { continue }
+      }
       var index = start
       for (old, new) in zip(from, to) {
         // Only the escapes matched above lie between.
@@ -438,7 +430,64 @@ struct T3HostSwap {
     if ends(before, with: "::") || ends(before, with: "ffff:") || ends(before, with: "FFFF:") {
       return false
     }
-    return !addressOnlyInURLs || dropSlash(before).flatMap(dropSlash) != nil
+    return true
+  }
+
+  /// Pages also hold 127.0.0.1 as data, as in `{"clientIp":"127.0.0.1"}`, which must stay as it is.
+  /// A page at 127.0.0.1 needs the stand-in in web URLs, cookie domains and checks of its own host.
+  /// Replies from localhost need it only to let such a page read them.
+  private func namesHost(
+    before: ArraySlice<UInt8>, after: ArraySlice<UInt8>, isPattern: Bool
+  ) -> Bool {
+    guard fromAddress else {
+      return before.last == UInt8(ascii: "/")
+        && lowercased(before.suffix(36)) == "access-control-allow-origin: http://"
+    }
+    if let start = dropSlash(before).flatMap(dropSlash) {
+      guard start.last == UInt8(ascii: ":") else { return true }
+      let scheme = start.dropLast().suffix(6).reversed().prefix { isLetterOrDigit($0) }
+      return ["", "http", "https", "ws", "wss"].contains(lowercased(scheme.reversed()))
+    }
+    if before.last == UInt8(ascii: "=") { return lowercased(before.suffix(7)) == "domain=" }
+    return isHostCheck(before: before, after: after, isPattern: isPattern)
+  }
+
+  /// Whether code compares a host with the address, as in `hostname === "127.0.0.1"`,
+  /// `["localhost", "127.0.0.1"]` or `/^127\.0\.0\.1$/`. One about another value names no host.
+  private func isHostCheck(
+    before: ArraySlice<UInt8>, after: ArraySlice<UInt8>, isPattern: Bool
+  ) -> Bool {
+    let pipe = UInt8(ascii: "|")
+    let isQuoted = before.last.map { "\"'`".utf8.contains($0) } ?? false
+    guard isPattern || isQuoted || before.last == pipe || after.first == pipe else { return false }
+    var left = before
+    while let byte = left.last, "\"'`\\ ".utf8.contains(byte) { left = left.dropLast() }
+    let right = after.prefix(8).drop { "\"'`\\ ".utf8.contains($0) }.prefix(2)
+    let isCompared =
+      ["==", "!=", "case"].contains { ends(left, with: $0) }
+      || right.elementsEqual("==".utf8) || right.elementsEqual("!=".utf8)
+    let isListed = left.last.map { "[,(|".utf8.contains($0) } ?? false || after.first == pipe
+    guard isPattern || isCompared || isListed else { return false }
+    let isNearby = { (text: String) in
+      mentions(text, in: before.suffix(64)) || mentions(text, in: after.prefix(64))
+    }
+    // An earlier `localhost` was already swapped.
+    if isNearby("localhost") || isNearby(T3Loopback.standInHost) { return true }
+    return (isPattern || isCompared) && isNearby("host")
+  }
+
+  /// In any letter case, and without building a string for each address in a long list of them.
+  private func mentions(_ text: String, in bytes: ArraySlice<UInt8>) -> Bool {
+    let length = text.utf8.count
+    guard let first = text.utf8.first, bytes.count >= length else { return false }
+    return bytes.indices.dropLast(length - 1).contains { start in
+      bytes[start] | 0x20 == first
+        && zip(bytes[start..<(start + length)], text.utf8).allSatisfy { $0 | 0x20 == $1 }
+    }
+  }
+
+  private func lowercased(_ bytes: some Collection<UInt8>) -> String {
+    String(decoding: bytes, as: UTF8.self).lowercased()
   }
 
   /// JSON can write a slash as `\/` or `\u002F`, with more backslashes when it holds other JSON.
@@ -447,7 +496,8 @@ struct T3HostSwap {
       return nil
     }
     var rest = bytes.dropLast(slash.utf8.count)
-    while rest.last == UInt8(ascii: "\\") { rest.removeLast() }
+    // `removeLast` would copy the whole reply.
+    while rest.last == UInt8(ascii: "\\") { rest = rest.dropLast() }
     return rest
   }
 
@@ -472,54 +522,6 @@ struct T3HostSwap {
   private func escapeLength(in bytes: [UInt8], at place: Int) -> Int? {
     if place < bytes.count, bytes[place] == UInt8(ascii: "\\") { return 1 }
     return bytes[place...].starts(with: "%5C".utf8) ? 3 : nil
-  }
-}
-
-/// A page masks the WebSocket frames it sends, so each payload is unmasked to swap the names in it.
-struct T3FrameSwap {
-  private var header: [UInt8] = []
-  private var key: [UInt8] = []
-  private var position = 0
-  private var remaining = 0
-
-  mutating func apply(_ data: Data, _ swap: T3HostSwap) -> Data {
-    var data = data
-    var index = data.startIndex
-    while index < data.endIndex {
-      if remaining == 0 {
-        header.append(data[index])
-        index += 1
-        readHeader()
-        continue
-      }
-      let part = index..<min(index + remaining, data.endIndex)
-      data.replaceSubrange(part, with: masked(swap.apply(masked(data[part]))))
-      index = part.upperBound
-      position += part.count
-      remaining -= part.count
-    }
-    return data
-  }
-
-  /// Masking twice gives the payload back.
-  private func masked(_ payload: Data) -> Data {
-    var bytes = [UInt8](payload)
-    for index in bytes.indices { bytes[index] ^= key[(position + index) % 4] }
-    return Data(bytes)
-  }
-
-  private mutating func readHeader() {
-    guard header.count >= 2 else { return }
-    let shortLength = Int(header[1] & 0x7f)
-    let lengthBytes = shortLength == 126 ? 2 : shortLength == 127 ? 8 : 0
-    let isMasked = header[1] & 0x80 != 0
-    guard header.count == 2 + lengthBytes + (isMasked ? 4 : 0) else { return }
-    remaining =
-      lengthBytes == 0
-      ? shortLength : header[2..<(2 + lengthBytes)].reduce(0) { $0 << 8 | Int($1) }
-    key = isMasked ? Array(header.suffix(4)) : [0, 0, 0, 0]
-    position = 0
-    header = []
   }
 }
 

@@ -359,7 +359,7 @@ private struct WeakView {
 /// Each is as long as its host, so the proxy can swap them in plain HTTP. `127.0.0.1` has its own,
 /// as a server can refuse the other name, with the same dots so patterns for it swap too.
 enum T3Loopback {
-  private static let standInHost = "t3lo.test"
+  static let standInHost = "t3lo.test"
   static let hostsByStandIn = [standInHost: "localhost", "t3c.o.d.e": "127.0.0.1"]
 
   static func isLoopbackHost(_ host: String) -> Bool {
