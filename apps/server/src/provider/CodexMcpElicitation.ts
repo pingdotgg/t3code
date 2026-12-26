@@ -69,6 +69,11 @@ type McpElicitationPersistenceDecision = Extract<
   "acceptForSession" | "acceptAlways"
 >;
 
+const defaultPersistenceLabels = {
+  acceptForSession: "Always allow this session",
+  acceptAlways: "Always allow",
+};
+
 function mcpElicitationPersistenceDecision(
   value: string,
 ): McpElicitationPersistenceDecision | null {
@@ -137,52 +142,50 @@ export function describeMcpElicitation(
     metadata?.connector_name ??
     metadata?.connectorName ??
     payload.serverName;
-  const persistenceOptions = new Map<McpElicitationPersistenceDecision, string>();
+  const persistenceOptions = new Map<McpElicitationPersistenceDecision, Set<string>>();
   const persist = metadata?.persist;
   for (const value of typeof persist === "string" ? [persist] : (persist ?? [])) {
     const decision = mcpElicitationPersistenceDecision(value);
-    if (decision) persistenceOptions.set(decision, "");
+    if (decision) persistenceOptions.set(decision, new Set());
   }
   if (metadata?.allowPersistentApproval) {
-    persistenceOptions.set("acceptAlways", "");
+    persistenceOptions.set("acceptAlways", new Set());
   }
 
+  // One button can grant several fields together. Show each distinct label once.
+  const addGrant = (
+    decision: McpElicitationPersistenceDecision,
+    label: string | null | undefined,
+  ) => {
+    const labels = persistenceOptions.get(decision) ?? new Set<string>();
+    labels.add(label?.trim() || defaultPersistenceLabels[decision]);
+    persistenceOptions.set(decision, labels);
+  };
   const form = mcpElicitationFormFields(payload);
   for (const [key, field] of Object.entries(form?.properties ?? {})) {
     for (const option of mcpElicitationFieldOptions(field)) {
       const decision = mcpElicitationPersistenceDecision(option.value);
       if (decision && !isRefusingChoice(option.value)) {
-        persistenceOptions.set(decision, option.label ?? "");
+        addGrant(decision, option.label);
       }
     }
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
-      persistenceOptions.set("acceptAlways", field.title ?? "");
+      addGrant("acceptAlways", field.title);
     }
   }
 
+  const persistentOption = (decision: McpElicitationPersistenceDecision) => {
+    const labels = persistenceOptions.get(decision);
+    if (!labels || toMcpElicitationResponse(payload, decision).action !== "accept") return [];
+    return [{ decision, label: [...labels].join(" + ") || defaultPersistenceLabels[decision] }];
+  };
   return {
     appName,
     options: [
       { decision: "cancel", label: "Cancel" },
       { decision: "decline", label: "Decline" },
-      ...(persistenceOptions.has("acceptForSession") &&
-      toMcpElicitationResponse(payload, "acceptForSession").action === "accept"
-        ? [
-            {
-              decision: "acceptForSession" as const,
-              label: persistenceOptions.get("acceptForSession") || "Always allow this session",
-            },
-          ]
-        : []),
-      ...(persistenceOptions.has("acceptAlways") &&
-      toMcpElicitationResponse(payload, "acceptAlways").action === "accept"
-        ? [
-            {
-              decision: "acceptAlways" as const,
-              label: persistenceOptions.get("acceptAlways") || "Always allow",
-            },
-          ]
-        : []),
+      ...persistentOption("acceptForSession"),
+      ...persistentOption("acceptAlways"),
       { decision: "accept", label: "Approve" },
     ],
   };
