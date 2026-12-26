@@ -282,10 +282,12 @@ export const makeClaudeResetCreditsReader = Effect.gen(function* () {
       }
       const login = yield* readClaudeOauthAccount(input.accountConfigPath);
       const previous = yield* Ref.get(known);
-      const account = login?.organizationUuid
-        ? `${login.organizationUuid}:${login.accountUuid}`
-        : undefined;
-      // Tokens rotate within an account, so they only stand in while its file is unreadable.
+      // An organization can hold several accounts, so its ID alone does not identify the login.
+      const account =
+        login?.organizationUuid && typeof login.accountUuid === "string"
+          ? `${login.organizationUuid}:${login.accountUuid}`
+          : undefined;
+      // Tokens rotate within an account, so they only stand in while its file does not name one.
       const sameLogin =
         account && previous.account ? account === previous.account : token === previous.token;
       const base = sameLogin ? previous : nothingKnown;

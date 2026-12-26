@@ -30,7 +30,10 @@ const writeLogin = Effect.gen(function* () {
     '{"claudeAiOauth":{"accessToken":"oauth-token"}}',
   );
   const accountConfigPath = path.join(directory, ".claude.json");
-  yield* fs.writeFileString(accountConfigPath, '{"oauthAccount":{"organizationUuid":"org-1"}}');
+  yield* fs.writeFileString(
+    accountConfigPath,
+    '{"oauthAccount":{"organizationUuid":"org-1","accountUuid":"user-1"}}',
+  );
   return { configDir: directory, accountConfigPath };
 });
 
@@ -157,10 +160,25 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
       // Another account neither sees these credits nor waits for this account's limit.
       yield* fs.writeFileString(
         login.accountConfigPath,
-        '{"oauthAccount":{"organizationUuid":"org-2"}}',
+        '{"oauthAccount":{"organizationUuid":"org-1","accountUuid":"user-2"}}',
       );
       expect(yield* read).toBeUndefined();
       expect(requests).toBe(5);
+
+      // Without an account ID, a new token in the same organization may be another account.
+      yield* fs.writeFileString(
+        login.accountConfigPath,
+        '{"oauthAccount":{"organizationUuid":"org-1"}}',
+      );
+      yield* reader.forget;
+      answer = { status: 200, body: credits };
+      expect(yield* read).toBe("grant_a");
+      yield* fs.writeFileString(
+        `${login.configDir}/.credentials.json`,
+        '{"claudeAiOauth":{"accessToken":"other-token"}}',
+      );
+      answer = { status: 429, body: {} };
+      expect(yield* read).toBeUndefined();
 
       // A spent credit stays gone, even if Claude refuses the next read.
       answer = { status: 200, body: credits };
