@@ -158,6 +158,7 @@
     "previewTunnel": false,
     "worktreeLayoutCommands": false,
     "linkedEnvironments": false,
+    "remoteEnvironments": false,
     "mcpGateway": false,
     "providers": {
       "allowedDrivers": [
