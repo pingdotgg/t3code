@@ -11,9 +11,13 @@ import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts
 import { EditorId } from "@t3tools/contracts/editor";
 import {
   KeybindingCommand,
-  type KeybindingWhenNode,
+  KeybindingWhenNode,
   type ResolvedKeybindingRule,
 } from "@t3tools/contracts/keybindings";
+import {
+  omitUnsetWhenConditions,
+  unsetWhenCondition,
+} from "@t3tools/client-runtime/keybinding-when";
 import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -91,6 +95,11 @@ const KeybindingDraft = Schema.Struct({
   command: Schema.String,
   keyDraft: Schema.String,
   whenDraft: Schema.String,
+  /**
+   * The visual editor's tree while it holds a condition with no variable picked yet. The
+   * expression leaves such rows out, so they change nothing until a variable is picked.
+   */
+  whenTree: Schema.NullOr(KeybindingWhenNode),
   recording: Schema.Boolean,
   editingWhen: Schema.Boolean,
 });
@@ -133,6 +142,7 @@ const KeybindingsSettingsMessage = UiSchema.TaggedEnum({
   FocusedRecorder: {},
   BlurredRecorder: {},
   UpdatedWhenDraft: { value: Schema.String },
+  UpdatedWhenTree: { node: Schema.NullOr(KeybindingWhenNode) },
   PressedCancelEdit: {},
   PressedSave: {},
   OpenedRowMenu: { rowId: Schema.String },
@@ -289,6 +299,7 @@ function draftForRow(row: KeybindingRow, patch: Partial<KeybindingDraft>): Keybi
     command: row.command,
     keyDraft: row.key,
     whenDraft: row.when,
+    whenTree: null,
     recording: false,
     editingWhen: false,
     ...patch,
@@ -367,8 +378,15 @@ function KeyRecorder(h: H, m: M, label: string, draft: KeybindingDraft) {
 
 type WhenNode = KeybindingWhenNode;
 
+const hasUnsetCondition = (node: WhenNode): boolean =>
+  node.type === "identifier"
+    ? node.name === ""
+    : node.type === "not"
+      ? hasUnsetCondition(node.node)
+      : hasUnsetCondition(node.left) || hasUnsetCondition(node.right);
+
 const setWhen = (node: WhenNode | undefined) =>
-  KeybindingsSettingsMessage.UpdatedWhenDraft({ value: whenAstToExpression(node) });
+  KeybindingsSettingsMessage.UpdatedWhenTree({ node: node ?? null });
 
 function UnknownWhenWarning(h: H, m: M, identifiers: ReadonlyArray<string>) {
   if (identifiers.length === 0) return null;
@@ -465,20 +483,31 @@ function WhenNodeEditor(
           onPressedChange: (next) => onChange(whenCondition(identifier, next)),
         })
           .key("not")
-          .attr("aria-label", m(msg`Negate ${{ condition: identifier }}`))
+          .attr(
+            "aria-label",
+            identifier === ""
+              ? m(msg("Negate condition"))
+              : m(msg`Negate ${{ condition: identifier }}`),
+          )
           .children(m(msg({ context: "logical negation toggle" })`Not`)),
         h.div.class("flex min-w-0 flex-1 items-center gap-1").children(
           SettingsSelect(h, {
             key: `variable-${path}`,
             label: m(msg("Condition")),
-            value: identifier,
-            options: (variables.includes(identifier) ? variables : [identifier, ...variables]).map(
-              (name) => ({ value: name, label: name }),
-            ),
+            value: identifier === "" ? null : identifier,
+            placeholder: m(msg("Condition")),
+            options: (identifier === "" || variables.includes(identifier)
+              ? variables
+              : [identifier, ...variables]
+            ).map((name) => ({ value: name, label: name })),
             onChange: (name) => onChange(whenCondition(name, negated)),
             width: "min-w-0 flex-1",
           }),
-          UnknownWhenWarning(h, m, isKnownWhenVariable(identifier) ? [] : [identifier]),
+          UnknownWhenWarning(
+            h,
+            m,
+            identifier === "" || isKnownWhenVariable(identifier) ? [] : [identifier],
+          ),
         ),
         onRemove === undefined ? null : WhenRemoveButton(h, removeLabel, path, onRemove),
       );
@@ -543,7 +572,7 @@ function WhenNodeEditor(
         ...AddWhenButtons(
           h,
           m,
-          onChange(rebuild([...children, defaultWhenCondition()])),
+          onChange(rebuild([...children, unsetWhenCondition()])),
           onChange(rebuild([...children, defaultWhenGroup(operator === "and" ? "or" : "and")])),
         ),
         onRemove === undefined ? null : WhenRemoveButton(h, removeLabel, path, onRemove, "ml-auto"),
@@ -575,11 +604,11 @@ function WhenEditor(h: H, m: M, label: string, draft: KeybindingDraft) {
   const error = parsed === null ? whenExpressionError(draft.whenDraft) : null;
   const unknown = parsed === null ? [] : unknownWhenVariables(draft.whenDraft);
   const variables = whenVariableOptions();
-  const value = parsed ?? undefined;
+  const value = draft.whenTree ?? parsed ?? undefined;
   const addCondition = setWhen(
     value === undefined
-      ? defaultWhenCondition()
-      : { type: "and", left: value, right: defaultWhenCondition() },
+      ? unsetWhenCondition()
+      : { type: "and", left: value, right: unsetWhenCondition() },
   );
   const addGroup = setWhen(
     value === undefined
@@ -1148,7 +1177,8 @@ export const KeybindingsSettings = Html.component({
         const unchanged =
           row !== undefined && draft.keyDraft === row.key && draft.whenDraft === row.when;
         return $.evolve({
-          draft: unchanged && !draft.recording ? null : { ...draft, editingWhen: false },
+          draft:
+            unchanged && !draft.recording ? null : { ...draft, editingWhen: false, whenTree: null },
         });
       },
       PressedKeyInRecorder: ($, press) => {
@@ -1182,7 +1212,18 @@ export const KeybindingsSettings = Html.component({
       BlurredRecorder: ($) =>
         $.evolve({ draft: (draft) => (draft === null ? draft : { ...draft, recording: false }) }),
       UpdatedWhenDraft: ($, { value }) =>
-        $.evolve({ draft: (draft) => (draft === null ? draft : { ...draft, whenDraft: value }) }),
+        $.evolve({
+          draft: (draft) =>
+            draft === null ? draft : { ...draft, whenDraft: value, whenTree: null },
+        }),
+      UpdatedWhenTree: ($, { node }) =>
+        $.evolve({
+          draft: (draft) => {
+            if (draft === null) return draft;
+            const whenDraft = whenAstToExpression(omitUnsetWhenConditions(node ?? undefined));
+            return { ...draft, whenDraft, whenTree: node && hasUnsetCondition(node) ? node : null };
+          },
+        }),
       PressedCancelEdit: ($) => $.evolve({ draft: null, commandMenuOpen: false, commandQuery: "" }),
       PressedSave: ($) => {
         const draft = $.model.draft;
@@ -1238,6 +1279,7 @@ export const KeybindingsSettings = Html.component({
             command: "",
             keyDraft: "",
             whenDraft: "",
+            whenTree: null,
             recording: false,
             editingWhen: false,
           },
