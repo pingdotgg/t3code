@@ -3519,7 +3519,7 @@ describe("AcpAdapter", () => {
         acp.thread.currentProviderThread().nativeThreadRef?.nativeId,
         "persisted-session",
       );
-      assert.isUndefined(acp.thread.currentProviderThread().nativeMetadata?.itemIdentityVersion);
+      assert.isNull(acp.thread.currentProviderThread().nativeMetadata);
       assert.equal(startCalls, 1);
       assert.equal(resumeCalls, 1);
       const loaded = yield* acp.harness.session.readThreadSnapshot({
