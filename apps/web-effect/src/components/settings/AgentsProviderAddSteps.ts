@@ -19,6 +19,7 @@ import { type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
   Alert,
   AlertDescription,
+  AlertLayout,
   Button,
   Input,
   InputGroup,
@@ -285,9 +286,14 @@ export const AddConfigFields = (
   policy: ManagedPolicySummary | null,
   attempted: boolean,
   environment: AgentsEnvironment,
+  /** Only these fields, in the definition's order; every field when absent. */
+  keys?: ReadonlyArray<string>,
 ) => {
   const locks = definition ? managedLocks(policy, definition.driverKind) : null;
-  return runtimeFields(definition, draft, m).map((field) => {
+  const fields = runtimeFields(definition, draft, m).filter(
+    (field) => keys === undefined || keys.includes(field.key),
+  );
+  return fields.map((field) => {
     const locked = locks?.configKeys.has(field.key) === true;
     const value = draft[field.key];
     if (field.secret) {
@@ -456,7 +462,17 @@ export const AcpRegistryStep = (
         : Alert(h, { variant: "error" })
             .attr("role", "status")
             .attr("aria-live", "polite")
-            .children(AlertDescription(h).children(search.error)),
+            .children(
+              AlertLayout(h, {
+                content: [AlertDescription(h).children(search.error)],
+                action: Button(h, {
+                  size: "xs",
+                  variant: "outline",
+                  disabled: search.refreshing,
+                  onPress: Msg.PressedRetryAcpSearch(),
+                }).children(m(msg("Try again"))),
+              }),
+            ),
       initial
         ? h.div
             .class("flex min-h-28 items-center justify-center gap-2 text-sm text-muted-foreground")
@@ -605,7 +621,16 @@ export const AcpManualStep = (
 ) => {
   const local = model.addAcpMode === "local";
   return h.div.children(
-    AddConfigFields(h, m, definition, model.addConfig, policy, model.addAttempted, environment),
+    AddConfigFields(
+      h,
+      m,
+      definition,
+      model.addConfig,
+      policy,
+      model.addAttempted,
+      environment,
+      local ? ACP_COMMAND_FIELDS : ACP_ID_FIELDS,
+    ),
     requiredError === null
       ? null
       : h.p
@@ -613,9 +638,38 @@ export const AcpManualStep = (
           .class("px-3 pb-3 text-xs text-destructive sm:px-4")
           .children(requiredError),
     local ? LocalArguments(h, m, model.addCommandArgs) : null,
-    local ? LocalVariables(h, m, model.addVariables, environment) : null,
   );
 };
+
+// apps/web's ACP_COMMAND_FORM, ACP_ID_FORM and ACP_ID_ADVANCED_FORM: the field each way of adding
+// an agent needs in the form, and the rest under Advanced.
+const ACP_COMMAND_FIELDS = ["commandPath"];
+const ACP_ID_FIELDS = ["agentId"];
+const ACP_ID_ADVANCED_FIELDS = ["commandPath", "authMethodId"];
+
+/** What an agent set up by hand keeps under Advanced: a local command's variables, or a registry ID's command and sign-in method. */
+export const AcpAdvancedFields = (
+  h: H,
+  m: M,
+  model: ProvidersSettingsModel,
+  environment: AgentsEnvironment,
+  definition: ProviderClientDefinition | undefined,
+  policy: ManagedPolicySummary | null,
+) =>
+  model.addAcpMode === "local"
+    ? [LocalVariables(h, m, model.addVariables, environment)]
+    : model.addAcpMode === "manual"
+      ? AddConfigFields(
+          h,
+          m,
+          definition,
+          model.addConfig,
+          policy,
+          model.addAttempted,
+          environment,
+          ACP_ID_ADVANCED_FIELDS,
+        )
+      : [];
 
 /** apps/web's ProviderCommandArguments: one literal argument per row. */
 const LocalArguments = (h: H, m: M, args: ReadonlyArray<string>) =>

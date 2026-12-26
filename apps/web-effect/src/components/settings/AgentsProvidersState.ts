@@ -337,6 +337,7 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ChangedLocalVariableSource: { index: Schema.Number, provider: Schema.NullOr(SecretProviderId) },
   CompletedCreateProvider: { ...Instance, ...NullableError },
   ChangedAcpQuery: { value: Schema.String },
+  PressedRetryAcpSearch: {},
   PressedAddAcpAgent: { agent: AgentsAcpAgent },
   CompletedPrepareAcp: { agent: AgentsAcpAgent, ...NullableError },
   DismissedBanner: {},

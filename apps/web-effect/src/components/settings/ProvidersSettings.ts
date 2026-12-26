@@ -498,6 +498,16 @@ class RemoveProviderInstallation extends Command.Service<RemoveProviderInstallat
   );
 }
 
+/** apps/web's search.refresh: asks the registry again after a failed search. */
+class RetryAcpSearch extends Command.Service<RetryAcpSearch>()(
+  "settings/ProvidersSettings/RetryAcpSearch",
+  { args: { query: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) => SearchAcpRegistry.invalidate(args).pipe(Effect.as(Component.noop))),
+  );
+}
+
 class PrepareAcpAgent extends Command.Service<PrepareAcpAgent>()(
   "settings/ProvidersSettings/PrepareAcpAgent",
   {
@@ -2047,6 +2057,7 @@ export const ProvidersSettingsLayers = [
   RunProviderAuthStep.layer,
   RunProviderInstall.layer,
   RemoveProviderInstallation.layer,
+  RetryAcpSearch.layer,
   SaveAgentsSettings.layer,
   SaveServerSettings.layer,
   PrepareAcpAgent.layer,
@@ -2998,7 +3009,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addManualMenuOpen: false,
         addStep: 1,
         addConfig: LOCAL_ACP_DRAFT,
-        addLabel: messagesFor($.reads.i18n.locale)(msg("Local ACP")),
+        addLabel: "",
         addInstanceId: null,
         addAttempted: false,
         addCommandArgs: [],
@@ -3144,6 +3155,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       );
     },
     ChangedAcpQuery: ($, { value }) => $.evolve({ acpQuery: value, acpPrepareError: null }),
+    PressedRetryAcpSearch: ($) => $.run(RetryAcpSearch.make({ query: $.model.acpQuery })),
     PressedAddAcpAgent: ($, { agent }) =>
       $.model.acpPreparing !== null
         ? $.model

@@ -31,6 +31,7 @@ import { CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
 import {
   ACP_REGISTRY_DRIVER,
   ADD_STEPS,
+  AcpAdvancedFields,
   AcpManualStep,
   AcpRegistryStep,
   AddAccentColorPicker,
@@ -666,7 +667,7 @@ export const AddProviderDialog = (
                                     .on("keydown", identityKeys, { preventDefault: true }),
                                 }),
                                 isAcp
-                                  ? null
+                                  ? AcpAdvancedFields(h, m, model, environment, definition, policy)
                                   : AddConfigFields(
                                       h,
                                       m,
