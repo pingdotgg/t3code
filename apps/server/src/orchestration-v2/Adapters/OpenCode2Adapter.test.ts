@@ -4196,9 +4196,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect(
-    "starts each user MCP server on its own, so one that hangs holds up no other and only one turn",
-    () =>
+  it.effect.each(["404", "timeout"] as const)(
+    "starts user MCP servers independently and removes a late add after a DELETE %s",
+    (failure) =>
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
@@ -4213,6 +4213,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           fingerprint: servers.join(","),
         });
         const target = (s: string) => ({ server: uMcp(s), "location[directory]": WORK });
+        const missing = (s: string) => ({
+          status: 404,
+          body: { _tag: "McpServerNotFoundError", server: uMcp(s), message: "missing" },
+        });
         const add = (s: string) =>
           req("mcp.add", {
             ...target(s),
@@ -4255,8 +4259,18 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...listMcp(uMcp("gamma"), "connected"),
             ...promptSeq(),
             execOk(),
-            // The end of alpha's add must not bring alpha back.
-            ...servers.flatMap((s) => req("mcp.remove", target(s))),
+            // Only alpha's PUT was interrupted. Beta's add succeeded before its connect hung.
+            ...req("mcp.remove", target("alpha"), failure === "404" ? missing("alpha") : "<hang>"),
+            ...req("mcp.remove", target("beta"), missing("beta")),
+            ...req("mcp.remove", target("gamma")),
+            ...req(
+              "mcp.list",
+              { "location[directory]": WORK },
+              { status: 500, body: { message: "busy" } },
+            ),
+            ...req("mcp.list", { "location[directory]": WORK }, dirResp([])),
+            ...listMcp(uMcp("alpha"), "disabled"),
+            ...req("mcp.remove", target("alpha")),
           ],
           {
             external: true,
@@ -4276,6 +4290,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           providerThread: thread.currentProviderThread(),
         }).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.succeed(addAlpha, undefined);
+        yield* TestClock.adjust(failure === "404" ? "1500 millis" : "6500 millis");
         yield* Fiber.join(unloaded);
       }),
   );
