@@ -344,3 +344,35 @@ it.effect("Reconnect tries a machine that is offline again, and its year counts"
     ),
   ),
 );
+
+it.effect(
+  "a machine on the T3 Connect account is offered on the start page, and Connect adds its year",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Connect"));
+      yield* play.expect(button("Connect")).toBeAbsent();
+      yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+      yield* play.click(button("Start"));
+      yield* play.expect(heading(/^56 prompts since /)).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            connectAccountId: "account-1",
+            primary: { wrapped: { history: WRAPPED_HISTORY } },
+            saved: [
+              {
+                environmentId: EnvironmentId.make("build-box"),
+                label: "Build box",
+                via: "account",
+                wrapped: { history: { ...WRAPPED_HISTORY, threads: ["thread-build-box"] } },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

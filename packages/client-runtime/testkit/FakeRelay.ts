@@ -88,6 +88,8 @@ export interface LinkedRelayEnvironment {
   status: "online" | "offline";
   checkedAt: string;
   descriptor: ExecutionEnvironmentDescriptor | undefined;
+  /** `/status` answers only once this completes; the machine stays "checking" until then. */
+  statusHeld?: Effect.Effect<void> | undefined;
   /** Optional override returned on `/connect` (e.g. testing mismatched environmentId). */
   connectEnvironmentIdOverride?: EnvironmentId | undefined;
   /** Optional fault returned on `/connect`. */
@@ -291,6 +293,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
             { status: 403 },
           );
         }
+        if (env.statusHeld !== undefined) yield* env.statusHeld;
         const payload: RelayEnvironmentStatusResponse = {
           environmentId: env.environmentId,
           endpoint: env.endpoint,
