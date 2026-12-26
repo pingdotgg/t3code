@@ -7833,12 +7833,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     allowPartial: boolean,
     knownIndexPath?: string,
     gitConfigArgs: ReadonlyArray<string> = [],
-    /** What `pathArgs` name, when all of it is already listed as untracked. */
+    /** Known untracked paths: all that `pathArgs` name, or any of the worktree without `pathArgs`. */
     listed?: ReadonlyArray<string>,
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
-    const isolated = listed !== undefined || (onlyPath !== undefined && pathArgs.length === 1);
+    const isolated =
+      pathArgs.length > 0 &&
+      (listed !== undefined || (onlyPath !== undefined && pathArgs.length === 1));
     const untracked =
       listed ??
       (yield* listUntrackedReviewPaths(cwd, pathArgs, isolated, gitConfigArgs).pipe(
@@ -9516,7 +9518,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return { ...patch, files };
     });
-    const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
+    const readSources = Effect.fnUntraced(function* (listed: ReadonlyArray<string> | undefined) {
       const index =
         input.trackedOnly || indexed
           ? { env: undefined, omitted: false }
@@ -9524,7 +9526,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               cwd,
               pathArgs,
               group.length === 1 ? group[0]?.path : undefined,
-              untracked,
+              listed,
             );
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = index !== null && !index.omitted;
@@ -9554,7 +9556,49 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
       return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base), false] as const;
-    }).pipe(Effect.scoped);
+    }, Effect.scoped);
+    // One new file that Git cannot open fails its whole diff. Read once more without such files
+    // and list them without lines. The error stays if that gives no complete list or an empty one.
+    const readWithoutUnreadable = Effect.fnUntraced(function* (error: GitCommandError) {
+      if (input.file || input.trackedOnly || error.exitCode === undefined) return yield* error;
+      const listed = yield* listUntrackedReviewPaths(cwd, [], false);
+      if (listed.length > REVIEW_UNTRACKED_MAX_FILES) return yield* error;
+      const canOpen = Effect.fnUntraced(
+        function* (file: string) {
+          const target = path.resolve(cwd, file);
+          const { type } = yield* fileSystem.lstat(target);
+          if (type === "File") yield* fileSystem.open(target);
+          return true;
+        },
+        Effect.scoped,
+        Effect.catchTags({
+          PlatformError: ({ reason }) => Effect.succeed(reason._tag === "NotFound"),
+        }),
+      );
+      const readable = new Set(yield* Effect.filter(listed, canOpen, { concurrency: 16 }));
+      const unreadable = listed.filter((file) => !readable.has(file));
+      if (unreadable.length === 0) return yield* error;
+      const [dirty, base] = yield* readSources([...readable]);
+      if (dirty.files === undefined || base.files === undefined) return yield* error;
+      if (dirty.files.length + base.files.length === 0) return yield* error;
+      const addUnreadable = (result: ReviewTrackedDiff) => {
+        const shown = new Set(result.files.map((file) => file.path));
+        const rows = unreadable
+          .filter((file) => !shown.has(file))
+          .map((file) => ({
+            path: file,
+            previousPath: null,
+            changeType: "new" as const,
+            additions: 0,
+            deletions: 0,
+          }));
+        return { ...result, stdoutTruncated: true, files: [...result.files, ...rows] };
+      };
+      return [addUnreadable(dirty), addUnreadable(base), false] as const;
+    });
+    const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* readSources(
+      untracked,
+    ).pipe(Effect.catchTags({ GitCommandError: readWithoutUnreadable }));
     if (completionUnchanged && input.completionDelta === true) {
       return {
         cwd: input.cwd,

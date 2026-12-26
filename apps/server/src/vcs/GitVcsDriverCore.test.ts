@@ -7346,6 +7346,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // Root and Windows ignore the file mode, so neither can make a file unreadable this way.
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+      "keeps the complete file list beside an unreadable new file",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(cwd, "server.key", "secret\n");
+          NodeFS.chmodSync(NodePath.join(cwd, "server.key"), 0);
+          const read = driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+          });
+          // With nothing else to list, an answer would look like no changes on some clients.
+          assert.equal((yield* Effect.flip(read))._tag, "GitCommandError");
+
+          // Longer than the patch limit, so a list replaced by the bounded patch would lose files.
+          yield* writeTextFile(cwd, "README.md", "changed line\n".repeat(20_000));
+          yield* writeTextFile(cwd, "new.ts", "new\n");
+          const source = (yield* read).sources[0]!;
+          assert.isTrue(source.patchesDeferred);
+          assert.isTrue(source.truncated);
+          assert.deepEqual(
+            source.files?.map((file) => [file.path, file.additions]),
+            [
+              ["README.md", 20_000],
+              ["new.ts", 1],
+              ["server.key", 0],
+            ],
+          );
+        }),
+    );
+
     it.effect("commits renamed and non-ASCII paths with the original message", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
