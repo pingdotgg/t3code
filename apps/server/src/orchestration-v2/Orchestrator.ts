@@ -210,6 +210,7 @@ import {
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
   delegatedDeliveryStartRetry,
+  isPoolUnavailableFailure,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
@@ -301,6 +302,8 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+
+const POOL_UNAVAILABLE_HOLD_MS = 60_000;
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -2658,6 +2661,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return { thread, parentRun, runs, messages, subagents };
     });
 
+  // Threads whose latest run found its provider's account pool unavailable. In memory, so healthy
+  // deliveries read nothing extra; a restart costs one refused wake, which keeps its results.
+  const poolHolds = new Map<
+    ThreadId,
+    { readonly providerInstanceId: ProviderInstanceId; readonly until: number }
+  >();
+
+  const trackPoolHold = Effect.fn("Orchestrator.trackPoolHold")(function* (
+    threadId: ThreadId,
+    run: OrchestrationV2Run,
+  ) {
+    // A queued run cancelled before it started says nothing about the pool.
+    if (run.startedAt === null) return;
+    if (run.status !== "failed" || run.completedAt === null) {
+      poolHolds.delete(threadId);
+      return;
+    }
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const until = DateTime.toEpochMillis(run.completedAt) + POOL_UNAVAILABLE_HOLD_MS;
+    if (until <= now) return;
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["error"],
+      turnItemRunIds: [run.id],
+    });
+    if (!isPoolUnavailableFailure(latestRootProviderFailure(run, turnItems))) {
+      poolHolds.delete(threadId);
+      return;
+    }
+    for (const [heldThreadId, hold] of poolHolds) {
+      if (hold.until <= now) poolHolds.delete(heldThreadId);
+    }
+    poolHolds.set(threadId, { providerInstanceId: run.providerInstanceId, until });
+  });
+
   const offerDelegatedCompletionDelivery =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
@@ -2704,13 +2741,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (providerThread === undefined) {
         return;
       }
+      const hold = poolHolds.get(threadId);
+      const holdMs =
+        hold?.providerInstanceId === controls.thread.modelSelection.instanceId
+          ? hold.until - DateTime.toEpochMillis(yield* DateTime.now)
+          : 0;
       yield* continuationRequests.offer({
         threadId,
         providerThreadId: providerThread.id,
         driver: providerThread.driver,
         detail: null,
         delivery: "message_text",
-        ...(delayMs === undefined ? {} : { delayMs }),
+        delayMs: Math.max(delayMs ?? 0, holdMs),
         delegatedCompletion: {
           parentRunId,
           generation: delivery.generation,
@@ -19023,6 +19065,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const readDeliveryRetryRecords = Effect.fn("Orchestrator.readDeliveryRetryRecords")(function* (
+    threadId: ThreadId,
+    deliveryRun: OrchestrationV2Run,
+    parentRunId: RunId,
+  ) {
+    const records = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "messages", "providerTurns", "turnItems"],
+      {
+        messageRoles: ["user"],
+        turnItemTypes: ["error"],
+        turnItemRunIds: [deliveryRun.id],
+      },
+    );
+    if (!isPoolUnavailableFailure(latestRootProviderFailure(deliveryRun, records.turnItems)))
+      return records;
+    // Only the errors of this parent's earlier wakes tell how often the pool refused them.
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["error"],
+      turnItemRunIds: records.messages.flatMap((message) =>
+        message.delegatedCompletion?.parentRunId === parentRunId ? [message.runId] : [],
+      ),
+    });
+    return { ...records, turnItems };
+  });
+
   const finalizeDelegatedCompletionDelivery = Effect.fn(
     "Orchestrator.finalizeDelegatedCompletionDelivery",
   )(function* (threadId: ThreadId, runId: RunId) {
@@ -19074,14 +19142,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             deliveryRun,
             parentRun.id,
             delivery.taskIds,
-            yield* projectionStore.getThreadRecords(
-              threadId,
-              ["runs", "messages", "providerTurns", "turnItems"],
-              {
-                messageRoles: ["user"],
-                turnItemTypes: ["error"],
-              },
-            ),
+            yield* readDeliveryRetryRecords(threadId, deliveryRun, parentRun.id),
           )
         : undefined;
     const now = yield* DateTime.now;
@@ -20842,7 +20903,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
-      if (terminal) checkedSteers.delete(threadId);
+      if (terminal) {
+        checkedSteers.delete(threadId);
+        // Before waiting for the capture: a child can finish meanwhile and wake this thread.
+        yield* trackPoolHold(threadId, run).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to read whether a run found its provider pool unavailable", {
+              threadId,
+              runId: run.id,
+              cause,
+            }),
+          ),
+        );
+      }
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {

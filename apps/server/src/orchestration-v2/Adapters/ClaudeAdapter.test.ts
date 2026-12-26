@@ -9691,7 +9691,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     "[#66166] holds Claude's own background wakes while the gateway pool is unavailable ($error)",
     ({ error, text }) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        const h = yield* makeClaudeHarness({
+          environment: { ANTHROPIC_BASE_URL: "http://gateway.test" },
+        });
         const submit = (prompt: string) =>
           Effect.forEach(
             (h.claude.latestOptions()?.hooks?.UserPromptSubmit ?? []).flatMap((m) => m.hooks),
@@ -9711,8 +9713,14 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
               ),
           ).pipe(Effect.forkScoped({ startImmediately: true }));
         const wake = "<task-notification>\n<task-id>b1</task-id>\n</task-notification>";
+        const subagent = { taskId: "held-subagent", toolUseId: "toolu_held", description: "Check" };
         const failTurn = Effect.fnUntraced(function* (ordinal: number) {
           yield* h.startTurn("Go on.", { providerTurnOrdinal: ordinal });
+          if (ordinal === 4) {
+            yield* h.claude.emit(
+              F.taskStarted({ ...subagent, taskType: "local_agent", isBackgrounded: true }),
+            );
+          }
           yield* h.claude.emit(F.assistantError(error, { text, apiErrorStatus: 503 }));
           yield* h.claude.emit(
             F.result({
@@ -9742,6 +9750,22 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isUndefined(released.pollUnsafe());
         yield* h.startTurn("Try again.", { providerTurnOrdinal: 3 });
         yield* Fiber.join(released);
+        yield* h.finishTurn();
+
+        // A held subagent result already shows a run, so the user's next message steers it.
+        yield* failTurn(4);
+        const continuations = h.continuationRequests.length;
+        yield* h.claude.emitAndWait(F.taskNotification({ ...subagent, summary: "Checked." }));
+        const steered = yield* submit(wake);
+        yield* h.awaitContinuation(continuations + 1);
+        const wakeTurn = yield* h.startWakeTurn(undefined, { providerTurnOrdinal: 5 });
+        assert.isUndefined(steered.pollUnsafe());
+        yield* h.steerTurn(wakeTurn, "Try again.");
+        yield* Fiber.join(steered);
+
+        // Another refusal must not hold the next wake in front of the unread steer.
+        yield* h.claude.emitAndWait(F.assistantError(error, { text, apiErrorStatus: 503 }));
+        yield* Fiber.join(yield* submit(wake));
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

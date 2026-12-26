@@ -595,6 +595,10 @@ const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
 // Together these outlast the 30 minutes a gateway commonly cools an account down for.
 const DELEGATED_DELIVERY_POOL_RETRY_DELAYS_MS = [60_000, 120_000, 300_000, 600_000, 900_000];
 
+export const isPoolUnavailableFailure = (
+  failure: ReturnType<typeof latestRootProviderFailure>,
+): boolean => failure?.code === ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE;
+
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
   readonly delayMs: number;
@@ -638,8 +642,7 @@ export function delegatedDeliveryStartRetry(
   },
 ): DelegatedDeliveryStartRetryPlan | undefined {
   const refusedByPool = (run: OrchestrationV2Run) =>
-    latestRootProviderFailure(run, projection.turnItems)?.code ===
-    ORCHESTRATION_V2_PROVIDER_POOL_UNAVAILABLE_CODE;
+    isPoolUnavailableFailure(latestRootProviderFailure(run, projection.turnItems));
   const poolUnavailable = refusedByPool(deliveryRun);
   const failedToDeliver = poolUnavailable
     ? refusedByPool
@@ -663,9 +666,13 @@ export function delegatedDeliveryStartRetry(
   }
   const failedStartsByTaskId = new Map<NodeId, number>();
   for (const candidate of projection.runs) {
-    if (candidate.ordinal > deliveryRun.ordinal || !failedToDeliver(candidate)) continue;
     const taskIds = messageTaskIdsById.get(candidate.userMessageId);
-    if (taskIds === undefined) continue;
+    if (
+      taskIds === undefined ||
+      candidate.ordinal > deliveryRun.ordinal ||
+      !failedToDeliver(candidate)
+    )
+      continue;
     for (const taskId of taskIds) {
       failedStartsByTaskId.set(taskId, (failedStartsByTaskId.get(taskId) ?? 0) + 1);
     }

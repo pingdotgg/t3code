@@ -7338,6 +7338,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     return {
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
       allowMcpRetry: !envSources.some(hasMcpWait),
+      usesGateway: customClaudeApiEndpointHost(readEnv("ANTHROPIC_BASE_URL")) !== undefined,
     };
   });
   // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
@@ -7780,6 +7781,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly until: number;
           readonly released: Deferred.Deferred<void>;
         } | null = null;
+        const releasePoolHold = Effect.suspend(() => {
+          const hold = poolHold;
+          poolHold = null;
+          return hold === null ? Effect.void : Deferred.succeed(hold.released, undefined);
+        });
         const goalsByNativeThread = new Map<string, OrchestrationV2ProviderGoal | null>();
         // The title T3 last applied to each native session, so a turn renames it only when the
         // thread title changed. A native `/rename` T3 never applied survives later turns.
@@ -16811,10 +16817,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   Effect.gen(function* () {
                     const hold = poolHold;
                     const turn = yield* Ref.get(activeTurn);
-                    // Claude takes prompts in order, so holding here would hold that turn's prompt too.
+                    // Claude takes prompts in order, so holding here would hold T3's prompt or steer too.
                     if (
                       hold === null ||
-                      (turn !== null && !isClaudeProviderContinuationTurn(turn.input))
+                      (turn !== null &&
+                        (!isClaudeProviderContinuationTurn(turn.input) ||
+                          turn.pendingSteers.size > 0))
                     )
                       return {};
                     const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -17069,7 +17077,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
-          const { toolSearchOverride, allowMcpRetry } = startupEnvSettings;
+          const { toolSearchOverride, allowMcpRetry, usesGateway } = startupEnvSettings;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -17169,7 +17177,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
-            onPromptSubmit,
+            // Claude waits for this hook before every prompt, so only sessions that can need it get it.
+            ...(usesGateway ? { onPromptSubmit } : {}),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -17815,10 +17824,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
               yield* Ref.set(activeTurn, context);
-              if (promptUuid !== null && poolHold !== null) {
-                yield* Deferred.succeed(poolHold.released, undefined);
-                poolHold = null;
-              }
+              if (promptUuid !== null) yield* releasePoolHold;
               const attached = yield* Ref.modify(queryContext, (current) => {
                 if (
                   current?.query !== querySession.query ||
@@ -18420,6 +18426,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const command = claudeCommandName(userMessage);
               if (command !== undefined && hookSkills.has(command)) existing.hasSkillHooks = true;
               yield* existing.query.offer(userMessage, commitOffer);
+              yield* releasePoolHold;
             }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY));
             yield* Effect.uninterruptibleMask((restore) =>
               restore(send).pipe(Effect.tap(() => Effect.sync(commitOffer))),
