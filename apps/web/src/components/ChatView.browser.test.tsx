@@ -1,3 +1,4 @@
+import { recordServerClock } from "@t3tools/client-runtime/clock";
 import {
   scopeProjectRef,
   scopeThreadRef,
@@ -181,6 +182,22 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
+function hostClockAhead(aheadMs: number): Disposable {
+  recordServerClock(ENVIRONMENT_ID, {
+    serverTimeMs: aheadMs,
+    requestedAtMs: 0,
+    receivedAtMs: 0,
+  });
+  return {
+    [Symbol.dispose]: () =>
+      recordServerClock(ENVIRONMENT_ID, {
+        serverTimeMs: undefined,
+        requestedAtMs: 0,
+        receivedAtMs: 0,
+      }),
+  };
+}
+
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
   using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
@@ -211,6 +228,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  using _hostClock = hostClockAhead(120_000);
   await userEvent.click(editor);
   await insertText("Start without waiting for status");
   await userEvent.keyboard("{Enter}");
@@ -221,6 +239,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
   const setup = page.getByRole("region", { name: "Worktree setup" });
   await expect.element(setup.getByText("Check out files")).toBeVisible();
   await expect.element(setup.getByText("Start agent")).toBeVisible();
+  await expect.element(setup.getByText(/^\d\.\ds$/).first()).toBeVisible();
   await userEvent.click(setup.getByRole("button", { name: "Details" }));
   await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
   launch.release();
@@ -656,6 +675,28 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await insertText("/");
   // Typed text belongs after the chip; before it, `/` touches the chip's link and reads as a path.
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
+});
+
+it("a message sends in browsers without Promise.withResolvers, such as Safari before 17.4", async () => {
+  const thread = threadWithHistory("send-old-safari", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Hi?");
+
+  const withResolvers = Object.getOwnPropertyDescriptor(Promise, "withResolvers")!;
+  using _oldSafari = {
+    [Symbol.dispose]: () => Object.defineProperty(Promise, "withResolvers", withResolvers),
+  };
+  Reflect.deleteProperty(Promise, "withResolvers");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  await expect.element(editor).not.toHaveTextContent("Hi?");
 });
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
