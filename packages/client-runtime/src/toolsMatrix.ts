@@ -1024,6 +1024,15 @@ async function writeCell(
   }
 }
 
+/** Nothing is left to show once these are removed: no agent has a copy, and none is turned off. */
+export const toolRemovalClearsRow = (row: ToolRow, removed: ReadonlyArray<ToolCell>) =>
+  row.cells.every(
+    (cell) =>
+      (cell.config === undefined || removed.includes(cell)) &&
+      cell.copies.length === 0 &&
+      cell.agentNamesOff.length === 0,
+  );
+
 /** The cells "Remove server" clears, and the environments that keep it because they're locked. */
 export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   const added = row.cells.filter((cell) => cell.config !== undefined);
@@ -1031,10 +1040,6 @@ export function toolRemoval(row: ToolRow, projectSelected: boolean) {
   return {
     cells,
     kept: added.filter((cell) => !cells.includes(cell)).map((cell) => cell.environment),
-    /** Nothing is left to show once it's done: no agent has a copy, and none is turned off. */
-    clearsRow:
-      cells.length === added.length &&
-      row.cells.every((cell) => cell.copies.length === 0 && cell.agentNamesOff.length === 0),
   };
 }
 
