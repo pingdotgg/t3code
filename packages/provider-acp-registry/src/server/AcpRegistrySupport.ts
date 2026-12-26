@@ -27,6 +27,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,7 +37,7 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -503,6 +504,8 @@ export interface ResolvedAcpRegistryAgent {
   readonly agent?: AcpRegistryAgent;
   readonly distribution: AcpRegistryDistributionKind | "local";
   readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+  /** Reinstalls a managed npm package after startup fails, up to the repair limit. */
+  readonly repairInstall?: Effect.Effect<void, AcpRegistryError>;
 }
 
 export type AcpRegistryInspection =
@@ -1626,6 +1629,57 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     ),
   );
 
+  const npmPackageEnvironment = (agent: AcpRegistryAgent, environment: NodeJS.ProcessEnv) => ({
+    ...withoutNpmPrefix(environment, platform),
+    npm_config_prefix: packageInstallRoot(agent, "npx"),
+  });
+
+  const installNpmPackage = Effect.fn("AcpRegistryCatalog.installNpmPackage")(function* (
+    agent: AcpRegistryAgent,
+    packageSpec: string,
+    managerPath: string,
+    environment: NodeJS.ProcessEnv,
+    extraArgs: ReadonlyArray<string> = [],
+  ) {
+    const packageRoot = packageInstallRoot(agent, "npx");
+    yield* runCommand(
+      managerPath,
+      ["install", "--global", packageSpec, "--prefix", packageRoot, ...extraArgs],
+      {
+        env: withPreferredPath(
+          npmPackageEnvironment(agent, environment),
+          yield* managerBinDirectory(managerPath),
+          platform,
+        ),
+        timeout: PACKAGE_INSTALL_TIMEOUT,
+        truncatedOutputReason: "install_failed",
+      },
+    );
+  });
+
+  // npm can exit 0 without the native dependency even during repair. Allow later probes to retry,
+  // but bound reinstalls for commands that exit for unrelated reasons.
+  const npmRepairCounts = new Map<string, number>();
+  const repairNpmInstall = Effect.fn("AcpRegistryCatalog.repairNpmInstall")(function* (
+    agent: AcpRegistryAgent,
+    packageSpec: string,
+    managerPath: string,
+    environment: NodeJS.ProcessEnv,
+    previousRepairs: number,
+  ) {
+    const packageRoot = packageInstallRoot(agent, "npx");
+    if ((npmRepairCounts.get(packageRoot) ?? 0) !== previousRepairs) return;
+    // npm replaces the package's files even at the same version, which could break a running agent.
+    if (npmLeases.has(packageRoot) || (yield* isToolsDirShared)) {
+      return yield* new AcpRegistryError({
+        reason: "install_failed",
+        detail: `Did not reinstall ACP Registry agent ${agent.id} because a session or another T3 Code server may be using it.`,
+      });
+    }
+    yield* installNpmPackage(agent, packageSpec, managerPath, environment, ["--include=optional"]);
+    npmRepairCounts.set(packageRoot, previousRepairs + 1);
+  });
+
   const ensureGlobalPackage = Effect.fn("AcpRegistryCatalog.ensureGlobalPackage")(function* (
     agent: AcpRegistryAgent,
     distribution: "npx" | "uvx",
@@ -1656,7 +1710,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     );
     const packageEnvironment =
       distribution === "npx"
-        ? { ...withoutNpmPrefix(environment, platform), npm_config_prefix: packageRoot }
+        ? npmPackageEnvironment(agent, environment)
         : {
             ...environment,
             UV_TOOL_DIR: packageRoot,
@@ -1689,21 +1743,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       return existing.value;
     }
 
-    const managerDirectory = yield* managerBinDirectory(managerPath);
-    const installEnvironment = withPreferredPath(packageEnvironment, managerDirectory, platform);
     if (distribution === "npx") {
-      yield* runCommand(
-        managerPath,
-        ["install", "--global", packageSpec, "--prefix", packageRoot],
-        {
-          env: installEnvironment,
-          timeout: PACKAGE_INSTALL_TIMEOUT,
-          truncatedOutputReason: "install_failed",
-        },
-      );
+      yield* installNpmPackage(agent, packageSpec, managerPath, environment);
     } else {
+      const managerDirectory = yield* managerBinDirectory(managerPath);
       yield* runCommand(managerPath, ["tool", "install", "--force", packageSpec], {
-        env: installEnvironment,
+        env: withPreferredPath(packageEnvironment, managerDirectory, platform),
         timeout: PACKAGE_INSTALL_TIMEOUT,
         truncatedOutputReason: "install_failed",
       });
@@ -2297,6 +2342,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     let command: string;
     let args: ReadonlyArray<string>;
     let commandBinDirectory: string | undefined;
+    let repairInstall: ResolvedAcpRegistryAgent["repairInstall"];
+    const scope = yield* Effect.scope;
     const effectiveEnvironment = environment ?? hostEnvironment;
     const commandOverride = settings.commandPath.trim();
     if (commandOverride.length > 0) {
@@ -2318,7 +2365,30 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           distribution.packageName!,
           effectiveEnvironment,
         ).pipe(
-          Effect.tap(() => (distribution.kind === "npx" ? leaseNpmInstall(agent) : Effect.void)),
+          Effect.tap(
+            Effect.fnUntraced(function* (receipt) {
+              if (distribution.kind !== "npx") return;
+              const leaseScope = yield* Scope.fork(scope);
+              yield* leaseNpmInstall(agent).pipe(Scope.provide(leaseScope));
+              // Read under the permit, so a launch from before a concurrent repair may still retry.
+              const previousRepairs = npmRepairCounts.get(packageInstallRoot(agent, "npx")) ?? 0;
+              if (previousRepairs >= 3) return;
+              // Release only the failed launch's lease. Other probes or sessions may still use it.
+              repairInstall = Scope.close(leaseScope, Exit.void).pipe(
+                Effect.andThen(
+                  withInstallPermit(agent.id)(
+                    repairNpmInstall(
+                      agent,
+                      receipt.packageSpec,
+                      receipt.managerPath,
+                      effectiveEnvironment,
+                      previousRepairs,
+                    ).pipe(Effect.andThen(leaseNpmInstall(agent)), Scope.provide(scope)),
+                  ),
+                ),
+              );
+            }),
+          ),
         ),
       );
       command = installed.executablePath;
@@ -2356,6 +2426,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         cwd,
         env: spawnEnvironment,
       },
+      ...(repairInstall === undefined ? {} : { repairInstall }),
     } satisfies ResolvedAcpRegistryAgent;
   });
 

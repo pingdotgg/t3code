@@ -11,6 +11,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Schema from "effect/Schema";
 import * as EffectAcpErrors from "effect-acp/errors";
 
@@ -26,6 +28,7 @@ import {
   probeAcpRegistryConfiguration,
 } from "@t3tools/provider-acp-registry/testing";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
@@ -43,6 +46,106 @@ const layerCatalog = AcpRegistrySupport.layerFromHost.pipe(
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeCrypto.layer),
 );
+const layerNpmAgentHost = TestProviderHost.layer().pipe(
+  Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(NodeCrypto.layer),
+);
+const npmAgentRegistry = {
+  version: "1.0.0",
+  agents: [
+    {
+      id: "example-agent",
+      name: "Example Agent",
+      version: "1.2.3",
+      description: "ACP Registry test agent",
+      distribution: { npx: { package: "@example/acp@1.2.3" } },
+    },
+  ],
+};
+// Like npm, exits 0 without the optional native package; only `--include=optional` adds it here.
+// FAKE_NPM_FIRST_REPAIR_EXIT makes the first such install add nothing and exit with that code.
+const fakeNpm = `#!/bin/sh
+prefix="$npm_config_prefix"
+case "$1" in
+  root) echo "$prefix/lib/node_modules" ;;
+  prefix) echo "$prefix" ;;
+  install)
+    echo "$*" >> "$FAKE_NPM_LOG"
+    case "$*" in *--include=optional*)
+      if [ -n "$FAKE_NPM_FIRST_REPAIR_EXIT" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
+        touch "$FAKE_NPM_LOG.repaired"
+        exit "$FAKE_NPM_FIRST_REPAIR_EXIT"
+      fi ;;
+    esac
+    root="$prefix/lib/node_modules/@example/acp"
+    mkdir -p "$root" "$prefix/bin"
+    echo '{"name":"@example/acp","version":"1.2.3","bin":{"example-agent":"cli.js"}}' > "$root/package.json"
+    case "$*" in *--include=optional*) touch "$root/native" ;; esac
+    cat > "$prefix/bin/example-agent" <<EOF
+#!/bin/sh
+if [ ! -f "$root/native" ] || [ -n "\\$FAKE_AGENT_ERROR" ]; then
+  echo "\\\${FAKE_AGENT_ERROR:-no platform package found}" >&2
+  exit 1
+fi
+exec "$FAKE_AGENT_NODE" "$FAKE_AGENT_SCRIPT"
+EOF
+    chmod 755 "$prefix/bin/example-agent" ;;
+esac
+`;
+const npmRepairCases: ReadonlyArray<{
+  readonly name: string;
+  readonly error: string;
+  readonly inUse: boolean;
+  readonly firstRepairExit?: 0 | 1;
+  /** One entry per consecutive probe. */
+  readonly outcomes: ReadonlyArray<string>;
+  readonly repairs: number;
+}> = [
+  {
+    name: "repairs an npm agent that cannot start",
+    error: "",
+    inUse: false,
+    outcomes: ["ready", "ready"],
+    repairs: 1,
+  },
+  {
+    name: "retries an npm agent repair that failed",
+    error: "",
+    inUse: false,
+    firstRepairExit: 1,
+    outcomes: ["probe_failed", "ready"],
+    repairs: 2,
+  },
+  {
+    name: "retries an npm agent repair that silently added nothing",
+    error: "",
+    inUse: false,
+    firstRepairExit: 0,
+    outcomes: ["probe_failed", "ready"],
+    repairs: 2,
+  },
+  {
+    name: "does not reinstall an npm agent under a running session",
+    error: "",
+    inUse: true,
+    outcomes: ["probe_failed", "probe_failed"],
+    repairs: 0,
+  },
+  {
+    name: "stops repairing an npm agent that never starts",
+    error: "unsupported configuration",
+    inUse: false,
+    outcomes: ["probe_failed", "probe_failed", "probe_failed", "probe_failed"],
+    repairs: 3,
+  },
+  {
+    name: "does not reinstall an npm agent that needs credentials",
+    error: "credentials missing",
+    inUse: false,
+    outcomes: ["authentication_failed", "authentication_failed"],
+    repairs: 0,
+  },
+];
 
 describe("ACP Registry probe", () => {
   it("returns advertised auth methods and de-duplicated models", () => {
@@ -378,6 +481,54 @@ describe("ACP Registry probe", () => {
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);
       }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  it.live.each(npmRepairCases)("$name", ({ error, inUse, firstRepairExit, outcomes, repairs }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-npm-repair-" });
+      const npmLogPath = NodePath.join(directory, "npm.log");
+      yield* fs.writeFileString(NodePath.join(directory, "npm"), fakeNpm);
+      yield* fs.chmod(NodePath.join(directory, "npm"), 0o755);
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir: directory,
+        toolsDir: NodePath.join(directory, "tools"),
+        isToolsDirShared: Effect.succeed(false),
+      }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(npmAgentRegistry))),
+          ),
+        ),
+      );
+      const settings = decodeSettings({ agentId: "example-agent" });
+      const hostEnvironment = yield* HostProcess.Environment;
+      const environment = {
+        ...hostEnvironment,
+        PATH: `${directory}:${hostEnvironment.PATH}`,
+        FAKE_NPM_LOG: npmLogPath,
+        FAKE_NPM_FIRST_REPAIR_EXIT: `${firstRepairExit ?? ""}`,
+        FAKE_AGENT_NODE: process.execPath,
+        FAKE_AGENT_SCRIPT: mockAgentPath,
+        FAKE_AGENT_ERROR: error,
+      };
+      if (inUse) yield* catalog.resolve(settings, directory, environment);
+      const probe = probeAcpRegistryConfiguration({
+        instanceId,
+        settings,
+        cwd: directory,
+        environment,
+      }).pipe(
+        Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+        Effect.match({ onFailure: (failure) => failure.reason, onSuccess: () => "ready" as const }),
+      );
+
+      expect(yield* Effect.forEach(outcomes, () => probe)).toEqual(outcomes);
+      const installs = (yield* fs.readFileString(npmLogPath)).trim().split("\n");
+      expect(installs).toHaveLength(1 + repairs);
+      expect(installs.filter((args) => args.includes("--include=optional"))).toHaveLength(repairs);
+    }).pipe(Effect.scoped, Effect.provide(layerNpmAgentHost)),
   );
 
   it.live.each([
