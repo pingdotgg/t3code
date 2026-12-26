@@ -1735,7 +1735,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
 
   it.effect("stops a foreground subagent's background subagent after the turn ended", () =>
     Effect.gen(function* () {
-      const offered = yield* Deferred.make<string | null>();
+      const offered = yield* Deferred.make<void>();
       const { harness, thread, session } = yield* openResumed([
         ...promptSeq(),
         execStart(),
@@ -1763,19 +1763,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execStart(MIDDLE),
         ...interruptSeq(MIDDLE),
         execInt(MIDDLE),
-        subagentReport("msg_middle_report", "Subagent cancelled", {
-          child: MIDDLE,
-          desc: "Middle",
-          state: "cancelled",
-        }),
         execStart(),
-        ...interruptSeq(),
-        execInt(),
-        // The next unrelated wake still reaches T3.
-        execStart(),
-      ]).pipe(
-        offerLayer((request) => Deferred.succeed(offered, request.detail).pipe(Effect.asVoid)),
-      );
+      ]).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
       const { turn, terminal } = yield* thread.turn("hi");
       assert.equal(terminal.status, "completed");
       assert.equal(harness.subagents().find((s) => s.title === "Deep")?.status, "running");
@@ -1783,7 +1772,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
       );
       yield* turn.interrupt({ requestRuntimeRestart: true });
-      assert.isNull(yield* Deferred.await(offered));
+      yield* Deferred.await(offered);
       assert.equal(harness.subagents().find((s) => s.title === "Deep")?.status, "interrupted");
       assert.deepEqual(
         harness
@@ -1856,51 +1845,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ["interrupted", ...row.again],
       );
     }),
-  );
-
-  it.effect.each(["shared", "separate", "interrupted"] as const)(
-    "keeps a late cancellation report separate from the next prompt (%s execution)",
-    (execution) =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const prompt = turnNativeId(2, now);
-        const { harness, thread } = yield* openResumed([
-          ...launchedAndRunning,
-          execOk(),
-          ...interruptSeq(CHILD),
-          execInt(CHILD),
-          ...promptSeq(),
-          stoppedReport,
-          execStart(),
-          delivered("msg_report"),
-          ...(execution === "interrupted"
-            ? [
-                ...interruptSeq(),
-                execInt(),
-                ...req("session.inbox.cancel", { sessionID: SESSION, inboxID: prompt }),
-                ...promptSeq(),
-                execStart(),
-              ]
-            : execution === "separate"
-              ? [textEnded("msg_ack", "Cancelled"), execOk(), execStart()]
-              : []),
-          delivered(execution === "interrupted" ? turnNativeId(3, now) : prompt),
-          textEnded("msg_answer", "Back to work"),
-          execOk(),
-        ]);
-        const { turn } = yield* thread.turn("hi");
-        yield* turn.interrupt({ requestRuntimeRestart: true });
-        if (execution === "interrupted") {
-          const next = yield* thread.startTurn("cancel this too");
-          yield* next.interrupt({ requestRuntimeRestart: true });
-          const stopped = yield* next.awaitTerminal();
-          assert.equal(stopped.status, "interrupted");
-          assert.isTrue(stopped.promptDropped);
-        }
-        const { terminal } = yield* thread.turn("go ahead");
-        assert.equal(terminal.status, "completed");
-        assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["Back to work"]);
-      }),
   );
 
   it.effect("reports unanswered Stop as timeout and ignores its late end on the next turn", () =>

@@ -202,6 +202,40 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     );
   });
 
+  it.effect("[#65727] Stop settles old-provider work while a new-provider turn waits", () => {
+    const thread = Thread.ref("stop-during-provider-handoff");
+    return story(
+      Story.runningTurn(thread, "start background work"),
+      Story.emit(Provider.commandItem(thread, { id: "cmd:background", command: "vp run dev" })),
+      Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+
+      Story.when(Thread.stop(thread)),
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+
+      Story.when(
+        Thread.send(thread, "continue on the new provider", { modelSelection: claudeModel }),
+      ),
+      Story.projection(thread, ({ runs }) => {
+        assert.equal(runs.at(-1)?.status, "starting");
+        assert.notEqual(runs[0]?.providerThreadId, runs.at(-1)?.providerThreadId);
+      }),
+
+      Story.succeed(Provider.interruptTurn),
+      Story.projection(thread, ({ turnItems }) => {
+        assert.equal(turnItems.find((item) => item.id === "cmd:background")?.status, "interrupted");
+      }),
+
+      Story.call(codex.unloadThread, { threadId: thread }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(thread, /continue on the new provider/, {
+        provider: claude,
+        model: "claude-sonnet-4-6",
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+    );
+  });
+
   it.effect(
     "[#64439] the handoff ends its sources with the model used right before the switch",
     () => {

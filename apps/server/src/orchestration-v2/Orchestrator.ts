@@ -16635,10 +16635,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A fresh send can claim the thread while Stop is in flight. Its start effect
       // waits behind this interrupt, so it has no provider work of its own yet.
       const waitingForStop = (run: OrchestrationV2Run) =>
-        run.status === "starting" &&
-        run.startedAt === null &&
-        run.ordinal > stoppedRun.ordinal &&
-        run.providerThreadId === command.providerThreadId;
+        run.status === "starting" && run.startedAt === null && run.ordinal > stoppedRun.ordinal;
       if (runs.some((run) => run.id !== stoppedRun.id && isLiveRun(run) && !waitingForStop(run))) {
         return;
       }

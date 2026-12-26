@@ -225,7 +225,7 @@ interface ActiveTurn {
   readonly takenPages: Set<string>;
   readonly takenSentMessages: Map<string, string | null>;
   heldEnd: (TurnTerminal & { readonly marker?: ExecutionMarker }) | undefined;
-  awaitingStart: "unsettled" | "stopped-report" | undefined;
+  awaitingStart: boolean;
   /** Scope child tool IDs because model-generated IDs can repeat parent IDs. */
   readonly scope: string;
   usedSubagents: boolean;
@@ -825,16 +825,12 @@ const deliver = <E>(answer: Effect.Effect<void, E>) =>
 
 type ModelRef = ReturnType<typeof Model.Ref.make>;
 
-const TURN_PROMPT_PREFIX = "msg_t3_turn_";
-
 // msg_ IDs cannot cross sessions; include session identity because T3 IDs repeat across environments.
 // Pre-acknowledgement IDs also establish fork/rollback boundaries.
 // A restored T3 database repeats attempt IDs, and OpenCode runs nothing for an ID it already holds,
 // so the ID also carries the time the turn was sent.
 const turnPromptId = (sessionId: string, attemptId: string, sentAt: DateTime.Utc) =>
-  SessionMessage.ID.make(
-    `${TURN_PROMPT_PREFIX}${sessionId}:${attemptId}:${DateTime.toEpochMillis(sentAt)}`,
-  );
+  SessionMessage.ID.make(`msg_t3_turn_${sessionId}:${attemptId}:${DateTime.toEpochMillis(sentAt)}`);
 const steerPromptId = (sessionId: string, messageId: string) =>
   SessionMessage.ID.make(`msg_t3_steer_${sessionId}:${messageId}`);
 const isOwnPrompt = (inboxId: string) => inboxId.startsWith("msg_t3_");
@@ -846,7 +842,7 @@ const promptOf = (turn: OrchestrationV2ProviderTurn) => {
 
 // A dropped prompt left nothing in history, but its turn may have joined a wake or a steer.
 const isAbsentFromHistory = (turn: OrchestrationV2ProviderTurn) =>
-  turn.promptDropped === true && promptOf(turn)?.startsWith(TURN_PROMPT_PREFIX) !== false;
+  turn.promptDropped === true && promptOf(turn)?.startsWith("msg_t3_turn_") !== false;
 
 const COMMAND_CURSOR = "command-cursor:";
 
@@ -2075,7 +2071,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       takenPages: new Set(),
       takenSentMessages: new Map(),
       heldEnd: undefined,
-      awaitingStart: options.awaitingStart ? "unsettled" : undefined,
+      awaitingStart: options.awaitingStart,
       scope: options.scope,
       usedSubagents: false,
     });
@@ -3517,7 +3513,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (asked.type === "permission") return yield* onPermissionAsked(asked.request);
         return yield* onFormCreated(asked.form);
       }
-      if (state.unsettled || state.active?.awaitingStart !== undefined) {
+      if (state.unsettled || state.active?.awaitingStart === true) {
         yield* stopStaleRequest(
           asking,
           asked.type === "permission"
@@ -4443,30 +4439,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId: string | undefined,
       held = false,
     ) {
-      const type = event.type === "unreadable.execution.ended" ? event.executionType : event.type;
-      const ended = !held && executionEnd(type) ? threads.get(sessionId ?? "") : undefined;
+      const ended =
+        !held && (event.type === "unreadable.execution.ended" || executionEnd(event.type))
+          ? threads.get(sessionId ?? "")
+          : undefined;
       if (ended?.unsettled === true) {
         ended.unsettled = false;
         return;
       }
-      // A second Stop can interrupt a report while our prompt is still queued.
-      if (
-        type === "session.execution.interrupted" &&
-        ended?.active?.awaitingStart === "stopped-report" &&
-        ended.active.interrupted
-      ) {
-        const turn = ended.active;
-        if (!turn.unsent && turn.promptId !== undefined) {
-          ended.strandedSteers.add(turn.promptId);
-          yield* cancelStrandedSteers(ended);
-          turn.unsent = !ended.strandedSteers.has(turn.promptId);
-        }
-        return yield* finishTurn(ended, { status: "interrupted" });
-      }
       if (event.type === "unreadable.execution.started") {
         const turn = threads.get(event.sessionID)?.active;
         if (turn !== undefined) {
-          turn.awaitingStart = undefined;
+          turn.awaitingStart = false;
           return yield* clearHeldEnd(turn);
         }
       }
@@ -4568,19 +4552,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             external !== undefined ||
             report !== undefined)
         ) {
-          // A stopped child's report can run before OpenCode reads the next prompt.
-          // Its response and terminal belong to the cancelled work.
-          if (
-            report !== undefined &&
-            turn.awaitingFirstMessage &&
-            !turn.missedEvents &&
-            state.stoppedChildren.has(report.childId)
-          ) {
-            turn.awaitingStart = "stopped-report";
-            return;
-          }
-          // The prompt can also join that execution without another start event.
-          if (turn.awaitingStart === "stopped-report") turn.awaitingStart = undefined;
           startHistoryAt(turn, event.data.inboxID);
         }
         if (turn?.steers.has(event.data.inboxID)) {
@@ -4646,7 +4617,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (turn.awaitingStart) {
-        if (event.type === "session.execution.started") turn.awaitingStart = undefined;
+        if (event.type === "session.execution.started") turn.awaitingStart = false;
         return;
       }
       return yield* onTurnEvent(state, turn, event);
@@ -5430,10 +5401,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             Effect.exit,
             Effect.map(Exit.isSuccess),
           );
-        if (cancelled) {
-          state.strandedSteers.delete(inboxID);
-          if (inboxID.startsWith(TURN_PROMPT_PREFIX)) state.deliveredAppNotes.clear();
-        }
+        if (cancelled) state.strandedSteers.delete(inboxID);
       }
     });
 
@@ -6374,7 +6342,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
         })
         .pipe(Effect.asVoid);
-      if (!turn.unsent) recordAppNotes(state.deliveredAppNotes, appNotes);
+      recordAppNotes(state.deliveredAppNotes, appNotes);
     });
 
     const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -6614,12 +6582,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 ),
               );
-              // A stopped prompt left in the inbox would run alongside the new message.
-              if (!stillStopping) yield* cancelStrandedSteers(state);
-              if (
-                stillStopping ||
-                state.strandedSteers.values().some((id) => id.startsWith(TURN_PROMPT_PREFIX))
-              ) {
+              if (stillStopping) {
                 yield* begin;
                 return yield* finishTurn(state, {
                   status: "failed",
@@ -6676,7 +6639,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 yield* client.session.switchModel({ sessionID: Session.ID.make(sessionId), model });
                 state.model = model;
               }
-              // Failed rollback stages would commit on this prompt.
+              // Old undelivered steers would run first; failed rollback stages would commit on this prompt.
+              yield* cancelStrandedSteers(state);
               if (stagedReverts.has(sessionId)) yield* clearRevert(sessionId);
               yield* prepareTurn(sessionId, state, turnInput, model.variant);
               const turn = yield* begin;
