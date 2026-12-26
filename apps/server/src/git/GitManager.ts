@@ -2710,10 +2710,37 @@ export const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      const link = sourceControlDefinitions.parseChangeRequestUrl(pr.url)?.link;
+      const parsed = sourceControlDefinitions.parseChangeRequestUrl(pr.url);
       const repository = resolveHeadRepositoryNameWithOwner(pr);
-      if (!link || link.number !== pr.number || !repository || !head.headRemoteUrlKey) return null;
-      const destination = sourceControlDefinitions.canonicalRepositoryKey(head.headRemoteUrlKey);
+      if (!parsed || parsed.link.number !== pr.number || !repository) return null;
+
+      // The remote can change while the provider looks up the PR.
+      const remoteUrl = yield* readRemoteUrl(cwd, input.remoteName);
+      if (!remoteUrl) return null;
+      let remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
+      if (remoteKey !== head.headRemoteUrlKey) return null;
+
+      // SSH can name a host alias. Keep the repository path from the push destination.
+      const { link, definition } = parsed;
+      const remote = isSshRemoteUrl(remoteUrl)
+        ? sourceControlDefinitions.recognizeRemote(remoteUrl)
+        : null;
+      const provider = remote ? yield* sourceControlProviders.get(definition.kind) : null;
+      if (remote && provider?.resolveRemoteWebHost) {
+        const host = yield* provider.resolveRemoteWebHost({
+          cwd,
+          context: { provider: remote, remoteName: input.remoteName, remoteUrl },
+          resolveContext: (request) =>
+            sourceControlProviders
+              .resolveHandle(request)
+              .pipe(Effect.map((handle) => handle.context)),
+        });
+        if (host !== null) {
+          if (host !== (link.authority ?? link.host)) return null;
+          remoteKey = remoteKey.replace(/^[^/]+/u, () => link.host);
+        }
+      }
+      const destination = sourceControlDefinitions.canonicalRepositoryKey(remoteKey);
       const fork = sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${repository}`);
       return destination === fork ? true : null;
     },

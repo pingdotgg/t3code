@@ -1989,12 +1989,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "fork-seed", "main"]);
       yield* runGit(repoDir, ["checkout", "-b", "t3code/pr-777/main"]);
       yield* runGit(repoDir, ["branch", "--set-upstream-to", "fork-seed/main"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork-seed",
-        "git@github.com:contributor/codething-mvp.git",
-        forkDir,
-      );
+      const forkUrl = "git@github.com-scale:contributor/codething-mvp.git";
+      yield* configureVisibleRemoteUrlWithLocalRewrite(repoDir, "fork-seed", forkUrl, forkDir);
 
       const forkPr: FakeChangeRequest = {
         number: 777,
@@ -2008,22 +2004,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         headRepositoryNameWithOwner: "contributor/codething-mvp",
         headRepositoryOwnerLogin: "contributor",
       };
-      const { manager, providerCalls } = yield* makeManager({
-        providerScenario: {
-          headBranchProbe: ({ headSelectors }) => ({ headSelectors, limit: 100 }),
-          pullRequest: forkPr,
-          prListByHeadSelector: {
-            "contributor:main": [
-              {
-                ...forkPr,
-                number: 778,
-                url: "https://github.com/pingdotgg/codething-mvp/pull/778",
-                baseRefName: "develop",
-                updatedAt: "2026-03-09T07:00:00Z",
-              },
-              forkPr,
-            ],
-          },
+      const { service, calls: providerCalls } = createFakeSourceControlProvider({
+        headBranchProbe: ({ headSelectors }) => ({ headSelectors, limit: 100 }),
+        pullRequest: forkPr,
+        prListByHeadSelector: {
+          "contributor:main": [
+            {
+              ...forkPr,
+              number: 778,
+              url: "https://github.com/pingdotgg/codething-mvp/pull/778",
+              baseRefName: "develop",
+              updatedAt: "2026-03-09T07:00:00Z",
+            },
+            forkPr,
+          ],
+        },
+      });
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...service,
+          resolveRemoteWebHost: ({ context }) =>
+            Effect.succeed(context.remoteUrl === forkUrl ? "github.com" : null),
         },
       });
 
