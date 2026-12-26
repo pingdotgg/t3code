@@ -210,8 +210,16 @@ export const layerAppServerClientFactory: Layer.Layer<
   }),
 );
 
-export function enabledSkillNames(
-  skills: ReadonlyArray<{ readonly name: string; readonly enabled: boolean }>,
-): ReadonlySet<string> {
-  return new Set(skills.flatMap((skill) => (skill.enabled ? [skill.name] : [])));
+export function enabledSkillPaths(
+  skills: ReadonlyArray<{
+    readonly name: string;
+    readonly path: string;
+    readonly enabled: boolean;
+  }>,
+): ReadonlyMap<string, string> {
+  const paths = new Map<string, string>();
+  for (const { name, path, enabled } of skills) {
+    if (enabled && !paths.has(name)) paths.set(name, path);
+  }
+  return paths;
 }

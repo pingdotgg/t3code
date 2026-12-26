@@ -1644,6 +1644,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                           path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
                           scope: "repo",
                         },
+                        {
+                          name: "révision",
+                          description: "Reviews a page.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/révision/SKILL.md`,
+                          scope: "repo",
+                        },
                       ],
                     }),
                   ),
@@ -1657,9 +1664,22 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const needsOwnTurn = (text: string) =>
         adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
       assert.isTrue(yield* needsOwnTurn("then run $zebra-probe"));
+      assert.isTrue(yield* needsOwnTurn("then run $révision"));
       assert.isFalse(yield* needsOwnTurn("then check $HOME/cache"));
       yield* Deferred.succeed(release, undefined);
       yield* turn.awaitTerminal();
+      // Codex reads only ASCII names from text, so this one needs its own input item.
+      yield* thread.turn("$révision the login page, not $user.name");
+      const started = controller.requests().findLast((request) => request.method === "turn/start");
+      const params = started?.params as
+        | {
+            readonly input: ReadonlyArray<{ readonly type: string; readonly name?: string }>;
+          }
+        | undefined;
+      assert.deepEqual(
+        params?.input.filter((item) => item.type === "skill").map((item) => item.name),
+        ["révision"],
+      );
 
       // Either the skill is bound to the steer, or the steer is declined and runs as its own turn.
       const steers = controller.requests().filter((request) => request.method === "turn/steer");

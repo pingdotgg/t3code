@@ -49,10 +49,13 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("请用 $review，$implement。", SKILLS)?.commandText).toBe(
       "/implement 。",
     );
+    expect(planClaudeSkillDispatch("$review〒100-0001", SKILLS)?.commandText).toBe(
+      "/review 〒100-0001",
+    );
   });
 
   it("runs installed skills whose names have accents, dots or other scripts, only by their exact name", () => {
-    const names = ["révision", "レビュー", "next.js-review", "foo::bar", "c#-review"];
+    const names = ["révision", "コード・レビュー", "next.js-review", "foo::bar"];
     const skills = skillMap([...names, "1.5k"]);
     for (const name of names) {
       expect(hasClaudeSkillMention(`$${name} the page`)).toBe(true);
@@ -64,9 +67,9 @@ describe("planClaudeSkillDispatch", () => {
     }
     expect(planClaudeSkillDispatch("$1.5k for the page", skills)).toBeUndefined();
     // A mention makes the turn read the skill folders first.
-    expect(hasClaudeSkillMention("posts.$id.tsx, this.$emit(), US$, $x=5, $5 and $20k")).toBe(
-      false,
-    );
+    expect(
+      hasClaudeSkillMention("posts.$id.tsx, this.$emit(), US$, $x=5, $i++, $_, $5 and $20k"),
+    ).toBe(false);
   });
 
   it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {

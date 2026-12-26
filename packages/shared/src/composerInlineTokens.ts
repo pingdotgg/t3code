@@ -64,9 +64,9 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
-const INSTALLED_NAME_CHAR = String.raw`[\p{L}\p{M}\p{N}\p{So}\u200c\u200d_+#-]`;
+const INSTALLED_NAME_CHAR = String.raw`(?:(?!${SCRIPT_PUNCTUATION.source})[\p{L}\p{M}\p{N}\p{So}\u200c\u200d_-])`;
 /** A name a skill folder may have, such as `révision` or `next.js-review`. */
-export const INSTALLED_SKILL_NAME = String.raw`(?=[\p{L}\p{N}\p{So}_])${INSTALLED_NAME_CHAR}+(?:[.:]+${INSTALLED_NAME_CHAR}+)*`;
+export const INSTALLED_SKILL_NAME = String.raw`(?=[\p{L}\p{N}\p{So}])${INSTALLED_NAME_CHAR}+(?:[.:·・]+${INSTALLED_NAME_CHAR}+)*`;
 /**
  * `SKILL_MENTION_PATTERN` for callers that look the name up among the installed skills. It also
  * reads text such as `$user.name`, so a match alone does not name a skill.

@@ -102,7 +102,10 @@ import {
 } from "@t3tools/contracts/settings";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+import {
+  INSTALLED_SKILL_MENTION_PATTERN,
+  SKILL_MENTION_PATTERN,
+} from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -239,7 +242,7 @@ import {
   CodexProviderCapabilities,
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
-  enabledSkillNames,
+  enabledSkillPaths,
 } from "./CodexAdapterSupport.ts";
 
 const CODEX_PROVIDER = CODEX_DRIVER_KIND;
@@ -558,15 +561,24 @@ function codexSkillMentionText(text: string): string {
   return text.replace(SKILL_MENTION_PATTERN, "$1$$$2");
 }
 
-function mentionsCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
-  return text.matchAll(SKILL_MENTION_PATTERN).some((match) => skillNames.has(match[2] ?? ""));
+function mentionsCodexSkill(text: string, skills: ReadonlyMap<string, string>): boolean {
+  return text.matchAll(INSTALLED_SKILL_MENTION_PATTERN).some((match) => skills.has(match[2] ?? ""));
+}
+
+/** Names Codex cannot read from `$name` text, such as `révision` or `next.js-review`. */
+function codexUnreadableSkillNames(text: string): ReadonlySet<string> {
+  return new Set(
+    text
+      .matchAll(INSTALLED_SKILL_MENTION_PATTERN)
+      .flatMap((match) => (/^[a-zA-Z0-9_:-]+$/.test(match[2] ?? "") ? [] : [match[2] ?? ""])),
+  );
 }
 
 /** A skill named only in a quoted reply is not invoked. Quotes are removed only after a match. */
-function steerInvokesCodexSkill(text: string, skillNames: ReadonlySet<string>): boolean {
+function steerInvokesCodexSkill(text: string, skills: ReadonlyMap<string, string>): boolean {
   return (
-    mentionsCodexSkill(text, skillNames) &&
-    mentionsCodexSkill(userTextOfExpandedCitations(text), skillNames)
+    mentionsCodexSkill(text, skills) &&
+    mentionsCodexSkill(userTextOfExpandedCitations(text), skills)
   );
 }
 
@@ -2538,7 +2550,7 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     | "resolveRuntime"
     | "compatibility"
     | "models"
-    | "skillNamesByCwd"
+    | "skillPathsByCwd"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2607,8 +2619,8 @@ export interface CodexAdapterOptions {
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
-  /** Enabled skills per workspace, shared with the driver's scan for the composer. */
-  readonly skillNamesByCwd?: Map<string, ReadonlySet<string>>;
+  /** Enabled skills and their files per workspace, shared with the driver's scan for the composer. */
+  readonly skillPathsByCwd?: Map<string, ReadonlyMap<string, string>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
   readonly compatibility?: (
     version: string,
@@ -2646,7 +2658,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       );
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
-  const skillNamesByCwd = adapterOptions.skillNamesByCwd ?? new Map<string, ReadonlySet<string>>();
+  const skillPathsByCwd =
+    adapterOptions.skillPathsByCwd ?? new Map<string, ReadonlyMap<string, string>>();
   // Lets promotion find a loaded thread's skills without I/O.
   const threadCwds = new Map<ProviderThreadId, string>();
   return ProviderAdapter.ProviderAdapter.of({
@@ -2662,8 +2675,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
       return Effect.succeed(turnScopedSelectionTransition());
     }),
     needsOwnTurn: Effect.fn("CodexAdapter.needsOwnTurn")(function ({ text, providerThreadId }) {
-      const skillNames = skillNamesByCwd.get(threadCwds.get(providerThreadId) ?? "");
-      return Effect.succeed(skillNames !== undefined && steerInvokesCodexSkill(text, skillNames));
+      const skills = skillPathsByCwd.get(threadCwds.get(providerThreadId) ?? "");
+      return Effect.succeed(skills !== undefined && steerInvokesCodexSkill(text, skills));
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
@@ -2941,21 +2954,40 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           text.matchAll(SKILL_MENTION_PATTERN).some((match) => match[2]?.includes(":"))
             ? pluginSkillsReady
             : Effect.void;
-        const readSkillNames = Effect.fn("CodexAdapter.readSkillNames")(
+        const readSkillPaths = Effect.fn("CodexAdapter.readSkillPaths")(
           function* (cwd: string | null, text: string) {
             yield* waitForMentionedPlugin(text);
             const response = yield* client
               .request("skills/list", { cwds: cwd === null ? [] : [cwd] })
               .pipe(Effect.timeout("5 seconds"));
-            const skillNames = enabledSkillNames(response.data.flatMap((entry) => entry.skills));
-            if (cwd !== null) skillNamesByCwd.set(cwd, skillNames);
-            return skillNames;
+            const skills = enabledSkillPaths(response.data.flatMap((entry) => entry.skills));
+            if (cwd !== null) skillPathsByCwd.set(cwd, skills);
+            return skills;
           },
           // A lookup that fails must not lose the steer.
           Effect.catch(() =>
-            Effect.logDebug("Codex skills read failed.").pipe(Effect.as(new Set<string>())),
+            Effect.logDebug("Codex skills read failed.").pipe(Effect.as(new Map<string, string>())),
           ),
         );
+        // `$user.name` reads like a skill too, so ask Codex only when the composer's scan has not.
+        const knownSkillPaths = (cwd: string | null, text: string) => {
+          const known = skillPathsByCwd.get(cwd ?? "");
+          return known === undefined ? readSkillPaths(cwd, text) : Effect.succeed(known);
+        };
+        const unreadableSkillItems = Effect.fnUntraced(function* (
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+        ) {
+          // Mentions in inline handoff history or quoted replies are not this turn's skills.
+          const text = turnInput.message.text.slice(turnInput.inlineContextLength ?? 0);
+          if (codexUnreadableSkillNames(text).size === 0) return [];
+          const names = codexUnreadableSkillNames(userTextOfExpandedCitations(text));
+          if (names.size === 0) return [];
+          const skills = yield* knownSkillPaths(turnInput.runtimePolicy.cwd, text);
+          return Array.from(names).flatMap((name) => {
+            const path = skills.get(name);
+            return path === undefined ? [] : [{ type: "skill" as const, name, path }];
+          });
+        });
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -9599,6 +9631,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             continuesRestartGoal = false,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
+            const skillItems =
+              codexInput.length === 0 ? [] : yield* unreadableSkillItems(turnInput);
             const { pendingTurn, turnStartParams, previousTurns } = yield* prepareNativeTurn(
               threadId,
               turnInput,
@@ -9655,7 +9689,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const started = yield* client
               .request("turn/start", {
                 ...turnStartParams,
-                input,
+                input: [...input, ...skillItems],
                 ...(turnTrigger === undefined ? {} : { turnTrigger }),
                 // Retries and continuations resend no prompt, so they carry no steers to confirm.
                 ...(turnInput.message.carriedSteerMessageIds === undefined || input.length === 0
@@ -10565,11 +10599,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
               // Codex loads skills only from turn/start; turn/steer ignores even a typed skill item.
               // Declining runs the message as the next turn.
+              const steerText = turnInput.message.text;
               if (
-                turnInput.message.text.search(SKILL_MENTION_PATTERN) !== -1 &&
+                steerText.search(INSTALLED_SKILL_MENTION_PATTERN) !== -1 &&
                 steerInvokesCodexSkill(
-                  turnInput.message.text,
-                  yield* readSkillNames(activeTurn.input.runtimePolicy.cwd, turnInput.message.text),
+                  steerText,
+                  yield* (
+                    steerText.search(SKILL_MENTION_PATTERN) === -1
+                      ? knownSkillPaths
+                      : readSkillPaths
+                  )(activeTurn.input.runtimePolicy.cwd, steerText),
                 )
               ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
