@@ -2642,13 +2642,13 @@ interface SnapshotMessageState {
   loadingIndex: number;
 }
 
-/** Each part's shown text is a prefix of its uncut text; `parts` holds both lengths. */
+/**
+ * Each part's shown text is a prefix of its uncut text; `parts` holds both lengths.
+ * A newline joining an attachment to its neighbour counts as part of the attachment.
+ */
 interface UncutUserText {
   readonly text: string;
-  readonly hasAttachment?: boolean;
-  readonly parts: ReadonlyArray<
-    readonly [shown: number, uncut: number, kind?: "attachment" | "separator" | undefined]
-  >;
+  readonly parts: ReadonlyArray<readonly [shown: number, uncut: number, attachment?: boolean]>;
 }
 
 const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number => {
@@ -2680,56 +2680,41 @@ const unwrapLoadedUserText = (
   return recovered === uncut.text ? shown : boundedContentText(recovered);
 };
 
+/** Attachments split the user's text into runs; T3's envelope and runtime block each sit in one. */
 const unwrapLoadedUserMessage = (text: string, uncut: UncutUserText | undefined): string => {
   if (uncut === undefined) return stripT3PromptInstructions(text);
-  if (!uncut.hasAttachment) return unwrapLoadedUserText(text, uncut, true);
-  const segments: string[] = [];
-  let shown = 0;
-  let full = 0;
+  const { parts } = uncut;
+  let result = "";
   let shownStart = 0;
-  let fullStart = 0;
-  let startPart = 0;
-  let changed = false;
-  const flushText = (endPart: number) => {
-    const leading = uncut.parts[startPart]?.[2] === "separator" ? 1 : 0;
-    const trailing =
-      endPart > startPart + leading && uncut.parts[endPart - 1]?.[2] === "separator" ? 1 : 0;
-    const displayed = text.slice(shownStart + leading, shown - trailing);
-    const cleaned = unwrapLoadedUserText(
-      displayed,
-      {
-        text: uncut.text.slice(fullStart + leading, full - trailing),
-        parts: uncut.parts.slice(startPart + leading, endPart - trailing),
-      },
-      endPart === uncut.parts.length,
-    );
-    if (cleaned === displayed) {
-      segments.push(text.slice(shownStart, shown));
-    } else {
-      changed = true;
-      if (cleaned) segments.push(`${leading ? "\n" : ""}${cleaned}${trailing ? "\n" : ""}`);
+  let uncutStart = 0;
+  let emptiedFirst = false;
+  for (let start = 0, end = 0; start < parts.length; start = end) {
+    const attachment = parts[start]?.[2] === true;
+    let shownEnd = shownStart;
+    let uncutEnd = uncutStart;
+    for (; end < parts.length; end += 1) {
+      const [shownLength, uncutLength, isAttachment = false] = parts[end]!;
+      if (isAttachment !== attachment) break;
+      shownEnd += shownLength;
+      uncutEnd += uncutLength;
     }
-  };
-  for (const [index, [shownLength, fullLength, kind]] of uncut.parts.entries()) {
-    if (kind === "attachment") {
-      flushText(index);
-      segments.push(text.slice(shown, shown + shownLength));
-      shownStart = shown + shownLength;
-      fullStart = full + fullLength;
-      startPart = index + 1;
+    const shown = text.slice(shownStart, shownEnd);
+    const kept = attachment
+      ? shown
+      : unwrapLoadedUserText(
+          shown,
+          { text: uncut.text.slice(uncutStart, uncutEnd), parts: parts.slice(start, end) },
+          end === parts.length,
+        );
+    if (kept === "" && shown !== "") {
+      if (start === 0) emptiedFirst = true;
+      if (end === parts.length) result = result.replace(/\r?\n$/, "");
     }
-    shown += shownLength;
-    full += fullLength;
+    result += kept;
+    shownStart = shownEnd;
+    uncutStart = uncutEnd;
   }
-  flushText(uncut.parts.length);
-  if (!changed) return text;
-  return segments.reduce(
-    (shown, segment) =>
-      !segment || !shown || shown.endsWith("\n") || segment.startsWith("\n")
-        ? shown + segment
-        : `${shown}\n${segment}`,
-    "",
-  );
+  return emptiedFirst ? result.replace(/^\r?\n/, "") : result;
 };
 
 const emptySnapshotState = (): SnapshotMessageState => ({
@@ -7553,8 +7538,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (role === "user") {
                 const uncutBefore = replace ? undefined : current.uncutUserText.get(key);
                 const shownBefore = replace ? "" : (previous?.text ?? "");
-                const hasAttachment =
-                  uncutBefore?.hasAttachment === true || blocks.some((block) => block.attachment);
+                const hasAttachment = blocks.some((block) => block.attachment);
                 const clipped = blocks.some((block) => block.uncut.length > block.display.length);
                 const uncutText = clipped ? blocks.map((block) => block.uncut).join("\n") : text;
                 const fullText =
@@ -7568,16 +7552,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     mayContainT3PromptInstructions(fullText))
                 ) {
                   const parts = blocks.flatMap((block, index): UncutUserText["parts"] => [
-                    ...(index === 0 ? [] : [[1, 1, "separator"] as const]),
-                    [
-                      block.display.length,
-                      block.uncut.length,
-                      block.attachment ? "attachment" : undefined,
-                    ],
+                    ...(index === 0
+                      ? []
+                      : [
+                          [
+                            1,
+                            1,
+                            block.attachment || blocks[index - 1]?.attachment === true,
+                          ] as const,
+                        ]),
+                    [block.display.length, block.uncut.length, block.attachment],
                   ]);
                   current.uncutUserText.set(key, {
                     text: fullText,
-                    hasAttachment,
                     parts: [
                       ...(uncutBefore?.parts ??
                         (shownBefore ? [[shownBefore.length, shownBefore.length]] : [])),
