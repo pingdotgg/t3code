@@ -1,11 +1,15 @@
 import { TraceSignal } from "./TraceSignal";
 import type { ReactNode } from "react";
 
-import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
+import {
+  threadErrorText,
+  type ThreadSyncError,
+  type ThreadSyncPhase,
+} from "@t3tools/client-runtime/state/threads";
 
 import { threadSyncLabel } from "../../threadSync";
 import { cn } from "~/lib/utils";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 /** A line of thread state for the end of the timeline. */
 export interface ThreadNowItem {
@@ -66,7 +70,15 @@ function ThreadNowLine({
   );
 }
 
-export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
+export function ThreadSyncStatus({
+  phase,
+  loadError,
+}: {
+  readonly phase: ThreadSyncPhase;
+  /** Why the thread has no messages to show; null once any have loaded. */
+  readonly loadError: ThreadSyncError | null;
+}) {
+  const gt = useGT();
   const m = useMessages();
   return (
     <div
@@ -79,7 +91,16 @@ export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase })
       ) : (
         <TraceSignal pattern="wait" live />
       )}
-      <span className="truncate">{threadSyncLabel(phase, m)}</span>
+      {loadError === null ? (
+        <span className="truncate">{threadSyncLabel(phase, m)}</span>
+      ) : (
+        <span dir="auto" className="min-w-0 wrap-break-word">
+          {gt`Could not load conversation`}{" "}
+          <span className="ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80">
+            {threadErrorText(loadError, m)}
+          </span>
+        </span>
+      )}
     </div>
   );
 }

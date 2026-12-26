@@ -1,6 +1,10 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadGroupPinnable, threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  threadGroupPinnable,
+  threadGroups,
+  type ThreadGroupDestination,
+} from "@t3tools/client-runtime/state/thread-groups";
 import {
   canSnooze,
   hasQueuedTurnStart,
@@ -47,7 +51,6 @@ import {
   animateSidebarLayoutChanges,
   resolveThreadLastVisitedAt,
   type SidebarSection,
-  type ThreadGroupDestination,
 } from "../Sidebar.logic";
 import {
   SIDEBAR_GROUP_DRAG_OFFSET,

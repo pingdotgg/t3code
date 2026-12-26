@@ -1022,23 +1022,31 @@ export const layer = Layer.effect(
         pendingDeliveryId?: string,
       ) {
         const now = yield* localNow;
-        const reread = yield* Effect.result(findTask(task.id));
-        if (Result.isSuccess(reread) && reread.success === null) return;
-        const source = Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
         const runCommandIds = directRunCommandIds(task.id, DateTime.makeUnsafe(startedAtIso));
-        yield* sql`
-          UPDATE scheduled_tasks
-          SET last_run_status = 'failed',
-              last_run_error = ${message},
-              thread_id = ${recoveredThread(runCommandIds)},
-              next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
-              updated_at = ${iso(now)},
-              run_count = run_count + CASE WHEN EXISTS (
-                SELECT 1 FROM scheduled_task_webhook_pending
-                WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
-              ) THEN 0 ELSE 1 END
-          WHERE task_id = ${task.id} AND last_run_status = 'running'
-        `;
+        // As when a run completes: read the origin first, then read and write the task in
+        // one transaction, so a pause, resume or edit cannot land in between.
+        const origin = yield* readWebhookOrigin;
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const reread = yield* Effect.result(findTask(task.id, origin));
+            if (Result.isSuccess(reread) && reread.success === null) return;
+            const source =
+              Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
+            yield* sql`
+              UPDATE scheduled_tasks
+              SET last_run_status = 'failed',
+                  last_run_error = ${message},
+                  thread_id = ${recoveredThread(runCommandIds)},
+                  next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
+                  updated_at = ${iso(now)},
+                  run_count = run_count + CASE WHEN EXISTS (
+                    SELECT 1 FROM scheduled_task_webhook_pending
+                    WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
+                  ) THEN 0 ELSE 1 END
+              WHERE task_id = ${task.id} AND last_run_status = 'running'
+            `;
+          }),
+        );
         yield* notifyChanged;
       },
       (effect, task, _startedAtIso, _message, _keepCadence, _pendingDeliveryId) =>
@@ -2211,6 +2219,26 @@ export const layer = Layer.effect(
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Could not reset interrupted schedule task runs", { cause }),
+      ),
+    );
+
+    // Older versions could leave a task on without its next run, which never comes due.
+    yield* Effect.gen(function* () {
+      const rows = yield* sql<ScheduledTaskRow>`
+        SELECT * FROM scheduled_tasks
+        WHERE enabled = 1 AND next_run_at IS NULL AND last_run_status <> 'running'
+      `.pipe(NodeSqliteClient.readOnly);
+      const now = yield* localNow;
+      for (const row of rows) {
+        const task = yield* Effect.option(decodeRow(row));
+        const next = Option.isSome(task) ? nextRunAfterRun(task.value, now) : null;
+        // Webhook tasks and used one-time tasks have none, and a one-time task is not sent late.
+        if (next === null || next <= iso(now)) continue;
+        yield* sql`UPDATE scheduled_tasks SET next_run_at = ${next} WHERE task_id = ${row.task_id}`;
+      }
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not restore missing schedule task runs", { cause }),
       ),
     );
 

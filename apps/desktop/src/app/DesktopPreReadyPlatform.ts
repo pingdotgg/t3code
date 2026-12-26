@@ -119,9 +119,6 @@ export const make = Effect.gen(function* () {
       platform === "linux" ? resolveEarlyLinuxElectronOptionsFromProcess(homeDirectory) : null;
 
     if (linux !== null) {
-      if (readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland") {
-        watchForWaylandWithoutOutputs(linux.isDevelopment);
-      }
       DesktopEarlyElectronStartup.restoreEarlyLinuxDeviceScaleFactor({
         env: process.env,
         homeDirectory,
@@ -240,23 +237,25 @@ export const make = Effect.gen(function* () {
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
         Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
       }
-      // Chromium keeps only the last --disable-features value, so pass the merged list.
-      const disableFeatures = DesktopEarlyElectronStartup.resolveLinuxDisableFeaturesSwitch({
-        env: process.env,
-        ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
-        enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
-        disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
-        readHyprctlVersionJson: () =>
-          NodeChildProcess.execFileSync("hyprctl", ["version", "-j"], {
-            encoding: "utf8",
-            stdio: ["ignore", "pipe", "ignore"],
-            timeout: 1000,
-            maxBuffer: 64 * 1024,
-          }),
-      });
-      if (disableFeatures !== null) {
-        Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
-      }
+    }
+
+    // Chromium keeps only the last --disable-features value, so pass the merged list.
+    const disableFeatures = DesktopEarlyElectronStartup.resolveDisableFeaturesSwitch({
+      platform,
+      env: process.env,
+      ozonePlatform: readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform"),
+      enableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "enable-features"),
+      disableFeatures: readCommandLineSwitchValue(Electron.app.commandLine, "disable-features"),
+      readHyprctlVersionJson: () =>
+        NodeChildProcess.execFileSync("hyprctl", ["version", "-j"], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 1000,
+          maxBuffer: 64 * 1024,
+        }),
+    });
+    if (disableFeatures !== null) {
+      Electron.app.commandLine.appendSwitch("disable-features", disableFeatures);
     }
 
     return { linux, linuxPasswordStoreCommandLine };
@@ -267,4 +266,18 @@ export const make = Effect.gen(function* () {
 export const layer = Layer.mergeAll(
   ElectronProtocol.layerSchemePrivileges,
   Layer.effect(DesktopPreReadyElectronOptions, make),
+);
+
+// Build only once the single-instance lock is held: a launch that lost it exits at once, and exiting
+// while the worker is still loading crashes inside Node. Must not yield, or Chromium blocks first.
+export const layerWaylandOutputWatch = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const { linux } = yield* DesktopPreReadyElectronOptions;
+    if (
+      linux !== null &&
+      readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland"
+    ) {
+      watchForWaylandWithoutOutputs(linux.isDevelopment);
+    }
+  }),
 );

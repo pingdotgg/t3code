@@ -13,6 +13,7 @@ import {
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { useCloseOnBack } from "../ui/open-popups";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
@@ -83,8 +84,9 @@ function AttachPreviewFileButton(props: {
   );
 }
 
+// The viewer is dark in either theme, so its states are too.
 const EXPANDED_MEDIA_STATE_CLASS_NAME =
-  "flex aspect-auto h-48 min-h-0 w-[min(var(--media-width),32rem)] flex-col items-center justify-center gap-3 rounded-lg border border-border/70 bg-black p-6 text-center text-sm text-white shadow-2xl";
+  "dark flex aspect-auto h-48 min-h-0 w-[min(var(--media-width),32rem)] flex-col items-center justify-center gap-3 rounded-lg border border-border/70 bg-black p-6 text-center text-sm text-white shadow-2xl";
 
 function ExpandedMediaFailure({ children }: { children: ReactNode }) {
   return (
@@ -215,6 +217,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const cancelEdit = () => {
     if (!editStatus.saving) exitEdit();
   };
+  // Drawing is a layer of its own: Back leaves it first, then closes the preview.
+  useCloseOnBack(editing && !editStatus.saving, exitEdit);
+  // A save cannot be cancelled. Its own watcher takes that Back, so drawing watches again if it fails.
+  useCloseOnBack(editStatus.saving, () => {});
 
   const navigateImage = (direction: -1 | 1) => {
     if (editing) {

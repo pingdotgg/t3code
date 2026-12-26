@@ -1933,6 +1933,16 @@ export const GaugeIcon = lineIcon("lucide-gauge", [
   ["path", { d: "M2.45 13.25a7.25 7.25 0 1 1 11.1 0M8 9l4-4.25M3.5 9H4m4-4.5V5" }],
   ["circle", { cx: "8", cy: "9", r: "1.55", fill: "currentColor", stroke: "none" }],
 ]);
+export const GiftIcon = lineIcon("lucide-gift", [
+  ["rect", { x: "0.875", y: "4.375", width: "14.25", height: "3.5", rx: "1" }],
+  ["path", { d: "M2.375 7.875v5.25a2 2 0 0 0 2 2h7.25a2 2 0 0 0 2-2v-5.25M8 4.375v10.75" }],
+  [
+    "path",
+    {
+      d: "M8 4.375C7.25 2.25 6.125 0.875 4.75 0.875a1.75 1.75 0 0 0 0 3.5M8 4.375C8.75 2.25 9.875 0.875 11.25 0.875a1.75 1.75 0 0 1 0 3.5",
+    },
+  ],
+]);
 export const GitBranchIcon = solidIcon("lucide-git-branch", pierreBranch);
 export const GitBranchPlusIcon = lineIcon("lucide-git-branch-plus", [
   ["circle", { cx: "3", cy: "13", r: "2" }],

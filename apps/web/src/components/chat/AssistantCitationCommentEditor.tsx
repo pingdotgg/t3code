@@ -290,6 +290,8 @@ export function AssistantCitationCommentEditor({
             <SharedTooltipTrigger
               disabled={commentTooLong}
               label={gt`Save to composer (${{ shortcut: saveShortcut }})`}
+              // Above, it would cover the comment: Save can open under the pointer that clicked Cite.
+              side="bottom"
               render={
                 <Button
                   variant={canSend ? "ghost" : "default"}
@@ -317,6 +319,7 @@ export function AssistantCitationCommentEditor({
             {canSend ? (
               <SharedTooltipTrigger
                 label={gt`Save and send (${{ shortcut: sendShortcut }})`}
+                side="bottom"
                 render={
                   <Button
                     size="xs"
