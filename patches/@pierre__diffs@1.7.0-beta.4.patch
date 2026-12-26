@@ -85,11 +85,6 @@ diff --git a/dist/editor/editor.js b/dist/editor/editor.js
 index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae9a49a779 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
-@@ -1,3 +1,4 @@
- import { isSafari } from "../utils/platform.js";
-+import { diffLines } from "diff";
- import { isMoveCursorShortcut, isPrimaryModifier } from "./platform.js";
- import { resolveEditorCommandFromKeyboardEvent, resolveFindAgainShortcut } from "./command.js";
 @@ -71,6 +71,7 @@ var Editor = class {
  	#popoverManager;
  	#editorEventDisposes;
@@ -166,44 +161,6 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..ea104eb008371bc0c55877df2f8721ae
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
  			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
  			if (restoreEditorStateOnSync) {
-@@ -872,11 +872,30 @@
- 		if (textDocument.getTextSlice(0, end) === text) return;
- 		const selections = this.#selections;
- 		const selectionOffsets = selections?.map((selection) => [textDocument.offsetAt(selection.start), textDocument.offsetAt(selection.end)]);
--		const replacement = {
--			start: 0,
--			end,
--			text
--		};
--		if (textDocument.applyResolvedEdits([replacement], true, selections, void 0, true) == null) return;
-+		const previousText = textDocument.getTextSlice(0, end);
-+		const parts = diffLines(previousText, text, { newlineIsToken: true, maxEditLength: 1000 });
-+		const edits = parts === void 0 ? [{ start: 0, end, text }] : [];
-+		let oldOffset = 0;
-+		let pending;
-+		const flush = () => {
-+			if (pending !== void 0) {
-+				edits.push({ start: pending.start, end: oldOffset, text: pending.text });
-+				pending = void 0;
-+			}
-+		};
-+		for (const part of parts ?? []) {
-+			if (part.removed) {
-+				pending ??= { start: oldOffset, text: "" };
-+				oldOffset += part.value.length;
-+			} else if (part.added) {
-+				pending ??= { start: oldOffset, text: "" };
-+				pending.text += part.value;
-+			} else {
-+				flush();
-+				oldOffset += part.value.length;
-+			}
-+		}
-+		flush();
-+		if (textDocument.applyResolvedEdits(edits, true, selections, void 0, true) == null) return;
- 		if (selections != null && selectionOffsets != null) {
--			const nextSelections = remapSelectionsAfterEdits(textDocument, selections, selectionOffsets, [replacement]);
-+			const nextSelections = remapSelectionsAfterEdits(textDocument, selections, selectionOffsets, edits);
 @@ -1022,9 +1033,29 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();

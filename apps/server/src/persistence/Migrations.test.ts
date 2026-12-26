@@ -205,7 +205,7 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("builds the latest authored message index past a malformed user message", () =>
+  it.effect("builds the authored and resuming message indexes past a malformed user message", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 183 });
@@ -215,12 +215,15 @@ describe("runMigrations", () => {
         VALUES ('broken', 'thread-a', 'user', 0, '2026-01-01', '2026-01-01', 'not json')
       `;
 
-      yield* runMigrations({ toMigrationInclusive: 184 });
+      yield* runMigrations({ toMigrationInclusive: 186 });
 
       const indexes = yield* sql`PRAGMA index_list(orchestration_v2_projection_messages)`;
-      assert.include(
+      assert.includeMembers(
         indexes.map((index) => index.name),
-        "orchestration_v2_projection_messages_latest_authored_idx",
+        [
+          "orchestration_v2_projection_messages_latest_authored_idx",
+          "orchestration_v2_projection_messages_resuming_idx",
+        ],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
