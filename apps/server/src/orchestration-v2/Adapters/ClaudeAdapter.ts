@@ -19469,26 +19469,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             stop.accepted = true;
           }),
-          awaitBackgroundTasks: Effect.fn("ClaudeAdapter.awaitBackgroundTasks")(
-            function* ({ providerThread, taskIds, awaited, needsUserAction }) {
-              const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
-              if (requestedNativeThreadId == null) return { matched: [] };
+          awaitBackgroundTasks: Effect.fn("ClaudeAdapter.awaitBackgroundTasks")(function* ({
+            providerThread,
+            taskIds,
+            awaited,
+            needsUserAction,
+          }) {
+            const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            if (requestedNativeThreadId == null) return { matched: [] };
+            const readTasks = Effect.gen(function* () {
               const nativeThreadId = resolveAdoptedNativeThreadId(requestedNativeThreadId);
               const roster = rosterForNativeThread(
                 yield* Ref.get(pendingBackgroundTasksByNativeThread),
                 nativeThreadId,
               );
               const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
-              if (matched.length === 0) {
-                const listed = yield* Ref.get(listedBackgroundTaskIds);
-                if (taskIds.some((taskId) => listed.has(taskId))) {
-                  return { matched, unmatchedKind: "finished" as const };
-                }
-                // A full history has dropped ids, so an absent one may still have been listed.
-                return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
-                  ? { matched, unmatchedKind: "never_listed" as const }
-                  : { matched };
-              }
+              return { nativeThreadId, roster, matched };
+            });
+            const markTasks = Effect.gen(function* () {
+              const tasks = yield* readTasks;
+              const { nativeThreadId, matched } = tasks;
+              if (matched.length === 0) return tasks;
               if (awaited) {
                 yield* addTaskIdsToNativeThreadSet(
                   awaitedBackgroundTasksByNativeThread,
@@ -19524,19 +19525,39 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nativeThreadId,
                 active?.nativeThreadId === nativeThreadId ? active : null,
               );
-              if (!awaited) return { matched };
-              // Marked above like any other, so a wait that needs the user shows once the main run ends.
-              // But these tasks stop when their subagent ends its turn, so they cannot wake it.
-              const wakes = matched.filter((taskId) => {
-                const owner = roster.get(taskId)?.parentTaskId;
-                return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);
-              });
-              return wakes.length > 0
-                ? { matched: wakes }
-                : { matched: wakes, unmatchedKind: "foreground_subagent" as const };
-            },
-            (effect) => sdkMessageLock.withPermits(1)(effect),
-          ),
+              return tasks;
+            }).pipe(sdkMessageLock.withPermits(1));
+
+            const known = yield* readTasks;
+            // A busy session holds the lock past the caller's timeout. Tasks already on the roster need
+            // no answer from it: their mark is queued now, ahead of the message that ends this turn.
+            // Any other ID has to wait for the queued messages, which may list it.
+            const allKnown = taskIds.every((taskId) => known.roster.has(taskId));
+            if (allKnown) {
+              yield* markTasks.pipe(Effect.forkIn(sessionScope, { startImmediately: true }));
+            }
+            const { roster, matched } = allKnown ? known : yield* markTasks;
+            if (matched.length === 0) {
+              const listed = yield* Ref.get(listedBackgroundTaskIds);
+              if (taskIds.some((taskId) => listed.has(taskId))) {
+                return { matched, unmatchedKind: "finished" as const };
+              }
+              // A full history has dropped ids, so an absent one may still have been listed.
+              return listed.size < LISTED_BACKGROUND_TASK_IDS_MAX
+                ? { matched, unmatchedKind: "never_listed" as const }
+                : { matched };
+            }
+            if (!awaited) return { matched };
+            // Marked above like any other, so a wait that needs the user shows once the main run ends.
+            // But these tasks stop when their subagent ends its turn, so they cannot wake it.
+            const wakes = matched.filter((taskId) => {
+              const owner = roster.get(taskId)?.parentTaskId;
+              return owner === undefined || !foregroundLaunchedSubagentTaskIds.has(owner);
+            });
+            return wakes.length > 0
+              ? { matched: wakes }
+              : { matched: wakes, unmatchedKind: "foreground_subagent" as const };
+          }),
           interruptTurn,
           stopSubagent: Effect.fn("ClaudeAdapter.stopSubagent")(function* (input) {
             const existing = yield* Ref.get(queryContext);
