@@ -488,12 +488,26 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const identifier = yield* requireIdentifier("getIssue", input.key);
         // One read of the viewer: the id matches reactions, the handle is what the client sees.
         // A missing issue interrupts it rather than waiting for it.
-        const [issue, me] = yield* Effect.all(
+        const [{ issue, attachments, history }, me] = yield* Effect.all(
           [
             linear.getIssue(identifier, COMMENTS_PAGE).pipe(
               Effect.filterOrElse(
                 (issue) => issue !== null,
                 () => notFound("getIssue"),
+              ),
+              Effect.flatMap((issue) =>
+                Effect.all(
+                  {
+                    issue: Effect.succeed(issue),
+                    attachments: linear.allAttachments(identifier, issue.attachments),
+                    // A brief read has no use for events, so it does not wait for older ones.
+                    history:
+                      input.brief === true
+                        ? Effect.succeed(issue.history.nodes)
+                        : linear.allHistory(identifier, issue.history),
+                  },
+                  { concurrency: "unbounded" },
+                ),
               ),
             ),
             linear.viewer().pipe(
@@ -515,8 +529,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           commentsCursor: issue.comments.pageInfo.hasNextPage
             ? issue.comments.pageInfo.endCursor
             : null,
-          events: toEvents(issue.history.nodes),
-          linkedPullRequests: toLinkedPullRequests(issue.attachments.nodes),
+          events: toEvents(history),
+          linkedPullRequests: toLinkedPullRequests(attachments),
         };
       }),
 

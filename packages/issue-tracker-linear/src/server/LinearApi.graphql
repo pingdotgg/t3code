@@ -91,6 +91,54 @@ fragment LinearPageInfo on PageInfo {
   endCursor
 }
 
+fragment LinearAttachments on AttachmentConnection {
+  nodes {
+    url
+    title
+    sourceType
+    metadata
+  }
+  pageInfo {
+    ...LinearPageInfo
+  }
+}
+
+fragment LinearHistory on IssueHistoryConnection {
+  nodes {
+    id
+    createdAt
+    actor {
+      ...LinearUser
+    }
+    botActor {
+      ...LinearBot
+    }
+    fromState {
+      ...LinearWorkflowState
+    }
+    toState {
+      ...LinearWorkflowState
+    }
+    fromAssignee {
+      ...LinearUser
+    }
+    toAssignee {
+      ...LinearUser
+    }
+    addedLabels {
+      ...LinearLabel
+    }
+    removedLabels {
+      ...LinearLabel
+    }
+    fromTitle
+    toTitle
+  }
+  pageInfo {
+    ...LinearPageInfo
+  }
+}
+
 query T3Viewer {
   viewer {
     ...LinearUser
@@ -147,44 +195,26 @@ query T3Issue($id: String!, $comments: Int!) {
       ...LinearReaction
     }
     attachments(first: 50) {
-      nodes {
-        url
-        title
-        sourceType
-        metadata
-      }
+      ...LinearAttachments
     }
     history(first: 100, orderBy: createdAt) {
-      nodes {
-        id
-        createdAt
-        actor {
-          ...LinearUser
-        }
-        botActor {
-          ...LinearBot
-        }
-        fromState {
-          ...LinearWorkflowState
-        }
-        toState {
-          ...LinearWorkflowState
-        }
-        fromAssignee {
-          ...LinearUser
-        }
-        toAssignee {
-          ...LinearUser
-        }
-        addedLabels {
-          ...LinearLabel
-        }
-        removedLabels {
-          ...LinearLabel
-        }
-        fromTitle
-        toTitle
-      }
+      ...LinearHistory
+    }
+  }
+}
+
+query T3Attachments($id: String!, $after: String) {
+  issue(id: $id) {
+    attachments(first: 50, after: $after) {
+      ...LinearAttachments
+    }
+  }
+}
+
+query T3History($id: String!, $after: String) {
+  issue(id: $id) {
+    history(first: 100, after: $after, orderBy: createdAt) {
+      ...LinearHistory
     }
   }
 }

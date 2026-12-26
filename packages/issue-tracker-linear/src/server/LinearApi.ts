@@ -30,7 +30,9 @@ import {
   LinearApiGraphQLGroup,
   type Attachment,
   type IssueHistory,
+  type LinearAttachments,
   type LinearComment,
+  type LinearHistory,
   type LinearIssue,
   type LinearReaction,
   type LinearTeamLabel,
@@ -119,6 +121,16 @@ export class LinearApi extends Context.Service<
       identifier: string,
       comments: number,
     ) => Effect.Effect<LinearIssueDetail | null, IssueTrackerError>;
+    /** Every attachment of an issue, read on from the page its detail came with. */
+    readonly allAttachments: (
+      identifier: string,
+      firstPage: LinearAttachments,
+    ) => Effect.Effect<ReadonlyArray<LinearAttachment>, IssueTrackerError>;
+    /** Every history entry of an issue, read on from the page its detail came with. */
+    readonly allHistory: (
+      identifier: string,
+      firstPage: LinearHistory,
+    ) => Effect.Effect<ReadonlyArray<LinearHistoryEntry>, IssueTrackerError>;
     readonly getComments: (input: {
       readonly identifier: string;
       readonly first: number;
@@ -227,10 +239,32 @@ const toTrackerError = (
     : fail(operation, "failed", `Linear returned HTTP ${reason.status} with an unexpected body.`);
 };
 
-const nextCursor = (pageInfo: {
+interface PageInfo {
   readonly hasNextPage: boolean;
   readonly endCursor: string | null;
-}) => (pageInfo.hasNextPage ? pageInfo.endCursor : null);
+}
+
+const nextCursor = (pageInfo: PageInfo) => (pageInfo.hasNextPage ? pageInfo.endCursor : null);
+
+/** The nodes of a connection whose first page is already here; a complete one asks for nothing. */
+const readOn = Effect.fnUntraced(function* <A>(
+  operation: string,
+  firstPage: { readonly nodes: ReadonlyArray<A>; readonly pageInfo: PageInfo },
+  read: (after: string) => Effect.Effect<typeof firstPage, IssueTrackerError>,
+) {
+  const nodes = [...firstPage.nodes];
+  let after = nextCursor(firstPage.pageInfo);
+  while (after !== null) {
+    const page: typeof firstPage = yield* read(after);
+    nodes.push(...page.nodes);
+    const next = nextCursor(page.pageInfo);
+    if (next === after) {
+      return yield* fail(operation, "failed", "Linear returned the same page twice.");
+    }
+    after = next;
+  }
+  return nodes;
+});
 
 export const make = Effect.gen(function* () {
   // Only a default-carrying string: nothing in the environment can make it fail.
@@ -324,6 +358,20 @@ export const make = Effect.gen(function* () {
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),
         () => Effect.succeed(null),
+      ),
+    );
+
+  const allAttachments: LinearApi["Service"]["allAttachments"] = (identifier, firstPage) =>
+    readOn("allAttachments", firstPage, (after) =>
+      call("allAttachments", (linear) => linear.T3Attachments({ id: identifier, after })).pipe(
+        Effect.map((data) => data.issue.attachments),
+      ),
+    );
+
+  const allHistory: LinearApi["Service"]["allHistory"] = (identifier, firstPage) =>
+    readOn("allHistory", firstPage, (after) =>
+      call("allHistory", (linear) => linear.T3History({ id: identifier, after })).pipe(
+        Effect.map((data) => data.issue.history),
       ),
     );
 
@@ -426,6 +474,8 @@ export const make = Effect.gen(function* () {
     viewer,
     listIssues,
     getIssue,
+    allAttachments,
+    allHistory,
     getComments,
     getTeam,
     createIssue,

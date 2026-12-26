@@ -182,6 +182,62 @@ export const LinearPageInfo = Schema.Struct({
 })
 export interface LinearPageInfo extends Schema.Struct.Type<typeof LinearPageInfo.fields> {}
 
+/** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
+export const Attachment = Schema.Struct({
+  /** The URL of the external resource this attachment links to. Also serves as a unique identifier for the attachment within an issue; no two attachments on the same issue can share the same URL. */
+  url: Schema.String,
+  /** Content for the title line in the Linear attachment widget. */
+  title: Schema.String,
+  /** The source type of the attachment, derived from the source metadata. Returns the integration type (e.g., 'github', 'slack', 'zendesk') or 'unknown' if no source is set. */
+  sourceType: Schema.NullOr(Schema.String),
+  /** Integration-specific metadata for this attachment. The schema varies by source type and may include fields such as pull request status, review counts, commit information, ticket status, or other data from the external system. */
+  metadata: Shared.JSONObject
+})
+export interface Attachment extends Schema.Struct.Type<typeof Attachment.fields> {}
+
+/** `fragment LinearAttachments on AttachmentConnection` */
+export const LinearAttachments = Schema.Struct({
+  nodes: Schema.Array(Attachment),
+  pageInfo: LinearPageInfo
+})
+export interface LinearAttachments extends Schema.Struct.Type<typeof LinearAttachments.fields> {}
+
+/** A record of changes to an issue. Each history entry captures one or more property changes made to an issue within a short grouping window by the same actor. History entries track changes to fields such as title, assignee, status, priority, project, cycle, labels, due date, estimate, parent issue, and more. They also record metadata about what triggered the change (e.g., a user action, workflow automation, triage rule, or integration). */
+export const IssueHistory = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The time at which the entity was created. */
+  createdAt: Shared.DateTime,
+  /** The actor that performed the actions. This field may be empty in the case of integrations or automations. */
+  actor: Schema.NullOr(LinearUser),
+  /** The bot that performed the action. */
+  botActor: Schema.NullOr(LinearBot),
+  /** The state that the issue was moved from. */
+  fromState: Schema.NullOr(LinearWorkflowState),
+  /** The state that the issue was moved to. */
+  toState: Schema.NullOr(LinearWorkflowState),
+  /** The user that was unassigned from the issue. */
+  fromAssignee: Schema.NullOr(LinearUser),
+  /** The user that was assigned to the issue. */
+  toAssignee: Schema.NullOr(LinearUser),
+  /** The labels that were added to the issue. */
+  addedLabels: Schema.NullOr(Schema.Array(LinearLabel)),
+  /** The labels that were removed from the issue. */
+  removedLabels: Schema.NullOr(Schema.Array(LinearLabel)),
+  /** What the title was changed from. */
+  fromTitle: Schema.NullOr(Schema.String),
+  /** What the title was changed to. */
+  toTitle: Schema.NullOr(Schema.String)
+})
+export interface IssueHistory extends Schema.Struct.Type<typeof IssueHistory.fields> {}
+
+/** `fragment LinearHistory on IssueHistoryConnection` */
+export const LinearHistory = Schema.Struct({
+  nodes: Schema.Array(IssueHistory),
+  pageInfo: LinearPageInfo
+})
+export interface LinearHistory extends Schema.Struct.Type<typeof LinearHistory.fields> {}
+
 /** A workspace (referred to as Organization in the API). Workspaces are the root-level container for all teams, users, projects, issues, and settings. Every user belongs to at least one workspace, and all data is scoped within a workspace boundary. */
 export const Organization = Schema.Struct({
   /** The workspace's unique URL key, used in URLs to identify the workspace. */
@@ -295,58 +351,6 @@ export const CommentConnection = Schema.Struct({
 })
 export interface CommentConnection extends Schema.Struct.Type<typeof CommentConnection.fields> {}
 
-/** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
-export const Attachment = Schema.Struct({
-  /** The URL of the external resource this attachment links to. Also serves as a unique identifier for the attachment within an issue; no two attachments on the same issue can share the same URL. */
-  url: Schema.String,
-  /** Content for the title line in the Linear attachment widget. */
-  title: Schema.String,
-  /** The source type of the attachment, derived from the source metadata. Returns the integration type (e.g., 'github', 'slack', 'zendesk') or 'unknown' if no source is set. */
-  sourceType: Schema.NullOr(Schema.String),
-  /** Integration-specific metadata for this attachment. The schema varies by source type and may include fields such as pull request status, review counts, commit information, ticket status, or other data from the external system. */
-  metadata: Shared.JSONObject
-})
-export interface Attachment extends Schema.Struct.Type<typeof Attachment.fields> {}
-
-export const AttachmentConnection = Schema.Struct({
-  nodes: Schema.Array(Attachment)
-})
-export interface AttachmentConnection extends Schema.Struct.Type<typeof AttachmentConnection.fields> {}
-
-/** A record of changes to an issue. Each history entry captures one or more property changes made to an issue within a short grouping window by the same actor. History entries track changes to fields such as title, assignee, status, priority, project, cycle, labels, due date, estimate, parent issue, and more. They also record metadata about what triggered the change (e.g., a user action, workflow automation, triage rule, or integration). */
-export const IssueHistory = Schema.Struct({
-  /** The unique identifier of the entity. */
-  id: Shared.ID,
-  /** The time at which the entity was created. */
-  createdAt: Shared.DateTime,
-  /** The actor that performed the actions. This field may be empty in the case of integrations or automations. */
-  actor: Schema.NullOr(LinearUser),
-  /** The bot that performed the action. */
-  botActor: Schema.NullOr(LinearBot),
-  /** The state that the issue was moved from. */
-  fromState: Schema.NullOr(LinearWorkflowState),
-  /** The state that the issue was moved to. */
-  toState: Schema.NullOr(LinearWorkflowState),
-  /** The user that was unassigned from the issue. */
-  fromAssignee: Schema.NullOr(LinearUser),
-  /** The user that was assigned to the issue. */
-  toAssignee: Schema.NullOr(LinearUser),
-  /** The labels that were added to the issue. */
-  addedLabels: Schema.NullOr(Schema.Array(LinearLabel)),
-  /** The labels that were removed from the issue. */
-  removedLabels: Schema.NullOr(Schema.Array(LinearLabel)),
-  /** What the title was changed from. */
-  fromTitle: Schema.NullOr(Schema.String),
-  /** What the title was changed to. */
-  toTitle: Schema.NullOr(Schema.String)
-})
-export interface IssueHistory extends Schema.Struct.Type<typeof IssueHistory.fields> {}
-
-export const IssueHistoryConnection = Schema.Struct({
-  nodes: Schema.Array(IssueHistory)
-})
-export interface IssueHistoryConnection extends Schema.Struct.Type<typeof IssueHistoryConnection.fields> {}
-
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
 export const T3IssueIssueIssue = Schema.Struct({
   /** The unique identifier of the entity. */
@@ -391,9 +395,9 @@ export const T3IssueIssueIssue = Schema.Struct({
   /** Reactions associated with the issue. */
   reactions: Schema.Array(LinearReaction),
   /** Attachments associated with the issue. */
-  attachments: AttachmentConnection,
+  attachments: LinearAttachments,
   /** History entries associated with the issue. */
-  history: IssueHistoryConnection
+  history: LinearHistory
 })
 export interface T3IssueIssueIssue extends Schema.Struct.Type<typeof T3IssueIssueIssue.fields> {}
 
@@ -405,7 +409,7 @@ export const T3Issue = GraphQL.query("T3Issue", {
       { name: "comments", body: "Int!" }
     ],
     selections: [
-      { name: "issue", body: ["(id:$", "id", "){...LinearIssue allLabels:labels(first:250){nodes{...LinearLabel}}description team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){nodes{url title sourceType metadata}}history(first:100 orderBy:createdAt){nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}}}"] }
+      { name: "issue", body: ["(id:$", "id", "){...LinearIssue allLabels:labels(first:250){nodes{...LinearLabel}}description team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){...LinearAttachments}history(first:100 orderBy:createdAt){...LinearHistory}}"] }
     ],
     fragments: [
       { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
@@ -414,6 +418,8 @@ export const T3Issue = GraphQL.query("T3Issue", {
       { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] },
+      { name: "LinearAttachments", body: ["on AttachmentConnection{nodes{url title sourceType metadata}pageInfo{...LinearPageInfo}}"] },
+      { name: "LinearHistory", body: ["on IssueHistoryConnection{nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}pageInfo{...LinearPageInfo}}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
       { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
     ]
@@ -430,6 +436,82 @@ export const T3Issue = GraphQL.query("T3Issue", {
 export declare namespace T3Issue {
   export type Variables = typeof T3Issue.variables.Type
   export type Result = typeof T3Issue.result.Type
+}
+
+/** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
+export const T3AttachmentsIssueIssue = Schema.Struct({
+  /** Attachments associated with the issue. */
+  attachments: LinearAttachments
+})
+export interface T3AttachmentsIssueIssue extends Schema.Struct.Type<typeof T3AttachmentsIssueIssue.fields> {}
+
+/** `query T3Attachments` */
+export const T3Attachments = GraphQL.query("T3Attachments", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "issue", body: ["(id:$", "id", "){attachments(first:50 after:$", "after", "){...LinearAttachments}}"] }
+    ],
+    fragments: [
+      { name: "LinearAttachments", body: ["on AttachmentConnection{nodes{url title sourceType metadata}pageInfo{...LinearPageInfo}}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** One specific issue, looked up by its unique identifier. */
+    issue: T3AttachmentsIssueIssue
+  })
+})
+export declare namespace T3Attachments {
+  export type Variables = typeof T3Attachments.variables.Type
+  export type Result = typeof T3Attachments.result.Type
+}
+
+/** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
+export const T3HistoryIssueIssue = Schema.Struct({
+  /** History entries associated with the issue. */
+  history: LinearHistory
+})
+export interface T3HistoryIssueIssue extends Schema.Struct.Type<typeof T3HistoryIssueIssue.fields> {}
+
+/** `query T3History` */
+export const T3History = GraphQL.query("T3History", {
+  document: {
+    variables: [
+      { name: "id", body: "String!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "issue", body: ["(id:$", "id", "){history(first:100 after:$", "after", " orderBy:createdAt){...LinearHistory}}"] }
+    ],
+    fragments: [
+      { name: "LinearHistory", body: ["on IssueHistoryConnection{nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}pageInfo{...LinearPageInfo}}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
+      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
+      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
+      { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] }
+    ]
+  },
+  variables: {
+    id: Schema.String,
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** One specific issue, looked up by its unique identifier. */
+    issue: T3HistoryIssueIssue
+  })
+})
+export declare namespace T3History {
+  export type Variables = typeof T3History.variables.Type
+  export type Result = typeof T3History.result.Type
 }
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
@@ -818,4 +900,4 @@ export declare namespace T3CommentReactions {
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Attachments, T3History, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)

@@ -71,8 +71,8 @@ const bareDetail = (identifier: string) =>
   issue(identifier, {
     comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
     reactions: [],
-    attachments: { nodes: [] },
-    history: { nodes: [] },
+    attachments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    history: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
   });
 
 /** Answers each GraphQL document by its operation name, the way Linear would. */
@@ -308,6 +308,7 @@ describe("LinearIssueTracker", () => {
                 },
                 { url: "https://example.test/doc", title: "Doc", sourceType: null, metadata: {} },
               ],
+              pageInfo: { hasNextPage: false, endCursor: null },
             },
             history: {
               nodes: [
@@ -327,6 +328,7 @@ describe("LinearIssueTracker", () => {
                   toTitle: null,
                 },
               ],
+              pageInfo: { hasNextPage: false, endCursor: null },
             },
           }),
         }),

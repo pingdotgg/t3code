@@ -168,8 +168,8 @@ const ISSUES = [
       pageInfo: { hasNextPage: false, endCursor: null },
     },
     reactions: [],
-    attachments: { nodes: [] },
-    history: { nodes: [] },
+    attachments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    history: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
   },
   {
     id: "iss-139",
@@ -191,8 +191,8 @@ const ISSUES = [
       "Cuts initial p95 studio render latency from 204ms down to 118ms on mobile viewports.",
     comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
     reactions: [],
-    attachments: { nodes: [] },
-    history: { nodes: [] },
+    attachments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    history: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
   },
   {
     id: "iss-136",
@@ -213,8 +213,8 @@ const ISSUES = [
     description: "Support 4K WebP + PNG export profiles for team portrait batches.",
     comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
     reactions: [],
-    attachments: { nodes: [] },
-    history: { nodes: [] },
+    attachments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    history: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
   },
   {
     id: "iss-131",
@@ -235,8 +235,8 @@ const ISSUES = [
     description: "Portrait RAW files shot on iPhone rotate 90deg in the compare-raw preview.",
     comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
     reactions: [],
-    attachments: { nodes: [] },
-    history: { nodes: [] },
+    attachments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+    history: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
   },
 ];
 
