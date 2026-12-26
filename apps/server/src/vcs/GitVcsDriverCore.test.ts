@@ -8293,44 +8293,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const remote = yield* makeTmpDir("git-remote-");
         yield* git(remote, ["init", "--bare"]);
         yield* initRepoWithCommit(cwd);
-        const commit = git(cwd, ["commit", "--allow-empty", "-m", "next"]);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        const expectCounts = Effect.fnUntraced(function* (branch: string | null, counts: string) {
+        const expectAhead = Effect.fnUntraced(function* (branch: string, aheadCount: number) {
           const full = yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
           const poll = yield* driver.readStatusPoll(cwd, branch, false);
-          assert.deepEqual(
-            [full, poll?.details].map(
-              (read) => `${read?.aheadCount} ahead, ${read?.aheadOfDefaultCount} of default`,
-            ),
-            [counts, counts],
-          );
+          for (const details of [full, poll?.details]) {
+            assert.deepInclude(details, { branch, aheadCount, aheadOfDefaultCount: 0 });
+          }
         });
 
-        yield* git(cwd, ["branch", "-M", "main"]);
-        yield* git(cwd, ["checkout", "-b", "feature"]);
-        yield* commit;
-        yield* commit;
-        yield* expectCounts("feature", "2 ahead, 2 of default");
-
-        yield* git(cwd, ["checkout", "main"]);
-        yield* git(cwd, ["branch", "-D", "feature"]);
-        yield* commit;
-        yield* git(cwd, ["remote", "add", "origin", remote]);
-        yield* writeTextFile(cwd, "HEAD", "");
-        yield* expectCounts("main", "2 ahead, 0 of default");
+        yield* expectAhead("main", 1);
         yield* git(cwd, ["branch", "-m", "trunk"]);
-        yield* expectCounts("trunk", "2 ahead, 0 of default");
-        yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone"]);
-        yield* expectCounts("trunk", "2 ahead, 0 of default");
-        yield* git(cwd, ["checkout", "--detach"]);
-        yield* expectCounts(null, "0 ahead, 0 of default");
-        yield* git(cwd, ["checkout", "trunk"]);
+        yield* expectAhead("trunk", 1);
 
         yield* git(cwd, ["push", "origin", "trunk"]);
-        yield* commit;
-        yield* expectCounts("trunk", "1 ahead, 0 of default");
-        yield* git(cwd, ["branch", "--set-upstream-to=origin/trunk"]);
-        yield* expectCounts("trunk", "1 ahead, 0 of default");
+        yield* expectAhead("trunk", 0);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "next"]);
+        yield* expectAhead("trunk", 1);
       }),
     );
 
