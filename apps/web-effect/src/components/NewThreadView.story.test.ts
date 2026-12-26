@@ -45,6 +45,7 @@ import {
   machinesReadingEveryThread,
 } from "./NewThreadView.ts";
 import { ProjectFileCopies } from "./newThread/AddProjectToMachineDialog.ts";
+import { draftNotSentToastId } from "./newThread/draftSession.ts";
 import { AppClock } from "../lib/appClock.ts";
 import { Toast } from "../ui/index.ts";
 
@@ -757,7 +758,9 @@ describe("NewThreadView", () => {
         .expectExact(opened)
         .resolve(opened, Component.noop);
 
-      s.send(submitted).expectExact(LaunchThreads);
+      s.send(submitted)
+        .sent(Toast.Owner, Toast.close(draftNotSentToastId(DraftId.make("never-saved"))))
+        .expectExact(LaunchThreads);
       const args = s.pending[0]?.command.args;
       assert.strictEqual(isLaunch(args) ? args.threadId : null, threadId);
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
@@ -1253,6 +1256,7 @@ describe("NewThreadView", () => {
 
   describe("on a project on two machines", () => {
     const draftId = DraftId.make("draft-1");
+    const closedNotSent = Toast.close(draftNotSentToastId(draftId));
     const balancing = { ...DEFAULT_CLIENT_SETTINGS, loadBalancingEnabled: true };
     const twoMachines = {
       ...props,
@@ -1421,16 +1425,18 @@ describe("NewThreadView", () => {
     it.effect("a send before any machine is picked stays in the composer", () =>
       Effect.gen(function* () {
         const s = yield* balancedStory;
-        s.send(submitted).sent(
-          Toast.Owner,
-          Toast.add({
-            id: "load-balancing-send",
-            variant: "warning",
-            title: "Checking machine resources",
-            description:
-              "Resource checks are still running. You can choose a machine in the composer.",
-          }),
-        );
+        s.send(submitted)
+          .sent(Toast.Owner, closedNotSent)
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "load-balancing-send",
+              variant: "warning",
+              title: "Checking machine resources",
+              description:
+                "Resource checks are still running. You can choose a machine in the composer.",
+            }),
+          );
         assert.strictEqual(s.model.composerRequest?.ask._tag, "Insert");
       }),
     );
@@ -1444,6 +1450,7 @@ describe("NewThreadView", () => {
           loadBalancedEnvironmentId: LOCAL_ENVIRONMENT_ID,
         }))
           .send(submitted)
+          .sent(Toast.Owner, closedNotSent)
           .expectExact(CheckMachines);
         assert.isTrue(checked(s)?.forSend);
         s.resolve(
@@ -1464,6 +1471,7 @@ describe("NewThreadView", () => {
         const s = yield* balancedStory;
         s.send(NewThreadMessage.SelectedEnvironment({ environmentId: LOCAL_ENVIRONMENT_ID }))
           .send(submitted)
+          .sent(Toast.Owner, closedNotSent)
           .expectExact(LaunchThreads);
         assert.strictEqual(s.model.environmentSelection, "manual");
         s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
@@ -1540,6 +1548,7 @@ describe("NewThreadView", () => {
               ],
             }),
           )
+          .sent(Toast.Owner, closedNotSent)
           .expectExact(CheckMachines);
         assert.deepStrictEqual(checked(s)?.machines, [remoteEnvironmentId]);
         s.resolve(
@@ -1569,16 +1578,18 @@ describe("NewThreadView", () => {
               { threadId: ThreadId.make("b"), title: "B", environmentId: remoteEnvironmentId },
             ],
           }),
-        ).sent(
-          Toast.Owner,
-          Toast.add({
-            id: "load-balancing-send",
-            variant: "warning",
-            title: "Checking machine resources",
-            description:
-              "Resource checks are still running. You can choose a machine in the composer.",
-          }),
-        );
+        )
+          .sent(Toast.Owner, closedNotSent)
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "load-balancing-send",
+              variant: "warning",
+              title: "Checking machine resources",
+              description:
+                "Resource checks are still running. You can choose a machine in the composer.",
+            }),
+          );
         s.given((model) => ({ ...model, machineCheck: "done" }))
           .send(
             NewThreadMessage.SubmittedComposerPrompt({
@@ -1589,6 +1600,7 @@ describe("NewThreadView", () => {
               ],
             }),
           )
+          .sent(Toast.Owner, closedNotSent)
           .sent(
             Toast.Owner,
             Toast.add({
@@ -1618,7 +1630,9 @@ describe("NewThreadView", () => {
               },
             ],
           }),
-        ).expectExact(LaunchThreads);
+        )
+          .sent(Toast.Owner, closedNotSent)
+          .expectExact(LaunchThreads);
         assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
         s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
       }),

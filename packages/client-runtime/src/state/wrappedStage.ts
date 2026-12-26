@@ -3,7 +3,7 @@
 import { CARD_INSET } from "./wrappedScene.ts";
 
 /* The height of Button's `touch` size, and the least width of a control in the grid. */
-export const TOUCH = 44;
+const TOUCH = 44;
 export const FRAME_PAIR_WIDTH = 2 * TOUCH + 2;
 export const MIN_GRID_WIDTH = 2 * TOUCH + FRAME_PAIR_WIDTH + 2 * 8;
 
