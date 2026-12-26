@@ -288,6 +288,10 @@ describe("backgroundCompactionApplyReason", () => {
     expect(reason("compaction", growing)).toBe("compaction_command");
     expect(reason("normal", growing)).toBeNull();
     expect(reason("normal", due)).toBe("compaction_due");
+    // A small follow-up leaves room for another small turn, but not another 13k turn.
+    expect(reason("normal", [usage(37_000, 1), usage(50_000, 2), usage(54_000, 3)])).toBe(
+      "compaction_due",
+    );
     expect(reason("normal", withoutPoint)).toBeNull();
     expect(reason("compaction", withoutPoint)).toBeNull();
     expect(reason("other_slash", due)).toBeNull();
