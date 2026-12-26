@@ -151,6 +151,7 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  isQuietFollowup,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -2598,7 +2599,9 @@ const make = Effect.gen(function* () {
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
-      endsTaskWait(result) || task.completionDelivery?.state === "disposed"
+      endsTaskWait(result) ||
+      task.completionDelivery?.state === "disposed" ||
+      isQuietFollowup(task, childControls.thread)
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
     if (
@@ -4695,6 +4698,7 @@ const make = Effect.gen(function* () {
                 task.threadId === parent.thread.id &&
                 task.childThreadId === input.threadId &&
                 task.completionDelivery?.state !== "disposed" &&
+                !isQuietFollowup(task, target.thread) &&
                 (result.run?.delegatedTaskId !== undefined || task.result === null),
             )
           : undefined;

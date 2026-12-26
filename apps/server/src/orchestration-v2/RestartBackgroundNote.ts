@@ -456,6 +456,21 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
+/**
+ * A follow-up another agent's message started on a finished child. The parent tracks it and can
+ * read it, but its result wakes the parent only after the parent opts into wakes.
+ */
+export function isQuietFollowup(
+  task: Pick<OrchestrationV2Subagent, "id" | "completionWake">,
+  child: Pick<OrchestrationV2AppThread, "forkedFrom">,
+): boolean {
+  return (
+    task.completionWake === "settled_only" &&
+    child.forkedFrom?.type === "node" &&
+    task.id !== child.forkedFrom.nodeId
+  );
+}
+
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
 export function delegatedTaskRuns(
   projection: {

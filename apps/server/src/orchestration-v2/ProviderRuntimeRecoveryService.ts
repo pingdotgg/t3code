@@ -47,6 +47,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  isQuietFollowup,
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
@@ -1017,6 +1018,10 @@ export const make = Effect.gen(function* () {
           !isOrchestrationV2WorkActive(task.status)
         )
           continue;
+        if (task.childThreadId !== null) {
+          const child = yield* projections.getThread(task.childThreadId).pipe(Effect.option);
+          if (Option.isSome(child) && isQuietFollowup(task, child.value)) continue;
+        }
         events.push({
           id: yield* allocateEventId(),
           type: "subagent.updated",

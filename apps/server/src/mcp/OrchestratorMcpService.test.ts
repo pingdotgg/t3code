@@ -1010,9 +1010,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       const parentThreadId = ThreadId.make("thread:mcp-next-parent");
       const childThreadId = ThreadId.make("thread:mcp-next-child");
       const taskId = NodeId.make("node:mcp-next-task");
+      const followupTaskId = NodeId.make("node:mcp-next-peer-followup");
       let finished = false;
       let firstRun = false;
       let restarted = false;
+      let quietFollowup = false;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         makeThreadProjection(parentThreadId, {
@@ -1026,6 +1028,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
               result: finished ? "done" : null,
               completionDelivery: { state: "pending", observedByRunId: null },
             }),
+            ...(quietFollowup
+              ? [
+                  makeSubagent({
+                    id: followupTaskId,
+                    threadId: parentThreadId,
+                    childThreadId,
+                    model: "gpt-5.6-terra",
+                    status: "running",
+                    result: null,
+                    completionWake: "settled_only",
+                    completionDelivery: { state: "pending", observedByRunId: null },
+                  }),
+                ]
+              : []),
           ],
         });
       const childRun = (): OrchestrationV2Run =>
@@ -1035,7 +1051,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           ordinal: 1,
           status: restarted ? "cancelled" : finished && !firstRun ? "completed" : "running",
           // A task's first run is untagged; the child's fork node names the task.
-          ...(firstRun ? {} : { delegatedTaskId: taskId }),
+          ...(quietFollowup
+            ? { delegatedTaskId: followupTaskId }
+            : firstRun
+              ? {}
+              : { delegatedTaskId: taskId }),
         });
       const childProjection = () =>
         makeThreadProjection(childThreadId, {
@@ -1122,6 +1142,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         const waited = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(waited.status, "completed");
         assert.notProperty(waited, "next");
+
+        // A peer-initiated follow-up is tracked quietly and will not wake the parent.
+        finished = false;
+        quietFollowup = true;
+        const quietStatus = yield* service.taskStatus(scope, followupTaskId);
+        assert.equal(quietStatus.status, "running");
+        assert.notProperty(quietStatus, "next");
+        const quietWait = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.isTrue(quietWait.timedOut);
+        assert.notProperty(quietWait, "next");
+        quietFollowup = false;
       }).pipe(
         Effect.provide(
           layerOrchestratorMcp({
