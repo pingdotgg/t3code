@@ -1243,7 +1243,11 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Worktree branch naming"),
     to: "worktrees",
     scope: "project-defaults",
-    searchTerms: [msg("static semantic prefix custom prompt instructions feat fix refactor chore")],
+    searchTerms: [
+      msg("Branch prefix"),
+      msg("Branch naming instructions"),
+      msg("static semantic prefix custom prompt instructions feat fix refactor chore"),
+    ],
     requires: ["environmentOnly"],
   },
   // Each host's own settings: its accounts and token, or the fields of its settings form.
