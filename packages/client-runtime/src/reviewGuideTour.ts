@@ -1,8 +1,85 @@
 import type { FileDiffMetadata } from "@pierre/diffs";
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewGuideStop } from "@t3tools/contracts";
+import type { PullRequestReviewThread } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestReviewGuideExcerpt,
+  PullRequestReviewGuideResult,
+  PullRequestReviewGuideStop,
+} from "@t3tools/contracts/pullRequestReviewGuide";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+/** The saved guide, whether one is being written, and whether it predates the current head. */
+export function reviewGuideState(data: PullRequestReviewGuideResult | null) {
+  const guide = data?.guide ?? null;
+  return {
+    guide,
+    running: data?.run?._tag === "Running",
+    stale: guide !== null && data?.currentHeadSha != null && guide.headSha !== data.currentHeadSha,
+    failure:
+      data?.run?._tag === "Failed" && data.run.headSha === data.currentHeadSha
+        ? data.run.detail
+        : null,
+  };
+}
+
+export type GuideDiffFocus = {
+  readonly side: "old" | "new";
+  readonly endSide?: "old" | "new";
+  readonly start: number;
+  readonly end: number;
+};
+
+/** Where a review thread sits in the current diff. An outdated thread's line is from an older one. */
+export function reviewThreadDiffFocus(
+  thread: Pick<PullRequestReviewThread, "line" | "side" | "isOutdated">,
+): GuideDiffFocus | undefined {
+  if (!thread.line || thread.isOutdated) return undefined;
+  return { side: thread.side === "left" ? "old" : "new", start: thread.line, end: thread.line };
+}
+
+type FocusableDiffRow = {
+  readonly kind: string;
+  readonly fileId?: string | undefined;
+  readonly oldLineNumber?: number | null | undefined;
+  readonly newLineNumber?: number | null | undefined;
+};
+
+/** The line rows of `fileId` a guide excerpt covers, for a diff opened at the excerpt. */
+export function guideFocusedRows<Row extends FocusableDiffRow>(
+  rows: readonly Row[],
+  fileId: string | undefined,
+  focus: GuideDiffFocus | undefined,
+): Row[] {
+  if (!fileId || !focus) return [];
+  if (focus.endSide && focus.endSide !== focus.side) {
+    const start = rows.findIndex(
+      (row) =>
+        row.fileId === fileId &&
+        (focus.side === "old" ? row.oldLineNumber : row.newLineNumber) === focus.start,
+    );
+    const end = rows.findIndex(
+      (row) =>
+        row.fileId === fileId &&
+        (focus.endSide === "old" ? row.oldLineNumber : row.newLineNumber) === focus.end,
+    );
+    return start < 0 || end < 0
+      ? []
+      : rows
+          .slice(Math.min(start, end), Math.max(start, end) + 1)
+          .filter((row) => row.fileId === fileId && row.kind === "line");
+  }
+  return rows.filter((row) => {
+    const line = focus.side === "old" ? row.oldLineNumber : row.newLineNumber;
+    return (
+      row.fileId === fileId &&
+      row.kind === "line" &&
+      line != null &&
+      line >= focus.start &&
+      line <= focus.end
+    );
+  });
+}
 
 export function stepTourPosition(current: number, delta: 1 | -1, stopCount: number): number {
   return Math.max(Math.min(current + delta, stopCount - 1), 0);
@@ -17,7 +94,7 @@ export function stopFilePaths(stop: PullRequestReviewGuideStop): ReadonlyArray<s
   ];
 }
 
-export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mFallback): string {
+export function stopSubline(stop: PullRequestReviewGuideStop, resolve: M = mSource): string {
   const count = stopFilePaths(stop).length;
   if (count === 0) return resolve(msg("Context, no code"));
   return resolve(

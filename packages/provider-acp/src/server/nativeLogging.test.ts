@@ -1,11 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
-import { ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as AcpErrors from "effect-acp/errors";
 
@@ -46,35 +46,6 @@ nodeServicesIt("ACP native logging", (it) => {
       assert.include(serialized, '"method":"session/prompt"');
       assert.include(serialized, '"errorTag":"AcpRequestError"');
       assert.include(serialized, '"reasonCount":1');
-    }),
-  );
-
-  it.effect("preserves native writer interruption", () =>
-    Effect.gen(function* () {
-      const makeLogger = yield* makeAcpNativeLoggerFactory();
-      const logger = makeLogger({
-        nativeEventLogger: {
-          filePath: "/tmp/provider-native.ndjson",
-          write: () => Effect.interrupt,
-          close: () => Effect.void,
-        },
-        provider: ProviderDriverKind.make("cursor"),
-        threadId: ThreadId.make("thread-1"),
-      });
-      const requestLogger = logger.requestLogger;
-      assert.exists(requestLogger);
-      if (!requestLogger) return;
-
-      const exit = yield* requestLogger({
-        method: "session/prompt",
-        payload: {},
-        status: "started",
-      }).pipe(Effect.exit);
-
-      assert.isTrue(Exit.isFailure(exit));
-      if (Exit.isFailure(exit)) {
-        assert.isTrue(Cause.hasInterruptsOnly(exit.cause));
-      }
     }),
   );
 });

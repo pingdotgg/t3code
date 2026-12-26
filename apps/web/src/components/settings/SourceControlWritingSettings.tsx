@@ -1,12 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderCheckoutInvestigationCapable } from "@t3tools/contracts/server";
 import {
-  type ProviderInstanceId,
   type ServerSettings,
   type SourceControlWritingStyleMode,
-  textGeneratorForSelection,
-} from "@t3tools/contracts";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+  DEFAULT_UNIFIED_SETTINGS,
+} from "@t3tools/contracts/settings";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import {
   resolveReviewGuideModelSelection,
@@ -19,7 +19,7 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
@@ -28,7 +28,7 @@ import {
   resolveAppModelSelectionState,
   selectsPlanAgent,
 } from "../../modelSelection";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
@@ -76,10 +76,10 @@ export function SourceControlWritingSettingsSection() {
   const updateSettings = useUpdateScopedSettings();
   const mixedReviewGuidesEnabled = useScopedSettingsMixed(["reviewGuidesEnabled"]);
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, targets, target } = useSettingsScope();
+  const { environment, connectedEnvironments, targets, target, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const serverProviders =
     (environment?.serverConfig
       ? providersByEnvironment.get(environment.environmentId)
@@ -117,8 +117,11 @@ export function SourceControlWritingSettingsSection() {
   const textGenerationProviders = serverProviders.filter(
     (provider) => provider.supportsTextGeneration !== false,
   );
+  const reviewGuideProviders = textGenerationProviders.filter(
+    isProviderCheckoutInvestigationCapable,
+  );
   const instanceEntries = providerInstanceEntriesFor(
-    textGenerationProviders,
+    reviewGuideProviders,
     settings,
     target?.projectId ?? null,
   );
@@ -165,13 +168,17 @@ export function SourceControlWritingSettingsSection() {
     activeSelection.instanceId,
     activeSelection.model,
   );
-  const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
+  const writerModelDisabledReason = useScopedModelDisabledReason(
+    "sourceControlWriterModelSelection",
+    settings,
+    writerEntries,
+  );
   const writerInstanceEntry = writerEntries.find(
     (entry) => entry.instanceId === activeSelection.instanceId,
   );
   const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
   // Resolve against agents this project can use, so the fallback never lands on one it turned off.
-  const projectAgentProviders = textGenerationProviders.filter((provider) =>
+  const projectAgentProviders = reviewGuideProviders.filter((provider) =>
     instanceEntries.some(
       (entry) => entry.instanceId === provider.instanceId && entry.enabled && entry.isAvailable,
     ),
@@ -193,6 +200,11 @@ export function SourceControlWritingSettingsSection() {
     reviewGuideSelection.instanceId,
     reviewGuideSelection.model,
   );
+  const reviewGuideModelDisabledReason = useScopedModelDisabledReason(
+    "reviewGuideModelSelection",
+    settings,
+    instanceEntries,
+  );
   const canEnableReviewGuideModel = instanceEntries.some(
     (entry) =>
       entry.instanceId === reviewGuideSelection.instanceId && entry.enabled && entry.isAvailable,
@@ -206,6 +218,7 @@ export function SourceControlWritingSettingsSection() {
       <SettingsRow
         serverScoped
         settingKeys={["sourceControlWritingStyle"]}
+        settingField={["mode", "customInstructions"]}
         mixed={writingStyleMixed}
         {...setting("source-control-writing-style")}
         description={messages(MODE_OPTIONS[style.mode].description)}
@@ -361,9 +374,9 @@ export function SourceControlWritingSettingsSection() {
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                       triggerAriaLabel={gt`Review guide model`}
                       {...(mixedReviewGuideModel ? { triggerLabel: gt`Mixed` } : {})}
-                      getModelDisabledReason={writerModelDisabledReason}
+                      getModelDisabledReason={reviewGuideModelDisabledReason}
                       onInstanceModelChange={(instanceId, model) => {
-                        const reason = writerModelDisabledReason(instanceId, model);
+                        const reason = reviewGuideModelDisabledReason(instanceId, model);
                         if (reason) {
                           toastManager.add({
                             type: "error",
@@ -414,10 +427,21 @@ export function SourceControlWritingSettingsSection() {
                         updateSettings({ reviewGuideModelSelection: null });
                         return;
                       }
-                      const seed = textGeneratorForSelection(settings, activeSelection.instanceId)
-                        ? reviewGuideSelection
-                        : activeSelection;
-                      const reason = writerModelDisabledReason(seed.instanceId, seed.model);
+                      const seedCandidates = [
+                        activeSelection,
+                        reviewGuideSelection,
+                        ...projectAgentProviders.map((provider) =>
+                          resolveAppModelSelectionState(settings, [provider]),
+                        ),
+                      ];
+                      const isUsableSeed = (candidate: typeof activeSelection) =>
+                        projectAgentProviders.some(
+                          (provider) => provider.instanceId === candidate.instanceId,
+                        ) &&
+                        reviewGuideModelDisabledReason(candidate.instanceId, candidate.model) ===
+                          null;
+                      const seed = seedCandidates.find(isUsableSeed) ?? reviewGuideSelection;
+                      const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
                       if (reason) {
                         toastManager.add({
                           type: "error",
@@ -492,6 +516,7 @@ export function SourceControlWritingSettingsSection() {
         <SettingsRow
           serverScoped
           settingKeys={["sourceControlWritingStyle"]}
+          settingField="followChangeRequestTemplates"
           mixed={templatesMixed}
           {...setting("follow-change-request-templates")}
           description={gt`Use the repository's pull request template when it has one.`}
@@ -534,16 +559,20 @@ export function SourceControlWritingSettingsSection() {
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
-                <T>Connect an environment to choose its source control writer model.</T>
+                {configPending ? (
+                  <T>Loading…</T>
+                ) : (
+                  <T>Connect an environment to choose its source control writer model.</T>
+                )}
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {usesDedicatedModel && !canEnableDedicatedModel ? (
+                {(usesDedicatedModel || mixedWriterModel) && !canEnableDedicatedModel ? (
                   <span className="text-sm text-muted-foreground">
                     <T>No text generation providers available.</T>
                   </span>
                 ) : null}
-                {usesDedicatedModel && canEnableDedicatedModel ? (
+                {(usesDedicatedModel || mixedWriterModel) && canEnableDedicatedModel ? (
                   <ProviderModelPicker
                     environmentId={environmentId}
                     activeInstanceId={activeSelection.instanceId}
@@ -609,32 +638,33 @@ export function SourceControlWritingSettingsSection() {
                   />
                 ) : null}
                 <Switch
-                  checked={usesDedicatedModel}
-                  disabled={!usesDedicatedModel && !canEnableDedicatedModel}
+                  mixed={mixedWriterModel}
+                  checked={mixedWriterModel ? false : usesDedicatedModel}
+                  disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
-                    if (checked) {
-                      const reason = writerModelDisabledReason(
-                        defaultModelSelection.instanceId,
-                        defaultModelSelection.model,
-                      );
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt`Writer model not saved`,
-                          description: reason,
-                        });
-                        return;
-                      }
+                    if (!checked) {
+                      updateSettings({ sourceControlWriterModelSelection: null });
+                      return;
                     }
-                    updateSettings({
-                      sourceControlWriterModelSelection: checked
-                        ? createModelSelection(
-                            defaultModelSelection.instanceId,
-                            defaultModelSelection.model,
-                            defaultModelSelection.options,
-                          )
-                        : null,
+                    const seed = separateModelSeed({
+                      key: "sourceControlWriterModelSelection",
+                      targets,
+                      source: target,
+                      settings,
+                      providers: projectEffectiveTextGenerationProviders,
+                      entries: writerEntries,
+                      preferred: defaultModelSelection,
                     });
+                    const reason = writerModelDisabledReason(seed.instanceId, seed.model);
+                    if (reason) {
+                      toastManager.add({
+                        type: "error",
+                        title: gt`Writer model not saved`,
+                        description: reason,
+                      });
+                      return;
+                    }
+                    updateSettings({ sourceControlWriterModelSelection: seed });
                   }}
                   aria-label={gt`Use a separate source control writer model`}
                 />

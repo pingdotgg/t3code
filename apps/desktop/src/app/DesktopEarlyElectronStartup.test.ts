@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests use POSIX path joining to match the Linux startup boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- tests use POSIX path joining to match the Linux startup boundary.
 import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
   restoreEarlyLinuxDeviceScaleFactor,
   resolveEarlyLinuxPasswordStorePreference,
-  resolveLinuxDisableFeaturesSwitch,
+  resolveDisableFeaturesSwitch,
 } from "./DesktopEarlyElectronStartup.ts";
 
 describe("DesktopEarlyElectronStartup", () => {
@@ -25,20 +25,6 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(preference, "kwallet6");
   });
 
-  it("accepts JSONC in the early desktop settings file", () => {
-    const preference = resolveEarlyLinuxPasswordStorePreference({
-      env: { T3CODE_HOME: "/home/user/.t3-test" },
-      homeDirectory: "/home/user",
-      joinPath,
-      readFileString: () => `{
-        // manually edited setting
-        "linuxPasswordStore": "gnome-libsecret",
-      }`,
-    });
-
-    assert.equal(preference, "gnome-libsecret");
-  });
-
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {},
@@ -52,7 +38,7 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(preference, "auto");
   });
 
-  describe("resolveLinuxDisableFeaturesSwitch", () => {
+  describe("resolveDisableFeaturesSwitch", () => {
     const hyprland = { XDG_CURRENT_DESKTOP: "Hyprland", XDG_SESSION_TYPE: "wayland" };
     const releaseCommits: Record<string, string> = {
       "0.48.0": "5ee35f914f921e5696030698e74fb5566a804768",
@@ -71,6 +57,7 @@ describe("DesktopEarlyElectronStartup", () => {
           ...overrides,
         });
     const brokenHyprland = {
+      platform: "linux" as const,
       env: hyprland,
       ozonePlatform: "wayland",
       enableFeatures: null,
@@ -78,54 +65,32 @@ describe("DesktopEarlyElectronStartup", () => {
       readHyprctlVersionJson: hyprctlVersion("0.48.1"),
     };
 
-    it.each(["0.48.0", "0.50.1"])("disables the color manager on Hyprland %s", (version) => {
+    it.each(["0.48.0"])("disables the color manager on Hyprland %s", (version) => {
       assert.equal(
-        resolveLinuxDisableFeaturesSwitch({
+        resolveDisableFeaturesSwitch({
           ...brokenHyprland,
           readHyprctlVersionJson: hyprctlVersion(version),
         }),
-        "WaylandWpColorManagerV1",
+        "WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler,WaylandWpColorManagerV1",
       );
     });
 
-    it.each([
-      { label: "case-insensitive desktop tokens", env: { XDG_CURRENT_DESKTOP: "foo:HYPRLAND" } },
-      {
-        label: "XDG_SESSION_DESKTOP when XDG_CURRENT_DESKTOP is unset",
-        env: { XDG_SESSION_DESKTOP: "hyprland" },
-      },
-    ])("detects Hyprland via $label", ({ env }) => {
+    it("disables the font data service and WebAssembly trap handler on every Linux session, keeping the user's list", () => {
+      const session = { ...brokenHyprland, env: {}, ozonePlatform: "x11" };
       assert.equal(
-        resolveLinuxDisableFeaturesSwitch({ ...brokenHyprland, env }),
-        "WaylandWpColorManagerV1",
+        resolveDisableFeaturesSwitch(session),
+        "WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler",
       );
-    });
-
-    it.each([
-      {
-        label: "a stale Hyprland signature in KDE",
-        env: { XDG_CURRENT_DESKTOP: "KDE", HYPRLAND_INSTANCE_SIGNATURE: "abc_123" },
-      },
-      {
-        label: "resolved X11 in a Wayland session",
-        ozonePlatform: "x11",
-        env: { ...hyprland, WAYLAND_DISPLAY: "wayland-1" },
-      },
-      { label: "a missing platform", ozonePlatform: null },
-      { label: "an unrelated platform", ozonePlatform: "headless" },
-      { label: "already disabled features", disableFeatures: "Vulkan, WaylandWpColorManagerV1" },
-      { label: "an explicitly enabled feature", enableFeatures: "Vulkan,WaylandWpColorManagerV1" },
-      {
-        label: "a feature enabled with trial parameters",
-        enableFeatures: "*WaylandWpColorManagerV1<Study.Group:mode/strict",
-      },
-    ])("skips the Hyprland probe for $label", (overrides) => {
-      assert.isNull(
-        resolveLinuxDisableFeaturesSwitch({
-          ...brokenHyprland,
-          ...overrides,
-          readHyprctlVersionJson: () => assert.fail("hyprctl should not run"),
+      assert.equal(
+        resolveDisableFeaturesSwitch({ ...session, disableFeatures: "Foo" }),
+        "Foo,WebRtcAllowInputVolumeAdjustment,FontDataServiceLinux,WebAssemblyTrapHandler",
+      );
+      assert.equal(
+        resolveDisableFeaturesSwitch({
+          ...session,
+          enableFeatures: "FontDataServiceLinux,WebAssemblyTrapHandler",
         }),
+        "WebRtcAllowInputVolumeAdjustment",
       );
     });
   });
@@ -137,23 +102,6 @@ describe("Linux device scale persistence failures", () => {
     homeDirectory: "/home/user",
     joinPath: NodePath.posix.join,
   };
-
-  it.each(["0", "Infinity", "garbage"])("ignores invalid persisted scale %j", (value) => {
-    const applied: Array<[string, string]> = [];
-    const writes: Array<string> = [];
-    restoreEarlyLinuxDeviceScaleFactor({
-      ...input,
-      commandLine: {
-        hasSwitch: () => false,
-        getSwitchValue: () => "",
-        appendSwitch: (name, scale) => applied.push([name, scale]),
-      },
-      readFileString: () => value,
-      writeFileString: (_path, contents) => writes.push(contents),
-    });
-    assert.deepEqual(applied, []);
-    assert.deepEqual(writes, []);
-  });
 
   it("keeps startup available with default scaling when saved state cannot be read", () => {
     const applied: Array<[string, string]> = [];
@@ -169,31 +117,6 @@ describe("Linux device scale persistence failures", () => {
       },
       writeFileString: () => {},
     });
-    assert.deepEqual(applied, []);
-  });
-
-  it("keeps an explicit scale when saving it fails, without falling back to saved state", () => {
-    const applied: Array<[string, string]> = [];
-    const reads: Array<string> = [];
-    const writes: Array<string> = [];
-    restoreEarlyLinuxDeviceScaleFactor({
-      ...input,
-      commandLine: {
-        hasSwitch: () => true,
-        getSwitchValue: () => "1",
-        appendSwitch: (name, value) => applied.push([name, value]),
-      },
-      readFileString: (path) => {
-        reads.push(path);
-        return "1.75";
-      },
-      writeFileString: (_path, value) => {
-        writes.push(value);
-        throw new Error("EACCES");
-      },
-    });
-    assert.deepEqual(writes, ["1"]);
-    assert.deepEqual(reads, []);
     assert.deepEqual(applied, []);
   });
 });

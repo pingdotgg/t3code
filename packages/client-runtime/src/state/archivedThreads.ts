@@ -1,12 +1,11 @@
-import {
-  EnvironmentId,
-  type OrchestrationV2ArchivedShellSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2ArchivedShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import * as Arr from "effect/Array";
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as Order from "effect/Order";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { threadKey } from "./entities.ts";
 import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter.ts";
@@ -28,7 +27,7 @@ const environmentIdOrder = Order.String as Order.Order<EnvironmentId>;
 export function makeArchivedThreadsEnvironmentKey(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ): string {
-  return pipe(environmentIds, Arr.sort(environmentIdOrder), (sortedEnvironmentIds) =>
+  return Function.pipe(environmentIds, Arr.sort(environmentIdOrder), (sortedEnvironmentIds) =>
     sortedEnvironmentIds.join(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
   );
 }
@@ -37,7 +36,7 @@ function parseArchivedThreadsEnvironmentKey(key: string): ReadonlyArray<Environm
   if (key.length === 0) {
     return [];
   }
-  return pipe(
+  return Function.pipe(
     key.split(ARCHIVED_THREADS_ENVIRONMENT_KEY_SEPARATOR),
     Arr.map((environmentId) => EnvironmentId.make(environmentId)),
   );
@@ -88,21 +87,32 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
       // One pass over every environment's page, so archived tasks follow parents archived elsewhere.
       // Any connected machine may hide an unloaded parent, so the global flag decides, not the scope.
       const hidingAnywhere = get(options.anyEnvironmentHidingAtom);
+      const live = new Set(get(options.liveThreadRefsAtom).map(threadKey));
       const hidden = hiddenThreadKeys(
         environments,
         get(options.hiddenThreadKeysAtom),
-        hidingAnywhere ? new Set(get(options.liveThreadRefsAtom).map(threadKey)) : undefined,
+        hidingAnywhere ? live : undefined,
         hidingAnywhere,
       );
-      if (hidden.size === 0) return { snapshots, error, isLoading };
+      // Unarchiving is not a shell removal, so this page is not refetched when another client
+      // unarchives a thread; the thread is live again and no longer belongs here.
+      const shown = (environmentId: EnvironmentId, thread: { readonly id: ThreadId }) => {
+        const key = threadKey({ environmentId, threadId: thread.id });
+        return !hidden.has(key) && !live.has(key);
+      };
+      if (
+        snapshots.every(({ environmentId, snapshot }) =>
+          snapshot.threads.every((thread) => shown(environmentId, thread)),
+        )
+      ) {
+        return { snapshots, error, isLoading };
+      }
       return {
         snapshots: snapshots.map(({ environmentId, snapshot }) => ({
           environmentId,
           snapshot: {
             ...snapshot,
-            threads: snapshot.threads.filter(
-              (thread) => !hidden.has(threadKey({ environmentId, threadId: thread.id })),
-            ),
+            threads: snapshot.threads.filter((thread) => shown(environmentId, thread)),
           },
         })),
         error,

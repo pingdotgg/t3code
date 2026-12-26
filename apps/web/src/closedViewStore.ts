@@ -1,16 +1,14 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  ChatFileAttachment,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
-import { resolveStorage } from "./lib/storage";
+import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
 
@@ -29,6 +27,7 @@ interface ClosedViewStoreState {
   remember: (view: ClosedView) => string;
   defer: (id: string) => void;
   remove: (id: string) => void;
+  forget: (view: ClosedView) => void;
 }
 
 const sameTarget = (entry: ClosedViewEntry, view: ClosedView): boolean => {
@@ -64,6 +63,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
     case "diff":
     case "files":
     case "pull-requests":
+    case "subagents":
       return surface.id === surface.kind;
     case "preview":
       return surface.resourceId === null || typeof surface.resourceId === "string";
@@ -152,12 +152,21 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         }),
       remove: (id) =>
         set((state) => ({ entries: state.entries.filter((entry) => entry.id !== id) })),
+      forget: (view) =>
+        set((state) => {
+          const entries = state.entries.filter((entry) => !sameTarget(entry, view));
+          return entries.length === state.entries.length ? state : { entries };
+        }),
     }),
     {
       name: "t3code:closed-views:v2",
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: createJSONStorage(() => {
+        try {
+          return resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined);
+        } catch {
+          return createMemoryStorage();
+        }
+      }),
       version: 3,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)

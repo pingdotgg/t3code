@@ -5,9 +5,10 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
-import type { PullRequestReviewGuideExcerpt, PullRequestReviewPosition } from "@t3tools/contracts";
+import type { PullRequestReviewPosition } from "@t3tools/contracts/pullRequest";
+import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts/pullRequestReviewGuide";
 import { ArrowUpRightIcon } from "lucide-react";
-import { T, useGT, Var, plural, part } from "gt-react";
+import { type M, useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -28,6 +29,7 @@ import { DiffCommentAnnotation } from "../../diffs/DiffCommentAnnotation";
 import { DIFF_VIEW_UNSAFE_CSS } from "../../diffs/StyledDiffCodeView";
 import { Button } from "../../ui/button";
 import {
+  explainUnanchoredReviewSelection,
   getReviewPositionAnchor,
   PendingReviewCommentCard,
   toViewerSide,
@@ -37,13 +39,10 @@ import { excerptRows, fileDiffRows, rowsToPatch } from "@t3tools/client-runtime/
 import type { PullRequestCompletionScope } from "../PullRequestMarkdownTextarea";
 import { excerptLoader } from "./GuideExcerpt.logic";
 import { GuideNoteMarker } from "./GuideNotes";
+import guideExcerptCss from "./guideExcerpt.css?inline";
 import { GuideProse } from "./GuideProse";
 
-const EXCERPT_UNSAFE_CSS = `${DIFF_VIEW_UNSAFE_CSS}
-[data-code]::-webkit-scrollbar-thumb {
-  background-color: var(--diffs-bg-context);
-}
-`;
+const EXCERPT_UNSAFE_CSS = DIFF_VIEW_UNSAFE_CSS + "\n" + guideExcerptCss;
 
 export interface ExcerptNoteMarker {
   readonly line: number;
@@ -81,7 +80,7 @@ export interface CommentDraft {
 
 type ExcerptSlice = NonNullable<ReturnType<typeof excerptSlice>>;
 
-function excerptSlice(file: FileDiffMetadata | null, excerpt: PullRequestReviewGuideExcerpt) {
+function excerptSlice(file: FileDiffMetadata | null, excerpt: PullRequestReviewGuideExcerpt, m: M) {
   if (file === null) return null;
   const rows = fileDiffRows(file);
   const shown = excerptRows(rows, excerpt);
@@ -89,6 +88,8 @@ function excerptSlice(file: FileDiffMetadata | null, excerpt: PullRequestReviewG
   const parsed = getRenderablePatch(
     rowsToPatch(excerpt.path, resolveFileDiffPreviousPath(file), shown),
     `pull-request-guide-excerpt:${excerpt.path}:${excerpt.side}:${excerpt.start}-${excerpt.end}`,
+    undefined,
+    m,
   );
   const fileDiff = parsed?.kind === "files" ? parsed.files[0] : undefined;
   if (fileDiff === undefined) return null;
@@ -116,9 +117,10 @@ export function GuideExcerpt({
   loadDiffFiles: FileDiffContentsLoader;
   onOpenFile: (path: string) => void;
 }) {
+  const m = useMessages();
   // Keep selections outside ExcerptDiff to survive head reloads.
   const [draft, setDraft] = useState<CommentDraft | null>(null);
-  const slice = excerptSlice(file, excerpt);
+  const slice = excerptSlice(file, excerpt, m);
 
   return (
     <figure className="flex min-w-0 flex-col gap-1.5">
@@ -185,6 +187,7 @@ function ExcerptDiff({
   commenting: ExcerptCommenting | null;
   onOpenFile: (path: string) => void;
 }) {
+  const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const loadExcerptFiles = excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
@@ -235,9 +238,10 @@ function ExcerptDiff({
     return [...groups.values()];
   })();
 
-  const beginComment = (range: SelectedLineRange | null) => {
+  const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
     if (next !== null) setDraft(next);
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const gt = useGT();
   const interactive = commenting !== null && draft === null;
@@ -252,8 +256,8 @@ function ExcerptDiff({
     unsafeCSS: EXCERPT_UNSAFE_CSS,
     enableGutterUtility: interactive,
     enableLineSelection: interactive,
-    onGutterUtilityClick: beginComment,
-    onLineSelectionEnd: beginComment,
+    onGutterUtilityClick: (range: SelectedLineRange | null) => beginComment(range),
+    onLineSelectionEnd: (range: SelectedLineRange | null) => beginComment(range, true),
     ...(loadExcerptFiles === null
       ? { hunkSeparators: "simple" as const }
       : { loadDiffFiles: loadExcerptFiles }),

@@ -1,40 +1,42 @@
+import {
+  pullRequestAuthorPriority,
+  pullRequestMergeReadinessTier,
+} from "@t3tools/client-runtime/thread-pull-requests";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
-import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  PullRequestListEntry,
-  PullRequestListProjectError,
-  PullRequestListResult,
-  ProjectId,
-  RepositoryIdentity,
-  PullRequestAction,
-  PullRequestActor,
-  PullRequestDiffStat,
-  PullRequestInvolvement,
-  PullRequestLabel,
-  PullRequestListCursors,
-  PullRequestListFilters,
-  PullRequestListState,
-  PullRequestState,
-  PullRequestSummary,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import {
+  resolvePullRequestAuthorFilter,
+  type PullRequestListEntry,
+  type PullRequestListResult,
+  type PullRequestAction,
+  type PullRequestActor,
+  type PullRequestDiffStat,
+  type PullRequestInvolvement,
+  type PullRequestLabel,
+  type PullRequestListCursors,
+  type PullRequestListFilters,
+  type PullRequestListState,
+  type PullRequestState,
+  type PullRequestSummary,
+} from "@t3tools/contracts/pullRequest";
+import type { ThreadPullRequestSnapshot } from "@t3tools/contracts/threadPullRequest";
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
+import {
+  compareUpdateTimestamps,
+  sortPullRequestsByRecency,
+  type EnvironmentPullRequestEntry,
+  type MergedPullRequestList,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { resolveEventKeys, type ShortcutEventLike } from "@t3tools/shared/keybindingMatching";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
-export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
-  readonly environmentId: EnvironmentId;
-}
-
 export interface EnvironmentPullRequestStat extends PullRequestDiffStat {
-  readonly environmentId: EnvironmentId;
-}
-
-export interface EnvironmentPullRequestError extends PullRequestListProjectError {
   readonly environmentId: EnvironmentId;
 }
 
@@ -72,6 +74,13 @@ const GROUP_LABELS: Record<PullRequestGroupKey, string> = {
 function normalize(value: string | null | undefined): string | null {
   const trimmed = value?.trim().toLowerCase() ?? "";
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function filterQueryMatcher(query: string): (value: string) => boolean {
+  const plain = query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(query.trim());
+  return (value) =>
+    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
 }
 
 export function pullRequestLabelColor(color: string | null): string | null {
@@ -140,12 +149,9 @@ export function pullRequestAuthorChoices(
   hosted: ReadonlyArray<PullRequestActor>,
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
-  const needle = normalize(query);
+  const matches = filterQueryMatcher(query);
   const loaded = facets.filter(
-    (facet) =>
-      needle === null ||
-      facet.actor.login.toLowerCase().includes(needle) ||
-      facet.actor.name?.toLowerCase().includes(needle),
+    (facet) => matches(facet.actor.login) || matches(facet.actor.name ?? ""),
   );
   const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
@@ -261,10 +267,8 @@ export function pullRequestLabelChoices(
   hosted: ReadonlyArray<PullRequestLabel>,
   query: string,
 ): ReadonlyArray<PullRequestLabelFacet> {
-  const needle = normalize(query);
-  const loaded = facets.filter(
-    (facet) => needle === null || facet.name.toLowerCase().includes(needle),
-  );
+  const matches = filterQueryMatcher(query);
+  const loaded = facets.filter((facet) => matches(facet.name));
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
   const added: PullRequestLabelFacet[] = [];
@@ -281,21 +285,12 @@ export function pullRequestEntryViewer(
   entry: ScopedEntry,
   viewers: PullRequestViewers,
 ): string | null {
-  return normalize(viewers[pullRequestViewerKey(entry)] ?? viewers[entry.host]);
+  return normalize(entry.viewer ?? viewers[pullRequestViewerKey(entry)] ?? viewers[entry.host]);
 }
 
 function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): boolean {
   const viewer = pullRequestEntryViewer(entry, viewers);
   return viewer !== null && normalize(entry.author?.login) === viewer;
-}
-
-export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
-  if (normalizedQuery.length === 0) return true;
-  const haystack = foldPullRequestCompletionSearch(
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
-  );
-  return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
 export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
@@ -555,11 +550,11 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
     [
       {
         key: "authored",
-        entries: [...authoredByKey.values()].toSorted(comparePullRequestsByRecency),
+        entries: sortPullRequestsByRecency([...authoredByKey.values()]),
       },
       {
         key: "reviewRequested",
-        entries: [...reviewByKey.values()].toSorted(comparePullRequestsByRecency),
+        entries: sortPullRequestsByRecency([...reviewByKey.values()]),
       },
       { key: "others", entries: others },
     ] as const
@@ -613,73 +608,6 @@ export const readPullRequestDiffStat = <Stat>(
 ) =>
   statsByRow.get(pullRequestDiffStatKey(row)) ??
   statsByRow.get(pullRequestDiffStatKey({ ...row, host: undefined }));
-
-export interface MergedPullRequestList {
-  readonly viewers: PullRequestViewers;
-  readonly providers: PullRequestListResult["providers"];
-  readonly entries: ReadonlyArray<EnvironmentPullRequestEntry>;
-  readonly errors: ReadonlyArray<EnvironmentPullRequestError>;
-  readonly truncated: boolean;
-  readonly nextCursors: Readonly<Record<string, PullRequestListCursors>>;
-  readonly truncatedEnvironments: ReadonlyArray<string>;
-}
-
-export function mergePullRequestLists(
-  answers: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult]>,
-): MergedPullRequestList | null {
-  if (answers.length === 0) return null;
-  const viewers: Record<string, string> = {};
-  const truncatedEnvironments = new Set<string>();
-  const providers = new Map<string, PullRequestListResult["providers"][number]>();
-  const entries = new Map<string, EnvironmentPullRequestEntry>();
-  const errors: EnvironmentPullRequestError[] = [];
-  const nextCursors: Record<string, PullRequestListCursors> = {};
-  let truncated = false;
-  for (const [environmentId, answer] of answers) {
-    for (const [host, login] of Object.entries(answer.viewers)) {
-      viewers[`${environmentId} ${host}`] = login;
-    }
-    for (const provider of answer.providers) {
-      const held = providers.get(provider.host);
-      providers.set(
-        provider.host,
-        held === undefined
-          ? provider
-          : {
-              ...(held.configured ? held : provider),
-              projectCount: held.projectCount + provider.projectCount,
-              searchesOnHost: held.searchesOnHost && provider.searchesOnHost,
-              configured: held.configured || provider.configured,
-            },
-      );
-    }
-    for (const entry of answer.entries) {
-      const held = entries.get(entry.url);
-      // The first environment to answer keeps a pull request that several of them read.
-      if (
-        held === undefined ||
-        (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
-      ) {
-        entries.set(entry.url, { ...entry, environmentId });
-      }
-    }
-    errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));
-    truncated ||= answer.truncated;
-    if (answer.truncated) truncatedEnvironments.add(environmentId);
-    if (Object.keys(answer.nextCursors).length > 0) {
-      nextCursors[environmentId] = { ...nextCursors[environmentId], ...answer.nextCursors };
-    }
-  }
-  return {
-    viewers,
-    providers: [...providers.values()],
-    entries: [...entries.values()].toSorted(comparePullRequestsByRecency),
-    errors,
-    truncated,
-    nextCursors,
-    truncatedEnvironments: [...truncatedEnvironments],
-  };
-}
 
 /** A continuation answered with the cursors it asked with read nothing new, so it is read again. */
 export function samePullRequestListCursors(
@@ -795,67 +723,55 @@ export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
   query: string,
 ): ReadonlyArray<Entry> {
   if (query.trim().length === 0) return entries;
-  return entries.toSorted((left, right) => {
-    const byScore = scorePullRequestMatch(right, query) - scorePullRequestMatch(left, query);
-    return byScore !== 0 ? byScore : comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({
+      entry,
+      score: scorePullRequestMatch(entry, query),
+      updated: toSortableTimestamp(entry.updatedAt),
+    }))
+    .sort((a, b) => b.score - a.score || compareUpdateTimestamps(a.updated, b.updated))
+    .map(({ entry }) => entry);
 }
 
 export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   hasMeasuredSize: (entry: Entry) => boolean = (entry) => entry.additions + entry.deletions > 0,
 ): ReadonlyArray<Entry> {
-  const tier = (entry: Entry) => {
-    if (entry.mergeability === "conflicting") return 4;
-    if (entry.state !== "open") return 3;
-    if (entry.isDraft) return 2;
-    if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 0;
-    if (entry.checksState === "passing") return 1;
-    return 2;
-  };
-  return entries.toSorted((left, right) => {
-    const byTier = tier(left) - tier(right);
-    if (byTier !== 0) return byTier;
-    const measured = Number(hasMeasuredSize(right)) - Number(hasMeasuredSize(left));
-    const sized = left.additions + left.deletions - (right.additions + right.deletions);
-    return measured || sized || comparePullRequestsByRecency(left, right);
-  });
-}
-
-export function comparePullRequestsByRecency(
-  left: PullRequestListEntry,
-  right: PullRequestListEntry,
-) {
-  const leftUpdated = toSortableTimestamp(left.updatedAt);
-  const rightUpdated = toSortableTimestamp(right.updatedAt);
-  const measured = Number(leftUpdated === null) - Number(rightUpdated === null);
-  if (measured !== 0) return measured;
-  if (leftUpdated === null || rightUpdated === null) return 0;
-  return rightUpdated - leftUpdated;
+  return entries
+    .map((entry) => ({
+      entry,
+      tier: pullRequestMergeReadinessTier(entry),
+      measured: Number(hasMeasuredSize(entry)),
+      size: entry.additions + entry.deletions,
+      updated: toSortableTimestamp(entry.updatedAt),
+    }))
+    .sort(
+      (left, right) =>
+        left.tier - right.tier ||
+        right.measured - left.measured ||
+        left.size - right.size ||
+        compareUpdateTimestamps(left.updated, right.updated),
+    )
+    .map(({ entry }) => entry);
 }
 
 function rankByTierThenRecency<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   tier: (entry: Entry) => number,
 ): ReadonlyArray<Entry> {
-  return entries.toSorted((left, right) => {
-    const byTier = tier(left) - tier(right);
-    return byTier !== 0 ? byTier : comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({ entry, tier: tier(entry), updated: toSortableTimestamp(entry.updatedAt) }))
+    .sort(
+      (left, right) =>
+        left.tier - right.tier || compareUpdateTimestamps(left.updated, right.updated),
+    )
+    .map(({ entry }) => entry);
 }
 
-export function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
+function rankPullRequestsBlockedOnAuthor<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
 ): ReadonlyArray<Entry> {
-  return rankByTierThenRecency(entries, (entry) => {
-    if (entry.state !== "open") return 6;
-    if (entry.mergeability === "conflicting") return 0;
-    if (entry.reviewDecision === "changes-requested") return 1;
-    if (entry.checksState === "failing") return 2;
-    if (entry.isDraft) return 3;
-    if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 5;
-    return 4;
-  });
+  return rankByTierThenRecency(entries, pullRequestAuthorPriority);
 }
 
 function rankPullRequestsBlockedOnReviewer<Entry extends PullRequestListEntry>(
@@ -895,25 +811,30 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   }
   if (sort === "updated") return groups;
 
-  const timestamp = (entry: Entry) =>
-    toSortableTimestamp(entry.updatedAt) ?? toSortableTimestamp(entry.createdAt) ?? 0;
+  // Both modes rank by whether a row has a value, then the value; missing values go last.
+  const byDate = sort === "newest" || sort === "oldest";
+  const direction = sort === "newest" || sort === "largest" ? -1 : 1;
   return sortWithinGroups((entries) =>
-    entries.toSorted((left, right) => {
-      if (sort === "newest" || sort === "oldest") {
-        const leftCreated = toSortableTimestamp(left.createdAt);
-        const rightCreated = toSortableTimestamp(right.createdAt);
-        const measured = Number(rightCreated !== null) - Number(leftCreated !== null);
-        const dated = (leftCreated ?? 0) - (rightCreated ?? 0);
-        return (
-          measured || (sort === "newest" ? -dated : dated) || timestamp(right) - timestamp(left)
-        );
-      }
-      const measured = Number(hasMeasuredSize(right)) - Number(hasMeasuredSize(left));
-      const sized = left.additions + left.deletions - (right.additions + right.deletions);
-      return (
-        measured || (sort === "largest" ? -sized : sized) || timestamp(right) - timestamp(left)
-      );
-    }),
+    entries
+      .map((entry) => {
+        const updated = toSortableTimestamp(entry.updatedAt);
+        if (byDate) {
+          const created = toSortableTimestamp(entry.createdAt);
+          const at = updated ?? created ?? 0;
+          return { entry, known: Number(created !== null), value: created ?? 0, at };
+        }
+        return {
+          entry,
+          known: Number(hasMeasuredSize(entry)),
+          value: entry.additions + entry.deletions,
+          at: updated ?? toSortableTimestamp(entry.createdAt) ?? 0,
+        };
+      })
+      .sort(
+        (left, right) =>
+          right.known - left.known || direction * (left.value - right.value) || right.at - left.at,
+      )
+      .map(({ entry }) => entry),
   );
 }
 
@@ -1134,4 +1055,35 @@ export function findProjectForRepository<
   // Azure repository names can collide across projects on the same host.
   const scoped = findScopedProject(candidates, input.scopedEnvironmentId, input.scopedProjectId);
   return scoped ?? candidates[0];
+}
+
+import { UNDATED_PULL_REQUEST_UPDATED_AT } from "./pullRequestSnapshotStorage";
+
+// The live summary wins; null in it is an explicit clear, absent falls back to the saved snapshot.
+export function linkedPullRequestRowDetails(
+  summary: PullRequestSummary | null,
+  snapshot: ThreadPullRequestSnapshot | null,
+) {
+  return {
+    checksState: summary?.checksState !== undefined ? summary.checksState : snapshot?.checksState,
+    reviewDecision:
+      summary?.reviewDecision !== undefined ? summary.reviewDecision : snapshot?.reviewDecision,
+    author: summary?.author !== undefined ? summary.author : snapshot?.author,
+    additions: summary?.additions ?? snapshot?.additions ?? 0,
+    deletions: summary?.deletions ?? snapshot?.deletions ?? 0,
+    // Undated saved links are seeded with the epoch; keep them undated.
+    updatedAt:
+      summary !== null && summary.updatedAt !== UNDATED_PULL_REQUEST_UPDATED_AT
+        ? summary.updatedAt
+        : snapshot?.updatedAt,
+  };
+}
+
+export function isPullRequestSearchShortcut(event: ShortcutEventLike): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    resolveEventKeys(event).has("f")
+  );
 }

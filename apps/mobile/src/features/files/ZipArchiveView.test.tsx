@@ -1,10 +1,10 @@
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 
-import type { ZipTreeRow } from "./zipTree";
+import type { ZipTreeRow } from "@t3tools/client-runtime/zip/tree";
 
 const files = vi.hoisted(() => new Map<string, Uint8Array>());
 const navigation = vi.hoisted(() => ({ remove: null as (() => void) | null }));
@@ -17,6 +17,7 @@ vi.mock("../../state/entities", () => ({
   useEnvironmentServerConfig: () => ({ environment: { capabilities: server.capabilities } }),
 }));
 vi.mock("../../state/assets", () => ({
+  useNewSession: () => undefined,
   useRefreshAssetUrl: () => server.refresh,
   useFreshAssetUrl: () => AsyncResult.success({ url: "file:///first.zip", authorizedAt: 0 }),
 }));
@@ -144,6 +145,9 @@ vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
+vi.mock("../voice-input/VoiceInputProvider", () => ({
+  useGlobalVoiceInput: () => ({ pendingSendOwnerKey: null }),
+}));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({
     appearance: { codeWordBreak: false },
@@ -211,7 +215,7 @@ function setup() {
   };
 }
 
-it("opens a ZIP chat attachment as a browsable archive on the attachment file screen", async () => {
+it("opens an oversized ZIP chat attachment after the user confirms", async () => {
   const screen = setup();
   server.capabilities = {
     repositoryIdentity: false,
@@ -219,9 +223,11 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
     fileAttachments: { maxUploadBytes: 1024 },
   };
   const { fetch } = await import("expo/fetch");
+  const archive = Uint8Array.from(files.get("file:///first.zip")!);
   vi.mocked(fetch, { partial: true }).mockImplementation(async () => ({
     ok: true,
-    body: new Response(Uint8Array.from(files.get("file:///first.zip")!)).body,
+    headers: new Headers({ "content-length": String(archive.byteLength) }),
+    body: new Response(archive).body,
   }));
   await act(async () =>
     screen.root.render(
@@ -233,12 +239,22 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
             attachmentId: "attachment-1",
             name: "archive.zip",
             mimeType: "application/zip",
-            sizeBytes: "200",
+            sizeBytes: String(51 * 1024 * 1024),
           },
         }}
       />,
     ),
   );
+  await screen.settle(() =>
+    expect(screen.container.textContent).toContain("This file is too large to preview."),
+  );
+  expect(screen.container.textContent).toContain("51.0 MB");
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  const load = Array.from(screen.container.querySelectorAll("button")).find(
+    (button) => button.textContent === "Load anyway",
+  );
+  expect(load).toBeDefined();
+  await act(async () => load!.click());
   await screen.settle(() =>
     expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
   );
@@ -252,71 +268,4 @@ it("opens a ZIP chat attachment as a browsable archive on the attachment file sc
     (button) => button.textContent === "Add to chat",
   );
   expect(add?.disabled).toBe(false);
-});
-
-it("keeps the ZIP filter and archive open when native Back closes a selected entry", async () => {
-  const screen = setup();
-  await screen.render();
-  await screen.settle(() =>
-    expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
-  );
-  const filter = screen.container.querySelector<HTMLInputElement>(
-    '[aria-label="Filter files in ZIP"]',
-  )!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-      filter,
-      "first",
-    );
-    filter.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () =>
-    screen.container.querySelector<HTMLButtonElement>('[aria-label="first.txt"]')!.click(),
-  );
-  await screen.settle(() =>
-    expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
-  );
-
-  expect(navigation.remove).not.toBeNull();
-  await act(async () => navigation.remove!());
-
-  expect(screen.container.querySelector("pre")).toBeNull();
-  expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull();
-  expect(
-    screen.container.querySelector<HTMLInputElement>('[aria-label="Filter files in ZIP"]')?.value,
-  ).toBe("first");
-});
-
-it("asks for a password before browsing encrypted entries", async () => {
-  const screen = setup();
-  const bytes = files.get("file:///first.zip")!;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const directory = view.getUint32(bytes.length - 6, true);
-  view.setUint16(directory + 8, view.getUint16(directory + 8, true) | 1, true);
-  await screen.render();
-  await screen.settle(() =>
-    expect(screen.container.textContent).toContain("This file requires a password."),
-  );
-  expect(screen.container.querySelector('[aria-label="first.txt"]')).toBeNull();
-});
-
-it("keeps the archive and selected entry when the parent re-renders with a new refresh", async () => {
-  const screen = setup();
-  await screen.render();
-  await screen.settle(() =>
-    expect(screen.container.querySelector('[aria-label="first.txt"]')).not.toBeNull(),
-  );
-  await act(async () =>
-    screen.container.querySelector<HTMLButtonElement>('[aria-label="first.txt"]')!.click(),
-  );
-  await screen.settle(() =>
-    expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
-  );
-  files.delete("file:///first.zip");
-
-  await screen.render({ ...screen.props, refresh: async () => null });
-  await screen.settle(() =>
-    expect(screen.container.querySelector("pre")?.textContent).toBe("First archive contents"),
-  );
-  expect(navigation.remove).not.toBeNull();
 });

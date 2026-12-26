@@ -1,10 +1,11 @@
-import { makeProviderSettingsSchema, SourceControlProviderKind } from "@t3tools/contracts";
+import { makeProviderSettingsSchema } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
   defineSourceControl,
   hostCredentialSettingsFields,
-  isChangeRequestInProjectRepository,
   isChangeRequestOnProjectHost,
   parseChangeRequestPath,
   parseCommitPath,
@@ -22,7 +23,10 @@ export const TANSTACK_SOURCE_HOST = "source.tanstack.com";
 const CHANGE_REQUEST_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const ISSUE_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
-const REPOSITORY_PAGE_PATH = /^\/(@[^/@]+\/[^/]+)\/(?:tree|blob)\/[^/]/u;
+const RESERVED_TOP_LEVEL_PATH =
+  /^\/(?:settings|api|docs|pricing|explore|login|signup|admin|new|notifications|marketplace|skills|orgs|users|auth)\//iu;
+const REPOSITORY_PAGE_PATH =
+  /^\/(@?[^/@%]+\/[^/]+)\/(?:(?:blob|commit|raw|blame)\/[^/]|(?:tree|pulls?|issues|commits|releases|branches|tags|ci|actions|compare)(?:\/|$))/u;
 /** `https://<host>/<owner>/<repo>/assets/<path>`; the web also spells the owner `@owner`. */
 const ASSET_PATH = /^\/(?:@|%40)?([\w.-]+)\/([\w.-]+)\/assets\/([^?#]*[^/])$/u;
 const PINNED_VERSION = /^\d+$/u;
@@ -32,20 +36,23 @@ const KIND = SourceControlProviderKind.make("tanstack-source");
 
 const isTanStackSourceHost = (hostname: string) => hostname.toLowerCase() === TANSTACK_SOURCE_HOST;
 
+/**
+ * A private pull request's branch lives in the companion `<owner>/<name>.private`, but the pull
+ * request itself, its number and its page belong to `<owner>/<name>`; the companion has none.
+ */
+export const pullRequestRepository = (repository: string) => repository.replace(/\.private$/iu, "");
+
 function parseChangeRequestUrl(url: URL) {
   const link = isTanStackSourceHost(url.hostname)
     ? parseChangeRequestPath(url, CHANGE_REQUEST_PATH)
     : null;
   return link === null
     ? null
-    : { ...link, repositoryUrl: `${url.origin}/@${CHANGE_REQUEST_PATH.exec(url.pathname)![1]}` };
-}
-
-function parseIssueUrl(url: URL) {
-  const link = isTanStackSourceHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null;
-  return link === null
-    ? null
-    : { ...link, repositoryUrl: `${url.origin}/@${ISSUE_PATH.exec(url.pathname)![1]}` };
+    : {
+        ...link,
+        repository: pullRequestRepository(link.repository),
+        repositoryUrl: `${url.origin}/@${pullRequestRepository(CHANGE_REQUEST_PATH.exec(url.pathname)![1]!)}`,
+      };
 }
 
 /**
@@ -54,12 +61,23 @@ function parseIssueUrl(url: URL) {
  */
 export const withoutOwnerMark = (repository: string) => repository.replace(/^(?:@|%40)/iu, "");
 
-/** Links stored with the web's spelling compare equal to the project's own key. */
+/**
+ * Links stored with the web's spelling, or naming the private companion, compare equal to the
+ * project's own key.
+ */
 function canonicalRepositoryKey(key: string): string | null {
   const slash = key.indexOf("/");
   return slash > 0 && isTanStackSourceHost(key.slice(0, slash))
-    ? `${TANSTACK_SOURCE_HOST}/${withoutOwnerMark(key.slice(slash + 1))}`
+    ? `${TANSTACK_SOURCE_HOST}/${pullRequestRepository(withoutOwnerMark(key.slice(slash + 1)))}`
     : null;
+}
+
+function sameRepository(left: string, right: string): boolean {
+  const key = (value: string) => {
+    const path = canonicalRepositoryPath(value);
+    return canonicalRepositoryKey(path) ?? path;
+  };
+  return key(left) === key(right);
 }
 
 /** Keys drop the owner's `@`, so a project's repository is `owner/name` as the API names it. */
@@ -131,8 +149,11 @@ export const definition = defineSourceControl({
     !Number.isSafeInteger(number) || number < 1
       ? null
       : webUrl
-        ? changeRequestUrlBelow(webUrl, `pull/${number}`)
-        : `https://${host}/@${withoutOwnerMark(repository)}/pull/${number}`,
+        ? changeRequestUrlBelow(
+            pullRequestRepository(webUrl.replace(/\/+$/u, "")),
+            `pull/${number}`,
+          )
+        : `https://${host}/@${pullRequestRepository(withoutOwnerMark(repository))}/pull/${number}`,
   parseChangeRequestUrl,
   commitUrl: (input) =>
     buildCommitUrl(
@@ -141,13 +162,15 @@ export const definition = defineSourceControl({
         : { ...input, webUrl: `https://${input.host}/@${withoutOwnerMark(input.repository)}` },
       "commit",
     ),
-  parseIssueUrl,
+  parseIssueUrl: (url) =>
+    isTanStackSourceHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
   parseCommitUrl: (url) =>
     isTanStackSourceHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
   repositoryUrlFromPage: (url) => {
     if (!isTanStackSourceHost(url.hostname)) return null;
     const page = new URL(url);
     page.pathname = page.pathname.replace(/^\/%40/iu, "/@");
+    if (RESERVED_TOP_LEVEL_PATH.test(page.pathname)) return null;
     return repositoryUrlFromPagePath(page, REPOSITORY_PAGE_PATH);
   },
   changeRequestUrlFromReferenceAutolink: () => null,
@@ -182,7 +205,8 @@ export const definition = defineSourceControl({
       ? { kind: KIND, name: "TanStack Source", baseUrl: `https://${TANSTACK_SOURCE_HOST}` }
       : null,
   isChangeRequestInRepository: (identity, link) =>
-    isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
+    isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link) &&
+    sameRepository(identity.canonicalKey, `${link.host}/${link.repository}`),
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
   settings,

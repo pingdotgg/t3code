@@ -1,8 +1,8 @@
-import {
-  type ServerProviderAuth,
-  type ServerProviderModel,
-  type ServerProviderSubProvider,
-} from "@t3tools/contracts";
+import type {
+  ServerProviderAuth,
+  ServerProviderModel,
+  ServerProviderSubProvider,
+} from "@t3tools/contracts/server";
 import type { FxSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -17,17 +17,19 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  FX_DEFAULT_EFFORT_LEVELS,
   FX_DEFAULT_MODEL_SLUG,
   FX_DRIVER_KIND,
-  FX_EFFORT_OPTION_DESCRIPTOR,
   FX_FULL_ACCESS_MODE_ID,
   FX_SUPPORTED_RUNTIME_MODES,
   type FxModelChoice,
+  fxEffortOptionDescriptor,
   fxModelSlug,
-} from "./acpSupport.ts";
+} from "./constants.ts";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
+  type CommandResult,
   isCommandMissingCause,
   nonEmptyTrimmed,
   parseCliVersionResult,
@@ -46,16 +48,28 @@ const fxPresentation = (fullAccess: boolean) => ({
     ? [...FX_SUPPORTED_RUNTIME_MODES, "full-access" as const]
     : FX_SUPPORTED_RUNTIME_MODES,
 });
-const FX_MODEL_CAPABILITIES = createModelCapabilities({
-  optionDescriptors: [FX_EFFORT_OPTION_DESCRIPTOR],
-});
+const fxModelCapabilities = (efforts: ReadonlyArray<string> = FX_DEFAULT_EFFORT_LEVELS) => {
+  const effort = fxEffortOptionDescriptor(efforts);
+  return createModelCapabilities({
+    optionDescriptors: effort === undefined ? [] : [effort],
+  });
+};
+const FX_MODEL_CAPABILITIES = fxModelCapabilities();
 
 /** fx's built-in backends, in the order its `provider` option lists them. */
 const FX_BUILT_IN_BACKENDS = [
   { id: "gateway", name: "Vercel AI Gateway", login: "fx login" },
+  { id: "google", name: "Google", login: "fx login google" },
   { id: "codex", name: "Codex subscription", login: "fx login codex" },
   { id: "grok", name: "Grok subscription", login: "fx login grok" },
 ] as const;
+
+interface FxListedModel {
+  readonly id: string;
+  readonly name: string;
+  /** Undefined when `fx models --json` omitted per-model effort levels (older fx). */
+  readonly efforts: ReadonlyArray<string> | undefined;
+}
 
 /** What `fx status` and `fx models` report for one backend. */
 interface FxBackendProbe {
@@ -64,7 +78,7 @@ interface FxBackendProbe {
   /** Undefined when its status could not be read. */
   readonly signedIn: boolean | undefined;
   readonly signInHint: string;
-  readonly models: ReadonlyArray<string> | undefined;
+  readonly models: ReadonlyArray<FxListedModel> | undefined;
 }
 
 /**
@@ -89,12 +103,12 @@ const fxModels = (
       ...backends.flatMap((backend) =>
         backend.signedIn === false
           ? []
-          : [...new Set(backend.models)].map((id) => ({
-              slug: fxModelSlug(backend.id, id),
-              name: id,
+          : (backend.models ?? []).map((model) => ({
+              slug: fxModelSlug(backend.id, model.id),
+              name: model.name,
               subProvider: backend.name,
               isCustom: false,
-              capabilities: FX_MODEL_CAPABILITIES,
+              capabilities: fxModelCapabilities(model.efforts),
             })),
       ),
     ],
@@ -139,7 +153,7 @@ export const buildInitialFxProviderSnapshot = (
 ): Effect.Effect<ServerProviderDraft> =>
   Effect.map(DateTime.now, (now) =>
     snapshot(settings, DateTime.formatIso(now), {
-      installed: settings.enabled,
+      installed: false,
       version: null,
       status: "warning",
       auth: { status: "unknown" },
@@ -167,8 +181,8 @@ const runFxCli = Effect.fn("runFxCli")(function* (
   );
 });
 
-/** Stdout of a successful run, or none. Never opens an ACP session, which fx would save. */
-const readFxCli = (
+/** Never opens an ACP session, which fx would save. */
+const runFxProbe = (
   settings: FxSettings,
   args: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
@@ -176,10 +190,25 @@ const readFxCli = (
 ) =>
   runFxCli(settings, args, environment, cwd).pipe(
     Effect.timeoutOption(resolveProviderProbeTimeoutMs("fx", AUTH_PROBE_TIMEOUT_MS, environment)),
+    Effect.orElseSucceed(() => Option.none<CommandResult>()),
+  );
+
+/** Stdout of a successful run, or none. */
+const readFxCli = (
+  settings: FxSettings,
+  args: ReadonlyArray<string>,
+  environment: NodeJS.ProcessEnv,
+  cwd?: string,
+) =>
+  runFxProbe(settings, args, environment, cwd).pipe(
     Effect.map(Option.filter((output) => output.code === 0)),
     Effect.map(Option.map((output) => output.stdout)),
-    Effect.orElseSucceed(() => Option.none<string>()),
   );
+
+// Older fx releases reject newer built-in backends with "unknown configured provider".
+const isUnknownFxBackend = (output: CommandResult) =>
+  output.code !== 0 &&
+  /unknown (?:configured )?provider/i.test(`${output.stdout}\n${output.stderr}`);
 
 /**
  * `fx status --json`: `auth` names the login method, `missing` when signed
@@ -197,8 +226,40 @@ const FxStatus = Schema.fromJsonString(
   }),
 );
 const decodeFxStatus = Schema.decodeUnknownOption(FxStatus);
-const FxModels = Schema.fromJsonString(Schema.Struct({ ids: Schema.Array(Schema.String) }));
+const FxModels = Schema.fromJsonString(
+  Schema.Struct({
+    ids: Schema.Array(Schema.String),
+    models: Schema.optional(
+      Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            name: Schema.optional(Schema.NullOr(Schema.String)),
+            efforts: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+          }),
+        ),
+      ),
+    ),
+  }),
+);
 const decodeFxModels = Schema.decodeUnknownOption(FxModels);
+
+const parseFxListedModels = (decoded: typeof FxModels.Type): ReadonlyArray<FxListedModel> => {
+  const metadataById = new Map(
+    (decoded.models ?? []).flatMap((entry) => {
+      const id = nonEmptyTrimmed(entry.id);
+      return id === undefined ? [] : ([[id, entry]] as const);
+    }),
+  );
+  return [...new Set(decoded.ids.flatMap((id) => nonEmptyTrimmed(id) ?? []))].map((id) => {
+    const metadata = metadataById.get(id);
+    return {
+      id,
+      name: nonEmptyTrimmed(metadata?.name ?? undefined) ?? id,
+      efforts: metadata?.efforts ?? undefined,
+    };
+  });
+};
 const FxProfileSettings = Schema.fromJsonString(
   Schema.Struct({
     providers: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
@@ -256,8 +317,15 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   backend: { readonly id: string; readonly name: string; readonly login?: string },
 ) {
   const env = { ...environment, FX_PROVIDER: backend.id, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const statusOutput = yield* runFxProbe(settings, ["status", "--json"], env);
+  if (Option.isSome(statusOutput) && isUnknownFxBackend(statusOutput.value)) {
+    return undefined;
+  }
   const status = Option.getOrUndefined(
-    Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatus),
+    Option.flatMap(
+      Option.filter(statusOutput, (output) => output.code === 0),
+      (output) => decodeFxStatus(output.stdout),
+    ),
   );
   const auth = fxAuth(status?.auth).status;
   const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
@@ -265,8 +333,11 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
     signedIn === false
       ? undefined
       : Option.getOrUndefined(
-          Option.flatMap(yield* readFxCli(settings, ["models", "--json"], env), decodeFxModels),
-        )?.ids.flatMap((id) => nonEmptyTrimmed(id) ?? []);
+          Option.map(
+            Option.flatMap(yield* readFxCli(settings, ["models", "--json"], env), decodeFxModels),
+            parseFxListedModels,
+          ),
+        );
   return {
     id: backend.id,
     name: backend.name,
@@ -337,18 +408,22 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       decodeFxStatus,
     ),
   );
-  const backends = yield* Effect.forEach(
+  const backends = (yield* Effect.forEach(
     [
       ...FX_BUILT_IN_BACKENDS,
       ...(yield* readFxConfiguredBackends(environment)).map((id) => ({ id, name: id })),
     ],
     (backend) => probeFxBackend(settings, probeEnvironment, backend),
     { concurrency: "unbounded" },
-  );
+  )).filter((backend) => backend !== undefined);
   const defaultModel = nonEmptyTrimmed(status?.model);
   const defaultBackend = backends.find(
     (backend) => backend.id === fxStatusBackend(status?.model_source),
   );
+  const defaultModelLabel =
+    defaultModel === undefined
+      ? undefined
+      : (defaultBackend?.models?.find((model) => model.id === defaultModel)?.name ?? defaultModel);
   // A ready snapshot replaces the model list, so every backend that may be signed in must have listed.
   const listed = backends.filter((backend) => backend.signedIn !== false);
   const listingFailed =
@@ -383,7 +458,7 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     settings,
     checkedAt,
     { installed: true, version, auth, ...probe },
-    defaultModel,
+    defaultModelLabel,
     backends,
     status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
   );

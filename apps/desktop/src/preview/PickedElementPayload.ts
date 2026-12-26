@@ -1,4 +1,4 @@
-import type { PickedElementPayload, PreviewAnnotationPayload } from "@t3tools/contracts";
+import type { PickedElementPayload, PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 
 function isStringOrNull(value: unknown): value is string | null {
   return value === null || typeof value === "string";
@@ -19,7 +19,7 @@ function isPickedStackFrame(value: unknown): boolean {
   );
 }
 
-export function isPickedElementPayload(value: unknown): value is PickedElementPayload {
+function isPickedElementPayload(value: unknown): value is PickedElementPayload {
   if (typeof value !== "object" || value === null) return false;
   const c = value as Record<string, unknown>;
   if (typeof c["pageUrl"] !== "string") return false;

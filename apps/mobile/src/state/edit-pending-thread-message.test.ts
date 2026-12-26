@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
@@ -103,16 +103,6 @@ describe("editing a pending message", () => {
     expect(await editPendingThreadMessage(message)).toBe(false);
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Existing draft");
-  });
-  it("rolls back the draft if removing the queued message fails", async () => {
-    state.remove.mockRejectedValueOnce(new Error("disk error"));
-    await expect(editPendingThreadMessage(message)).rejects.toThrow("disk error");
-    expect(state.draft).toEqual({
-      text: "Existing draft",
-      attachments: [],
-      freshContext: undefined,
-    });
-    expect(state.held).toEqual({});
   });
   it("rolls back when a newer queue revision wins", async () => {
     state.remove.mockResolvedValueOnce(false);

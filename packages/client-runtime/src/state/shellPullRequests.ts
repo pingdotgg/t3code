@@ -1,14 +1,15 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  OrchestrationV2ShellSnapshot,
-  type ThreadId,
-  ThreadPullRequestLink,
-} from "@t3tools/contracts";
+  OrchestrationV2ShellHttpSnapshot,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
+import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { StoredOrchestrationShellSnapshot } from "../platform/orchestrationCache.ts";
+import { decodeStoredShellRows } from "../platform/shellCacheDecoding.ts";
 
 export interface DeferredShellSnapshot extends OrchestrationV2ShellSnapshot {
   readonly loadPullRequests?: Effect.Effect<
@@ -78,26 +79,26 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
 }
 
 const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ShellSnapshot),
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
 
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (
   json: unknown,
 ) {
   const rawLinks = detachPullRequests(json);
-  const snapshot = yield* decodeShellSnapshotJson(json);
+  const { projectIdentities: _projectIdentities, ...snapshot } =
+    yield* decodeShellSnapshotJson(json);
   return rawLinks.some((links) => links !== undefined)
     ? deferPullRequests(snapshot, rawLinks)
     : snapshot;
 });
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeStoredShell = Schema.decodeUnknownEffect(StoredOrchestrationShellSnapshot);
 
 export const decodeStoredShellSnapshot = Effect.fnUntraced(function* (raw: string) {
   const parsed = yield* decodeJson(raw);
   const rawLinks = Predicate.isObject(parsed) ? detachPullRequests(parsed.snapshot) : [];
-  const stored = yield* decodeStoredShell(parsed);
+  const stored = yield* decodeStoredShellRows(parsed);
   if (!rawLinks.some((links) => links !== undefined)) return stored;
   return { ...stored, snapshot: deferPullRequests(stored.snapshot, rawLinks) };
 });

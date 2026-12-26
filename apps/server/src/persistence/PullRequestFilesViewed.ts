@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import {
   PersistenceDecodeError,
@@ -35,7 +35,7 @@ export interface SetPullRequestFilesViewedInput extends PullRequestFilesViewedSc
   readonly viewedAt: string;
 }
 
-export const MAX_FILES_VIEWED_ROWS = 500;
+const MAX_FILES_VIEWED_ROWS = 500;
 
 export interface PullRequestFilesViewedPage {
   readonly files: ReadonlyArray<PullRequestFileViewedMark>;

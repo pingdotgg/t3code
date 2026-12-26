@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- pure synchronous ~/ expansion with no Effect context to yield Path from
 import * as NodePath from "node:path";
 
 // Spawned processes lack shell expansion and would treat literal ~/ paths as relative.
@@ -11,7 +11,12 @@ export function expandHomePath(value: string, home: string): string {
   return value;
 }
 
-const HOME_PATH_VARIABLES = new Set(["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME"]);
+const HOME_PATH_VARIABLES = new Set([
+  "CODEX_HOME",
+  "CLAUDE_CONFIG_DIR",
+  "COPILOT_HOME",
+  "GROK_HOME",
+]);
 
 export function expandHomeVariable(name: string, value: string, home: string): string {
   return HOME_PATH_VARIABLES.has(name) ? expandHomePath(value, home) : value;

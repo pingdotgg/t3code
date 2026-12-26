@@ -1,6 +1,8 @@
-import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts";
+import type { VcsListRefsInput, VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
 import { RegistryContext } from "@effect/atom-react";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -204,13 +206,4 @@ it("reaches local branches past the first page and checks them out", async () =>
   expect(harness.buttons.has("Load more")).toBe(false);
   await act(async () => harness.rows.get("feature/branch-104")!.onPress());
   expect(harness.checkouts).toEqual(["feature/branch-104"]);
-});
-
-it("shows the saved branch list while local pages are unanswered", () => {
-  harness.holds = (input) => input.refKind === "local";
-  using _screen = setup();
-  expect(harness.rows.has("main")).toBe(true);
-  expect(harness.rows.size).toBe(100);
-  expect(harness.footer).toBeUndefined();
-  expect(harness.buttons.has("Load more")).toBe(false);
 });

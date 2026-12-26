@@ -2,13 +2,14 @@ import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
 import * as Dialog from "./Dialog";
-import { createContext, useContext, useEffect, useEffectEvent, useRef } from "react";
+import { createContext, useContext, useEffect, useEffectEvent } from "react";
 import { Modal, View } from "react-native";
 import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
 import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
+import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
 import type {
   FilePreviewImages,
@@ -31,11 +32,24 @@ import { AppText as Text } from "./AppText";
 function PdfDocumentPreview(props: {
   readonly source: ResolvedFilePreviewDocument;
   readonly onRequestClose: () => void;
+  readonly onOpenError?: (error: unknown) => void;
+  readonly onAttachFile?: FilePreviewViewerProps["onAttachFile"];
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const media = useMediaActions(props.source.actionsSource);
+  const media = useMediaActions(props.source.actionsSource, props.onRequestClose, {
+    onAttachFile: props.onAttachFile,
+  });
+  const remote =
+    props.source.actionsSource && "resource" in props.source.actionsSource
+      ? props.source.actionsSource
+      : null;
+  const refreshAssetUrl = useRefreshAssetUrl(
+    remote?.environmentId ?? null,
+    remote?.resource ?? null,
+  );
   const save = media.actions.find((action) => action.id === "save");
+  const addToChat = media.actions.find((action) => action.id === "add-to-chat");
   return (
     <Modal
       animationType="slide"
@@ -51,21 +65,49 @@ function PdfDocumentPreview(props: {
           presentation="inline"
           title={props.source.name ?? gt`PDF`}
           onClose={props.onRequestClose}
-          actions={
-            save
+          actions={[
+            ...(addToChat
+              ? [
+                  {
+                    accessibilityLabel: addToChat.title,
+                    icon: "plus.bubble" as const,
+                    disabled: addToChat.disabled,
+                    onPress: addToChat.run,
+                  },
+                ]
+              : []),
+            ...(save
               ? [
                   {
                     accessibilityLabel: gt`Save or share`,
-                    icon: "square.and.arrow.up",
+                    icon: "square.and.arrow.up" as const,
                     disabled: save.disabled,
                     loading: media.sharing,
                     onPress: () => void save.run(),
                   },
                 ]
-              : []
+              : []),
+          ]}
+        />
+        <PdfPreview
+          uri={props.source.uri}
+          {...(remote
+            ? {
+                refreshUri: async () => {
+                  const url = await refreshAssetUrl();
+                  return url ? url + (props.source.srcFragment ?? "") : null;
+                },
+              }
+            : {})}
+          onNotPdf={
+            props.source.webLink
+              ? (error) => {
+                  props.onOpenError?.(error);
+                  props.onRequestClose();
+                }
+              : undefined
           }
         />
-        <PdfPreview uri={props.source.uri} />
       </View>
     </Modal>
   );
@@ -99,6 +141,7 @@ function DocumentPreview(props: {
           (props.source.kind === "pdf" ? "application/pdf" : "application/octet-stream"),
       },
       signal: controller.signal,
+      webLink: props.source.webLink,
     };
     const opened = openAttachmentInViewer(input);
     void opened
@@ -109,7 +152,7 @@ function DocumentPreview(props: {
         if (!controller.signal.aborted) onRequestClose();
       });
     return () => controller.abort();
-  }, [uri, name, props.source.mimeType, props.source.kind]);
+  }, [uri, name, props.source.mimeType, props.source.kind, props.source.webLink]);
   return (
     <Modal transparent animationType="fade" onRequestClose={props.onRequestClose}>
       <View className="flex-1 items-center justify-center bg-backdrop p-6">
@@ -129,14 +172,12 @@ function DocumentPreview(props: {
   );
 }
 
-type ImagePreviewProps = {
+type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachFile"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
 };
 
-const ImagePreviewContext = createContext<
-  (ImagePreviewProps & { readonly getSaveImageSignal: () => AbortSignal }) | null
->(null);
+const ImagePreviewContext = createContext<ImagePreviewProps | null>(null);
 
 // Keyed by page so swiping away clears the busy state and aborts pending share preparation.
 function ImagePreviewHeader(header: { readonly imageIndex: number }) {
@@ -149,7 +190,8 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
-    getSaveImageSignal: props.getSaveImageSignal,
+    keepSavingAfterClose: true,
+    onAttachFile: props.onAttachFile,
   });
   return (
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
@@ -174,23 +216,8 @@ function imageViewingProps(source: FilePreviewImages) {
 }
 
 function ImagePreview(props: ImagePreviewProps) {
-  const saveController = useRef<AbortController | null>(null);
-  const getSaveImageSignal = () => {
-    if (saveController.current === null) {
-      saveController.current = new AbortController();
-    }
-    return saveController.current.signal;
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves survive a page change but stop when the gallery unmounts
-  useEffect(
-    () => () => {
-      saveController.current?.abort();
-      saveController.current = null;
-    },
-    [],
-  );
   return (
-    <ImagePreviewContext value={{ ...props, getSaveImageSignal }}>
+    <ImagePreviewContext value={props}>
       <ImageViewing
         {...imageViewingProps(props.source)}
         visible
@@ -212,7 +239,13 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
   if (selected.actionsSource)
-    return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
+    return (
+      <ImagePreview
+        source={gallery}
+        onRequestClose={props.onRequestClose}
+        onAttachFile={props.onAttachFile}
+      />
+    );
   return (
     <ImageViewing
       {...imageViewingProps(gallery)}

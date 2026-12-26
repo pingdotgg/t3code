@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  type DesktopPreviewColorScheme,
-  type DesktopPreviewFavicon,
-  type PreviewEvent,
-  type PreviewListResult,
-  type PreviewSessionSnapshot,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DesktopPreviewColorScheme, DesktopPreviewFavicon } from "@t3tools/contracts/ipc";
+import type {
+  PreviewEvent,
+  PreviewListResult,
+  PreviewSessionSnapshot,
+} from "@t3tools/contracts/preview";
+import * as Atom from "effect/reactivity/Atom";
 
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -34,6 +33,8 @@ export interface ThreadPreviewState {
   sessions: Record<string, PreviewSessionSnapshot>;
   /** Tabs intentionally closed by this client. Stale list snapshots must not resurrect them. */
   suppressedTabIds: ReadonlySet<string>;
+  /** Tabs this client is closing whose page stays mounted until the server confirms. */
+  closingTabIds: ReadonlySet<string>;
   activeTabId: string | null;
   desktopOverlay: DesktopPreviewOverlay | null;
   desktopByTabId: Record<string, DesktopPreviewOverlay>;
@@ -47,6 +48,7 @@ const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze({
   snapshot: null,
   sessions: {},
   suppressedTabIds: new Set<string>(),
+  closingTabIds: new Set<string>(),
   activeTabId: null,
   desktopOverlay: null,
   desktopByTabId: {},
@@ -150,7 +152,8 @@ const removeSession = (current: ThreadPreviewState, tabId: string): ThreadPrevie
   if (!current.sessions[tabId]) return current;
   const { [tabId]: _closed, ...sessions } = current.sessions;
   const { [tabId]: _desktop, ...desktopByTabId } = current.desktopByTabId;
-  const nextSnapshot = latestSnapshot(sessions);
+  const openerTabId = current.sessions[tabId].openerTabId;
+  const nextSnapshot = (openerTabId && sessions[openerTabId]) || latestSnapshot(sessions);
   const activeTabId =
     current.activeTabId === tabId ? (nextSnapshot?.tabId ?? null) : current.activeTabId;
   const snapshot = activeTabId ? (sessions[activeTabId] ?? nextSnapshot) : nextSnapshot;
@@ -221,6 +224,8 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
               description: event.description,
               ...(event.download === undefined ? {} : { download: event.download }),
             },
+            canGoBack: event.canGoBack ?? existing.canGoBack,
+            canGoForward: event.canGoForward ?? existing.canGoForward,
             updatedAt: event.createdAt,
           };
           const sessions = { ...current.sessions, [event.tabId]: failedSnapshot };
@@ -450,41 +455,64 @@ export function applyPreviewDesktopState(
   });
 }
 
-export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): void {
+export function beginPreviewSessionClose(ref: ScopedThreadRef, tabId: string): string | undefined {
+  let fallbackTabId: string | undefined;
   updateThreadPreviewState(ref, (current) => {
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.add(tabId);
+    const next = removeSession(current, tabId);
+    if (current.activeTabId === tabId) fallbackTabId = next.snapshot?.tabId;
     return {
-      ...removeSession(current, tabId),
+      ...next,
       suppressedTabIds,
+      closingTabIds: withoutTabId(current.closingTabIds, tabId),
     };
   });
+  return fallbackTabId;
+}
+
+/** Marks a tab as closing while its session, and so its page, stays until the server confirms. */
+export function markPreviewSessionClosing(ref: ScopedThreadRef, tabId: string): void {
+  updateThreadPreviewState(ref, (current) => {
+    if (current.closingTabIds.has(tabId)) return current;
+    return { ...current, closingTabIds: new Set(current.closingTabIds).add(tabId) };
+  });
+}
+
+function withoutTabId(tabIds: ReadonlySet<string>, tabId: string): ReadonlySet<string> {
+  if (!tabIds.has(tabId)) return tabIds;
+  const next = new Set(tabIds);
+  next.delete(tabId);
+  return next;
 }
 
 export function cancelPreviewSessionClose(
   ref: ScopedThreadRef,
   snapshot: PreviewSessionSnapshot | null,
   tabId: string,
+  fallbackTabId?: string,
 ): void {
   updateThreadPreviewState(ref, (current) => {
+    if (current.closingTabIds.has(tabId)) {
+      return { ...current, closingTabIds: withoutTabId(current.closingTabIds, tabId) };
+    }
     if (!current.suppressedTabIds.has(tabId)) return current;
     const suppressedTabIds = new Set(current.suppressedTabIds);
     suppressedTabIds.delete(tabId);
     if (!snapshot) {
       return { ...current, suppressedTabIds };
     }
-    const recentlySeenUrls =
-      snapshot.navStatus._tag !== "Idle"
-        ? dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url)
-        : current.recentlySeenUrls;
+    // Only undo the selection made by this close. The user may have switched tabs meanwhile.
+    const active =
+      current.activeTabId === fallbackTabId ? snapshot : (current.snapshot ?? snapshot);
     return {
       ...current,
-      snapshot,
+      snapshot: active,
       sessions: { ...current.sessions, [snapshot.tabId]: snapshot },
       suppressedTabIds,
-      activeTabId: snapshot.tabId,
-      desktopOverlay: current.desktopByTabId[snapshot.tabId] ?? null,
-      recentlySeenUrls,
+      activeTabId: active.tabId,
+      desktopOverlay: current.desktopByTabId[active.tabId] ?? null,
+      recentlySeenUrls: rememberSnapshotUrl(current.recentlySeenUrls, snapshot),
     };
   });
 }

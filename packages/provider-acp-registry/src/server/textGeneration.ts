@@ -1,6 +1,5 @@
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { readCustomModelEntries } from "@t3tools/shared/model";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
@@ -26,25 +25,29 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
 ) {
   const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const random = yield* SecureRandom.SecureRandom;
   const fs = yield* FileSystem.FileSystem;
   const run: TextGenerationOperations.Runner = Effect.fn("AcpRegistryTextGeneration.run")(
     function* (request) {
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-text-" });
       const runtime = yield* makeAcpRegistryManagementRuntime({ ...input, cwd });
-      const output = yield* Ref.make("");
+      // ACP replaces and clears messages by ID, so each message keeps its own text.
+      const messages = yield* Ref.make(new Map<string, string>());
+      const setMessage = (messageId: string, next: (text: string) => string) =>
+        Ref.update(messages, (current) =>
+          new Map(current).set(messageId, next(current.get(messageId) ?? "")),
+        );
       yield* runtime.handleSessionUpdate(({ update }) => {
-        if (update.sessionUpdate === "agent_message" && update.content != null) {
-          return Ref.set(
-            output,
-            update.content.map((block) => (block.type === "text" ? block.text : "")).join(""),
-          );
+        if (update.sessionUpdate === "agent_message" && update.content !== undefined) {
+          const text = (update.content ?? [])
+            .map((block) => (block.type === "text" ? block.text : ""))
+            .join("");
+          return setMessage(update.messageId, () => text);
         }
         if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
           return Effect.void;
         }
         const chunk = update.content.text;
-        return Ref.update(output, (text) => text + chunk);
+        return setMessage(update.messageId ?? "", (text) => text + chunk);
       });
       // A hidden session must never act on the checkout.
       yield* runtime.handleRequestPermission(() =>
@@ -80,8 +83,11 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           yield* runtime.setSessionModel(model);
         }
       }
-      yield* runtime.prompt({ prompt: [{ type: "text", text: request.prompt }] });
-      const text = (yield* Ref.get(output)).trim();
+      // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
+      yield* runtime
+        .prompt({ prompt: [{ type: "text", text: request.prompt }] })
+        .pipe(TextGenerationOperations.timeoutResponse(request));
+      const text = [...(yield* Ref.get(messages)).values()].join("").trim();
       if (text.length === 0) {
         return yield* new TextGenerationError({
           operation: request.operation,
@@ -114,12 +120,12 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         ),
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(SecureRandom.SecureRandom, random),
         Effect.provideService(FileSystem.FileSystem, fs),
       ),
   );
   return TextGenerationOperations.fromRunner(
     "AcpRegistryTextGeneration",
     TextGenerationOperations.withoutInvestigation("ACP Registry", run),
+    { timesResponse: true },
   ) satisfies ProviderTextGeneration;
 });

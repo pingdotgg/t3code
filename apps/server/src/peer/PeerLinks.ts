@@ -2,18 +2,22 @@ import {
   AuthMcpClientAccess,
   AuthMcpRegistrationError,
   AuthMcpTokenError,
-  EnvironmentHttpApi,
-  EnvironmentId,
-  type ExecutionEnvironmentCapabilities,
   MCP_PEER_LINK_SOFTWARE_ID,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import {
   type PeerLink,
   type PeerLinkCreateInput,
-  PeerLinkError,
   type PeerLinkName,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+  PeerLinkError,
+} from "@t3tools/contracts/peerLink";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -36,10 +40,12 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as PeerNameLookup from "./PeerNameLookup.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
@@ -56,9 +62,14 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/**
+ * One failing peer holds up the whole listing, so this is shorter than a real call's retry delay.
+ * It must still outlast a network drop of up to 0.4 s, or a live peer lists as unreachable.
+ */
+const LIST_PROBE_RETRY_DELAY = Duration.millis(500);
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
-export const certificateErrorCode = (error: unknown) => {
+const certificateErrorCode = (error: unknown) => {
   let current = error;
   for (let depth = 0; depth < 6 && Predicate.isObject(current); depth++) {
     if (
@@ -87,9 +98,6 @@ export interface ResolvedPeerLink {
 /** What a link's session is called in the peer's Connections, before this environment's label. */
 export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
 
-export const LINKED_ENVIRONMENTS_OFF =
-  "Linked environments is off on this machine. Turn it on in Settings → Labs.";
-
 /**
  * Links from this environment to others. Linking signs this environment in to
  * the peer's `/mcp` as an outside agent with a pairing code from the peer, the
@@ -99,8 +107,8 @@ export const LINKED_ENVIRONMENTS_OFF =
 export class PeerLinks extends Context.Service<
   PeerLinks,
   {
-    /** Whether the Linked environments beta (Settings → Labs) is on here. */
-    readonly enabled: Effect.Effect<boolean>;
+    /** Why links are off here, when a managed policy switches them off; links stay unlinkable. */
+    readonly disabled?: string | undefined;
     readonly link: (input: PeerLinkCreateInput) => Effect.Effect<PeerLink, PeerLinkError>;
     /**
      * Links like `link`, except that a machine whose link has not expired is
@@ -206,6 +214,32 @@ const connectionCode = (cause: unknown) =>
     .map((error) => (Predicate.hasProperty(error, "code") ? error.code : undefined))
     .find(Predicate.isString);
 
+/** What a silent linked peer reads as, wherever it is told. */
+export const didNotAnswer = (peer: {
+  readonly label: string;
+  readonly urls: ReadonlyArray<string>;
+}) => `${peer.label} did not answer at ${peer.urls.join(", ")}.`;
+
+/**
+ * No address of a linked peer answered as that peer. It names the peer and the addresses tried,
+ * so a caller that says more about the failure builds its own sentence from them. Clients
+ * receive it as the `PeerLinkError` it is.
+ */
+export class LinkedPeerSilent extends PeerLinkError.extend<LinkedPeerSilent>("LinkedPeerSilent")({
+  label: Schema.String,
+  urls: Schema.Array(Schema.String),
+}) {
+  static at(peer: { readonly label: string; readonly urls: ReadonlyArray<string> }) {
+    return new LinkedPeerSilent({
+      reason: "unreachable",
+      message: didNotAnswer(peer),
+      label: peer.label,
+      urls: peer.urls,
+    });
+  }
+}
+export const isLinkedPeerSilent = Schema.is(LinkedPeerSilent);
+
 /** Why `origin` did not answer as T3 Code, short enough for a toast. Never echoes a body. */
 const probeFailure = (
   origin: string,
@@ -251,10 +285,7 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const isOwnLoopback = yield* LoopbackHost;
-  const enabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
-  );
+  const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(
@@ -264,8 +295,30 @@ const make = Effect.gen(function* () {
 
   // Only the origin `peerOrigin` checked may receive a pairing code or token:
   // a redirect could forward them anywhere, including plain http.
+  // Their connections look names up through the peer gate, so names the resolver does not
+  // answer cannot hold up other outbound requests.
+  const clock = yield* Clock.clockWith(Effect.succeed);
+  const peerNameResolver =
+    (yield* PeerNameLookup.Resolver) ??
+    (yield* Effect.acquireRelease(
+      Effect.all({
+        executable: HostProcess.ExecutablePath,
+        isExecutable: HostProcess.IsExecutable,
+        environment: HostProcess.Environment,
+        platform: HostProcess.Platform,
+      }).pipe(Effect.map(PeerNameLookup.makeWorkerResolver)),
+      (resolver) => Effect.sync(resolver.close),
+    ));
+  const peerNames = PeerNameLookup.make(peerNameResolver, () => clock.currentTimeMillisUnsafe());
+  const peerFetch = yield* Effect.acquireRelease(
+    Effect.sync(() => PeerNameLookup.makeFetch(peerNames.lookup)),
+    (made) => Effect.promise(() => made.close()),
+  );
   const peerHttpClient = HttpClient.transform(httpClient, (response) =>
-    Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
+    response.pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(FetchHttpClient.Fetch, peerFetch.fetch),
+    ),
   );
 
   const clientFor = (origin: string) =>
@@ -274,14 +327,14 @@ const make = Effect.gen(function* () {
     );
 
   /** The environment answering at `origin`, or why nothing there answers as T3 Code. */
-  const probe = (origin: string) => {
+  const probe = (origin: string, retryDelay = Duration.seconds(1)) => {
     const timeout = probeTimeout(origin);
     return clientFor(origin).pipe(
       Effect.flatMap((client) => client.metadata.descriptor()),
       // A brief network drop must not list a live peer as down; the timeout still bounds both tries.
       Effect.retry({
         times: 1,
-        schedule: Schedule.spaced("1 second"),
+        schedule: Schedule.spaced(retryDelay),
         while: (error) => certificateErrorCode(error) === undefined,
       }),
       Effect.timeout(timeout),
@@ -294,8 +347,9 @@ const make = Effect.gen(function* () {
   const answersAs = Effect.fn("PeerLinks.answersAs")(function* (
     url: string,
     environmentId: EnvironmentId,
+    retryDelay?: Duration.Duration,
   ) {
-    const found = yield* probe(url).pipe(Effect.option);
+    const found = yield* probe(url, retryDelay).pipe(Effect.option);
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
@@ -511,8 +565,8 @@ const make = Effect.gen(function* () {
     input: PeerLinkCreateInput,
     keepLinked: boolean,
   ) {
-    if (!(yield* enabled)) {
-      return yield* new PeerLinkError({ reason: "disabled", message: LINKED_ENVIRONMENTS_OFF });
+    if (disabled !== undefined) {
+      return yield* new PeerLinkError({ reason: "disabled", message: disabled });
     }
     const urls = [input.url, ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
@@ -601,10 +655,20 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.catch(failStorage));
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
-    // Linking again replaces the old token. A racing link may leave its own
-    // behind; it is unused either way.
+    // Linking again replaces the old token and ends its session there, as unlinking does.
+    // A racing link may leave its own behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
+      const token = yield* secrets
+        .get(previous.value.secret_name)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+      if (Option.isSome(token)) {
+        yield* revokeAtPeer(
+          peer.environmentId,
+          previous.value.urls_json,
+          new TextDecoder().decode(token.value),
+        );
+      }
     }
     return { link: linked, alreadyLinked: false };
   });
@@ -632,7 +696,9 @@ const make = Effect.gen(function* () {
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
     const answered = yield* Effect.raceAll(
       link.urls.map((url) =>
-        answersAs(url, link.environmentId).pipe(Effect.flatMap(Effect.fromOption)),
+        answersAs(url, link.environmentId, LIST_PROBE_RETRY_DELAY).pipe(
+          Effect.flatMap(Effect.fromOption),
+        ),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
@@ -642,6 +708,13 @@ const make = Effect.gen(function* () {
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
+    if (disabled !== undefined) {
+      return links.map((link) => ({
+        ...link,
+        status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
+        lastError: disabled,
+      }));
+    }
     return yield* Effect.forEach(links, (link) => statusOf(link, now), {
       concurrency: "unbounded",
     });
@@ -729,23 +802,41 @@ const make = Effect.gen(function* () {
 
   const resolve: PeerLinks["Service"]["resolve"] = Effect.fn("PeerLinks.resolve")(
     function* (environmentId) {
+      if (disabled !== undefined) {
+        return yield* new PeerLinkError({ reason: "disabled", message: disabled });
+      }
       const notLinked = new PeerLinkError({
         reason: "unknown_link",
         message: `This environment is not linked to ${environmentId}. t3_environment_links lists the linked ones.`,
       });
-      const row = yield* readRow(environmentId);
+      let row = yield* readRow(environmentId);
       if (Option.isNone(row)) return yield* notLinked;
-      const link = yield* toLink(row.value);
-      if (DateTime.isLessThanOrEqualTo(link.expiresAt, yield* DateTime.now)) {
+      let link = yield* toLink(row.value);
+      let stored: Option.Option<Uint8Array> = Option.none();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (DateTime.isLessThanOrEqualTo(link.expiresAt, yield* DateTime.now)) {
+          return yield* new PeerLinkError({
+            reason: "expired",
+            message: `The link to ${link.label} expired. Link it again with a new pairing code from ${link.label}.`,
+          });
+        }
+        stored = yield* secrets.get(row.value.secret_name).pipe(Effect.catch(failStorage));
+        if (Option.isSome(stored)) break;
+        const latest = yield* readRow(environmentId);
+        // An unlink between the two reads removes the row before its secret.
+        if (Option.isNone(latest)) return yield* notLinked;
+        // A concurrent link renewal rotates the secret_name and removes the previous secret.
+        if (latest.value.secret_name !== row.value.secret_name) {
+          row = latest;
+          link = yield* toLink(row.value);
+          continue;
+        }
         return yield* new PeerLinkError({
-          reason: "expired",
-          message: `The link to ${link.label} expired. Link it again with a new pairing code from ${link.label}.`,
+          reason: "unknown_link",
+          message: `The link to ${link.label} lost its credential. Link it again.`,
         });
       }
-      const stored = yield* secrets.get(row.value.secret_name).pipe(Effect.catch(failStorage));
       if (Option.isNone(stored)) {
-        // An unlink between the two reads removes the row before its secret.
-        if (Option.isNone(yield* readRow(environmentId))) return yield* notLinked;
         return yield* new PeerLinkError({
           reason: "unknown_link",
           message: `The link to ${link.label} lost its credential. Link it again.`,
@@ -766,10 +857,7 @@ const make = Effect.gen(function* () {
               ),
             ).pipe(Effect.option);
       if (Option.isNone(answered)) {
-        return yield* new PeerLinkError({
-          reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
-        });
+        return yield* LinkedPeerSilent.at(link);
       }
       const { url, peer } = answered.value;
       // A link made before the peer had to fence linked work, or a peer moved
@@ -814,7 +902,7 @@ const make = Effect.gen(function* () {
     `.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
 
   return PeerLinks.of({
-    enabled,
+    disabled,
     link,
     linkUnlessLinked,
     list,

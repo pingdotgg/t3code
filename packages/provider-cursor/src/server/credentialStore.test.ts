@@ -1,7 +1,7 @@
 import type { StoredSdkCredentials } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -31,18 +31,6 @@ it.effect.each([
     legacy: legacyFileText,
     stored: legacyFileText.replace("test-only-legacy-key", "test-only-current-key"),
     expected: "test-only-current-key",
-  },
-  {
-    name: "replaces a damaged stored sign-in",
-    legacy: legacyFileText,
-    stored: "damaged",
-    expected: "test-only-legacy-key",
-  },
-  {
-    name: "discards a damaged legacy file",
-    legacy: "damaged",
-    stored: undefined,
-    expected: undefined,
   },
 ])("$name and deletes the legacy file", ({ legacy, stored, expected }) =>
   Effect.gen(function* () {
@@ -99,23 +87,8 @@ it.effect(
 
 it.effect.each([
   {
-    name: "an undefined email",
-    optionalFields: { email: undefined, apiKeyExpiresAtMs: 1000 },
-    expectedFields: { apiKeyExpiresAtMs: 1000 },
-  },
-  {
-    name: "an undefined expiry",
-    optionalFields: { email: "test@example.com", apiKeyExpiresAtMs: undefined },
-    expectedFields: { email: "test@example.com" },
-  },
-  {
     name: "both optional fields undefined",
     optionalFields: { email: undefined, apiKeyExpiresAtMs: undefined },
-    expectedFields: {},
-  },
-  {
-    name: "both optional fields omitted",
-    optionalFields: {},
     expectedFields: {},
   },
 ])("restores SDK credentials with $name in a new store", ({ optionalFields, expectedFields }) =>

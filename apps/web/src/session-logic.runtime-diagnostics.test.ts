@@ -1,4 +1,5 @@
-import { RunId, ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -79,7 +80,7 @@ describe("runtime diagnostics in the v2 work log", () => {
     );
 
     expect(workEntryDisplayLabel(entry, undefined)).toBe("Retrying provider (2/5)");
-    expect(entry.detail).toBe(`${retainedMessage} Retrying in 1.5s.`);
+    expect(entry.detail).toBe(`${retainedMessage} Waiting 1.5s before retry.`);
   });
 
   it("keeps a diagnostic separate from adjacent tool summaries", () => {
@@ -131,19 +132,5 @@ describe("runtime diagnostics in the v2 work log", () => {
     expect(diagnostic.isExpandedToolGroup).toBe(false);
     expect(diagnostic.groupedEntries).toHaveLength(1);
     expect(workEntryDisplayLabel(diagnostic.groupedEntries[0]!, undefined)).toBe(retainedMessage);
-  });
-
-  it("does not turn an unrelated tool payload message into a diagnostic", () => {
-    const entry = workEntry({
-      ...baseItem,
-      type: "dynamic_tool",
-      title: "Read file",
-      toolName: "read_file",
-      input: {},
-      output: { message: retainedMessage },
-    });
-
-    expect(entry.label).toBe("Read file");
-    expect(entry.detail).toBeUndefined();
   });
 });

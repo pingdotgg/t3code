@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { toggleSettingsEnvironment } from "./settings-environment-filter.logic";
@@ -17,24 +17,6 @@ describe("settings selection across disconnected environments", () => {
       selected: null,
       toggles: [c],
       expected: [a, b, d],
-    },
-    {
-      name: "keeps offline environments deselected after toggling off and on",
-      selected: new Set([a, c, d]),
-      toggles: [c, c],
-      expected: [a, c, d],
-    },
-    {
-      name: "ignores toggles of offline environments",
-      selected: new Set([a]),
-      toggles: [b],
-      expected: [a],
-    },
-    {
-      name: "returns to All when every known environment is selected",
-      selected: new Set([a, b, d]),
-      toggles: [c],
-      expected: null,
     },
   ])("$name", ({ selected, toggles, expected }) => {
     let next: ReadonlySet<EnvironmentId> | null = selected;

@@ -1,11 +1,11 @@
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { COMPUTER_USE_TOOL_SOURCE, dynamicToolSurface } from "@t3tools/shared/toolActivity";
 import type {
   ToolActivityIcon,
   ToolActivityNativeAppReference,
   ToolActivitySource,
   ToolActivitySurface,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 
 export interface ExtractedToolActivityPresentation {
   readonly viewedImagePath?: string;
@@ -129,15 +129,11 @@ export function extractToolActivityPresentation(
       ? COMPUTER_USE_TOOL_SOURCE
       : retainedSource;
   const toolIcon = activityIcon(payload?.toolIcon);
-  const viewedImagePath = trimmedString(payload?.viewedImagePath, 4096);
+  const viewedImagePath = viewedImagePreviewPath(payload?.viewedImagePath);
   return {
     ...(toolSurface ? { toolSurface } : {}),
     ...(toolIcon ? { toolIcon } : {}),
     ...(toolSource ? { toolSource } : {}),
-    ...(viewedImagePath &&
-    !/[\r\n]/.test(viewedImagePath) &&
-    isWorkspaceImagePreviewPath(viewedImagePath)
-      ? { viewedImagePath }
-      : {}),
+    ...(viewedImagePath ? { viewedImagePath } : {}),
   };
 }

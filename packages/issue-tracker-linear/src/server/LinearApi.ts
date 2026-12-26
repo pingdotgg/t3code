@@ -10,13 +10,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import {
-  GraphQLClient,
-  GraphQLClientError,
-  GraphQLMiddleware,
-  GraphQLProtocol,
-} from "effect/graphql";
-import { HttpClient } from "effect/http";
+import * as GraphQLClient from "effect/graphql/GraphQLClient";
+import * as GraphQLClientError from "effect/graphql/GraphQLClientError";
+import * as GraphQLMiddleware from "effect/graphql/GraphQLMiddleware";
+import * as GraphQLProtocol from "effect/graphql/GraphQLProtocol";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Headers from "effect/http/Headers";
 import { LINEAR_KIND } from "../shared/issueUrl.ts";
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
@@ -78,7 +76,7 @@ export interface LinearTemplate extends Omit<Template, "templateData"> {
 }
 
 type LinearTeamDetail = T3Team.Result["teams"]["nodes"][number];
-type LinearIssueDetail = NonNullable<T3Issue.Result["issue"]>;
+type LinearIssueDetail = Omit<NonNullable<T3Issue.Result["issue"]>, "allLabels">;
 
 /** The team with the workspace-wide labels that any of its issues may also carry. */
 export interface LinearTeamScope {
@@ -320,7 +318,8 @@ export const make = Effect.gen(function* () {
 
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
     call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
-      Effect.map((data) => data.issue),
+      // Label edits replace the whole set, so the detail carries every label, not the first 50.
+      Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
       // Linear answers an unknown identifier with an error and no data, not with null.
       Effect.catchIf(
         (error) => error.reason === "failed" && /not found/i.test(error.detail),

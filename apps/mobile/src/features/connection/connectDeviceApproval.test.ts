@@ -1,4 +1,4 @@
-import type { AuthPairingLink } from "@t3tools/contracts";
+import type { AuthPairingLink } from "@t3tools/contracts/auth";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -56,58 +56,24 @@ describe("createApprovalPromptQueue", () => {
     expect(shown).toEqual(["a", "a", "b"]);
   });
 
-  it("waits for the next offer when another dialog replaced the prompt", () => {
+  it("opens a request again on demand, and never beside the prompt on screen", () => {
     const shown: string[] = [];
     const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
     const queue = createApprovalPromptQueue<{ pairingLinkId: string }>((prompt, answer) => {
       shown.push(prompt.pairingLinkId);
       answers.push(answer);
     });
+    queue.offer([{ pairingLinkId: "a" }, { pairingLinkId: "b" }, { pairingLinkId: "c" }]);
+    queue.open({ pairingLinkId: "a" });
+    queue.open({ pairingLinkId: "c" });
+    expect(shown).toEqual(["a"]);
 
-    queue.offer([{ pairingLinkId: "a" }]);
     answers.at(-1)!("later");
     expect(shown).toEqual(["a"]);
-    queue.offer([]);
-    expect(shown).toEqual(["a", "a"]);
-  });
-
-  it("offers a dropped host's on-screen prompt again once the host is back", () => {
-    const shown: string[] = [];
-    const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
-    const queue = createApprovalPromptQueue<{ pairingLinkId: string; host: string }>(
-      (prompt, answer) => {
-        shown.push(prompt.pairingLinkId);
-        answers.push(answer);
-      },
-    );
-
-    queue.offer([{ pairingLinkId: "a", host: "mini" }]);
-    queue.drop((prompt) => prompt.host === "mini");
-    answers.at(-1)!("retry");
-    expect(shown).toEqual(["a"]);
-    queue.offer([{ pairingLinkId: "a", host: "mini" }]);
-    expect(shown).toEqual(["a", "a"]);
-  });
-
-  it("drops a host's waiting prompts so they cannot hold up other hosts", () => {
-    const shown: string[] = [];
-    const answers: Array<(outcome: "done" | "retry" | "later") => void> = [];
-    const queue = createApprovalPromptQueue<{ pairingLinkId: string; host: string }>(
-      (prompt, answer) => {
-        shown.push(prompt.pairingLinkId);
-        answers.push(answer);
-      },
-    );
-
-    queue.offer([
-      { pairingLinkId: "a", host: "mini" },
-      { pairingLinkId: "b", host: "mini" },
-      { pairingLinkId: "c", host: "laptop" },
-    ]);
-    queue.drop((prompt) => prompt.host === "mini");
+    queue.open({ pairingLinkId: "a" });
     answers.at(-1)!("done");
-    expect(shown).toEqual(["a", "c"]);
-    // A dropped host's request can be offered again once the host is back.
-    expect(queue.known.has("b")).toBe(false);
+    answers.at(-1)!("done");
+    answers.at(-1)!("done");
+    expect(shown).toEqual(["a", "a", "c", "b"]);
   });
 });

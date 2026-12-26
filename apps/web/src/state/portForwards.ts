@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  allowsPreviewTunnel,
-  type DesktopPortForward,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopPortForward } from "@t3tools/contracts/ipc";
+import { allowsPreviewTunnel } from "@t3tools/contracts/managedPolicy";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,13 +10,17 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
+import { type M, msg } from "gt-react";
 
 import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
-import { m } from "../i18n/messages";
+import {
+  translatableError,
+  markedTextEnglish,
+  type MarkedText,
+} from "@t3tools/client-runtime/errors";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
@@ -76,7 +78,11 @@ class PortForwardLocalityError extends Schema.TaggedError<PortForwardLocalityErr
   { environmentId: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Could not tell whether this environment runs on this computer."));
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [msg("Could not tell whether this environment runs on this computer.")];
   }
 }
 
@@ -100,6 +106,7 @@ const localityResultAtom = Atom.family((environmentId: EnvironmentId) =>
       try: () => bridge.sharesLoopback(environmentId),
       catch: (cause) => new PortForwardLocalityError({ environmentId, cause }),
     }).pipe(
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- locality probe rides out reconnect races; the atom is rebuilt per connection and disposed when idle
       Effect.retry(LOCALITY_RETRY_SCHEDULE),
       Effect.map((shares): ForwardLocality => (shares ? "local" : "remote")),
     );
@@ -140,9 +147,10 @@ export const findPortForward = (
     (forward) => forward.environmentId === environmentId && forward.remotePort === remotePort,
   );
 
-export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
+export function forwardPort(environmentId: EnvironmentId, remotePort: number, m: M) {
   const bridge = previewBridge();
-  if (!bridge) return Promise.reject(new Error(m(msg("Port forwarding needs the desktop app."))));
+  if (!bridge)
+    return Promise.reject(translatableError(msg("Port forwarding needs the desktop app.")));
   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
     // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
     const raw = error instanceof Error ? error.message : String(error);

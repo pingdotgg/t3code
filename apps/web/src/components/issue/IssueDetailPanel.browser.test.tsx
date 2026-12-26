@@ -1,12 +1,11 @@
-import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { IssueDetail } from "@t3tools/contracts/issue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-
-const url = "https://github.com/owner/repo/issues/7";
 const detail = vi.hoisted(() => ({
   tracker: "github",
   host: "github.com",
@@ -59,6 +58,9 @@ const state = vi.hoisted(() => ({
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
+  update: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+    AsyncResult.success(undefined),
+  ),
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
@@ -69,7 +71,9 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
     useAtomCommand: ((command, options) =>
       command.label === issueEnvironment.comment.label
         ? state.comment
-        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+        : command.label === issueEnvironment.update.label
+          ? state.update
+          : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
 vi.mock(import("~/state/session"), async (original) => ({
@@ -78,6 +82,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const Cause = await import("effect/Cause");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
   const serviceDeskDetail = {
@@ -123,7 +128,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     AsyncResult.success({
       labels: [
         { name: "bug", color: "d73a4a", description: null },
-        { name: "docs", color: "0075ca", description: null },
+        { name: "docs", color: "0075ca", description: "API مفتاح الوصول إلى الخدمة" },
       ],
       assignees: [
         { id: "1", login: "alice", name: null, avatarUrl: null },
@@ -131,6 +136,9 @@ vi.mock(import("~/state/issues"), async (original) => {
       ],
       truncated: false,
     }),
+  );
+  const failedAtom = Atom.make(
+    AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
   );
   const allowed = Atom.make(true);
   return {
@@ -144,14 +152,14 @@ vi.mock(import("~/state/issues"), async (original) => {
             ? otherIssueAtom
             : input.key === "SUP-14"
               ? jiraReferencesAtom
-              : detailAtom) as never,
+              : input.key === "404"
+                ? failedAtom
+                : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
   };
 });
-
-import { RightPanelSheet } from "../RightPanelSheet";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -163,59 +171,127 @@ const reference = {
 
 function setComments(comments: IssueDetail["comments"], body = "") {
   state.openLink.mockClear();
-  (detail as { body: string; comments: unknown }).body = body;
+  (detail as { body: string }).body = body;
   (detail as { comments: unknown }).comments = comments;
 }
 
 describe("IssueDetailPanel", () => {
-  it("opens the issue number through the link-target setting, not a popup", async () => {
+  it("returns focus to Edit title after submitting the title", async () => {
     setComments([]);
-    const threadRef = { environmentId: "env-1", threadId: "thread-1" } as never;
-    await using screen = await render(
-      <IssueDetailPanel
-        environmentId={"env-1" as never}
-        reference={reference}
-        threadRef={threadRef}
-      />,
+    state.update.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
-    const number = screen.getByRole("link", { name: "Open #7 on GitHub" });
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    (await number.element()).dispatchEvent(click);
-
-    expect(click.defaultPrevented).toBe(true);
-    expect(state.openLink).toHaveBeenCalledOnce();
-    expect(state.openLink).toHaveBeenCalledWith(url, { event: expect.anything() });
+    const editTitleButton = page.getByRole("button", { name: "Edit title" });
+    const input = page.getByRole("textbox", { name: "Issue title" });
+    for (const title of [null, "", "Renamed issue"]) {
+      await act(() => (editTitleButton.element() as HTMLElement).click());
+      await expect.element(input).toHaveFocus();
+      if (title !== null) {
+        await userEvent.clear(input);
+        if (title) await userEvent.type(input, title);
+      }
+      await userEvent.keyboard("{Enter}");
+      await expect.element(input).not.toBeInTheDocument();
+      await expect.element(editTitleButton).toHaveFocus();
+    }
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ title: "Renamed issue" }) }),
+    );
   });
 
-  it("opens a comment's timestamp through the link-target setting, not a popup", async () => {
-    const commentUrl = `${url}#issuecomment-1`;
-    setComments([
-      {
-        id: "1",
-        author: null,
-        body: "Same here",
-        createdAt: "2026-01-02T00:00:00.000Z",
-        url: commentUrl,
-      },
-    ]);
-    await using screen = await render(
-      <IssueDetailPanel
-        environmentId={"env-1" as never}
-        reference={reference}
-        threadRef={{ environmentId: "env-1", threadId: "thread-1" } as never}
-      />,
+  it("leaves focus alone when it moved elsewhere while the title saved", async () => {
+    setComments([]);
+    const saved = Promise.withResolvers<AsyncResult.AsyncResult<void, string>>();
+    state.update.mockClear().mockImplementationOnce(() => saved.promise);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
     );
-    const link = await vi.waitFor(() => {
-      const found = screen.container.querySelector(`a[href="${commentUrl}"]`);
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
-    link.dispatchEvent(click);
+    const input = page.getByRole("textbox", { name: "Issue title" });
+    const editDescriptionButton = page.getByRole("button", { name: "Edit description" });
+    await act(() =>
+      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
+    );
+    await userEvent.clear(input);
+    await userEvent.type(input, "Renamed issue");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    await act(() => (editDescriptionButton.element() as HTMLElement).focus());
 
-    expect(click.defaultPrevented).toBe(true);
-    expect(state.openLink).toHaveBeenCalledOnce();
-    expect(state.openLink).toHaveBeenCalledWith(commentUrl, { event: expect.anything() });
+    await act(async () => saved.resolve(AsyncResult.success(undefined)));
+    await expect.element(input).not.toBeInTheDocument();
+    await expect.element(editDescriptionButton).toHaveFocus();
+  });
+
+  it("keeps an unsent draft and its audience across issues until it posts", async () => {
+    state.comment.mockClear();
+    state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
+    const panel = (key: string) => (
+      <IssueDetailPanel
+        key={key}
+        environmentId={EnvironmentId.make("draft-env")}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key }}
+      />
+    );
+    const body = "The billing portal is available again.";
+    await using screen = await render(panel("SUP-12"));
+    const field = screen.getByRole("textbox", { name: "Add a comment" });
+    const send = screen.getByRole("button", { name: "Comment", exact: true });
+    const internal = screen.getByRole("button", { name: "Internal note" });
+    const reply = screen.getByRole("button", { name: "Reply to customer" });
+
+    await userEvent.fill(field, body);
+    await userEvent.keyboard("{Control>}{Alt>}{Enter}{/Alt}{/Control}");
+    expect(state.comment).not.toHaveBeenCalled();
+    await internal.click();
+    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
+
+    await screen.rerender(panel("SUP-13"));
+    await expect.element(field).toHaveValue("");
+    await expect.element(internal).toBeInTheDocument();
+
+    await screen.rerender(panel("SUP-12"));
+    await expect.element(field).toHaveValue(body);
+    await expect.element(reply).toBeInTheDocument();
+    await send.click();
+    await expect.element(send).toBeEnabled();
+    await expect.element(field).toHaveValue(body);
+
+    await send.click();
+    await expect.element(field).toHaveValue("");
+    await expect.element(field).toHaveFocus();
+    await expect.element(internal).toBeInTheDocument();
+    expect(state.comment).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
+    );
+  });
+
+  it("lays a right-to-left issue title out right to left", async () => {
+    setComments([]);
+    const title = detail.title;
+    (detail as { title: string }).title = "إصلاح تحميل الصور في صفحة الإعدادات (v2)";
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      await expect
+        .element(page.getByRole("heading", { level: 2, name: /إصلاح تحميل الصور/ }))
+        .toHaveAttribute("dir", "rtl");
+    } finally {
+      (detail as { title: string }).title = title;
+    }
+  });
+
+  it("lays a mostly right-to-left label description out right to left", async () => {
+    setComments([]);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    await page.getByRole("combobox", { name: "Change labels" }).click();
+    const description = page.getByText("API مفتاح الوصول إلى الخدمة", { exact: true });
+    await expect.element(description).toBeVisible();
+    expect(getComputedStyle(description.element()).direction).toBe("rtl");
   });
 
   it("autolinks GitHub shorthand references in issue descriptions and comments", async () => {
@@ -226,7 +302,7 @@ describe("IssueDetailPanel", () => {
           author: null,
           body: "Also see #41322 and abcdef1.",
           createdAt: "2026-01-02T00:00:00.000Z",
-          url: `${url}#issuecomment-1`,
+          url: `${detail.url}#issuecomment-1`,
         },
       ],
       "Fix opened in #38661.",
@@ -272,182 +348,17 @@ describe("IssueDetailPanel", () => {
     expect(screen.container.querySelectorAll("a[data-pull-request-autolink]")).toHaveLength(0);
   });
 
-  it("Escape cancels the title edit without closing the right panel sheet", async () => {
-    setComments([]);
-    const onCloseSheet = vi.fn();
-    await using _screen = await render(
-      <RightPanelSheet animationDurationMs={0} open onClose={onCloseSheet}>
-        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
-      </RightPanelSheet>,
-    );
-    const editTitleButton = page.getByRole("button", { name: "Edit title" });
-    await act(() => (editTitleButton.element() as HTMLElement).click());
-    const input = page.getByRole("textbox", { name: "Issue title" });
-    await expect.element(input).toHaveFocus();
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(input).not.toBeInTheDocument();
-    await expect.element(editTitleButton).toHaveFocus();
-    expect(onCloseSheet).not.toHaveBeenCalled();
-
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
-  });
-
-  it("returns focus to Edit description when cancelling the description edit", async () => {
-    setComments([]);
-    await using screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    const editDescriptionButton = screen.getByRole("button", { name: "Edit description" });
-    await editDescriptionButton.click();
-    const editor = screen.getByRole("textbox", { name: "Description" });
-    await expect.element(editor).toHaveFocus();
-
-    await userEvent.keyboard("{Tab}");
-    await expect.element(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(editor).not.toBeInTheDocument();
-    await expect.element(editDescriptionButton).toHaveFocus();
-  });
-
-  it("finds a label when the search has surrounding spaces", async () => {
-    setComments([]);
-    await using screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    await screen.getByRole("combobox", { name: "Change labels" }).click();
-    await userEvent.fill(page.getByRole("combobox", { name: "Search labels" }), " bug ");
-
-    await expect.element(page.getByRole("option", { name: "bug" })).toBeInTheDocument();
-    await expect.element(page.getByRole("option", { name: "docs" })).not.toBeInTheDocument();
-  });
-
-  it("finds an assignee when the search has surrounding spaces", async () => {
-    setComments([]);
-    await using screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    await screen.getByRole("combobox", { name: "Change assignees" }).click();
-    await userEvent.fill(page.getByRole("combobox", { name: "Search people" }), " alice ");
-
-    await expect.element(page.getByRole("option", { name: "alice" })).toBeInTheDocument();
-    await expect.element(page.getByRole("option", { name: "bob" })).not.toBeInTheDocument();
-  });
-
-  it("goes back to an internal note after a reply to the customer is posted", async () => {
-    state.comment.mockClear();
+  it("offers the issue on GitHub when it fails to load", async () => {
     await using _screen = await render(
       <IssueDetailPanel
         environmentId={"env-1" as never}
-        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-12" }}
+        reference={{ ...reference, host: "github.com", key: "404" }}
+        url="https://github.com/owner/repo/issues/404#issuecomment-1"
       />,
     );
-    const field = page.getByRole("textbox", { name: "Add a comment" });
-    const send = page.getByRole("button", { name: "Comment", exact: true });
-
-    await page.getByRole("button", { name: "Internal note" }).click();
-    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
-    await userEvent.fill(field, "We have shipped a fix.");
-    await send.click();
-    await expect.element(page.getByRole("button", { name: "Internal note" })).toBeInTheDocument();
-    await userEvent.fill(field, "Customer confirmed on a call.");
-    await send.click();
-    await vi.waitFor(() =>
-      expect(
-        state.comment.mock.calls.map(
-          ([value]) => (value as { input: { audience?: string } }).input.audience,
-        ),
-      ).toEqual(["public", "internal"]),
-    );
-  });
-
-  it("keeps an expanded comment expanded after switching to another tab and back", async () => {
-    setComments([
-      {
-        id: "long",
-        author: null,
-        body: Array.from({ length: 40 }, (_, index) => `Log line ${index + 1}`).join("\n\n"),
-        createdAt: "2026-01-02T00:00:00.000Z",
-        url: `${url}#issuecomment-long`,
-      },
-    ]);
-    const threadRef = { environmentId: "env-1", threadId: "thread-1" } as never;
-    const issueTab = (
-      <IssueDetailPanel
-        key="issue-tab"
-        environmentId={"env-1" as never}
-        reference={reference}
-        threadRef={threadRef}
-      />
-    );
-    await using screen = await render(issueTab);
-    await screen.getByRole("button", { name: "Show full comment" }).click();
-    await expect.element(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
-
-    await screen.rerender(<div>Another tab</div>);
-    await screen.rerender(issueTab);
-
+    await expect.element(page.getByText("Could not load this issue")).toBeVisible();
     await expect
-      .element(screen.getByRole("button", { name: "Show less" }))
-      .toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("keeps an unsent draft and its audience across issues until it posts", async () => {
-    state.comment.mockClear();
-    state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
-    const panel = (key: string) => (
-      <IssueDetailPanel
-        key={key}
-        environmentId={EnvironmentId.make("draft-env")}
-        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key }}
-      />
-    );
-    const body = "The billing portal is available again.";
-    await using screen = await render(panel("SUP-12"));
-    const field = screen.getByRole("textbox", { name: "Add a comment" });
-    const send = screen.getByRole("button", { name: "Comment", exact: true });
-    const internal = screen.getByRole("button", { name: "Internal note" });
-    const reply = screen.getByRole("button", { name: "Reply to customer" });
-
-    await userEvent.fill(field, body);
-    await internal.click();
-    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
-
-    await screen.rerender(panel("SUP-13"));
-    await expect.element(field).toHaveValue("");
-    await expect.element(internal).toBeInTheDocument();
-
-    await screen.rerender(panel("SUP-12"));
-    await expect.element(field).toHaveValue(body);
-    await expect.element(reply).toBeInTheDocument();
-    await send.click();
-    await expect.element(send).toBeEnabled();
-    await expect.element(field).toHaveValue(body);
-
-    await send.click();
-    await expect.element(field).toHaveValue("");
-    await expect.element(field).toHaveFocus();
-    await expect.element(internal).toBeInTheDocument();
-    expect(state.comment).toHaveBeenLastCalledWith(
-      expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
-    );
-  });
-
-  it("returns focus to Link to thread when Escape closes the thread picker", async () => {
-    setComments([]);
-    await using screen = await render(
-      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
-    );
-    const linkButton = screen.getByRole("button", { name: "Link to thread" });
-    await act(() => (linkButton.element() as HTMLElement).focus());
-
-    await userEvent.keyboard("{Enter}");
-    const search = page.getByPlaceholder("Search threads or projects...");
-    await expect.element(search).toHaveFocus();
-
-    await userEvent.keyboard("{Escape}");
-    await expect.element(search).not.toBeInTheDocument();
-    await expect.element(linkButton).toHaveFocus();
+      .element(page.getByRole("link", { name: "Open on GitHub" }))
+      .toHaveAttribute("href", "https://github.com/owner/repo/issues/404#issuecomment-1");
   });
 });

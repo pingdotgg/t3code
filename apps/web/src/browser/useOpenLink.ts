@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -11,6 +11,7 @@ import {
   canOpenLinksInApp,
   resolveBrowserLinkTargetPreference,
   resolveLinkTarget,
+  type ResolveLinkTargetInput,
 } from "./browserLinkTarget";
 import { isBrowserSettingsReadError, openUrlInPreview } from "./openFileInPreview";
 import { useOpenInSystemBrowser } from "./useOpenInSystemBrowser";
@@ -21,11 +22,7 @@ const NO_MODIFIER = { metaKey: false, ctrlKey: false } as const;
 export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   url: string,
   options?: {
-    readonly event?: {
-      readonly metaKey: boolean;
-      readonly ctrlKey: boolean;
-      readonly button?: number | undefined;
-    };
+    readonly event?: ResolveLinkTargetInput["event"];
     readonly threadRef?: ScopedThreadRef | undefined;
   },
 ) => Promise<void> {

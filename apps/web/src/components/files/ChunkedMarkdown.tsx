@@ -1,68 +1,228 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
+import type { Nodes, Root } from "hast";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
-import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments";
+import { markdownFileChips, type MarkdownLinkBase } from "~/components/chat/markdownFileChips";
+import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
+import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
-import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { type MarkdownFileLinkMeta, normalizeMarkdownLinkHrefKey } from "~/markdown-links";
+import { serverEnvironment } from "~/state/server";
+import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import { countLineBreaks } from "./fullFileText";
+import { findMarkdownFragment, type MarkdownPiece } from "./markdownPieces";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
-import {
-  buildMarkdownFootnotesSection,
-  findFootnoteRefChunkIndex,
-  joinMarkdownChunks,
-  LARGE_MARKDOWN_CHUNK_MAX_CHARS,
-  type MarkdownChunk,
-  type MarkdownFootnotes,
-  type MarkdownFootnotesSection,
-  prepareMarkdownChunk,
-} from "@t3tools/shared/markdownChunks";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const ESTIMATED_LINE_PX = 24;
-const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
-const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 
-const CHUNK_FOOTNOTES_OMIT: MarkdownExtensions = { footnotes: "omit" };
-const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seeded" };
-const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
+/**
+ * The text ChatMarkdown shows for `tree`, as find reads it from the DOM. Blocks are joined by
+ * "\0", not whitespace, so query spaces never match across blocks. File chips are included; other
+ * labels components add are missing, and a mounted piece's own count corrects that.
+ */
+export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string {
+  const chips = markdownFileChips(tree, base);
+  const parentSuffixByPath = buildFileLinkParentSuffixByPath(
+    [...chips.values()].map((meta) => meta.filePath),
+  );
+  const chipLabel = (meta: MarkdownFileLinkMeta) =>
+    fileLinkLabel(
+      {
+        path: meta.filePath,
+        ...(meta.line !== undefined ? { line: meta.line } : {}),
+        ...(meta.column !== undefined ? { column: meta.column } : {}),
+        ...(meta.endLine !== undefined ? { endLine: meta.endLine } : {}),
+      },
+      parentSuffixByPath,
+    );
+
+  const blocks: string[] = [];
+  let text = "";
+  const flush = () => {
+    if (text) blocks.push(text);
+    text = "";
+  };
+  const visit = (node: Nodes, inPre: boolean, inLink = false) => {
+    if (node.type === "text") {
+      if (inPre) text += node.value;
+      else {
+        const value = node.value.replace(/[ \t\n\r\f]+/g, " ");
+        text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
+      }
+      return;
+    }
+    if (node.type !== "element" && node.type !== "root") return;
+    const tag = node.type === "element" ? node.tagName : "";
+    if (tag === "svg") return;
+    // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
+    const className = node.type === "element" ? node.properties.className : undefined;
+    if (Array.isArray(className) && className.includes("sr-only")) {
+      flush();
+      return;
+    }
+    const meta = node.type === "element" ? chips.get(node) : undefined;
+    if (meta && node.type === "element") {
+      if (tag === "img" && inLink) {
+        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+        text += String(node.properties.alt ?? "") || meta.basename;
+        return;
+      }
+      if (tag === "code" || tag === "img") {
+        text += chipLabel(meta);
+        return;
+      }
+      const href = String(node.properties.href);
+      // Path, blank, and image-only labels are a chip; any other label is the link itself.
+      if (isMarkdownFileLinkLabel(hastPlainTextDeep(node), normalizeMarkdownLinkHrefKey(href))) {
+        text += chipLabel(meta);
+      } else {
+        for (const child of node.children) visit(child, inPre, true);
+      }
+      return;
+    }
+    const block = THREAD_FIND_BLOCK_TAGS.has(tag);
+    if (block) flush();
+    for (const child of node.children) visit(child, inPre || tag === "pre", inLink || tag === "a");
+    if (block) flush();
+  };
+  visit(tree, false);
+  flush();
+  return blocks.join("\0");
+}
+
+// A piece's shown text for find, collected once. Parsing a file again makes new trees, so entries
+// for old text are dropped with them.
+const findTextByTree = new WeakMap<Root, string>();
 
 const savedPositions = createPositionMemory<{
   readonly index: number;
   readonly viewOffset: number;
 }>();
 
-type ChunkItem =
-  | {
-      readonly kind: "chunk";
-      readonly index: number;
-      readonly start: number;
-      readonly chunk: MarkdownChunk;
-    }
-  | {
-      readonly kind: "footnotes";
-      readonly index: number;
-      readonly section: MarkdownFootnotesSection;
-    };
-
 function findScopedFragmentTarget(
   container: HTMLElement,
   normalizedId: string,
 ): HTMLElement | null {
   for (const element of container.querySelectorAll<HTMLElement>("[id]")) {
-    if (normalizeMarkdownFragmentId(element.id) === normalizedId) return element;
+    if (renderedMarkdownFragmentId(element.id) === normalizedId) return element;
   }
   return null;
 }
 
-/** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
+/**
+ * The virtualized list mounts only some pieces, so a selection that holds all of it copies the
+ * file's source in its place, keeping any selected text around it.
+ */
+function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, markdown: string) {
+  const list = container.firstElementChild;
+  const { ownerDocument } = container;
+  const selection = ownerDocument.getSelection();
+  if (!list || !event.clipboardData || selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  const listRange = ownerDocument.createRange();
+  listRange.selectNode(list);
+  type Point = readonly [Node, number];
+  const listStart: Point = [listRange.startContainer, listRange.startOffset];
+  const listEnd: Point = [listRange.endContainer, listRange.endOffset];
+  const selectionStart: Point = [range.startContainer, range.startOffset];
+  const selectionEnd: Point = [range.endContainer, range.endOffset];
+  // A span whose end comes before its start collapses to no text.
+  const span = (from: Point, to: Point) => {
+    const part = ownerDocument.createRange();
+    part.setStart(...from);
+    part.setEnd(...to);
+    return part;
+  };
+  const startsOutside = range.compareBoundaryPoints(Range.START_TO_START, listRange) <= 0;
+  const endsOutside = range.compareBoundaryPoints(Range.END_TO_END, listRange) >= 0;
+  // A page-wide Select All in Chromium can end in the last row's text instead of past the list,
+  // so a side inside the list counts only if it leaves none of the list's text out. A selection
+  // wholly inside the list is left to the rendered pieces.
+  if (
+    !(startsOutside || endsOutside) ||
+    !range.intersectsNode(list) ||
+    (!startsOutside && span(listStart, selectionStart).toString().trim()) ||
+    (!endsOutside && span(selectionEnd, listEnd).toString().trim())
+  ) {
+    return;
+  }
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  // Selection text keeps the page's line breaks between blocks; Range.toString drops them.
+  const textOf = (part: Range) => {
+    selection.removeAllRanges();
+    selection.addRange(part);
+    return selection.toString();
+  };
+  const text = [
+    textOf(span(selectionStart, listStart)),
+    markdown,
+    textOf(span(listEnd, selectionEnd)),
+  ]
+    .filter((part) => part.trim())
+    .join("\n");
+  if (anchorNode && focusNode) {
+    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+  }
+  event.preventDefault();
+  // A rendered piece's own handler may already have written just its part.
+  event.clipboardData.clearData();
+  event.clipboardData.setData("text/plain", text);
+}
+
+// LegendList unmounts rows that leave its draw distance, which moves the start of a selection
+// dragged past them. Keep the selected rows, and every row between them, mounted.
+function useSelectedRowIndices(container: HTMLElement | null) {
+  const [span, setSpan] = useState<readonly [number, number] | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
+  useEffect(() => {
+    if (!container) return;
+    const { ownerDocument } = container;
+    const update = () => {
+      const selection = ownerDocument.getSelection();
+      const range =
+        selection && !selection.isCollapsed && selection.rangeCount > 0
+          ? selection.getRangeAt(0)
+          : null;
+      let first = Infinity;
+      let last = -Infinity;
+      if (range?.intersectsNode(container)) {
+        for (const row of container.querySelectorAll<HTMLElement>("[data-markdown-find-row]")) {
+          if (!range.intersectsNode(row)) continue;
+          const index = Number(row.dataset.markdownFindRow);
+          first = Math.min(first, index);
+          last = Math.max(last, index);
+        }
+      }
+      setSpan((current) =>
+        first > last
+          ? null
+          : current?.[0] === first && current[1] === last
+            ? current
+            : [first, last],
+      );
+    };
+    ownerDocument.addEventListener("selectionchange", update);
+    return () => {
+      ownerDocument.removeEventListener("selectionchange", update);
+      setSpan(null);
+    };
+  }, [container]);
+  return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
+}
+
+/** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
-  readonly chunks: readonly MarkdownChunk[];
-  /** Link definitions from the whole file, so references resolve across pieces. */
-  readonly definitions: string;
-  /** Document-wide footnote metadata so references and definitions resolve across pieces. */
-  readonly footnotes?: MarkdownFootnotes | undefined;
-  /** Shows a spinner after the last chunk while more of the file streams in. */
+  /** The whole file, which copying all of it copies. */
+  readonly text: string;
+  readonly pieces: readonly MarkdownPiece[];
+  /** Shows a spinner after the last piece while more of the file streams in. */
   readonly loading?: boolean;
   readonly cwd: string;
   readonly relativePath: string;
@@ -72,22 +232,17 @@ export function ChunkedMarkdown(props: {
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
 }) {
-  const { chunks, onTaskListChange } = props;
-  const items: ChunkItem[] = [];
-  let start = 0;
-  let lines = 0;
-  for (const [index, chunk] of chunks.entries()) {
-    items.push({ kind: "chunk", index, start, chunk });
-    lines += chunk.lines;
-    start += chunk.text.length + 1;
-  }
-  const footnotesSection = buildMarkdownFootnotesSection(props.definitions, props.footnotes);
-  const footnotesItemIndex = footnotesSection !== null ? items.length : null;
-  if (footnotesSection !== null) {
-    items.push({ kind: "footnotes", index: items.length, section: footnotesSection });
-  }
+  const { text, pieces } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
+  const selectedRows = useSelectedRowIndices(container);
   const listRef = useRef<LegendListRef | null>(null);
+  const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
+  const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
+  const windowsDrivePaths = useAtomValue(
+    configAtom,
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -95,8 +250,8 @@ export function ChunkedMarkdown(props: {
     props.relativePath,
   );
   const saved = savedPositions.get(positionKey);
-  // The list applies its initial index once, so wait for the saved chunk to stream in.
-  const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
+  // The list applies its initial index once, so wait for the saved piece to stream in.
+  const awaitingSaved = props.loading && saved !== undefined && saved.index >= pieces.length;
   const spinner = (
     <div className="flex justify-center py-4">
       <Spinner size="md" tone="muted" />
@@ -104,10 +259,27 @@ export function ChunkedMarkdown(props: {
   );
   if (awaitingSaved) return spinner;
 
+  // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
+  const linkBase: MarkdownLinkBase = {
+    cwd: props.cwd,
+    dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+    homeDirectory,
+    windowsDrivePaths,
+  };
+  const findText = (row: number) => {
+    const piece = pieces[row];
+    if (!piece) return "";
+    if (piece.plainText !== undefined) return piece.plainText;
+    let shown = findTextByTree.get(piece.tree);
+    if (shown === undefined) {
+      shown = renderedMarkdownText(piece.tree, linkBase);
+      findTextByTree.set(piece.tree, shown);
+    }
+    return shown;
+  };
+
   const handleFragmentClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
-    // Without shared footnotes each piece keeps its own section, which ChatMarkdown resolves.
     if (
-      !props.footnotes ||
       event.defaultPrevented ||
       event.button !== 0 ||
       event.metaKey ||
@@ -123,88 +295,52 @@ export function ChunkedMarkdown(props: {
     if (!anchor) return;
     const href = anchor.getAttribute("href");
     if (!href) return;
-    const container = containerRef.current;
-    if (!container) return;
-
-    const normalizedId = normalizeMarkdownFragmentId(href);
-    const isFootnoteTarget = FOOTNOTE_TARGET_ID.test(normalizedId);
-    const refMatch = isFootnoteTarget ? null : FOOTNOTE_REF_ID.exec(normalizedId);
-    if (!isFootnoteTarget && !refMatch) return;
-
-    const local = findScopedFragmentTarget(container, normalizedId);
-    if (local) {
-      event.preventDefault();
-      event.stopPropagation();
-      local.scrollIntoView({ block: "start" });
-      return;
-    }
-
-    let targetIndex: number | null = null;
-    if (isFootnoteTarget) {
-      targetIndex = footnotesItemIndex;
-    } else if (refMatch) {
-      const fnNumber = Number(refMatch[1]);
-      const occurrence = refMatch[2] ? Number(refMatch[2]) : 1;
-      targetIndex = findFootnoteRefChunkIndex(props.footnotes, fnNumber, occurrence);
-    }
-    if (targetIndex === null || !listRef.current) return;
+    const destination = findMarkdownFragment(pieces, href);
+    if (destination === null) return;
 
     event.preventDefault();
     event.stopPropagation();
+    const { index, id } = destination;
+    const findMounted = () => {
+      const row = containerRef.current?.querySelector<HTMLElement>(
+        `[data-markdown-find-row="${index}"]`,
+      );
+      return row ? findScopedFragmentTarget(row, id) : null;
+    };
+    const mounted = findMounted();
+    if (mounted) {
+      mounted.scrollIntoView({ block: "start" });
+      return;
+    }
     void listRef.current
-      .scrollToIndex({ index: targetIndex, viewPosition: 0, animated: false })
-      .then(() => {
-        const mounted = containerRef.current
-          ? findScopedFragmentTarget(containerRef.current, normalizedId)
-          : null;
-        mounted?.scrollIntoView({ block: "start" });
-      });
+      ?.scrollToIndex({ index, viewPosition: 0, animated: false })
+      .then(() => findMounted()?.scrollIntoView({ block: "start" }));
   };
 
-  // Rows re-render only when this changes; a new workspace revision re-mints their images.
-  const extraData = `${props.workspaceMutationId ?? ""}\0${
-    props.footnotes
-      ? `${props.definitions}\0${props.footnotes.stubs}\0${props.footnotes.definitions}\0${props.footnotes.chunkRefs.map((refs) => refs.join(",")).join("|")}`
-      : props.definitions
-  }`;
-
-  return (
+  const list = (
     <div
-      ref={containerRef}
-      // Clicking the text focuses the preview, so Select All stays inside it.
-      tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col outline-none"
+      ref={(node) => {
+        containerRef.current = node;
+        setContainer(node);
+        if (!node) return;
+        // Native Select All selects the whole page, so the copy event fires outside the preview.
+        const { ownerDocument } = node;
+        const copyWholeFile = (event: ClipboardEvent) => copyEnclosedMarkdown(event, node, text);
+        ownerDocument.addEventListener("copy", copyWholeFile);
+        return () => ownerDocument.removeEventListener("copy", copyWholeFile);
+      }}
+      className="flex min-h-0 flex-1 flex-col"
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
-      onCopy={(event) => {
-        // Select All only reaches rendered pieces; copying all of it copies the whole file.
-        const list = event.currentTarget.firstElementChild;
-        const selection = window.getSelection();
-        if (!list || !selection?.rangeCount) return;
-        // Chromium's containsNode says false for a list selected through its parent's children.
-        const range = selection.getRangeAt(0);
-        const listRange = document.createRange();
-        listRange.selectNode(list);
-        if (
-          range.compareBoundaryPoints(Range.START_TO_START, listRange) > 0 ||
-          range.compareBoundaryPoints(Range.END_TO_END, listRange) < 0
-        ) {
-          return;
-        }
-        event.preventDefault();
-        // A rendered piece's own handler already wrote just its part.
-        event.clipboardData.clearData();
-        event.clipboardData.setData("text/plain", joinMarkdownChunks(chunks));
-      }}
     >
-      <LegendList<ChunkItem>
+      <LegendList<MarkdownPiece>
         // The panel keeps this mounted across threads; the initial index only applies on mount.
         key={positionKey}
         ref={listRef}
-        data={items}
+        data={pieces}
         {...(saved && {
           initialScrollIndex: {
-            index: Math.min(saved.index, Math.max(items.length - 1, 0)),
+            index: Math.min(saved.index, Math.max(pieces.length - 1, 0)),
             viewOffset: saved.viewOffset,
           },
         })}
@@ -216,84 +352,58 @@ export function ChunkedMarkdown(props: {
             viewOffset: list.positionAtIndex(list.start) - list.scroll,
           });
         }}
-        extraData={extraData}
-        keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
-        estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
+        // Rows re-render only when this changes; a new workspace revision re-mints their images.
+        extraData={props.workspaceMutationId}
+        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
+        keyExtractor={(_piece, index) => String(index)}
+        estimatedItemSize={
+          ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX
+        }
         drawDistance={800}
         recycleItems={false}
-        className="h-full scrollbar-gutter-both"
+        // Keyboard scrolling only moves the focused element, and clicks keep Select All inside
+        // the preview; F6 and opening the file (from the tree too) land here.
+        tabIndex={-1}
+        aria-keyshortcuts="Space Shift+Space"
+        data-workspace-focus-default
+        data-file-content-focus
+        className="h-full scrollbar-gutter-both outline-none"
         contentContainerClassName="py-5"
         ListFooterComponent={props.loading ? spinner : null}
-        renderItem={({ item }) => {
-          if (item.kind === "footnotes") {
-            return (
-              <div className="pb-5">
-                <FileMarkdownPreview
-                  text={item.section.text}
-                  cwd={props.cwd}
-                  relativePath={props.relativePath}
-                  threadRef={props.threadRef}
-                  workspaceMutationId={props.workspaceMutationId}
-                  className="mx-auto max-w-4xl px-6"
-                  extensions={CHUNK_FOOTNOTES_ONLY}
-                  onTaskListChange={
-                    onTaskListChange &&
-                    ((input) => {
-                      const markerOffset = item.section.fileOffset(input.markerOffset);
-                      if (markerOffset !== null) {
-                        onTaskListChange({ markerOffset, checked: input.checked });
-                      }
-                    })
-                  }
-                />
-              </div>
-            );
-          }
-          if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-            return (
-              <div className="pb-5">
-                {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
-                <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
-                  {item.chunk.text}
-                </pre>
-              </div>
-            );
-          }
-          const prepared = prepareMarkdownChunk(
-            item.chunk.text,
-            item.index,
-            props.definitions,
-            props.footnotes,
-          );
-          const extensions =
-            prepared.footnotesMode === "omit-seeded"
-              ? CHUNK_FOOTNOTES_OMIT_SEEDED
-              : prepared.footnotesMode === "omit"
-                ? CHUNK_FOOTNOTES_OMIT
-                : undefined;
-          return (
-            <div className="pb-5">
+        renderItem={({ item, index }) => (
+          <div className="pb-5" data-markdown-find-row={index}>
+            {item.plainText === undefined ? (
               <FileMarkdownPreview
-                text={prepared.text}
+                piece={item}
                 cwd={props.cwd}
                 relativePath={props.relativePath}
                 threadRef={props.threadRef}
                 workspaceMutationId={props.workspaceMutationId}
-                className="mx-auto max-w-4xl px-6"
-                extensions={extensions}
-                onTaskListChange={
-                  onTaskListChange &&
-                  ((input) =>
-                    onTaskListChange({
-                      markerOffset: item.start + input.markerOffset - prepared.offsetShift,
-                      checked: input.checked,
-                    }))
-                }
+                onTaskListChange={props.onTaskListChange}
               />
-            </div>
-          );
-        }}
+            ) : (
+              <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
+                {item.plainText}
+              </pre>
+            )}
+          </div>
+        )}
       />
     </div>
+  );
+
+  return (
+    <RenderedMarkdownFind
+      fileKey={positionKey}
+      content={pieces}
+      rowCount={pieces.length}
+      rowText={findText}
+      loading={props.loading === true}
+      showRow={(row) =>
+        listRef.current?.scrollToIndex({ index: row, viewPosition: 0, animated: false })
+      }
+    >
+      {list}
+    </RenderedMarkdownFind>
   );
 }

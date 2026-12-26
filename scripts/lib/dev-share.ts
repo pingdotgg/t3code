@@ -12,7 +12,7 @@ import {
 } from "@t3tools/tailscale";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { ChildProcessSpawner } from "effect/process";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 /** Log fixed diagnostics; tailscale stderr can contain auth keys and node names. */
 const DIAGNOSTIC_EXPLANATIONS: Record<TailscaleStderrDiagnostic, string | undefined> = {
@@ -155,7 +155,7 @@ export const shareDevServer = Effect.fn("devShare.shareDevServer")(function* (in
     return yield* new TailnetNameMissingError();
   }
 
-  const target = input.localTarget ?? { port: input.webPort, host: "localhost" };
+  const target = input.localTarget ?? { port: input.webPort, host: "127.0.0.1" };
   // A mapping left by an earlier run, or one dialing a dead loopback port, is safe to replace.
   const holder = yield* readTailscaleServeRootHolder(input.webPort, {
     port: target.port,
@@ -187,7 +187,7 @@ export const shareDevServer = Effect.fn("devShare.shareDevServer")(function* (in
     });
   }
 
-  // Vite's localhost can bind only ::1; a 127.0.0.1 proxy target would return 502.
+  // Vite binds 127.0.0.1; a `localhost` target could reach another account's ::1 listener.
   yield* ensureTailscaleServe({
     localPort: target.port,
     servePort: input.webPort,

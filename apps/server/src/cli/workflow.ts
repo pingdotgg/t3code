@@ -1,10 +1,12 @@
-import { WorkflowHook, WorkflowRunStatus } from "@t3tools/contracts";
+import { WorkflowHook, WorkflowRunStatus } from "@t3tools/contracts/workflow";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import * as Workflows from "../workflows/Workflows.ts";
 import { WorkflowRun, WorkflowStep } from "../workflows/WorkflowStore.ts";
@@ -19,7 +21,10 @@ import {
 } from "./thread.ts";
 
 const RunResult = Schema.Struct({ run: WorkflowRun, steps: Schema.Array(WorkflowStep) });
-const RunsResult = Schema.Struct({ runs: Schema.Array(WorkflowRun) });
+const RunsResult = Schema.Struct({
+  runs: Schema.Array(WorkflowRun),
+  more: Schema.optional(Schema.Boolean),
+});
 const QuestionsResult = Schema.Struct({ questions: Schema.Array(Workflows.WorkflowQuestion) });
 const HooksResult = Schema.Struct({ hooks: Schema.Array(WorkflowHook) });
 const WithdrawResult = Schema.Struct({
@@ -27,12 +32,17 @@ const WithdrawResult = Schema.Struct({
   withdrawal: Schema.Literals(["withdrawn", "not_open"]),
 });
 const ThreadTitleResult = Schema.Struct({ thread: Schema.Struct({ title: Schema.String }) });
-const SignalResult = Schema.Struct({ delivery: Schema.Literals(["delivered", "buffered"]) });
+const SignalResult = Schema.Struct({
+  delivery: Schema.Literals(["delivered", "buffered"]),
+  alreadyDelivered: Schema.optional(Schema.Boolean),
+});
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 const jsonArgument = (text: string, what: string) =>
   decodeJson(text).pipe(
-    Effect.mapError(() => new ThreadUsageError({ detail: `${what} is not valid JSON.` })),
+    Effect.mapError(
+      (cause) => new ThreadUsageError({ detail: `${what} is not valid JSON.`, cause }),
+    ),
   );
 
 const runLine = (run: WorkflowRun) =>
@@ -112,6 +122,15 @@ const listCommand = Command.make("list", {
     Flag.withDescription("Only runs about this: the web address of their subject, or a thread id."),
     Flag.optional,
   ),
+  limit: Flag.Int("limit").pipe(
+    Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+    Flag.withDescription("List at most this many runs, 1 to 500. Says on stderr when more follow."),
+    Flag.optional,
+  ),
+  before: Flag.String("before").pipe(
+    Flag.withDescription("Only runs listed after this run id: pass the last run of a page."),
+    Flag.optional,
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription("List workflow runs, newest first."),
@@ -119,16 +138,22 @@ const listCommand = Command.make("list", {
     withThreadTools(
       flags,
       Effect.fn("cli.workflow.list")(function* (tools) {
-        const { runs } = yield* tools.call(
+        const { runs, more } = yield* tools.call(
           "t3_workflow",
           {
             action: "list",
             ...(Option.isSome(flags.status) ? { status: flags.status.value } : {}),
             ...(Option.isSome(flags.tag) ? { tag: flags.tag.value } : {}),
             ...(Option.isSome(flags.subject) ? { subject: flags.subject.value } : {}),
+            ...(Option.isSome(flags.limit) ? { limit: flags.limit.value } : {}),
+            ...(Option.isSome(flags.before) ? { before: flags.before.value } : {}),
           },
           RunsResult,
         );
+        const last = runs.at(-1);
+        if (more === true && last !== undefined) {
+          yield* Console.error(`More runs follow: pass --before ${last.runId} for the next page.`);
+        }
         // A workflow skips what was never its to do, and that is most of what a trigger brings.
         const listed = Option.isSome(flags.status)
           ? runs
@@ -286,7 +311,7 @@ const signalCommand = Command.make("signal", {
         // Named on the answer to a question it sends.
         { ...flags, json: false, clientLabel: threadTitle || "t3 workflow signal" },
         Effect.fn("cli.workflow.signal")(function* (tools) {
-          const { delivery } = yield* tools.call(
+          const { delivery, alreadyDelivered } = yield* tools.call(
             "t3_workflow",
             {
               action: "signal",
@@ -300,7 +325,11 @@ const signalCommand = Command.make("signal", {
             SignalResult,
           );
           yield* Console.log(
-            delivery === "delivered" ? "Delivered." : "Kept until a run waits for it.",
+            alreadyDelivered === true
+              ? "Already delivered."
+              : delivery === "delivered"
+                ? "Delivered."
+                : "Kept until a run waits for it.",
           );
         }),
       );

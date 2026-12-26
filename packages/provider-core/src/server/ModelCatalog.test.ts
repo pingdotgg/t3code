@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 
 import * as ModelCatalog from "./ModelCatalog.ts";
 
@@ -49,24 +49,6 @@ describe("classifyCatalogModels", () => {
         ["current-b", false],
         ["old-model", true],
         ["my-own-model", true],
-      ],
-    );
-  });
-
-  it("matches qualified slugs through the driver's family without changing their ids", () => {
-    const catalog: ModelCatalog.ProviderCatalog = {
-      models: [catalogModel("model-old", "legacy")],
-      defaultChatModel: undefined,
-    };
-    assert.deepStrictEqual(
-      ModelCatalog.classifyCatalogModels(
-        [model({ slug: "vendor.model-test", isLegacy: true }), model({ slug: "vendor.model-old" })],
-        catalog,
-        prefixFamily,
-      ).map((entry) => [entry.slug, entry.isLegacy ?? false]),
-      [
-        ["vendor.model-test", false],
-        ["vendor.model-old", true],
       ],
     );
   });

@@ -15,6 +15,7 @@ export type PullRequestAnchor =
   | { readonly kind: "code" }
   | { readonly kind: "commits" }
   | { readonly kind: "checks" }
+  | { readonly kind: "artifacts" }
   | {
       readonly kind: "diff";
       readonly digest: string;
@@ -42,7 +43,7 @@ const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 
 // GitHub pull request tabs and their GitLab merge request equivalents. Forgejo and Gitea spell the
 // path `/pulls/`; Bitbucket spells it `/pull-requests/` and its code tab `diff`.
-function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
+function pullRequestPathTab(pathname: string, artifactsTab: boolean): PullRequestAnchor | null {
   const tab = /\/(?:pulls?|pull-requests|-\/merge_requests)\/\d+\/([a-z]+)(?:\/(.*))?$/i.exec(
     pathname,
   );
@@ -59,6 +60,8 @@ function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
     case "checks":
     case "pipelines":
       return rest === "" ? { kind: "checks" } : null;
+    case "artifacts":
+      return artifactsTab ? { kind: "artifacts" } : null;
     default:
       return null;
   }
@@ -120,14 +123,18 @@ export function resolvePullRequestAnchorRange(
     : range;
 }
 
-export function parsePullRequestAnchor(url: string | null | undefined): PullRequestAnchor | null {
+/** Pass `artifactsTab: false` once the pull request is known to have no Artifacts tab. */
+export function parsePullRequestAnchor(
+  url: string | null | undefined,
+  artifactsTab = true,
+): PullRequestAnchor | null {
   let parsed: URL;
   try {
     parsed = new URL(url ?? "");
   } catch {
     return null;
   }
-  const fallback = pullRequestPathTab(parsed.pathname) ?? azureDevOpsQueryTab(parsed);
+  const fallback = pullRequestPathTab(parsed.pathname, artifactsTab) ?? azureDevOpsQueryTab(parsed);
   const anchor = pullRequestUrlHash(url);
   const isGitLabMergeRequest = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname);
   const gitLab = isGitLabMergeRequest
@@ -204,11 +211,14 @@ export function resolvePullRequestReviewAnchor(
   reviewThreads: ReadonlyArray<{ readonly comments: ReadonlyArray<AnchoredComment> }>,
 ): string {
   if (!/^pullrequestreview-\d+$/i.test(anchor)) return anchor;
-  if (comments.some((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url))) return anchor;
+  const target = normalizePullRequestCommentAnchor(anchor);
+  const matches = (url: string | null | undefined) =>
+    normalizePullRequestCommentAnchor(pullRequestUrlHash(url)) === target;
+  if (comments.some((comment) => matches(comment.url))) return anchor;
   // The earliest comment the review posted; `toSorted` is missing from Hermes.
   let posted: AnchoredComment | undefined;
   for (const comment of reviewThreads.flatMap((thread) => thread.comments)) {
-    if (comment.url === null || !pullRequestAnchorMatchesUrl(anchor, comment.reviewUrl)) continue;
+    if (comment.url === null || !matches(comment.reviewUrl)) continue;
     if (posted === undefined || comment.createdAt < posted.createdAt) posted = comment;
   }
   const own = posted ? normalizePullRequestCommentAnchor(pullRequestUrlHash(posted.url)) : "";
@@ -229,7 +239,9 @@ export function pullRequestLinkCommit(url: string | null | undefined): string | 
     const { pathname, searchParams } = new URL(url);
     const commit = /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
       ? searchParams.get("commit_id")
-      : /\/pulls?\/\d+\/commits\/([a-f0-9]+)\/?$/i.exec(pathname)?.[1];
+      : /\/(?:(?:pulls?|pull-requests)\/\d+\/commits|pull\/\d+\/changes)\/([a-f0-9]+)\/?$/i.exec(
+          pathname,
+        )?.[1];
     return commit && COMMIT_ID.test(commit) ? commit.toLowerCase() : null;
   } catch {
     return null;

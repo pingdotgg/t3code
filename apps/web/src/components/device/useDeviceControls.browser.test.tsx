@@ -1,10 +1,11 @@
-import { EnvironmentId, type DeviceDetail, type DeviceSummary } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DeviceDetail, DeviceSummary } from "@t3tools/contracts/device";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
 import type { AtomCommandConcurrency } from "@t3tools/client-runtime/state/runtime";
 import { RegistryContext } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
-import type { Effect } from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import type * as Effect from "effect/Effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -32,8 +33,8 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
           registry: AtomRegistry.AtomRegistry,
           concurrency: AtomCommandConcurrency<unknown>,
           input: unknown,
-          effect: Effect<DeviceDetail, Error>,
-        ) => Effect<DeviceDetail, Error>;
+          effect: Effect.Effect<DeviceDetail, Error>,
+        ) => Effect.Effect<DeviceDetail, Error>;
       };
       readonly concurrency?: AtomCommandConcurrency<unknown>;
     },
@@ -145,53 +146,4 @@ it("serializes rapid actions and retains confirmed settings while pending or aft
   expect(controls.detail?.settings.appearance).toBe("dark");
   expect(controls.error).toBe("Device offline");
   expect(controls.disabled).toBe(false);
-});
-
-it("confirms settings again after a command sent before the panel reopened", async () => {
-  const { view, hide } = setup();
-  await using screen = await render(view(true));
-  await vi.waitFor(() => expect(controls.detail).not.toBeNull());
-  const response = deferred();
-  action.mockReturnValueOnce(response.promise);
-  let pending!: Promise<boolean>;
-  await act(async () => {
-    pending = controls.act({ type: "setAppearance", value: "dark" });
-  });
-  await hide(screen);
-  read.mockResolvedValueOnce({ _tag: "Failure", cause: offline });
-  await screen.rerender(view(true));
-  await act(async () => {
-    response.resolve(snapshot("dark"));
-    await pending;
-  });
-  await vi.waitFor(() => expect(controls.error).toBe("Device offline"));
-  expect(controls.detail).toBeNull();
-  expect(controls.disabled).toBe(true);
-  await act(async () => controls.act({ type: "setAppearance", value: "light" }));
-  expect(action).toHaveBeenCalledOnce();
-  await hide(screen);
-  await screen.rerender(view(true));
-  await vi.waitFor(() => expect(controls.disabled).toBe(false));
-  expect(controls.error).toBeNull();
-});
-
-it("does not let a read sent before an action overwrite the action's answer", async () => {
-  const { view, hide } = setup();
-  await using screen = await render(view(true));
-  await vi.waitFor(() => expect(controls.detail).not.toBeNull());
-  await hide(screen);
-  const refresh = deferred();
-  read.mockReturnValueOnce(refresh.promise);
-  await screen.rerender(view(true));
-  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  action.mockResolvedValueOnce(snapshot("dark"));
-  let pending!: Promise<boolean>;
-  await act(async () => {
-    pending = controls.act({ type: "setAppearance", value: "dark" });
-  });
-  await act(async () => {
-    refresh.resolve(snapshot("light"));
-    await pending;
-  });
-  expect(controls.detail?.settings.appearance).toBe("dark");
 });

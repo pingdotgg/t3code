@@ -1,18 +1,13 @@
+import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  RunId,
-  ThreadId,
-  TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  turnItemIsWorkspacePreparation,
-  workspacePreparationRetryRunIds,
-} from "./turnItemPresentation.ts";
+import { workspacePreparationRetryRunIds } from "./turnItemPresentation.ts";
 
 function command(input: string): OrchestrationV2TurnItem {
   const now = DateTime.makeUnsafe("2026-08-03T00:00:00.000Z");
@@ -71,30 +66,7 @@ function run(
   };
 }
 
-describe("turnItemIsWorkspacePreparation", () => {
-  it("hides a preparation failure only once a retry cancelled it", () => {
-    expect(turnItemIsWorkspacePreparation(preparationFailure("failed"))).toBe(false);
-    expect(turnItemIsWorkspacePreparation(preparationFailure("cancelled"))).toBe(true);
-    expect(turnItemIsWorkspacePreparation(preparationFailure("cancelled", null))).toBe(false);
-  });
-});
-
 describe("workspacePreparationRetryRunIds", () => {
-  it("offers a retry for an interrupted checkout before the provider starts", () => {
-    const stopped = run("interrupted", worktree);
-    const interrupted = { ...command("Preparing workspace"), status: "interrupted" as const };
-    expect([...workspacePreparationRetryRunIds([stopped], [interrupted])]).toEqual([stopped.id]);
-    expect(
-      workspacePreparationRetryRunIds(
-        [{ ...stopped, startedAt: DateTime.makeUnsafe("2026-08-03T00:00:00.000Z") }],
-        [interrupted],
-      ).size,
-    ).toBe(0);
-    expect(workspacePreparationRetryRunIds([stopped], [command("Preparing workspace")]).size).toBe(
-      0,
-    );
-  });
-
   it("offers a retry while the run still ends in its failed preparation", () => {
     const failure = [preparationFailure("failed")];
     expect([...workspacePreparationRetryRunIds([run("failed", worktree)], failure)]).toEqual([

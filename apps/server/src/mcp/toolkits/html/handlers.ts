@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -9,6 +9,7 @@ import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools
 
 const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderFileError",
+  "HtmlRenderFileNotFoundError",
   "HtmlRenderFileTooLargeError",
   "HtmlRenderImagesNotFoundError",
   "HtmlRenderImageTooLargeError",
@@ -18,33 +19,42 @@ const INVALID_PAGE_ERRORS = new Set([
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
-    code: INVALID_PAGE_ERRORS.has(error._tag) ? "invalid_request" : "orchestration_error",
+    code:
+      error._tag === "HtmlRenderLocalImagesDeniedError"
+        ? "capability_denied"
+        : INVALID_PAGE_ERRORS.has(error._tag)
+          ? "invalid_request"
+          : "orchestration_error",
     message: error.message,
   });
 
-// The server reads the file for the caller, so only a thread that reads files without asking may
-// pass a path; a supervised thread passes the HTML its provider already let it read.
+// The server reads the file, and each local image the page names, for the caller, so only a thread
+// that reads files without asking may pass a path or name a local image; a supervised thread
+// passes the HTML and image data its provider already let it read.
 const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   readonly html?: string | undefined;
   readonly path?: string | undefined;
 }) {
-  if (input.html !== undefined && input.path === undefined) {
-    return { html: input.html } satisfies HtmlRender.HtmlRenderSource;
+  const { limits } = yield* loadCaller();
+  const localImages = limits.runtimeMode === "full-access";
+  // Some models fill the unused html with a space and repeat the call when it is refused.
+  const html = input.path !== undefined && input.html?.trim() === "" ? undefined : input.html;
+  if (html !== undefined && input.path === undefined) {
+    return { html, localImages };
   }
-  if (input.path === undefined || input.html !== undefined) {
+  if (input.path === undefined || html !== undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Pass exactly one of html or path.",
     });
   }
-  const { limits } = yield* loadCaller();
-  if (limits.runtimeMode !== "full-access") {
+  if (!localImages) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message: "Pass html instead of path: only full-access threads may pass a path.",
     });
   }
-  return { path: input.path } satisfies HtmlRender.HtmlRenderSource;
+  return { path: input.path, localImages };
 });
 
 const handlers = {

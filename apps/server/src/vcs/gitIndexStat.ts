@@ -1,5 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - Pure helpers; the index checksum is SHA-1 over bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Pure helpers; the index checksum is SHA-1 over bytes.
+import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
+
+export const IN_PROCESS_INDEX_MAX_BYTES = 16 * 1024 * 1024;
+// Two-index path comparison runs on the event loop; larger pairs fall back to Git.
+export const IN_PROCESS_INDEX_DIFF_MAX_BYTES = 1024 * 1024;
 
 /** What Git compares in an index entry's stat data. Numbers are already truncated to 32 bits. */
 export interface IndexEntryStat {
@@ -23,6 +28,7 @@ export interface ParsedIndex {
 const ENTRY_FIXED_BYTES = 62;
 const SHA1_BYTES = 20;
 const MODE_TYPE_MASK = 0o170000;
+const MODE_DIRECTORY = 0o040000;
 const MODE_REGULAR = 0o100000;
 const MODE_SYMLINK = 0o120000;
 const MODE_GITLINK = 0o160000;
@@ -33,52 +39,320 @@ const FLAG_NAME_LENGTH = 0x0fff;
 const EXTENDED_SKIP_WORKTREE = 0x4000;
 // Extensions that let Git trust an entry without checking the file, or that point at another index.
 const UNSAFE_EXTENSIONS = new Set(["link", "FSMN", "sdir", "UNTR"]);
+// Extensions that omit or collapse tracked paths from the main entry list.
+const ENTRY_LIST_UNSAFE_EXTENSIONS = new Set(["link", "sdir"]);
 
-const decoder = new TextDecoder();
+// A leading U+FEFF in an index path is part of the filename.
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const encoder = new TextEncoder();
 
 /**
  * Reads a SHA-1 index that T3 wrote itself (versions 2 and 3). Anything else, including
  * conflicts, sparse entries, split indexes and fsmonitor data, returns null so callers use Git.
  */
 export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
+  const scan = scanIndex(bytes, true, UNSAFE_EXTENSIONS);
+  return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
+}
+
+export interface IndexMetadata {
+  readonly flagged: boolean;
+  readonly hasGitlinks: boolean;
+}
+
+/**
+ * Inspects a SHA-1 v2/v3 index without spawning Git, reporting assume-unchanged / skip-worktree
+ * flags and gitlink entries. Allows cache extensions such as `UNTR` and `FSMN` that never hold
+ * entry flags or omit entries; returns null for conflicts, v4, split, or sparse indexes so
+ * callers ask Git.
+ */
+export function inspectIndex(bytes: Uint8Array): IndexMetadata | null {
+  const scan = scanIndex(bytes, false, ENTRY_LIST_UNSAFE_EXTENSIONS);
+  return scan === null ? null : { flagged: scan.flagged, hasGitlinks: scan.hasGitlinks };
+}
+
+/**
+ * Whether `candidate` has a tracked path that `base` lacks (optionally under `prefix` and
+ * excluding `ignorePaths`). Returns `null` when either index cannot be decoded in-process.
+ */
+export function indexHasAdditionalEntries(
+  candidate: Uint8Array,
+  base: Uint8Array | null,
+  options?: {
+    readonly prefix?: string;
+    readonly ignoreCase?: boolean;
+    readonly ignorePaths?: ReadonlySet<string>;
+  },
+): boolean | null {
+  if (
+    base !== null &&
+    candidate.length === base.length &&
+    NodeBuffer.Buffer.compare(candidate, base) === 0
+  ) {
+    return false;
+  }
+  const candidateCursor = openIndex(candidate);
+  if (candidateCursor === null) return null;
+  const baseCursor = base === null ? null : openIndex(base);
+  if (base !== null && baseCursor === null) return null;
+
+  const prefix = options?.prefix ?? "";
+  const prefixBytes =
+    prefix !== "" && options?.ignoreCase !== true ? encoder.encode(prefix) : undefined;
+  const ignorePaths = options?.ignorePaths;
+
+  let baseLoaded = false;
+  let basePrevStart = -1;
+  let basePrevEnd = -1;
+  const nextBase = (): boolean | null => {
+    if (baseCursor === null || baseCursor.index >= baseCursor.count) {
+      baseLoaded = false;
+      return false;
+    }
+    if (!advanceIndexEntry(baseCursor, true)) return null;
+    if (
+      basePrevStart >= 0 &&
+      compareByteRange(
+        baseCursor.bytes,
+        basePrevStart,
+        basePrevEnd,
+        baseCursor.bytes,
+        baseCursor.nameStart,
+        baseCursor.nameEnd,
+      ) >= 0
+    ) {
+      return null;
+    }
+    basePrevStart = baseCursor.nameStart;
+    basePrevEnd = baseCursor.nameEnd;
+    baseLoaded = true;
+    return true;
+  };
+
+  let hasAdditional = false;
+  let candidatePrevStart = -1;
+  let candidatePrevEnd = -1;
+  while (candidateCursor.index < candidateCursor.count) {
+    if (!advanceIndexEntry(candidateCursor, true)) return null;
+    if (
+      candidatePrevStart >= 0 &&
+      compareByteRange(
+        candidateCursor.bytes,
+        candidatePrevStart,
+        candidatePrevEnd,
+        candidateCursor.bytes,
+        candidateCursor.nameStart,
+        candidateCursor.nameEnd,
+      ) >= 0
+    ) {
+      return null;
+    }
+    candidatePrevStart = candidateCursor.nameStart;
+    candidatePrevEnd = candidateCursor.nameEnd;
+    if (hasAdditional) continue;
+    if (
+      prefixBytes !== undefined &&
+      !startsWithByteRange(
+        candidateCursor.bytes,
+        candidateCursor.nameStart,
+        candidateCursor.nameEnd,
+        prefixBytes,
+      )
+    ) {
+      continue;
+    }
+    let matched = false;
+    if (baseCursor !== null) {
+      while (true) {
+        if (!baseLoaded) {
+          const advanced = nextBase();
+          if (advanced === null) return null;
+          if (!advanced) break;
+        }
+        const cmp = compareByteRange(
+          baseCursor.bytes,
+          baseCursor.nameStart,
+          baseCursor.nameEnd,
+          candidateCursor.bytes,
+          candidateCursor.nameStart,
+          candidateCursor.nameEnd,
+        );
+        if (cmp < 0) {
+          baseLoaded = false;
+          continue;
+        }
+        if (cmp === 0) {
+          baseLoaded = false;
+          matched = true;
+        }
+        break;
+      }
+    }
+    if (matched) continue;
+    if (
+      ignorePaths !== undefined &&
+      ignorePaths.size > 0 &&
+      ignorePaths.has(
+        decoder.decode(
+          candidateCursor.bytes.subarray(candidateCursor.nameStart, candidateCursor.nameEnd),
+        ),
+      )
+    ) {
+      continue;
+    }
+    hasAdditional = true;
+  }
+
+  if (baseCursor !== null) {
+    while (baseCursor.index < baseCursor.count) {
+      if (nextBase() === null) return null;
+    }
+    if (!validateIndexExtensions(baseCursor, ENTRY_LIST_UNSAFE_EXTENSIONS)) return null;
+  }
+  if (!validateIndexExtensions(candidateCursor, ENTRY_LIST_UNSAFE_EXTENSIONS)) return null;
+  return hasAdditional;
+}
+
+interface IndexCursor {
+  readonly bytes: Uint8Array;
+  readonly view: DataView;
+  readonly version: number;
+  readonly count: number;
+  readonly bodyEnd: number;
+  index: number;
+  offset: number;
+  entryOffset: number;
+  nameStart: number;
+  nameEnd: number;
+  flagged: boolean;
+  hasGitlinks: boolean;
+}
+
+function openIndex(bytes: Uint8Array): IndexCursor | null {
   if (bytes.length < 12 + SHA1_BYTES) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
+  if (bytes[0] !== 0x44 || bytes[1] !== 0x49 || bytes[2] !== 0x52 || bytes[3] !== 0x43) {
+    return null;
+  }
   const version = view.getUint32(4);
   if (version !== 2 && version !== 3) return null;
-  const expected = NodeCrypto.createHash("sha1")
-    .update(bytes.subarray(0, bytes.length - SHA1_BYTES))
-    .digest();
-  if (!expected.equals(bytes.subarray(bytes.length - SHA1_BYTES))) return null;
+  const bodyEnd = bytes.length - SHA1_BYTES;
+  const expected = NodeCrypto.createHash("sha1").update(bytes.subarray(0, bodyEnd)).digest();
+  if (!expected.equals(bytes.subarray(bodyEnd))) return null;
+  return {
+    bytes,
+    view,
+    version,
+    count: view.getUint32(8),
+    bodyEnd,
+    index: 0,
+    offset: 12,
+    entryOffset: 0,
+    nameStart: 0,
+    nameEnd: 0,
+    flagged: false,
+    hasGitlinks: false,
+  };
+}
 
-  const count = view.getUint32(8);
-  const entries: Array<{ offset: number; path: string }> = [];
-  let offset = 12;
-  for (let index = 0; index < count; index++) {
-    if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
-    const flags = view.getUint16(offset + 60);
-    if (flags & (FLAG_ASSUME_VALID | FLAG_STAGE)) return null;
-    let nameStart = offset + ENTRY_FIXED_BYTES;
-    if (flags & FLAG_EXTENDED) {
-      if (version < 3 || view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) return null;
-      nameStart += 2;
-    }
-    const nameLength = flags & FLAG_NAME_LENGTH;
-    const nameEnd =
-      nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
-    if (nameEnd < 0 || bytes[nameEnd] !== 0) return null;
-    entries.push({ offset, path: decoder.decode(bytes.subarray(nameStart, nameEnd)) });
-    // Entries are NUL-padded to a multiple of eight bytes, with at least one NUL.
-    offset += (nameEnd - offset + 8) & ~7;
+function advanceIndexEntry(cursor: IndexCursor, rejectDirectory: boolean): boolean {
+  const { bytes, view, version, bodyEnd, offset } = cursor;
+  if (offset + ENTRY_FIXED_BYTES > bodyEnd) return false;
+  const modeType = view.getUint32(offset + 24) & MODE_TYPE_MASK;
+  if (rejectDirectory && modeType === MODE_DIRECTORY) {
+    return false;
   }
+  if (modeType === MODE_GITLINK) cursor.hasGitlinks = true;
+  const flags = view.getUint16(offset + 60);
+  if (flags & FLAG_STAGE) return false;
+  if (flags & FLAG_ASSUME_VALID) cursor.flagged = true;
+  let nameStart = offset + ENTRY_FIXED_BYTES;
+  if (flags & FLAG_EXTENDED) {
+    if (version < 3 || nameStart + 2 > bodyEnd) return false;
+    if (view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) cursor.flagged = true;
+    nameStart += 2;
+  }
+  const nameLength = flags & FLAG_NAME_LENGTH;
+  const nameEnd =
+    nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
+  if (nameEnd < 0 || nameEnd >= bodyEnd || bytes[nameEnd] !== 0) return false;
+  cursor.entryOffset = offset;
+  cursor.nameStart = nameStart;
+  cursor.nameEnd = nameEnd;
+  // Entries are NUL-padded to a multiple of eight bytes, with at least one NUL.
+  cursor.offset = offset + ((nameEnd - offset + 8) & ~7);
+  cursor.index++;
+  return true;
+}
 
-  // Extensions follow the entries as a 4-byte signature and a 4-byte length.
-  while (offset < bytes.length - SHA1_BYTES) {
-    if (offset + 8 > bytes.length - SHA1_BYTES) return null;
-    if (UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return null;
+function validateIndexExtensions(
+  cursor: IndexCursor,
+  unsafeExtensions: ReadonlySet<string>,
+): boolean {
+  const { bytes, view, bodyEnd } = cursor;
+  let offset = cursor.offset;
+  while (offset < bodyEnd) {
+    if (offset + 8 > bodyEnd) return false;
+    const firstByte = bytes[offset];
+    // Git treats any extension not starting with ASCII 'A'-'Z' as required.
+    if (firstByte === undefined || firstByte < 0x41 || firstByte > 0x5a) return false;
+    if (unsafeExtensions.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return false;
     offset += 8 + view.getUint32(offset + 4);
   }
-  return offset === bytes.length - SHA1_BYTES ? { bytes, entries } : null;
+  return offset === bodyEnd;
+}
+
+function compareByteRange(
+  left: Uint8Array,
+  leftStart: number,
+  leftEnd: number,
+  right: Uint8Array,
+  rightStart: number,
+  rightEnd: number,
+): number {
+  const leftLen = leftEnd - leftStart;
+  const rightLen = rightEnd - rightStart;
+  const limit = leftLen < rightLen ? leftLen : rightLen;
+  for (let index = 0; index < limit; index++) {
+    const diff = left[leftStart + index]! - right[rightStart + index]!;
+    if (diff !== 0) return diff;
+  }
+  return leftLen - rightLen;
+}
+
+function startsWithByteRange(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  prefix: Uint8Array,
+): boolean {
+  if (end - start < prefix.length) return false;
+  for (let index = 0; index < prefix.length; index++) {
+    if (bytes[start + index] !== prefix[index]) return false;
+  }
+  return true;
+}
+
+function scanIndex(
+  bytes: Uint8Array,
+  withPaths: boolean,
+  unsafeExtensions: ReadonlySet<string>,
+): (ParsedIndex & IndexMetadata) | null {
+  const cursor = openIndex(bytes);
+  if (cursor === null) return null;
+  const entries: Array<{ offset: number; path: string }> = [];
+  while (cursor.index < cursor.count) {
+    if (!advanceIndexEntry(cursor, false)) return null;
+    if (withPaths) {
+      entries.push({
+        offset: cursor.entryOffset,
+        path: decoder.decode(bytes.subarray(cursor.nameStart, cursor.nameEnd)),
+      });
+    }
+  }
+  return validateIndexExtensions(cursor, unsafeExtensions)
+    ? { bytes, entries, flagged: cursor.flagged, hasGitlinks: cursor.hasGitlinks }
+    : null;
 }
 
 function kindForMode(mode: number): IndexEntryStat["kind"] {

@@ -8,17 +8,37 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Stream from "effect/Stream";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 // Release notes cover web, desktop, and server. Mobile ships its own store notes.
 const MOBILE_SCOPES = new Set(["mobile", "android", "ios"]);
 const COMMIT_SCOPES = /^[a-z]+\(([^)]*)\)!?:/i;
 const PULL_REQUEST_NUMBER = /\(#(\d+)\)$/;
 const PULL_REQUEST_BODY_LIMIT = 300;
+const PULL_REQUEST_BATCH_SIZE = 40;
+const PULL_REQUEST_BATCH_CONCURRENCY = 3;
+const PULL_REQUEST_FETCH_BUDGET = "3 minutes";
+const COMMAND_TIMEOUT = "30 seconds";
+const MULTI_PR_BATCH_RETRIES = 1;
+const SINGLE_PR_RETRIES = 2;
+const GITHUB_RETRIES = 2;
+const STDERR_SNIPPET_LIMIT = 500;
 const SUMMARY_MODEL = "gpt-6.1-terra";
+
+const AUTH_ERROR_PATTERN =
+  /\b(?:HTTP\s+40[13]|Bad credentials|FORBIDDEN|UNAUTHORIZED|Resource not accessible)\b/i;
+const RATE_LIMIT_PATTERN = /\b(?:HTTP\s+429|RATE_LIMITED|rate limit)\b/i;
+const GLOBAL_GRAPHQL_ERROR_TYPES = new Set(["FORBIDDEN", "UNAUTHORIZED", "RATE_LIMITED"]);
 
 const SUMMARY_INSTRUCTIONS = `Write up to 7 bullet points for the T3 Code update popover. Cover web, desktop, and server. Mobile has its own release notes.
 
@@ -34,6 +54,18 @@ class EmptyReleaseRangeError extends Schema.TaggedError<EmptyReleaseRangeError>(
   "EmptyReleaseRangeError",
   { range: Schema.String },
 ) {}
+
+class CommandFailedError extends Schema.TaggedError<CommandFailedError>()("CommandFailedError", {
+  command: Schema.String,
+  exitCode: Schema.Number,
+  stderr: Schema.String,
+  stdoutSnippet: Schema.String,
+}) {
+  override get message() {
+    const detail = this.stderr.trim() || this.stdoutSnippet.trim();
+    return `${this.command} exited with code ${String(this.exitCode)}${detail ? `: ${detail}` : ""}`;
+  }
+}
 
 interface ReleaseCommit {
   readonly subject: string;
@@ -55,10 +87,23 @@ const PullRequest = Schema.Struct({
 });
 export type PullRequest = typeof PullRequest.Type;
 
+const PullRequestQueryError = Schema.Struct({
+  type: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  path: Schema.optional(Schema.Array(Schema.Union([Schema.String, Schema.Number]))),
+});
+
 const PullRequestQueryResponse = Schema.Struct({
-  data: Schema.Struct({
-    repository: Schema.Record(Schema.String, Schema.NullOr(PullRequest)),
-  }),
+  data: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        repository: Schema.optional(
+          Schema.NullOr(Schema.Record(Schema.String, Schema.NullOr(PullRequest))),
+        ),
+      }),
+    ),
+  ),
+  errors: Schema.optional(Schema.Array(PullRequestQueryError)),
 });
 
 const GeneratedNotes = Schema.Struct({ body: Schema.String });
@@ -102,9 +147,9 @@ export function formatReleaseSummary(
   const bullets = highlights.map(
     ({ label, detail }) => `- **${label.replace(/\.$/, "")}.** ${detail}`,
   );
-  const remaining = commits.flatMap(({ subject }, index) => {
-    if (covered.has(index + 1)) return [];
-    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(subject)?.[1]?.toLowerCase() ?? [];
+  const remaining = commits.flatMap((commit, index) => {
+    if (covered.has(index + 1) || !isReleaseNoteCommit(commit)) return [];
+    return /^(fix|perf)(?:\([^)]*\))?!?:/i.exec(commit.subject)?.[1]?.toLowerCase() ?? [];
   });
   if (remaining.length === 0) return Option.some(bullets.join("\n"));
 
@@ -141,7 +186,9 @@ function trimPullRequestBody(body: string, limit = PULL_REQUEST_BODY_LIMIT): str
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
-  return text.length > limit ? `${text.slice(0, limit)}...` : text;
+  if (text.length <= limit) return text;
+  // Keep half an emoji out: a lone surrogate is not well-formed Unicode, so the request can be rejected.
+  return `${text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "")}...`;
 }
 
 function buildSummaryInput(
@@ -202,12 +249,45 @@ function assembleReleaseNotes(header: string, summary: string, fullChangelog: st
   return [header, summary, folded].filter(Boolean).join("\n\n");
 }
 
-const run = Effect.fn("generateReleaseNotes.run")(function* (
+const decodePullRequestQueryResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PullRequestQueryResponse),
+);
+
+const runProcess = Effect.fn("generateReleaseNotes.runProcess")(function* (
   command: string,
   args: ReadonlyArray<string>,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  return yield* spawner.string(ChildProcess.make(command, args));
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const handle = yield* spawner.spawn(ChildProcess.make(command, args));
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          Stream.mkString(Stream.decodeText(handle.stdout)),
+          Stream.mkString(Stream.decodeText(handle.stderr)),
+          handle.exitCode.pipe(Effect.map(Number)),
+        ],
+        { concurrency: "unbounded" },
+      );
+      return { stdout, stderr, exitCode };
+    }),
+  ).pipe(Effect.timeout(COMMAND_TIMEOUT));
+});
+
+const runChecked = Effect.fn("generateReleaseNotes.runChecked")(function* (
+  command: string,
+  args: ReadonlyArray<string>,
+) {
+  const { stdout, stderr, exitCode } = yield* runProcess(command, args);
+  if (exitCode !== 0) {
+    return yield* new CommandFailedError({
+      command,
+      exitCode,
+      stderr: stderr.slice(0, STDERR_SNIPPET_LIMIT),
+      stdoutSnippet: stdout.slice(0, STDERR_SNIPPET_LIMIT),
+    });
+  }
+  return stdout;
 });
 
 const decodeJson = <S extends Schema.Top>(schema: S) =>
@@ -217,7 +297,7 @@ const readCommits = Effect.fn("generateReleaseNotes.readCommits")(function* (
   previousTag: string,
   ref: string,
 ) {
-  const log = yield* run("git", [
+  const log = yield* runChecked("git", [
     "log",
     "--reverse",
     "--format=%s%x1f%an",
@@ -232,36 +312,214 @@ const readCommits = Effect.fn("generateReleaseNotes.readCommits")(function* (
     });
 });
 
-const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(function* (
-  repository: string,
-  numbers: ReadonlyArray<number>,
-) {
-  const [owner, name] = repository.split("/");
-  const pullRequests = new Map<number, PullRequest>();
-  for (let start = 0; start < numbers.length; start += 100) {
-    const fields = numbers
-      .slice(start, start + 100)
+type BatchOutcome =
+  | { readonly _tag: "done" }
+  | { readonly _tag: "global"; readonly rateLimited: boolean; readonly reason: string }
+  | {
+      readonly _tag: "retry";
+      readonly remaining: ReadonlyArray<number>;
+      readonly reason: string;
+    };
+
+function aliasNumberFromPath(path: ReadonlyArray<string | number> | undefined): number | undefined {
+  for (const segment of path ?? []) {
+    if (typeof segment !== "string") continue;
+    const match = /^pr(\d+)$/.exec(segment);
+    if (match) return Number(match[1]);
+  }
+  return undefined;
+}
+
+function classifyPullRequestBatchResponse(
+  batch: ReadonlyArray<number>,
+  result: { readonly stdout: string; readonly stderr: string; readonly exitCode: number },
+  pullRequests: Map<number, PullRequest>,
+): BatchOutcome {
+  // gh exits 1 on partial GraphQL errors (such as a deleted PR number) while still emitting JSON on stdout.
+  const decoded = decodePullRequestQueryResponse(result.stdout);
+  if (Option.isSome(decoded)) {
+    const repository = decoded.value.data?.repository ?? undefined;
+    const errors = decoded.value.errors ?? [];
+    if (repository !== undefined || errors.length > 0) {
+      if (repository) {
+        for (const [alias, pullRequest] of Object.entries(repository)) {
+          if (pullRequest) pullRequests.set(Number(alias.slice(2)), pullRequest);
+        }
+      }
+      for (const error of errors) {
+        const type = error.type ?? "";
+        const message = error.message ?? "";
+        if (type === "RATE_LIMITED" || RATE_LIMIT_PATTERN.test(message)) {
+          return { _tag: "global", rateLimited: true, reason: message || type };
+        }
+        if (GLOBAL_GRAPHQL_ERROR_TYPES.has(type) || AUTH_ERROR_PATTERN.test(message)) {
+          return { _tag: "global", rateLimited: false, reason: message || type };
+        }
+      }
+
+      const notFoundIds = new Set<number>();
+      const transientErrors: Array<string> = [];
+      for (const error of errors) {
+        if (error.type === "NOT_FOUND") {
+          const id = aliasNumberFromPath(error.path);
+          if (id !== undefined) {
+            notFoundIds.add(id);
+            continue;
+          }
+          if (repository === undefined) {
+            return { _tag: "global", rateLimited: false, reason: error.message ?? "NOT_FOUND" };
+          }
+          continue;
+        }
+        transientErrors.push(error.message ?? error.type ?? "GraphQL error");
+      }
+
+      if (transientErrors.length === 0 && repository !== undefined) {
+        return { _tag: "done" };
+      }
+      const remaining = batch.filter((id) => !pullRequests.has(id) && !notFoundIds.has(id));
+      if (remaining.length === 0) return { _tag: "done" };
+      return {
+        _tag: "retry",
+        remaining,
+        reason: transientErrors.join("; ") || "missing GraphQL repository data",
+      };
+    }
+  }
+
+  const combined = `${result.stderr}\n${result.stdout.slice(0, STDERR_SNIPPET_LIMIT)}`;
+  const detail = result.stderr.trim() || result.stdout.slice(0, STDERR_SNIPPET_LIMIT).trim();
+  const reason = `gh api graphql exited with code ${String(result.exitCode)}${detail ? `: ${detail}` : ""}`;
+  if (RATE_LIMIT_PATTERN.test(combined)) {
+    return { _tag: "global", rateLimited: true, reason };
+  }
+  if (AUTH_ERROR_PATTERN.test(combined)) {
+    return { _tag: "global", rateLimited: false, reason };
+  }
+  return { _tag: "retry", remaining: batch, reason };
+}
+
+const executePullRequestBatch = Effect.fn("generateReleaseNotes.executePullRequestBatch")(
+  function* (
+    owner: string,
+    name: string,
+    batch: ReadonlyArray<number>,
+    pullRequests: Map<number, PullRequest>,
+  ): Effect.fn.Return<BatchOutcome, never, ChildProcessSpawner.ChildProcessSpawner> {
+    const fields = batch
       .map(
         (number) =>
           `pr${number}: pullRequest(number: ${number}) { body additions deletions changedFiles author { __typename login ... on User { name } } }`,
       )
       .join("\n");
     const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`;
-    const response = yield* decodeJson(PullRequestQueryResponse)(
-      yield* run("gh", [
-        "api",
-        "graphql",
-        "-f",
-        `query=${query}`,
-        "-f",
-        `owner=${owner}`,
-        "-f",
-        `name=${name}`,
-      ]),
+    return yield* runProcess("gh", [
+      "api",
+      "graphql",
+      "-f",
+      `query=${query}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+    ]).pipe(
+      Effect.map((result) => classifyPullRequestBatchResponse(batch, result, pullRequests)),
+      Effect.catch((error): Effect.Effect<BatchOutcome> => {
+        if (error._tag === "TimeoutError") {
+          return Effect.succeed({
+            _tag: "retry",
+            remaining: batch,
+            reason: `gh api graphql timed out after ${COMMAND_TIMEOUT}`,
+          });
+        }
+        return Effect.succeed({ _tag: "global", rateLimited: false, reason: error.message });
+      }),
     );
-    for (const [alias, pullRequest] of Object.entries(response.data.repository)) {
-      if (pullRequest) pullRequests.set(Number(alias.slice(2)), pullRequest);
+  },
+);
+
+/** Retries transient batch failures, narrows partial failures, and aborts on global auth or rate-limit errors. */
+const collectPullRequestBatch = Effect.fn("generateReleaseNotes.collectPullRequestBatch")(
+  function* (
+    owner: string,
+    name: string,
+    batch: ReadonlyArray<number>,
+    pullRequests: Map<number, PullRequest>,
+    state: { aborted: boolean },
+  ): Effect.fn.Return<void, never, ChildProcessSpawner.ChildProcessSpawner> {
+    if (state.aborted || batch.length === 0) return;
+
+    const maxRetries = batch.length > 1 ? MULTI_PR_BATCH_RETRIES : SINGLE_PR_RETRIES;
+    let lastReason = "";
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (state.aborted) return;
+      if (attempt > 0) {
+        yield* Effect.sleep(`${2 ** attempt} seconds`);
+        if (state.aborted) return;
+      }
+      const outcome = yield* executePullRequestBatch(owner, name, batch, pullRequests);
+      if (outcome._tag === "done") return;
+
+      if (outcome._tag === "global") {
+        if (outcome.rateLimited && attempt === 0) {
+          lastReason = outcome.reason;
+          continue;
+        }
+        if (!state.aborted) {
+          state.aborted = true;
+          yield* Effect.logWarning(
+            `stopping pull request metadata fetches and falling back to commit subjects: ${outcome.reason}`,
+          );
+        }
+        return;
+      }
+
+      // Partial progress narrows the next attempt immediately instead of re-fetching solved PRs.
+      if (outcome.remaining.length < batch.length) {
+        yield* collectPullRequestBatch(owner, name, outcome.remaining, pullRequests, state);
+        return;
+      }
+      lastReason = outcome.reason;
     }
+
+    if (state.aborted) return;
+    if (batch.length > 1) {
+      const mid = Math.ceil(batch.length / 2);
+      yield* Effect.logWarning(
+        `pull request batch (${batch.length} PRs) failed, splitting in half: ${lastReason}`,
+      );
+      yield* collectPullRequestBatch(owner, name, batch.slice(0, mid), pullRequests, state);
+      yield* collectPullRequestBatch(owner, name, batch.slice(mid), pullRequests, state);
+      return;
+    }
+
+    yield* Effect.logWarning(
+      `skipping PR #${String(batch[0])} after retries failed: ${lastReason}`,
+    );
+  },
+);
+
+const readPullRequests = Effect.fn("generateReleaseNotes.readPullRequests")(function* (
+  repository: string,
+  numbers: ReadonlyArray<number>,
+) {
+  const [owner = "", name = ""] = repository.split("/");
+  const pullRequests = new Map<number, PullRequest>();
+  const batches: Array<ReadonlyArray<number>> = [];
+  for (let start = 0; start < numbers.length; start += PULL_REQUEST_BATCH_SIZE) {
+    batches.push(numbers.slice(start, start + PULL_REQUEST_BATCH_SIZE));
+  }
+  const state = { aborted: false };
+  const completed = yield* Effect.forEach(
+    batches,
+    (batch) => collectPullRequestBatch(owner, name, batch, pullRequests, state),
+    { concurrency: PULL_REQUEST_BATCH_CONCURRENCY, discard: true },
+  ).pipe(Effect.timeoutOption(PULL_REQUEST_FETCH_BUDGET));
+  if (Option.isNone(completed)) {
+    yield* Effect.logWarning(
+      `pull request metadata fetch exceeded ${PULL_REQUEST_FETCH_BUDGET} after loading ${String(pullRequests.size)}/${String(numbers.length)} PRs; continuing with commit subjects for the rest`,
+    );
   }
   return pullRequests;
 });
@@ -272,17 +530,30 @@ const readFullChangelog = Effect.fn("generateReleaseNotes.readFullChangelog")(fu
   readonly ref: string;
   readonly previousTag: string;
 }) {
-  const response = yield* run("gh", [
-    "api",
-    `repos/${options.repository}/releases/generate-notes`,
-    "-f",
-    `tag_name=${options.tag}`,
-    "-f",
-    `target_commitish=${options.ref}`,
-    "-f",
-    `previous_tag_name=${options.previousTag}`,
-  ]);
-  return (yield* decodeJson(GeneratedNotes)(response)).body;
+  return yield* Effect.gen(function* () {
+    const response = yield* runChecked("gh", [
+      "api",
+      `repos/${options.repository}/releases/generate-notes`,
+      "-f",
+      `tag_name=${options.tag}`,
+      "-f",
+      `target_commitish=${options.ref}`,
+      "-f",
+      `previous_tag_name=${options.previousTag}`,
+    ]);
+    return (yield* decodeJson(GeneratedNotes)(response)).body;
+  }).pipe(
+    Effect.retry({
+      schedule: Schedule.exponential("2 seconds"),
+      times: GITHUB_RETRIES,
+      while: (error) => {
+        if (error._tag === "TimeoutError") return true;
+        if (error._tag !== "CommandFailedError") return false;
+        const text = `${error.stderr}\n${error.stdoutSnippet}`;
+        return RATE_LIMIT_PATTERN.test(text) || !AUTH_ERROR_PATTERN.test(text);
+      },
+    }),
+  );
 });
 
 export function readReleaseHighlights(response: typeof SummaryResponse.Type) {
@@ -313,6 +584,16 @@ const summarize = Effect.fn("generateReleaseNotes.summarize")(function* (input: 
     Effect.flatMap((response) => response.json),
     Effect.flatMap(Schema.decodeUnknownEffect(SummaryResponse)),
     Effect.timeout("3 minutes"),
+    Effect.retry({
+      schedule: Schedule.exponential("2 seconds"),
+      times: 1,
+      while: (error) => {
+        if (error._tag === "TimeoutError") return true;
+        if (error._tag !== "HttpClientError") return false;
+        const status = error.response?.status;
+        return status === undefined || status === 429 || status >= 500;
+      },
+    }),
   );
   yield* Effect.logInfo("release summary generated").pipe(
     Effect.annotateLogs({
@@ -337,7 +618,6 @@ const command = Command.make(
   ({ repository, tag, ref, previousTag, version, output }) =>
     Effect.gen(function* () {
       const allCommits = yield* readCommits(previousTag, ref);
-      // The spawner ignores exit codes, so a failed git log shows up as an empty range.
       if (allCommits.length === 0) {
         return yield* new EmptyReleaseRangeError({ range: `${previousTag}..${ref}` });
       }

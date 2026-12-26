@@ -1,7 +1,8 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { FileBackedComposerAttachment } from "../../lib/composerImages";
-import type { MediaActionsSource } from "../../lib/mediaActionsSource";
+import type { AttachPreviewFile, MediaActionsSource } from "../../lib/mediaActionsSource";
 
 interface FilePreviewMetadata {
   readonly kind: "image" | "pdf" | "document";
@@ -10,6 +11,8 @@ interface FilePreviewMetadata {
   readonly sourceIdentifier?: string;
   readonly srcFragment?: string;
   readonly actionsSource?: MediaActionsSource;
+  /** A web link named like a file; a page or HTTP error in its place opens in the browser instead. */
+  readonly webLink?: boolean;
 }
 
 export type FilePreviewItem = FilePreviewMetadata &
@@ -47,6 +50,7 @@ export interface FilePreviewModalProps {
   readonly source: FilePreviewSource | null;
   readonly onRequestClose: () => void;
   readonly onOpenError?: (error: unknown) => void;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
 }
 
 /** A platform's viewer for one presentation, once FilePreviewSession has resolved it. */
@@ -54,6 +58,7 @@ export interface FilePreviewViewerProps {
   readonly source: ResolvedFilePreviewSource;
   readonly onRequestClose: () => void;
   readonly onOpenError?: (error: unknown) => void;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
   /** Called once the viewer hands its file to a native presentation, with a check for its close. */
   readonly onPresent?: (isFinished: () => boolean) => void;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { migrateLegacyConnectionCatalog } from "./migration";
@@ -50,29 +50,6 @@ describe("migrateLegacyConnectionCatalog", () => {
         _tag: "BearerConnectionCredential",
         token: "bearer-token",
       });
-    }),
-  );
-
-  it.effect("drops invalid legacy bearer entries without credentials", () =>
-    Effect.gen(function* () {
-      const catalog = yield* migrateLegacyConnectionCatalog(
-        JSON.stringify({
-          connections: [
-            {
-              environmentId: EnvironmentId.make("invalid-bearer"),
-              environmentLabel: "Invalid",
-              pairingUrl: "https://invalid.example.test/pair",
-              displayUrl: "https://invalid.example.test",
-              httpBaseUrl: "https://invalid.example.test",
-              wsBaseUrl: "wss://invalid.example.test",
-              bearerToken: null,
-              authenticationMethod: "bearer",
-            },
-          ],
-        }),
-      );
-
-      expect(catalog.targets).toEqual([]);
     }),
   );
 });

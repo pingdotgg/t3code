@@ -12,6 +12,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import type { CursorCredentialSource } from "./accountCache.ts";
@@ -44,8 +45,14 @@ export interface CursorAccountUsageReadResult {
 
 class CursorAccountUsageInvalidError extends Schema.TaggedError<CursorAccountUsageInvalidError>()(
   "CursorAccountUsageInvalidError",
-  { reason: Schema.String },
-) {}
+  { reason: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const INCOMPLETE_PAGES = "Incomplete account usage pages";
 
 const invalid = (reason: string) => Effect.fail(new CursorAccountUsageInvalidError({ reason }));
 
@@ -67,8 +74,9 @@ const pageRequestBody = (
   JSON.stringify({
     page,
     pageSize,
-    startDate: String(sinceMs),
-    endDate: String(endDate),
+    // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
+    startDate: String(Math.floor(sinceMs)),
+    endDate: String(Math.ceil(endDate)),
     ...(teamId === undefined ? {} : { teamId, userId }),
   });
 
@@ -219,8 +227,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               .pipe(
                 Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
                 Effect.mapError(
-                  () =>
-                    new CursorAccountUsageInvalidError({ reason: "Account usage request failed" }),
+                  (cause) =>
+                    new CursorAccountUsageInvalidError({
+                      reason: "Account usage request failed",
+                      cause,
+                    }),
                 ),
               );
             if (response.status === 401 || response.status === 403) {
@@ -236,7 +247,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
               return yield* invalid("Account usage request failed");
             const parsed: unknown = yield* response.json.pipe(
               Effect.mapError(
-                () => new CursorAccountUsageInvalidError({ reason: "Invalid account usage page" }),
+                (cause) =>
+                  new CursorAccountUsageInvalidError({
+                    reason: "Invalid account usage page",
+                    cause,
+                  }),
               ),
             );
             if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -370,8 +385,13 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
           yield* Effect.yieldNow;
         }
         const rawCount = normalized.length;
-        if (total !== undefined && rawCount < total)
-          return yield* invalid("Incomplete account usage pages");
+        if (total !== undefined && rawCount < total) {
+          yield* Effect.annotateCurrentSpan({
+            "cursor.usage.events": rawCount,
+            "cursor.usage.total": total,
+          });
+          return yield* invalid(INCOMPLETE_PAGES);
+        }
         let removalsRemaining = total === undefined ? 0 : rawCount - total;
         // The final count proves which boundary copies to remove, including non-token events.
         for (const page of pages) {
@@ -405,7 +425,17 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
 
       const results = yield* Effect.forEach(
         [undefined, ...teamIds],
-        (teamId) => readScope(teamId).pipe(Effect.scoped),
+        (teamId) =>
+          readScope(teamId).pipe(
+            Effect.scoped,
+            // Cursor can count a new event before listing it. Reread every page: rows shift between
+            // pages when it appears, so joining pages from two reads could miscount.
+            Effect.retry({
+              times: 1,
+              schedule: Schedule.spaced("2 seconds"),
+              while: (error) => error.reason === INCOMPLETE_PAGES,
+            }),
+          ),
         { concurrency: 2 },
       );
       const failure = results.find((result) => result.error !== null);

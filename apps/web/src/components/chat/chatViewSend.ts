@@ -1,28 +1,23 @@
-import {
-  CommandId,
-  type EnvironmentId,
-  type ModelSelection,
-  type ScopedThreadRef,
-  type ThreadId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
-import { Atom } from "effect/reactivity";
-import { msg, plural, part } from "gt-react";
+import * as Atom from "effect/reactivity/Atom";
+import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import {
   getUploadedAttachments,
   refreshExpiredAttachmentUploads,
 } from "../../lib/attachmentUploadQueue";
-import { findRevertCheckpoint } from "../../session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { type ChatMessage } from "../../types";
 import { randomUUID } from "~/lib/utils";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -31,6 +26,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type ComposerThreadTarget,
+  terminalContextDedupKey,
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
@@ -49,8 +45,23 @@ import {
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
 import { recallComposerMessage } from "./composerPromptHistory";
-import { fileContextReference, imageContextReference } from "../../lib/composerContextRecords";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  asKnownContextRecord,
+  fileContextReference,
+  imageContextReference,
+  isResponseContextRecord,
+  previewAnnotationContextId,
+  previewAnnotationContextReference,
+  previewAnnotationFromRecord,
+  reviewCommentContextId,
+  reviewCommentContextReference,
+  reviewCommentFromRecord,
+  terminalContextDraftFromRecord,
+  terminalContextReference,
+} from "../../lib/composerContextRecords";
+import type { TerminalContextDraft } from "../../lib/terminalContext";
+import type { ReviewCommentContext } from "../../reviewCommentContext";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -86,6 +97,7 @@ export async function startFanoutThread(input: {
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
 }): Promise<boolean> {
+  const m = await getMessages();
   const { retryKey, uncertainSubmissions } = input;
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
@@ -195,6 +207,7 @@ export async function rewindToMessage(input: {
   | { readonly error: string; readonly prompt?: never }
   | { readonly error: null; readonly prompt: string }
 > {
+  const m = await getMessages();
   const { message, environmentId, draftTarget } = input;
   try {
     if (input.composerHasPendingAttachments) {
@@ -254,12 +267,35 @@ export async function rewindToMessage(input: {
         ),
       });
     }
+    const records = message.context?.records ?? [];
+    // Page annotations go back as drafts; the store replaces by id, so a held id gets a fresh one.
+    const heldAnnotations = store.getComposerDraft(draftTarget)?.previewAnnotations ?? [];
+    const annotationChips = new Map<string, string>();
+    const annotationIdByScreenshot = new Map<string, string>();
+    const previewAnnotations = records.flatMap((candidate) => {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "preview-annotation") return [];
+      const imported = previewAnnotationFromRecord(record);
+      const restored = heldAnnotations.some((entry) => entry.id === imported.id)
+        ? { ...imported, id: randomUUID() }
+        : imported;
+      annotationChips.set(
+        record.contextId,
+        formatInlineContextReference(previewAnnotationContextReference(restored)),
+      );
+      const screenshot = records.find((entry) => entry.contextId === record.screenshotContextId);
+      if (screenshot && "attachmentId" in screenshot) {
+        annotationIdByScreenshot.set(screenshot.attachmentId, restored.id);
+      }
+      return [restored];
+    });
     const images: ComposerImageAttachment[] = [];
     const restoredFiles: ComposerFileAttachment[] = [];
     const chipsByAttachmentId = new Map<string, string>();
     files.forEach((file, index) => {
       const attachment = {
-        id: randomUUID(),
+        // An annotation finds its screenshot by sharing its id.
+        id: annotationIdByScreenshot.get(message.attachments?.[index]?.id ?? "") ?? randomUUID(),
         name: file.name,
         mimeType: file.type,
         sizeBytes: file.size,
@@ -283,15 +319,56 @@ export async function rewindToMessage(input: {
       if (original) chipsByAttachmentId.set(original.id, formatInlineContextReference(reference));
     });
     // The sent text names attachments by their old chip ids; point those chips at the copies.
-    const attachmentChips = new Map(
-      (message.context?.records ?? []).flatMap((record) => {
+    const attachmentChips = new Map([
+      ...annotationChips,
+      ...records.flatMap((record) => {
         const chip =
           (record.kind === "image" || record.kind === "file") && "attachmentId" in record
             ? chipsByAttachmentId.get(record.attachmentId)
             : undefined;
         return chip === undefined ? [] : [[record.contextId, chip] as const];
       }),
-    );
+    ]);
+    // Terminal excerpts go back as drafts; one the draft already holds keeps its chip.
+    const heldTerminalContexts = store.getComposerDraft(draftTarget)?.terminalContexts ?? [];
+    const terminalContexts: TerminalContextDraft[] = [];
+    for (const candidate of message.context?.records ?? []) {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "terminal") continue;
+      const held = [...heldTerminalContexts, ...terminalContexts];
+      const imported = terminalContextDraftFromRecord(record, input.threadId);
+      const kept = held.find(
+        (entry) => terminalContextDedupKey(entry) === terminalContextDedupKey(imported),
+      );
+      const restored =
+        kept ??
+        (held.some((entry) => entry.id === imported.id)
+          ? { ...imported, id: randomUUID() }
+          : imported);
+      if (!kept) terminalContexts.push(restored);
+      attachmentChips.set(
+        record.contextId,
+        formatInlineContextReference(terminalContextReference(restored)),
+      );
+    }
+    // Diff comments go back as drafts; the store replaces by id, so a held id gets a fresh one.
+    const heldReviewComments = store.getComposerDraft(draftTarget)?.reviewComments ?? [];
+    const reviewComments: ReviewCommentContext[] = [];
+    for (const candidate of message.context?.records ?? []) {
+      const record = asKnownContextRecord(candidate);
+      if (record?.kind !== "review-comment") continue;
+      const imported = reviewCommentFromRecord(record);
+      const restored = [...heldReviewComments, ...reviewComments].some(
+        (entry) => entry.id === imported.id,
+      )
+        ? { ...imported, id: randomUUID() }
+        : imported;
+      reviewComments.push(restored);
+      attachmentChips.set(
+        record.contextId,
+        formatInlineContextReference(reviewCommentContextReference(restored)),
+      );
+    }
     const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
     const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
     const nextPrompt =
@@ -306,6 +383,30 @@ export async function rewindToMessage(input: {
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
+    store.addTerminalContexts(
+      draftTarget,
+      terminalContexts.filter((context) =>
+        restoredPrompt.includes(terminalContextReference(context).contextId),
+      ),
+      { appendReference: false },
+    );
+    for (const comment of reviewComments) {
+      if (restoredPrompt.includes(reviewCommentContextId(comment.id))) {
+        store.addReviewComment(draftTarget, comment, { appendReference: false });
+      }
+    }
+    for (const annotation of previewAnnotations) {
+      if (restoredPrompt.includes(previewAnnotationContextId(annotation.id))) {
+        store.addPreviewAnnotation(draftTarget, annotation, { appendReference: false });
+      }
+    }
+    // The reply shows above the composer, not in the text. One picked since then wins.
+    const reply = records
+      .filter(isResponseContextRecord)
+      .find((record) => message.text.includes(record.contextId));
+    if (reply && !store.getComposerDraft(draftTarget)?.replyTo) {
+      store.setReplyTo(draftTarget, reply);
+    }
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
@@ -380,11 +481,14 @@ export interface MultipleModelTarget {
  * The thread each selected model starts for a multiple-model send, in
  * selection order, or why that model cannot take the message.
  */
-export function resolveMultipleModelTargets(input: {
-  readonly selections: ReadonlyArray<ModelSelection>;
-  readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
-  readonly messageText: string;
-}): Array<MultipleModelTarget | { readonly error: string }> {
+export function resolveMultipleModelTargets(
+  input: {
+    readonly selections: ReadonlyArray<ModelSelection>;
+    readonly providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+    readonly messageText: string;
+  },
+  m: M,
+): Array<MultipleModelTarget | { readonly error: string }> {
   const { messageText } = input;
   return input.selections.map((selection) => {
     const provider = input.providerInstanceEntries.find(
@@ -393,7 +497,11 @@ export function resolveMultipleModelTargets(input: {
     if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
-    const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
+    const providerBlockReason = getAntigravitySendBlockReason(
+      provider.snapshot,
+      selection.model,
+      m,
+    );
     if (providerBlockReason) return { error: providerBlockReason };
     const providerState = getComposerProviderState({
       provider: provider.driverKind,
@@ -432,6 +540,7 @@ export function prepareTurnAttachments(input: {
   const { environmentId, usesAttachmentUploads, draftTarget } = input;
   return Promise.all(
     input.attachments.map(async (attachment) => {
+      const m = await getMessages();
       if (usesAttachmentUploads) {
         await refreshExpiredAttachmentUploads({
           environmentId,

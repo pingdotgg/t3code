@@ -1,4 +1,4 @@
-import type { DevicePlatform } from "@t3tools/contracts";
+import type { DevicePlatform } from "@t3tools/contracts/device";
 
 export interface DeviceShapeProfile {
   readonly id: "ios-phone" | "ios-tablet" | "android-phone" | "android-tablet";
@@ -49,7 +49,7 @@ export const IOS_PHONE_SHAPE: DeviceShapeProfile = {
   },
 };
 
-export const IOS_TABLET_SHAPE: DeviceShapeProfile = {
+const IOS_TABLET_SHAPE: DeviceShapeProfile = {
   id: "ios-tablet",
   bezel: 0.065,
   bodyRadius: 0.105,
@@ -72,7 +72,7 @@ export const IOS_TABLET_SHAPE: DeviceShapeProfile = {
   },
 };
 
-export const ANDROID_PHONE_SHAPE: DeviceShapeProfile = {
+const ANDROID_PHONE_SHAPE: DeviceShapeProfile = {
   id: "android-phone",
   bezel: 0.035,
   bodyRadius: 0.115,

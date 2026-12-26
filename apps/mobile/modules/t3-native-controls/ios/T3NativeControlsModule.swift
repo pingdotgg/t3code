@@ -4,6 +4,7 @@ import Photos
 import Security
 import UIKit
 import UniformTypeIdentifiers
+import WidgetKit
 
 @ExpoModule("T3NativeControls")
 public final class T3NativeControlsModule: Module {
@@ -42,8 +43,10 @@ public final class T3NativeControlsModule: Module {
       Events("onSelectionChange", "onCompose")
       Prop("tabs") { (view: T3SidebarTabBarView, value: [String]) in view.tabs = value }
       Prop("selectedTab") { (view: T3SidebarTabBarView, value: String) in view.selectedTab = value }
+      Prop("tabLabels") { (view: T3SidebarTabBarView, value: [String: String]) in view.tabLabels = value }
       Prop("selectedColor") { (view: T3SidebarTabBarView, value: UIColor) in view.selectedColor = value }
       Prop("showsCompose") { (view: T3SidebarTabBarView, value: Bool) in view.showsCompose = value }
+      Prop("composeLabel") { (view: T3SidebarTabBarView, value: String) in view.composeLabel = value }
       Prop("compact") { (view: T3SidebarTabBarView, value: Bool) in view.compact = value }
       Prop("appearance") { (view: T3SidebarTabBarView, value: String) in view.appearance = value }
     }
@@ -67,6 +70,14 @@ public final class T3NativeControlsModule: Module {
       try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
     }
 
+    AsyncFunction("compressText") { (text: String) in
+      try (Data(text.utf8) as NSData).compressed(using: .lzfse) as Data
+    }
+
+    AsyncFunction("decompressText") { (data: Data) in
+      String(bytes: try (data as NSData).decompressed(using: .lzfse) as Data, encoding: .utf8)
+    }
+
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
       try self.presentVideo(
         url: url,
@@ -77,9 +88,10 @@ public final class T3NativeControlsModule: Module {
       )
     }.runOnQueue(.main)
 
-    AsyncFunction("presentFile") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in
-      try self.presentFile(url: url, title: title, sourceIdentifier: sourceIdentifier,
-                           identifier: identifier, promise: promise)
+    AsyncFunction("presentFile") { (url: URL, title: String, sourceIdentifier: String, identifier: String, webLink: Bool, promise: Promise) in
+      let file = try self.makeFilePresentation(
+        sourceIdentifier: sourceIdentifier, identifier: identifier, promise: promise)
+      self.presentFile(file, url: url, title: title, webLink: webLink)
     }.runOnQueue(.main)
 
     // A nil URL is still resolving in JS and arrives later through updateFile.
@@ -157,8 +169,19 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     // Photos names the asset itself, so iOS ignores the Android display name.
-    AsyncFunction("saveImageToLibrary") { (url: URL, mimeType: String, name: String, promise: Promise) in
-      Self.saveImageToLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
+    AsyncFunction("saveToMediaLibrary") { (url: URL, mimeType: String, name: String, promise: Promise) in
+      Self.saveToMediaLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
+    }
+
+    AsyncFunction("hasInstalledWidget") { (kind: String, promise: Promise) in
+      WidgetCenter.shared.getCurrentConfigurations { result in
+        switch result {
+        case .success(let infos):
+          promise.resolve(infos.contains { $0.kind == kind || $0.kind.hasSuffix(".\(kind)") })
+        case .failure:
+          promise.resolve(true)
+        }
+      }
     }
   }
 
@@ -330,11 +353,9 @@ public final class T3NativeControlsModule: Module {
     filePreviewActivity.withLock { finishedFilePreview = identifier }
   }
 
-  private func presentFile(url: URL, title: String, sourceIdentifier: String,
-                           identifier: String, promise: Promise) throws {
-    let file = try makeFilePresentation(sourceIdentifier: sourceIdentifier, identifier: identifier, promise: promise)
+  private func presentFile(_ file: T3NativeFilePresentation, url: URL, title: String, webLink: Bool) {
     guard let presenter = appContext?.utilities?.currentViewController() else { file.dismiss(); return }
-    file.present(url: url, title: title, from: presenter)
+    file.present(url: url, title: title, webLink: webLink, from: presenter)
   }
 
   private func dismissFilePresentation(identifier: String) {
@@ -342,7 +363,8 @@ public final class T3NativeControlsModule: Module {
     if imageViewer?.identifier == identifier { imageViewer?.dismiss() }
   }
 
-  private static func saveImageToLibrary(url: URL, mimeType: String, name: String, promise: Promise) {
+  private static func saveToMediaLibrary(url: URL, mimeType: String, name: String, promise: Promise) {
+    let isVideo = mimeType.hasPrefix("video/")
     PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
       guard status == .authorized || status == .limited else {
         promise.reject(NSError(
@@ -356,7 +378,8 @@ public final class T3NativeControlsModule: Module {
         let options = PHAssetResourceCreationOptions()
         options.uniformTypeIdentifier = UTType(mimeType: mimeType)?.identifier
         options.originalFilename = name
-        PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: url, options: options)
+        PHAssetCreationRequest.forAsset().addResource(
+          with: isVideo ? .video : .photo, fileURL: url, options: options)
       }, completionHandler: { saved, error in
         if saved {
           promise.resolve(nil)
@@ -364,7 +387,7 @@ public final class T3NativeControlsModule: Module {
           promise.reject(error ?? NSError(
             domain: "T3NativePhotos",
             code: 2,
-            userInfo: [NSLocalizedDescriptionKey: "Photos could not save this image."]
+            userInfo: [NSLocalizedDescriptionKey: isVideo ? "Photos could not save this video." : "Photos could not save this image."]
           ))
         }
       })

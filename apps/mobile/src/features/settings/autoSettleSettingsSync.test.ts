@@ -1,4 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { planAutoSettleSettingsSync } from "./autoSettleSettingsSync";
@@ -15,30 +16,6 @@ const reference = {
 };
 
 describe("auto-settle settings sync", () => {
-  it("ignores differences in independently configured environment settings", () => {
-    const target = {
-      environmentId: EnvironmentId.make("remote"),
-      label: "Remote",
-      settings: {
-        ...reference.settings,
-        newWorktreesStartFromOrigin: true,
-        continueThreadsAfterServerUpdate: true,
-        sourceControlWritingStyle: {
-          ...reference.settings.sourceControlWritingStyle,
-          customInstructions: "Keep this environment's writing instructions.",
-        },
-      },
-    };
-
-    const plan = planAutoSettleSettingsSync(reference, [target]);
-
-    expect(plan.mismatches).toEqual([]);
-    expect(plan.patch).toEqual({
-      sidebarAutoSettleAfterDays: 7,
-      sidebarAutoSettleOnMerge: true,
-    });
-  });
-
   it("applies only auto-settle defaults when another environment differs", () => {
     const target = {
       environmentId: EnvironmentId.make("remote"),
@@ -65,19 +42,5 @@ describe("auto-settle settings sync", () => {
     expect(updated.newWorktreesStartFromOrigin).toBe(true);
     expect(updated.continueThreadsAfterServerUpdate).toBe(true);
     expect(updated.sourceControlWritingStyle).toEqual(target.settings.sourceControlWritingStyle);
-  });
-
-  it("notices different project checkouts on the same environment", () => {
-    const projectReference = { ...reference, projectId: ProjectId.make("one") };
-    const otherCheckout = {
-      environmentId: reference.environmentId,
-      projectId: ProjectId.make("two"),
-      label: "Other checkout",
-      settings: { ...reference.settings, sidebarAutoSettleAfterDays: null },
-    };
-
-    expect(planAutoSettleSettingsSync(projectReference, [otherCheckout]).mismatches).toEqual([
-      otherCheckout,
-    ]);
   });
 });

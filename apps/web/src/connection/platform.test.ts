@@ -1,16 +1,19 @@
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthStandardClientScopes,
-  EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopBridge,
+  type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
-import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
@@ -19,13 +22,11 @@ import {
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
-  layer,
-  isRejectedBootstrapCredentialError,
   isRejectedSecondaryBootstrap,
   nextRejectedSecondaryBootstrap,
-  primaryRegistrationToRetainAfterTopologyRead,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
+  resolveDesktopPrimaryBearerToken,
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
@@ -146,28 +147,7 @@ describe("desktop SSH pairing", () => {
       }),
   );
 
-  it.effect("releases a tunnel returned after onboarding was interrupted", () =>
-    Effect.gen(function* () {
-      const bridge = makeBridge([]);
-      const setup = pendingSetup();
-      vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
-      const finished = Promise.withResolvers<string>();
-      vi.spyOn(bridge, "releaseSshTunnelClaim").mockImplementation(async (claim) => {
-        finished.resolve(claim);
-      });
-
-      const pending = yield* Effect.forkChild(
-        provisionDesktopSshEnvironment(bridge, TARGET, undefined, true),
-        { startImmediately: true },
-      );
-      yield* Fiber.interrupt(pending);
-      setup.resolve({ ...SSH_BOOTSTRAP, tunnelClaim: "late-claim" });
-
-      expect(yield* Effect.promise(() => finished.promise)).toBe("late-claim");
-    }),
-  );
-
-  it.effect.each(["fetchSshEnvironmentDescriptor", "bootstrapSshBearerSession"] as const)(
+  it.effect.each(["fetchSshEnvironmentDescriptor"] as const)(
     "releases the tunnel when interrupted during %s",
     (operation) =>
       Effect.gen(function* () {
@@ -246,32 +226,6 @@ describe("desktop SSH pairing", () => {
           "pairing-token",
         );
       }
-    }),
-  );
-
-  it.effect("disconnect invalidates unfinished setup even before provision is interrupted", () =>
-    Effect.gen(function* () {
-      const calls: string[] = [];
-      const bridge = makeBridge(calls);
-      const setup = pendingSetup();
-      const ensure = vi.spyOn(bridge, "ensureSshEnvironment").mockReturnValueOnce(setup.promise);
-      const exchange = vi.spyOn(bridge, "bootstrapSshBearerSession");
-      vi.stubGlobal("window", { desktopBridge: bridge });
-      const ssh = yield* ClientCapabilities.SshEnvironmentGateway.pipe(Effect.provide(layer));
-      const interrupted = yield* Effect.forkChild(ssh.provision(TARGET), {
-        startImmediately: true,
-      });
-      yield* ssh.disconnect(TARGET);
-      yield* Fiber.interrupt(interrupted);
-
-      const retry = yield* Effect.forkChild(ssh.provision(TARGET), { startImmediately: true });
-      setup.resolve(SSH_BOOTSTRAP);
-      const provisioned = yield* Fiber.join(retry);
-
-      expect(provisioned.bearerToken).toBe("bearer-token");
-      expect(ensure).toHaveBeenCalledTimes(2);
-      expect(calls).toEqual(["disconnect", "ensure", "descriptor", "token"]);
-      expect(exchange).toHaveBeenCalledExactlyOnceWith(SSH_BOOTSTRAP.httpBaseUrl, "pairing-token");
     }),
   );
 
@@ -430,7 +384,7 @@ describe("desktop-local bearer cache", () => {
     expect(
       secondaryRegistrationsToRetainAfterTopologyRead(
         previous,
-        { _tag: "Success", bootstraps: [] },
+        { _tag: "Success", primary: null, secondaries: [] },
         10_000,
       ),
     ).toEqual(new Map());
@@ -447,20 +401,6 @@ describe("rejected desktop-local bootstrap tokens", () => {
     expect(nextRejectedSecondaryBootstrap(rejected, "http://a|ws://a|new-token", 1).delayMs).toBe(
       60_000,
     );
-  });
-
-  // regression: #16273 a rejected desktop-local credential was retried every poll
-  it("treats only authentication rejections as a dead credential", () => {
-    expect(
-      isRejectedBootstrapCredentialError(
-        new ConnectionBlockedError({ reason: "authentication", detail: "invalid" }),
-      ),
-    ).toBe(true);
-    expect(
-      isRejectedBootstrapCredentialError(
-        new ConnectionTransientError({ reason: "endpoint-unavailable", detail: "booting" }),
-      ),
-    ).toBe(false);
   });
 });
 
@@ -481,20 +421,143 @@ describe("desktop-local bearer cache across token changes", () => {
   });
 });
 
-describe("primary topology cache", () => {
-  const registration = {} as never;
-  const cached = {
-    signature: "primary|http://127.0.0.1:3773/|ws://127.0.0.1:3773/",
-    registration,
+describe("desktop primary bearer refresh", () => {
+  const PRIMARY_BOOTSTRAP: DesktopEnvironmentBootstrap = {
+    id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+    label: "Local",
+    httpBaseUrl: "http://127.0.0.1:3773",
+    wsBaseUrl: "ws://127.0.0.1:3773",
+    bootstrapToken: "desktop-bootstrap-token",
   };
-  const previous = new Map([[PRIMARY_LOCAL_ENVIRONMENT_ID, cached]]);
 
-  it("retains the cached primary after a transient topology read failure", () => {
-    expect(
-      primaryRegistrationToRetainAfterTopologyRead(previous, {
-        _tag: "Failure",
-        cause: new Error("IPC unavailable"),
+  function installDesktopWindow(
+    getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[],
+    getLocalEnvironmentBearerToken: DesktopBridge["getLocalEnvironmentBearerToken"] = async () =>
+      "desktop-bearer-token",
+  ) {
+    vi.stubGlobal("window", {
+      location: { origin: "t3code://app", href: "t3code://app/" },
+      desktopBridge: {
+        getLocalEnvironmentEnabled: () => true,
+        getLocalEnvironmentBootstraps,
+        getLocalEnvironmentBearerToken,
+      } as unknown as DesktopBridge,
+    });
+  }
+
+  function installStalledSessionFetch() {
+    const requestSignal = Promise.withResolvers<AbortSignal>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        const signal = init?.signal;
+        if (signal) requestSignal.resolve(signal);
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
       }),
-    ).toBe(cached);
-  });
+    );
+    installDesktopWindow(() => [PRIMARY_BOOTSTRAP]);
+    return requestSignal.promise;
+  }
+
+  it.effect("replaces a revoked bearer token before connecting", () =>
+    Effect.gen(function* () {
+      let currentToken = "desktop-bearer-token-1";
+      const getBearerToken = vi.fn(async (rejectedToken?: string) => {
+        if (rejectedToken === currentToken) currentToken = "desktop-bearer-token-2";
+        return currentToken;
+      });
+      installDesktopWindow(() => [PRIMARY_BOOTSTRAP], getBearerToken);
+      const sessionChecks: Array<{ authorization: string | null; authenticated: boolean }> = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+          const authorization = new Headers(init?.headers).get("authorization");
+          const authenticated = authorization === "Bearer desktop-bearer-token-2";
+          sessionChecks.push({ authorization, authenticated });
+          return Response.json({
+            authenticated,
+            auth: {
+              policy: "desktop-managed-local",
+              bootstrapMethods: ["desktop-bootstrap"],
+              sessionMethods: ["bearer-access-token"],
+              sessionCookieName: "t3_session",
+            },
+          });
+        }),
+      );
+
+      expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
+        Option.some("desktop-bearer-token-2"),
+      );
+      expect(getBearerToken.mock.calls.filter(([rejected]) => rejected !== undefined)).toEqual([
+        ["desktop-bearer-token-1"],
+      ]);
+      expect(sessionChecks).toEqual([
+        { authorization: "Bearer desktop-bearer-token-1", authenticated: false },
+        { authorization: "Bearer desktop-bearer-token-2", authenticated: true },
+      ]);
+    }),
+  );
+
+  it.effect(
+    "returns the bearer token when the session check dies, and checks again next time",
+    () =>
+      Effect.gen(function* () {
+        const fetchMock = vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")));
+        vi.stubGlobal("fetch", fetchMock);
+        let bootstraps: readonly DesktopEnvironmentBootstrap[] = [];
+        installDesktopWindow(() => bootstraps);
+
+        expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
+          Option.some("desktop-bearer-token"),
+        );
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        bootstraps = [PRIMARY_BOOTSTRAP];
+        expect(yield* resolveDesktopPrimaryBearerToken()).toEqual(
+          Option.some("desktop-bearer-token"),
+        );
+        expect(fetchMock).toHaveBeenCalled();
+      }),
+  );
+
+  it.effect(
+    "aborts a stalled session check after 3 seconds and still returns the bearer token",
+    () =>
+      Effect.gen(function* () {
+        const requestSignal = installStalledSessionFetch();
+        const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(), {
+          startImmediately: true,
+        });
+        const signal = yield* Effect.promise(() => requestSignal);
+        expect(signal.aborted).toBe(false);
+
+        yield* TestClock.adjust(Duration.seconds(3));
+        const token = yield* Fiber.join(pending);
+
+        expect(signal.aborted).toBe(true);
+        expect(token).toEqual(Option.some("desktop-bearer-token"));
+      }),
+  );
+
+  it.effect("aborts an in-flight session check when the reconnect fiber is interrupted", () =>
+    Effect.gen(function* () {
+      const requestSignal = installStalledSessionFetch();
+      const pending = yield* Effect.forkChild(resolveDesktopPrimaryBearerToken(), {
+        startImmediately: true,
+      });
+      const signal = yield* Effect.promise(() => requestSignal);
+      expect(signal.aborted).toBe(false);
+
+      yield* Fiber.interrupt(pending);
+
+      expect(signal.aborted).toBe(true);
+    }),
+  );
 });

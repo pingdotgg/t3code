@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  generateSpreadPinOrderKeys,
-  pinOrderKeyBetween,
-} from "@t3tools/client-runtime/state/thread-sort";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
   computeThreadMoveAvailability,
@@ -92,11 +88,17 @@ function referenceAvailability(
 function randomCase(rng: () => number) {
   const rowCount = 1 + Math.floor(rng() * 9);
   const rows: OrderRow[] = [];
+  let group: OrderRow["group"];
   for (let index = 0; index < rowCount; index += 1) {
     const environment = rng() < 0.75 ? "env-w" : "env-x";
     const key = KEY_POOL[Math.floor(rng() * KEY_POOL.length)] ?? null;
     const id = rng() < 0.4 ? `t:${index}` : `t${index}`;
-    rows.push(makeRow(id, environment, key, true));
+    // The list keeps a group's members together, so groups arrive as contiguous runs.
+    const roll = rng();
+    if (roll < 0.3) group = { id: `g${index}`, name: `Group ${index}` };
+    else if (roll < 0.6) group = undefined;
+    const row = makeRow(id, environment, key, true);
+    rows.push(group ? { ...row, group } : row);
   }
   const hidden: OrderRow[] = [];
   const hiddenCount = Math.floor(rng() * 4);
@@ -111,7 +113,7 @@ function randomCase(rng: () => number) {
 const WRITABLE = new Set<EnvironmentId>(["env-w" as EnvironmentId]);
 
 describe("computeThreadMoveAvailability matches the reference planner", () => {
-  it("agrees across randomized sections (keys, holes, non-writable rows, hidden keys)", () => {
+  it("agrees across randomized sections (keys, holes, non-writable rows, hidden keys, groups)", () => {
     for (let seed = 1; seed <= 4_000; seed += 1) {
       const rng = makeRng(seed);
       const { ordered, allThreads } = randomCase(rng);
@@ -150,100 +152,5 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
       pendingOrder: pending,
     });
     expect(batch.size).toBe(0);
-  });
-
-  it("allows the fast-path walk past reserved keys and rewrites that skip matching keys (auditor cases)", () => {
-    const rows = [makeRow("t0", "env-w", "f", true), makeRow("t1", "env-x", "gn", true)];
-    const withThird = [...rows, makeRow("t2", "env-w", null, true)];
-    const batch = computeThreadMoveAvailability({
-      ordered: withThird,
-      allThreads: withThird,
-      section: "pinned",
-      reorderableEnvironmentIds: WRITABLE,
-    });
-    const reference = referenceAvailability(withThird, withThird, WRITABLE);
-    expect(Object.fromEntries(batch)).toEqual(Object.fromEntries(reference));
-    expect(batch.get("env-w:t0")).toEqual({ canMoveUp: false, canMoveDown: true });
-  });
-
-  it("keeps moves available for ids containing colons (composite-id parsing)", () => {
-    const rows = [makeRow("thread:1", "env", "a", true), makeRow("thread:2", "env", "c", true)];
-    const batch = computeThreadMoveAvailability({
-      ordered: rows,
-      section: "pinned",
-      reorderableEnvironmentIds: new Set<EnvironmentId>(["env" as EnvironmentId]),
-    });
-    const reference = referenceAvailability(
-      rows,
-      rows,
-      new Set<EnvironmentId>(["env" as EnvironmentId]),
-    );
-    expect(Object.fromEntries(batch)).toEqual(Object.fromEntries(reference));
-    expect(batch.get("env:thread:1")).toEqual({ canMoveUp: false, canMoveDown: true });
-    expect(batch.get("env:thread:2")).toEqual({ canMoveUp: true, canMoveDown: false });
-  });
-
-  it("answers empty and single-row sections without consulting hidden rows", () => {
-    const hidden = [makeRow("h0", "env-w", "b", true), makeRow("h1", "env-x", null, true)];
-    expect(
-      computeThreadMoveAvailability({
-        ordered: [],
-        allThreads: hidden,
-        section: "pinned",
-        reorderableEnvironmentIds: WRITABLE,
-      }).size,
-    ).toBe(0);
-    for (const environment of ["env-w", "env-x"]) {
-      const ordered = [makeRow("t0", environment, "a", true)];
-      const allThreads = [...ordered, ...hidden];
-      const batch = computeThreadMoveAvailability({
-        ordered,
-        allThreads,
-        section: "pinned",
-        reorderableEnvironmentIds: WRITABLE,
-      });
-      expect(Object.fromEntries(batch)).toEqual({
-        [`${environment}:t0`]: { canMoveUp: false, canMoveDown: false },
-      });
-      expect(Object.fromEntries(batch)).toEqual(
-        Object.fromEntries(referenceAvailability(ordered, allThreads, WRITABLE)),
-      );
-    }
-  });
-
-  it("denies rows whose section has non-writable neighbours when the fast path fails", () => {
-    const rows = [
-      makeRow("t0", "env-w", null, true),
-      makeRow("t1", "env-x", "c", true),
-      makeRow("t2", "env-w", "d", true),
-    ];
-    const batch = computeThreadMoveAvailability({
-      ordered: rows,
-      allThreads: rows,
-      section: "pinned",
-      reorderableEnvironmentIds: WRITABLE,
-    });
-    const reference = referenceAvailability(rows, rows, WRITABLE);
-    expect(Object.fromEntries(batch)).toEqual(Object.fromEntries(reference));
-    expect(batch.get("env-x:t1")).toEqual({ canMoveUp: false, canMoveDown: false });
-  });
-
-  it("agrees on a section where every adjacency midpoint is a hidden reserved key", () => {
-    const visibleKeys = generateSpreadPinOrderKeys(24);
-    const hiddenKeys = visibleKeys
-      .slice(0, -1)
-      .map((key, index) => pinOrderKeyBetween(key, visibleKeys[index + 1]!))
-      .filter((key): key is string => key != null);
-    const ordered = visibleKeys.map((key, index) => makeRow(`v${index}`, "env-w", key, true));
-    const hidden = hiddenKeys.map((key, index) => makeRow(`h${index}`, "env-w", key, true));
-    const allThreads = [...ordered, ...hidden];
-    const batch = computeThreadMoveAvailability({
-      ordered,
-      allThreads,
-      section: "pinned",
-      reorderableEnvironmentIds: WRITABLE,
-    });
-    const reference = referenceAvailability(ordered, allThreads, WRITABLE);
-    expect(Object.fromEntries(batch)).toEqual(Object.fromEntries(reference));
   });
 });

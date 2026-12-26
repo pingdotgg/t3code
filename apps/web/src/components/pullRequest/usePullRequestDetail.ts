@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-requests";
-import {
-  AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type PullRequestListEntry,
-  type PullRequestRef,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestActivity,
+  PullRequestListEntry,
+  PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
 import { useState } from "react";
 
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
@@ -77,14 +77,16 @@ export function usePullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
   listEntry: PullRequestListEntry | null,
+  options?: { readonly loadActivity?: boolean },
 ) {
+  const loadActivity = options?.loadActivity ?? true;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
   const activityQuery = useEnvironmentQuery(
-    pullRequestEnvironment.activity({ environmentId, input: reference }),
+    loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
   const serverConfigs = useServerConfigs();
   const supportsChecks =
@@ -135,7 +137,18 @@ export function usePullRequestDetail(
     restoreDetail: true,
   });
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const activity = activityQuery.data;
+  // Retain loaded activity for the same PR when reads defer (e.g. backgrounded thread) so open editors stay mounted.
+  const [retainedActivity, setRetainedActivity] = useState<{
+    readonly key: string;
+    readonly data: PullRequestActivity | null;
+  }>(() => ({ key: scopeKey, data: activityQuery.data }));
+  const currentRetainedActivity = retainedActivity.key === scopeKey ? retainedActivity.data : null;
+  if (retainedActivity.key !== scopeKey) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  } else if (activityQuery.data !== null && activityQuery.data !== retainedActivity.data) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  }
+  const activity = activityQuery.data ?? currentRetainedActivity;
   const resolvedCoreDetail = resolveDisplayedPullRequestDetail({
     live: liveDetail,
     cached: cachedDetail,
@@ -152,6 +165,8 @@ export function usePullRequestDetail(
     reference,
     pendingEdits,
   );
+  // `reviewDecision` stays the detail's: list and summary reads infer one from latest reviews,
+  // which counts approvals GitHub ignores, while detail reads carry only GitHub's own verdict.
   const coreDetail =
     resolvedCoreDetail === null || sharedSummary === null || sharedSummary === resolvedCoreDetail
       ? resolvedCoreDetail
@@ -203,6 +218,7 @@ export function usePullRequestDetail(
               },
           author: activity?.author ?? coreDetail.author,
           reviewers: activity?.reviewers ?? coreDetail.reviewers,
+          currentApprovers: activity?.currentApprovers,
           comments: activity?.comments ?? [],
           commentCount: Math.max(
             activity?.commentCount ?? 0,

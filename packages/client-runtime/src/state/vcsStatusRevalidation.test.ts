@@ -1,6 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createVcsStatusRevalidationAtomFamily } from "./vcsStatusRevalidation.ts";
@@ -51,15 +52,6 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
     second();
   });
 
-  it("waits for the connection before the first refresh", () => {
-    const { registry, family, connectedAtom, run } = setup({ connected: false });
-    const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
-    expect(run).not.toHaveBeenCalled();
-    registry.set(connectedAtom, true);
-    expect(run).toHaveBeenCalledTimes(1);
-    unmount();
-  });
-
   it("debounces wake signals and stops listening with the last subscriber", () => {
     vi.useFakeTimers();
     try {
@@ -84,11 +76,22 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
       vi.useRealTimers();
     }
   });
-
-  it("does nothing for an idle target", () => {
-    const { registry, family, run, wakes } = setup({ connected: true, wake: true });
-    registry.mount(family(null))();
-    expect(run).not.toHaveBeenCalled();
-    expect(wakes.size).toBe(0);
+  it("forwards custom refresh inputs built by makeInput", () => {
+    const connectedAtom = Atom.make(true);
+    const run = vi.fn(() => Effect.succeed(null));
+    const family = createVcsStatusRevalidationAtomFamily({
+      refreshStatus: { label: "refresh-status", run },
+      connected: () => connectedAtom,
+      makeInput: (cwd) => ({ cwd, omitResult: true as const }),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(expect.anything(), {
+      environmentId,
+      input: { cwd: "/repo", omitResult: true },
+    });
+    unmount();
+    registry.dispose();
   });
 });

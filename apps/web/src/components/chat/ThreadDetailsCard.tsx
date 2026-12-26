@@ -7,7 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ScrollArea } from "../ui/scroll-area";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
@@ -19,6 +19,35 @@ import {
 } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+
+// Environment and workspace stay visible at compact density so they remain reachable by scrolling
+// without pushing previously compact cards into essential density.
+function compactRetainedWorkspaceHeight(element: HTMLElement) {
+  const ignoredUnits = new Set<HTMLElement>();
+  let total = 0;
+  for (const block of element.querySelectorAll<HTMLElement>(
+    "[data-thread-details-block-id='environment'], [data-thread-details-block-id='workspace']",
+  )) {
+    const unit = block.closest<HTMLElement>("[data-thread-details-unit]");
+    if (unit && ignoredUnits.has(unit)) continue;
+    const hasOtherVisibleBlock =
+      unit !== null &&
+      Array.from(unit.querySelectorAll<HTMLElement>("[data-thread-details-block-id]")).some(
+        (candidate) =>
+          candidate.dataset.threadDetailsBlockId !== "environment" &&
+          candidate.dataset.threadDetailsBlockId !== "workspace" &&
+          candidate.offsetHeight > 0,
+      );
+    if (unit && !hasOtherVisibleBlock) {
+      ignoredUnits.add(unit);
+      total += unit.offsetHeight;
+    } else {
+      total += block.offsetHeight;
+    }
+  }
+  return total;
+}
 
 export function ThreadDetailsCard({
   threadRef,
@@ -37,6 +66,7 @@ export function ThreadDetailsCard({
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
+  const ownerDocument = useOwnerWindow().document;
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
   const canvas = useChatCanvas();
   const preferredPlacement = canvas?.preferredDetailsCard ?? null;
@@ -63,11 +93,14 @@ export function ThreadDetailsCard({
   // The mode derives from canvas measurements, the preview frame and the
   // inline flag, which live in three stores, so no single write site sees the
   // card leave popover mode. A flag left set would reopen the popover unasked
-  // when the card returns to popover mode.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the popover flag in the right panel store when the derived mode turns inline
+  // when the card returns to popover mode, so an open popover moves to inline; a card
+  // opened as a popover before it measured can turn out to fit beside a preview.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the open flag in the right panel store from popover to inline when the derived mode turns inline
   useLayoutEffect(() => {
-    if (mode === "inline" && popoverOpen)
-      useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", false);
+    if (mode !== "inline" || !popoverOpen) return;
+    const panels = useRightPanelStore.getState();
+    panels.setThreadPanelOpen(threadRef, "popover", false);
+    panels.setThreadPanelOpen(threadRef, "inline", true);
   }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
@@ -85,8 +118,12 @@ export function ThreadDetailsCard({
       const lists = element.querySelectorAll<HTMLElement>(
         "[data-thread-relationships-panel], [data-thread-side-chats-panel], [data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-automations-panel], [data-thread-details-server-overflow], [data-thread-details-repository-overflow], [data-thread-details-task-list]",
       );
-      const fittingHeight =
-        next - Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0);
+      const fittingHeight = Math.max(
+        0,
+        next -
+          Array.from(lists).reduce((sum, list) => sum + list.offsetHeight, 0) -
+          (density === "compact" ? compactRetainedWorkspaceHeight(element) : 0),
+      );
       setMeasurements((current) => {
         const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
         return current.key === measurementKey && heights[density] === fittingHeight
@@ -188,7 +225,7 @@ export function ThreadDetailsCard({
         role="dialog"
         data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
         initialFocus={() => {
-          requestWorkspaceFocus({ area: "details" });
+          requestWorkspaceFocus({ area: "details" }, ownerDocument);
           return false;
         }}
         anchor={anchor}

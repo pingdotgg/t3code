@@ -399,6 +399,11 @@ export const AuthClientSession = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
   current: Schema.Boolean,
+  /**
+   * The device key the session is bound to, which `AuthConnectDevice` names too. Revoking a session
+   * that has one ends every session of that key. Absent without a key, and from older servers.
+   */
+  proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthClientSession = typeof AuthClientSession.Type;
 
@@ -521,6 +526,11 @@ export const AuthCreatePairingCredentialInput = Schema.Union([
     ...pairingCredentialFields,
     access: Schema.optionalKey(AuthMcpClientAccess),
     purpose: Schema.optionalKey(Schema.Undefined),
+    /**
+     * Only a proof from the requesting session's own DPoP key can redeem the code, so a code
+     * read off a plain-HTTP network is useless to anyone else. Hosts advertise `sessionKeyPairing`.
+     */
+    bindToSessionKey: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     ...pairingCredentialFields,

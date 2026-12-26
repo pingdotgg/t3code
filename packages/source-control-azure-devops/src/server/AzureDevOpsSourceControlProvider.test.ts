@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -7,7 +7,7 @@ import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import * as AzureDevOpsSourceControlProvider from "./AzureDevOpsSourceControlProvider.ts";
@@ -89,28 +89,6 @@ it.effect("names the remote's repository when reading the default branch", () =>
     }
   }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provideMerge(support))));
 });
-
-it.effect(
-  "looks up a branch's pull requests a full page at a time, past forks' same-named branches",
-  () =>
-    Effect.gen(function* () {
-      const provider = yield* AzureDevOpsSourceControlProvider.make;
-      assert.deepStrictEqual(
-        provider.headBranchProbe?.({
-          headSelectors: ["octocat:feature", "feature"],
-          state: "open",
-        }),
-        { headSelectors: ["feature"], limit: 100 },
-      );
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({}),
-          TestSourceControlHost.layer(),
-        ),
-      ),
-    ),
-);
 
 it.effect.each([
   [

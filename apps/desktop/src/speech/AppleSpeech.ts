@@ -1,4 +1,4 @@
-import type { DesktopAppleSpeechResult } from "@t3tools/contracts";
+import type { DesktopAppleSpeechResult } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -8,15 +8,16 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
 const SAMPLE_RATE = 16_000;
-const MAX_PCM_BYTES = SAMPLE_RATE * Float32Array.BYTES_PER_ELEMENT * 5 * 60;
 // Preparing a language for the first time downloads Apple's model.
 const PREPARE_TIMEOUT = Duration.minutes(10);
-const TRANSCRIBE_TIMEOUT = Duration.minutes(5);
+// Transcription is faster than real time, so a recording never needs longer than it lasted.
+const MIN_TRANSCRIBE_TIMEOUT_SECONDS = 5 * 60;
 
 const decodeOutput = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ value: Schema.String })),
@@ -53,10 +54,11 @@ function encodeSpeechWav(pcmBytes: Uint8Array): Uint8Array {
   view.setUint16(34, 16, true);
   ascii(36, "data");
   view.setUint32(40, samples.length * 2, true);
-  samples.forEach((sample, index) => {
-    const clamped = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
+  for (let index = 0; index < samples.length; index++) {
+    const sample = samples[index]!;
+    const clamped = Number.isFinite(sample) ? (sample < -1 ? -1 : sample > 1 ? 1 : sample) : 0;
     view.setInt16(44 + index * 2, Math.round(clamped * 0x7fff), true);
-  });
+  }
   return wav;
 }
 
@@ -137,7 +139,7 @@ export const layer = Layer.effect(
       );
 
     // Only a definite answer is kept; a slow or failed probe is asked again next time.
-    let locales: readonly string[] | undefined;
+    let locales: readonly string[] | undefined = helper === undefined ? [] : undefined;
     const supportedLocales = Effect.suspend(() =>
       locales === undefined
         ? run(["available"], Duration.seconds(10)).pipe(
@@ -150,15 +152,24 @@ export const layer = Layer.effect(
         : Effect.succeed(locales),
     );
 
+    const preparedLocales = new Map<string, DesktopAppleSpeechResult>();
     const pending = new Map<string, Effect.Effect<DesktopAppleSpeechResult>>();
     const preparePermit = yield* Semaphore.make(1);
     const getPendingPrepare = Effect.fn("AppleSpeech.getPendingPrepare")(function* (
       locale: string,
     ) {
+      const cached = preparedLocales.get(locale);
+      if (cached) return Effect.succeed(cached);
       const existing = pending.get(locale);
       if (existing) return existing;
       const preparation = yield* Effect.cached(
         run(["prepare", locale], PREPARE_TIMEOUT).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              if (result.ok || result.code === "unsupported-locale")
+                preparedLocales.set(locale, result);
+            }),
+          ),
           Effect.ensuring(Effect.sync(() => pending.delete(locale))),
         ),
       );
@@ -172,17 +183,25 @@ export const layer = Layer.effect(
         return yield* yield* getPendingPrepare(locale);
       }),
       transcribe: Effect.fn("AppleSpeech.transcribe")(function* (locale, pcm) {
-        if (
-          pcm.byteLength === 0 ||
-          pcm.byteLength > MAX_PCM_BYTES ||
-          pcm.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0
-        )
+        if (pcm.byteLength === 0 || pcm.byteLength % Float32Array.BYTES_PER_ELEMENT !== 0)
           return failed;
         return yield* Effect.scoped(
           Effect.gen(function* () {
             const file = yield* fileSystem.makeTempFileScoped({ suffix: ".wav" });
             yield* fileSystem.writeFile(file, encodeSpeechWav(pcm));
-            return yield* run(["transcribe", locale, file], TRANSCRIBE_TIMEOUT);
+            const seconds = pcm.byteLength / Float32Array.BYTES_PER_ELEMENT / SAMPLE_RATE;
+            const result = yield* run(
+              ["transcribe", locale, file],
+              Duration.seconds(Math.max(MIN_TRANSCRIBE_TIMEOUT_SECONDS, seconds)),
+            );
+            if (!result.ok) {
+              for (const [key, cached] of preparedLocales) {
+                if (key === locale || (cached.ok && cached.value === locale)) {
+                  preparedLocales.delete(key);
+                }
+              }
+            }
+            return result;
           }),
         ).pipe(Effect.orElseSucceed(() => failed));
       }),

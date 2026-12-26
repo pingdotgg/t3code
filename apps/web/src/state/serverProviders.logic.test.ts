@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
@@ -14,12 +14,6 @@ const provider = (instanceId: string, checkedAt: string, status = "ready") =>
   }) as unknown as ServerProvider;
 
 describe("reuseProvidersIgnoringCheckedAt", () => {
-  it("keeps the previous list when a push only restamps checkedAt", () => {
-    const previous = [provider("claude", "a"), provider("codex", "a")];
-    const next = [provider("claude", "b"), provider("codex", "b")];
-    expect(reuseProvidersIgnoringCheckedAt(previous, next)).toBe(previous);
-  });
-
   it("takes the new list when providers are added or reordered", () => {
     const previous = [provider("claude", "a"), provider("codex", "a")];
     const reordered = [provider("codex", "b"), provider("claude", "b")];

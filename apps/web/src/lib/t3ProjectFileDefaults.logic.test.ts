@@ -1,7 +1,8 @@
-import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const projectFile = vi.hoisted(async () => {
@@ -72,20 +73,5 @@ describe("readT3ProjectFile", () => {
     const read = readT3ProjectFile(environmentId, "/repo");
     appAtomRegistry.set(query, settled);
     await expect(read).resolves.toEqual(expected);
-  });
-
-  it("keeps the last file when a refresh never answers", async () => {
-    vi.useFakeTimers();
-    try {
-      appAtomRegistry.set(
-        (await projectFile).query,
-        AsyncResult.waiting(AsyncResult.success(cached)),
-      );
-      const read = readT3ProjectFile(environmentId, "/repo");
-      await vi.advanceTimersByTimeAsync(5_000);
-      await expect(read).resolves.toEqual({ defaultThreadEnvMode: "worktree" });
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

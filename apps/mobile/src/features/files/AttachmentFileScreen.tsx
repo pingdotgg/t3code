@@ -1,24 +1,37 @@
+import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   clampFileAttachmentUploadBytes,
   formatAttachmentSize,
 } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
-import { m } from "../../i18n/messages";
+
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { removeComposerDraftAttachment, useComposerDraft } from "../../state/use-composer-drafts";
+import {
+  insertComposerCitation,
+  removeComposerDraftAttachment,
+  useComposerDraft,
+} from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
+import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
+import {
+  queuedEditDraftKey,
+  useQueuedRunEdit,
+  useQueuedRunEditSaving,
+} from "../../state/queued-run-edit";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { isZipFile, ZipArchiveView } from "./ZipArchiveView";
@@ -33,6 +46,7 @@ export type AttachmentFileRouteParams = {
   readonly sizeBytes: string;
   readonly draftKey?: string;
   readonly htmlRender?: "1";
+  readonly citeItemId?: string;
 };
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
@@ -41,11 +55,18 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const environmentId = params.environmentId?.trim()
     ? EnvironmentId.make(params.environmentId)
     : null;
+  const { pendingSendOwnerKey } = useGlobalVoiceInput();
+  const threadId = params.threadId ? ThreadId.make(params.threadId) : null;
+  const threadKey = environmentId && threadId ? scopedThreadKey(environmentId, threadId) : null;
+  const saving = useQueuedRunEditSaving(threadKey);
+  const edit = useQueuedRunEdit(threadKey);
+  const citeDraft = threadKey && edit ? queuedEditDraftKey(threadKey, edit.runId) : threadKey;
   const sizeBytes = Number.parseInt(params.sizeBytes, 10) || 0;
   const draftKey = params.draftKey ?? null;
   const draft = useComposerDraft(draftKey);
@@ -74,7 +95,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   };
   const { uri, resource } = document;
   // A file only the native viewer can show opens it as soon as the file resolves.
-  if (nativeViewer === "pending" && uri) {
+  if (nativeKind && (nativeViewer === "pending" || nativeViewer === null) && uri) {
     setNativeViewer("open");
     setNativeOpen(true);
   }
@@ -87,14 +108,14 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     return uri ? { ...base, uri } : null;
   })();
   const handleNativeOpenError = (error: unknown) => {
-    pendingNativeError.current = nativeViewerErrorMessage(error);
+    pendingNativeError.current = nativeViewerErrorMessage(error, messages);
   };
   const handleNativeClose = () => {
     setNativeOpen(false);
     const message = pendingNativeError.current;
     pendingNativeError.current = null;
     if (nativeViewer === null) {
-      if (message) Dialog.alert(m(msg("Could not open document")), message);
+      if (message) Dialog.alert(messages(msg("Could not open document")), message);
       return;
     }
     if (message) {
@@ -219,8 +240,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const subtitle =
     sizeBytes > 0
       ? draftKey
-        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages) }}`
-        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, messages) }}`
+        ? gt`Draft attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
+        : gt`Attachment · ${{ size: formatAttachmentSize(sizeBytes, messages, locale) }}`
       : draftKey
         ? gt`Draft attachment`
         : gt`Attachment`;
@@ -228,10 +249,6 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const capabilities = useEnvironmentServerConfig(environmentId)?.environment.capabilities;
 
   if (document.kind === "archive" && isZipFile(params) && !document.error) {
-    const threadDraftKey =
-      environmentId && params.threadId
-        ? scopedThreadKey(environmentId, ThreadId.make(params.threadId))
-        : null;
     return (
       <ZipArchiveView
         name={params.name}
@@ -242,7 +259,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
         refresh={refresh}
         environmentId={environmentId}
         // Entries go to the thread's chat composer, also from a question-answer draft.
-        draftKey={threadDraftKey ?? draftKey}
+        draftKey={threadKey ?? draftKey}
         maxAttachmentBytes={
           capabilities?.attachmentUploads && capabilities.fileAttachments
             ? clampFileAttachmentUploadBytes(capabilities.fileAttachments.maxUploadBytes)
@@ -256,12 +273,41 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
 
   return (
     <View className="flex-1 bg-sheet">
-      <AppBar title={params.name} subtitle={subtitle} onBack={handleBack} menus={[fileMenu]} />
+      <AppBar
+        title={voiceMessageDuration({ ...params, sizeBytes }) === null ? params.name : gt`Audio`}
+        subtitle={subtitle}
+        onBack={handleBack}
+        menus={[fileMenu]}
+      />
       <AttachmentDocumentBody
         document={document}
         name={params.name}
         environmentId={environmentId}
         htmlRender={params.htmlRender === "1"}
+        onCite={
+          environmentId &&
+          threadId &&
+          params.citeItemId &&
+          citeDraft &&
+          !saving &&
+          pendingSendOwnerKey !== citeDraft
+            ? (text) => {
+                const citation = htmlRenderCitation(
+                  { environmentId, threadId },
+                  params.citeItemId!,
+                  text,
+                );
+                const inserted = insertComposerCitation(citeDraft, citation);
+                if (inserted) handleBack();
+                else
+                  Dialog.alert(
+                    gt`Could not add quote`,
+                    gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+                  );
+                return inserted;
+              }
+            : undefined
+        }
         nativeViewer={nativeViewer}
         nativeError={nativeError}
         onOpenNative={() => {
