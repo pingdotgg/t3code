@@ -1931,6 +1931,7 @@ export const layer: Layer.Layer<
           projection.attempts.find(
             (candidate) => candidate.id === earliestCutTurn.run.activeAttemptId,
           )?.startedAt ?? earliestCutTurn.run.startedAt;
+        const droppedRunIds = new Set(droppedCutTurns.map((dropped) => dropped.run.id));
         const settled = yield* eventSink.writeIfRunCurrent({
           threadId: projection.thread.id,
           runId: run.id,
@@ -1954,14 +1955,42 @@ export const layer: Layer.Layer<
                 (handoff) =>
                   handoff.delivery?.status === "inline" &&
                   handoff.delivery.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
-                  (droppedCutTurns.some((dropped) => handoff.targetRunId === dropped.run.id) ||
+                  (droppedRunIds.has(handoff.targetRunId) ||
+                    (handoff.delivery.runId !== undefined &&
+                      droppedRunIds.has(handoff.delivery.runId)) ||
                     (cutStartedAt !== null &&
                       DateTime.isGreaterThanOrEqualTo(handoff.updatedAt, cutStartedAt))),
               ),
-              ({ delivery: _delivery, ...handoff }) => {
+              (fullHandoff) => {
+                const { delivery, ...handoff } = fullHandoff;
                 const owner =
-                  droppedCutTurns.find((dropped) => handoff.targetRunId === dropped.run.id) ??
-                  earliestCutTurn;
+                  droppedCutTurns.find(
+                    (dropped) =>
+                      handoff.targetRunId === dropped.run.id || delivery?.runId === dropped.run.id,
+                  ) ?? earliestCutTurn;
+                const targetRun = projection.runs.find(
+                  (source) => source.id === handoff.targetRunId,
+                );
+                const targetSettledOnThread =
+                  targetRun === undefined
+                    ? projection.omittedCompletedRuns === true
+                    : targetRun.providerThreadId === providerThread.id &&
+                      targetRun.status !== "rolled_back" &&
+                      !slashCommandMessageIds.has(targetRun.userMessageId) &&
+                      (targetRun.status === "completed" || deliveredRunIds().has(targetRun.id));
+                const preservedDelivery =
+                  isSideChatHandoff(fullHandoff) &&
+                  delivery !== undefined &&
+                  !droppedRunIds.has(handoff.targetRunId) &&
+                  targetSettledOnThread
+                    ? {
+                        delivery: {
+                          nativeThreadId: delivery.nativeThreadId,
+                          status: "inline" as const,
+                          itemIds: [],
+                        },
+                      }
+                    : undefined;
                 return Effect.map(allocateEventId(), (id) => ({
                   id,
                   type: "context-handoff.updated" as const,
@@ -1969,7 +1998,7 @@ export const layer: Layer.Layer<
                   runId: owner.run.id,
                   providerInstanceId: owner.run.providerInstanceId,
                   occurredAt,
-                  payload: { ...handoff, updatedAt: occurredAt },
+                  payload: { ...handoff, ...preservedDelivery, updatedAt: occurredAt },
                 }));
               },
             )),
@@ -3261,21 +3290,112 @@ export const layer: Layer.Layer<
           (attachment, index, all) =>
             all.findIndex((other) => other.id === attachment.id) === index,
         );
+      const providerContinuation =
+        message.createdBy === "agent" && message.creationSource === "provider";
+      const sideChatParentThreadId =
+        activeSideChatHandoffs.length > 0 &&
+        run.freshContext !== true &&
+        contextBoundary === 0 &&
+        projection.thread.lineage.parentThreadId !== null
+          ? projection.thread.lineage.parentThreadId
+          : undefined;
+      const sideChatCompactions =
+        activeSideChatHandoffs.length > 0 &&
+        sideChatHandoff === undefined &&
+        run.freshContext !== true &&
+        contextBoundary === 0 &&
+        !providerContinuation
+          ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["completed"],
+            })).turnItems
+          : [];
+      let compactionRuns: ReadonlyMap<RunId, OrchestrationV2Run> | undefined;
+      if (sideChatCompactions.length > 0) {
+        const projectedRuns = new Map(projection.runs.map((source) => [source.id, source]));
+        const missingRunIds = projection.omittedCompletedRuns
+          ? [
+              ...new Set([
+                ...sideChatCompactions.flatMap((item) =>
+                  item.runId !== null && !projectedRuns.has(item.runId) ? [item.runId] : [],
+                ),
+                ...activeSideChatHandoffs.flatMap((handoff) =>
+                  handoff.delivery?.runId !== undefined &&
+                  !projectedRuns.has(handoff.delivery.runId)
+                    ? [handoff.delivery.runId]
+                    : [],
+                ),
+              ]),
+            ]
+          : [];
+        const extraRuns =
+          missingRunIds.length === 0
+            ? []
+            : (yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+                runIds: missingRunIds,
+              })).runs;
+        compactionRuns = new Map(
+          [...projection.runs, ...extraRuns].flatMap((source) =>
+            source.freshContext === true || source.ordinal > run.ordinal
+              ? []
+              : [[source.id, source] as const],
+          ),
+        );
+      }
+      // Native IDs are only unique within one provider thread.
+      const sideChatDeliveredToTarget = (
+        handoff: OrchestrationV2ContextHandoff,
+        targetThread: OrchestrationV2ProviderThread,
+      ) =>
+        handoff.toProviderThreadId === targetThread.id &&
+        handoff.delivery !== undefined &&
+        handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
+      const sideChatCompactedSinceDelivery = (
+        handoff: OrchestrationV2ContextHandoff,
+        targetThread: OrchestrationV2ProviderThread,
+      ) => {
+        if (compactionRuns === undefined) return false;
+        // Only the last delivery is recorded, so after a provider switch any compaction here counts.
+        const delivery = sideChatDeliveredToTarget(handoff, targetThread)
+          ? handoff.delivery
+          : undefined;
+        const deliveryRun =
+          delivery?.runId === undefined ? undefined : compactionRuns.get(delivery.runId);
+        const delivered = deliveryRun?.status === "rolled_back" ? undefined : deliveryRun?.ordinal;
+        const acknowledged = new Set(delivery?.itemIds);
+        return sideChatCompactions.some((item) => {
+          if (item.runId === null || acknowledged.has(item.id)) return false;
+          const compactionRun = compactionRuns.get(item.runId);
+          if (compactionRun === undefined) return false;
+          // Older OpenCode forks saved items under their own thread ID, and steering can move a run.
+          if (
+            compactionRun.providerThreadId !== targetThread.id &&
+            item.providerThreadId !== targetThread.id
+          )
+            return false;
+          // A rewind undoes an in-turn compaction but stays on a background one's compacted copy.
+          if (compactionRun.status === "rolled_back" && item.providerTurnId !== null) return false;
+          if (delivered === undefined) return true;
+          const compacted = compactionRun.ordinal;
+          // Background compaction runs before the prompt (providerTurnId === null), in-turn after.
+          return item.providerTurnId === null ? compacted > delivered : compacted >= delivered;
+        });
+      };
+      const resendsFullSideChat = (
+        handoff: OrchestrationV2ContextHandoff,
+        targetThread: OrchestrationV2ProviderThread,
+      ) =>
+        !sideChatDeliveredToTarget(handoff, targetThread) &&
+        (effectiveHandoffs.some((candidate) => candidate.strategy === "full_thread_summary") ||
+          isForkHistoryOfRewoundRun(handoff));
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
-        if (run.freshContext === true) return undefined;
+        if (run.freshContext === true || providerContinuation) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
         if (contextBoundary > 0) return undefined;
-        const hasFullSummary = effectiveHandoffs.some(
-          (handoff) => handoff.strategy === "full_thread_summary",
-        );
-        // Native IDs are only unique within one provider thread.
-        const deliveredToTarget = (handoff: OrchestrationV2ContextHandoff) =>
-          handoff.toProviderThreadId === targetThread.id &&
-          handoff.delivery !== undefined &&
-          handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
         return activeSideChatHandoffs.find(
           (handoff) =>
-            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
+            resendsFullSideChat(handoff, targetThread) ||
+            sideChatCompactedSinceDelivery(handoff, targetThread),
         );
       };
       const carriesPendingContext =
@@ -3570,24 +3690,37 @@ export const layer: Layer.Layer<
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
+          const framingOnlySideChat =
+            activeSideChatHandoff !== undefined &&
+            activeSideChatHandoff !== sideChatHandoff &&
+            !resendsFullSideChat(activeSideChatHandoff, targetThread);
           const pendingSideChatHandoff =
             activeSideChatHandoff === undefined
               ? undefined
-              : {
-                  ...Struct.omit(activeSideChatHandoff, ["delivery"]),
-                  targetRunId: run.id,
-                  toProviderThreadId: targetThread.id,
-                };
+              : framingOnlySideChat
+                ? activeSideChatHandoff
+                : {
+                    ...Struct.omit(activeSideChatHandoff, ["delivery"]),
+                    targetRunId: run.id,
+                    toProviderThreadId: targetThread.id,
+                  };
           // A handoff an earlier session took goes back to pending until this session takes it.
           const redeliveredSideChatHandoff =
-            activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
+            framingOnlySideChat || activeSideChatHandoff?.delivery === undefined
+              ? undefined
+              : pendingSideChatHandoff;
           const deferSideChatContext =
             activeSideChatHandoff !== undefined && (compact || slashCommand);
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             activeSideChatHandoff === undefined || deferSideChatContext
               ? ""
-              : activeSideChatHandoff.summaryText;
+              : framingOnlySideChat && projection.thread.lineage.parentThreadId !== null
+                ? ContextHandoffService.makeSideChatContext({
+                    parentThreadId: projection.thread.lineage.parentThreadId,
+                    digest: [],
+                  })
+                : activeSideChatHandoff.summaryText;
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
@@ -3708,12 +3841,15 @@ export const layer: Layer.Layer<
                       : [
                           persistHandoff({
                             ...activeSideChatHandoff,
+                            ...(framingOnlySideChat ? {} : { targetRunId: run.id }),
                             toProviderThreadId: targetThread.id,
                             delivery: {
                               nativeThreadId,
                               status: "inline" as const,
                               runId: run.id,
-                              itemIds: [],
+                              itemIds: sideChatCompactions
+                                .filter((item) => item.runId === run.id)
+                                .map((item) => item.id),
                             },
                           }),
                         ]),
@@ -3883,6 +4019,7 @@ export const layer: Layer.Layer<
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
+        ...(sideChatParentThreadId === undefined ? {} : { sideChatParentThreadId }),
         providerSessionId,
         session: deliverySession,
         run: runningRun,

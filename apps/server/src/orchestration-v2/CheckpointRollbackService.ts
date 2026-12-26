@@ -6,6 +6,7 @@ import {
   type CommandId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  isDeliveredProviderTurn,
   isIntermediateCheckpointBaseline,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
@@ -35,6 +36,8 @@ import {
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import { isSideChatContextHandoff } from "./ContextHandoffService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
@@ -622,9 +625,54 @@ export const layer: Layer.Layer<
               (candidate) => candidate.id !== freshRewindHandoff?.id,
             ),
           ];
+          const rolledBackRunIds = new Set(freshContext.runsToRollback.map((run) => run.id));
+          const afterRollbackNativeThreadId = snapshot.providerThread.nativeThreadRef?.nativeId;
           for (const discarded of handoffsToClear) {
             // Inline history was part of the discarded prompt, even if the native session kept its id.
             const { delivery: _discarded, ...handoff } = discarded;
+            let preservedDelivery:
+              | { readonly delivery: NonNullable<typeof discarded.delivery> }
+              | undefined;
+            if (
+              discarded.id !== freshRewindHandoff?.id &&
+              freshContext.thread.lineage.sideChat === true &&
+              isSideChatContextHandoff(discarded) &&
+              discarded.delivery?.runId !== undefined &&
+              discarded.delivery.runId !== discarded.targetRunId &&
+              !rolledBackRunIds.has(discarded.targetRunId) &&
+              afterRollbackNativeThreadId != null &&
+              session.providerSession.capabilities.checkpointing.providerCanRollbackConversation
+            ) {
+              const targetRun = yield* projections.getRun(input.threadId, discarded.targetRunId);
+              const targetMessage =
+                targetRun !== undefined &&
+                targetRun.providerThreadId === providerThread.id &&
+                targetRun.status !== "rolled_back"
+                  ? yield* projections.getRunMessage(input.threadId, discarded.targetRunId)
+                  : undefined;
+              const targetDelivered =
+                targetRun?.activeAttemptId != null &&
+                freshContext.providerTurns.some(
+                  (turn) =>
+                    turn.runAttemptId === targetRun.activeAttemptId &&
+                    isDeliveredProviderTurn(turn),
+                );
+              if (
+                targetRun !== undefined &&
+                targetRun.providerThreadId === providerThread.id &&
+                targetRun.status !== "rolled_back" &&
+                (targetMessage === undefined || !isSlashCommandMessage(targetMessage)) &&
+                (targetRun.status === "completed" || targetDelivered)
+              ) {
+                preservedDelivery = {
+                  delivery: {
+                    nativeThreadId: afterRollbackNativeThreadId,
+                    status: "inline",
+                    itemIds: [],
+                  },
+                };
+              }
+            }
             events.push(
               yield* makeEvent({
                 type: "context-handoff.updated",
@@ -634,6 +682,7 @@ export const layer: Layer.Layer<
                 payload: {
                   ...handoff,
                   toProviderThreadId: providerThread.id,
+                  ...preservedDelivery,
                   updatedAt: now,
                 },
               }),
