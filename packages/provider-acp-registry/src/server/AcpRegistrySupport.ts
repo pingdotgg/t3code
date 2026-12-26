@@ -2274,6 +2274,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  // The agent starts in another directory than the one its executable was found from.
+  const absoluteCommand = (command: string) => {
+    if (path.isAbsolute(command)) return command;
+    const root = path.parse(command).root;
+    // Resolve only the base so symlink/.. segments keep filesystem semantics.
+    return `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
+  };
+
   const resolveWithRegistry = Effect.fn("AcpRegistryCatalog.resolveWithRegistry")(function* (
     settings: AcpRegistrySettings,
     cwd: string,
@@ -2307,7 +2315,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           detail: `ACP Registry agent ${agent.id} requires '${commandOverride}', but it is not available on this provider instance's PATH.`,
         });
       }
-      command = resolvedOverride;
+      command = absoluteCommand(resolvedOverride);
       args = distribution.args;
     } else if (distribution.kind === "npx" || distribution.kind === "uvx") {
       // The lease is taken under the install permit so a concurrent upgrade cannot prune this version first.
@@ -2379,15 +2387,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         yield* validateLocalExecutable(command);
-        const root = path.parse(command).root;
-        // Resolve only the base so symlink/.. segments keep filesystem semantics.
-        const absoluteCommand = path.isAbsolute(command)
-          ? command
-          : `${path.resolve(root)}${path.sep}${command.slice(root.length)}`;
         return {
           distribution: "local",
           spawn: {
-            command: absoluteCommand,
+            command: absoluteCommand(command),
             args: settings.commandArgs,
             cwd,
             env,

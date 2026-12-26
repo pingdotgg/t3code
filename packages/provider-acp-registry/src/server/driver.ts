@@ -656,6 +656,51 @@ export type AcpRegistryDriverEnv =
   | Digest.Digest
   | ProviderHost.ProviderHost;
 
+// A saved `node ./agent` or `node agent.js` only finds its script from the server's directory. Judged
+// by spelling, not on disk: Node also resolves `./agent` to `agent.js`, and `acp` can be a folder too.
+// Package names (`@scope/agent`) and URLs are not paths.
+const isRelativePathArgument = (argument: string) =>
+  /^(?:\.{1,2}(?:[\\/]|$)|[^@\\/:][^:]*(?:[\\/]|\.[a-z][a-z0-9]*$))/iu.test(
+    argument.replace(/^-[^=]*=?/u, ""),
+  );
+
+/**
+ * Agents may index the directory they start in, so probes and sign-in must not start in $HOME, the
+ * server's directory on packaged desktop and services. Elsewhere they start in the server's own.
+ */
+export const acpRegistryProbeDirectory = Effect.fn("acpRegistryProbeDirectory")(function* (input: {
+  readonly settings: AcpRegistrySettings;
+  readonly serverDirectory: string;
+  readonly homeDirectory: string;
+  readonly cacheDirectory: string;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (
+    input.settings.source === "local" &&
+    input.settings.commandArgs.some(isRelativePathArgument)
+  ) {
+    return input.serverDirectory;
+  }
+  const holdsHome = (serverDirectory: string, homeDirectory: string) => {
+    const homeFromServer = path.relative(serverDirectory, homeDirectory);
+    return !path.isAbsolute(homeFromServer) && homeFromServer.split(path.sep)[0] !== "..";
+  };
+  if (!holdsHome(input.serverDirectory, input.homeDirectory)) {
+    // $HOME can be a symlink, while the server's directory is usually already resolved.
+    const [serverDirectory, homeDirectory] = yield* Effect.forEach(
+      [input.serverDirectory, input.homeDirectory],
+      (directory) => fileSystem.realPath(directory).pipe(Effect.orElseSucceed(() => directory)),
+      { concurrency: "unbounded" },
+    );
+    if (!holdsHome(serverDirectory!, homeDirectory!)) return input.serverDirectory;
+  }
+  const directory = path.join(input.cacheDirectory, "acp-registry-status-probe");
+  // Before each launch: the cache can be cleared while the server runs.
+  yield* fileSystem.makeDirectory(directory, { recursive: true }).pipe(Effect.ignore);
+  return directory;
+});
+
 export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
   driverKind: DRIVER_KIND,
   metadata: {
@@ -693,6 +738,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const path = yield* Path.Path;
     const hostEnvironment = yield* HostProcess.Environment;
     const host = yield* ProviderHost.ProviderHost;
+    const homeDirectory = yield* HostProcess.HomeDirectory;
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,
       instanceId,
@@ -704,6 +750,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       continuationKey: continuationIdentity.continuationKey,
     };
     const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
+    const probeCwd = acpRegistryProbeDirectory({
+      settings: effectiveConfig,
+      serverDirectory: host.paths.cwd,
+      homeDirectory,
+      cacheDirectory: host.paths.providerStatusCacheDir,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
       hostEnvironment,
@@ -761,7 +816,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     // Retains the last settled catalog so readiness stays populated after a probe clears live state.
     const lastAcceptedCatalog = yield* Ref.make<ReadonlyArray<ServerProviderModel> | null>(null);
     // The model a live session reported as current, kept after a fresh probe clears that session's
-    // configuration: the probe runs in the server's directory, which may not choose the same model.
+    // configuration: the probe may run in another directory, which may not choose the same model.
     const lastLiveModelId = yield* Ref.make<string | null>(null);
     const forgetAcceptedCatalog = Ref.set(lastAcceptedCatalog, null).pipe(
       Effect.andThen(Ref.set(lastLiveModelId, null)),
@@ -882,7 +937,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const provider = yield* checkAcpRegistryProviderStatus(
         {
           ...readinessInput,
-          cwd: host.paths.cwd,
+          cwd: yield* probeCwd,
           modelDiscovery: {
             // Publish what the probe found first; discovery only adds options to it.
             onProbed: (provider) =>
@@ -1290,7 +1345,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const controller = yield* makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
-      cwd: host.paths.cwd,
+      cwd: probeCwd,
       environment: processEnvironment,
       onChanged: (authenticated) =>
         confirmedAuthentication

@@ -8,7 +8,9 @@ import { ACP_EMPTY_OPTION_VALUE } from "@t3tools/provider-acp/server/sessionConf
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -25,6 +27,7 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   AcpRegistryDriver,
+  acpRegistryProbeDirectory,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
   acpRegistryProbeTtlMs,
@@ -711,6 +714,8 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       const modelsPath = path.join(directory, "models.json");
       yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
       yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["old-model", "other-model"]));
+      const host = yield* ProviderHost.ProviderHost;
+      const launchDirectories = new Set<string>();
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
 
       const instance = yield* AcpRegistryDriver.create({
@@ -727,12 +732,16 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
             version: "1.0.0",
             distribution: "npx",
           }),
-          resolve: () =>
-            Effect.succeed({
-              distribution: "npx" as const,
-              spawn: { command: process.execPath, args: [agentPath, modelsPath] },
+          resolve: (_settings, cwd) =>
+            Effect.sync(() => {
+              launchDirectories.add(cwd);
+              return {
+                distribution: "npx" as const,
+                spawn: { command: process.execPath, args: [agentPath, modelsPath], cwd },
+              };
             }),
         }),
+        Effect.provideService(HostProcess.HomeDirectory, host.paths.cwd),
       );
       const modelSlugs = instance.snapshot.streamChanges.pipe(
         Stream.map((snapshot) => snapshot.models.map((model) => model.slug)),
@@ -766,6 +775,46 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
       yield* instance.invalidateCaches ?? Effect.void;
       yield* instance.snapshot.refresh;
       expect(Option.isSome(yield* Fiber.join(refreshed))).toBe(true);
+      // An agent that indexes the server's directory would scan a whole home folder.
+      expect([...launchDirectories]).toEqual([
+        path.join(host.paths.providerStatusCacheDir, "acp-registry-status-probe"),
+      ]);
+    }),
+  );
+
+  it.effect("probes from the server's directory when a saved command needs it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-probe-home-" });
+      const project = path.join(home, "project");
+      const cacheDirectory = path.join(home, "caches");
+      yield* fileSystem.makeDirectory(path.join(home, "acp"));
+      const links = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-probe-links-" });
+      const homeLink = path.join(links, "home");
+      yield* fileSystem.symlink(home, homeLink);
+      const probeFrom = (
+        serverDirectory: string,
+        commandArgs: ReadonlyArray<string>,
+        homeDirectory = home,
+      ) =>
+        acpRegistryProbeDirectory({
+          settings: decodeSettings({ source: "local", commandPath: "node", commandArgs }),
+          serverDirectory,
+          homeDirectory,
+          cacheDirectory,
+        });
+
+      expect(yield* probeFrom(project, ["./agent.js"])).toBe(project);
+      for (const argument of ["./agent", "agent.js", "dist/agent", "--import=./agent"]) {
+        expect(yield* probeFrom(home, [argument])).toBe(home);
+      }
+      const probeDirectory = path.join(cacheDirectory, "acp-registry-status-probe");
+      expect(yield* probeFrom(home, ["acp"])).toBe(probeDirectory);
+      expect(yield* probeFrom(home, ["-y", "@scope/agent@1.2.0", "--acp"])).toBe(probeDirectory);
+      expect(yield* probeFrom(yield* fileSystem.realPath(home), ["acp"], homeLink)).toBe(
+        probeDirectory,
+      );
     }),
   );
 
