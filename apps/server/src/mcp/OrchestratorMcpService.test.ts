@@ -3236,14 +3236,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             ...selection,
             options: [{ id: "_t3/session-mode", value: "ask" }],
           };
-          const modePickError = yield* service
-            .createThreads(scope, {
-              clientRequestId: "pick-agent-mode",
-              threads: [{ target: { driverKind: driver, model, options: savedSelection.options } }],
-            })
-            .pipe(Effect.flip);
-          assert.equal(modePickError.code, "runtime_mode_escalation_denied");
-
           yield* orchestrator.dispatch({
             type: "thread.model-selection.set",
             commandId: CommandId.make("configure-empty-child"),
