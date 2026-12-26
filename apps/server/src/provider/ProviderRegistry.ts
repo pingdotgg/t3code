@@ -159,6 +159,9 @@ export class ProviderRegistry extends Context.Service<
       options?: { readonly fresh?: boolean },
     ) => Effect.Effect<void>;
 
+    /** Invalidate provider/latest-version caches and probe providers without running explicit `refreshModels` hooks. */
+    readonly refreshUpdates: (instanceId?: ProviderInstanceId) => Effect.Effect<void>;
+
     readonly getProviderMaintenanceCapabilitiesForInstance: (
       instanceId: ProviderInstanceId,
       provider: ProviderDriverKind,
@@ -1790,6 +1793,13 @@ export const layer = Layer.effect(
       if (instance) yield* refreshOneUsage(instance, fresh);
     });
 
+    const refreshUpdates = Effect.fn("ProviderRegistry.refreshUpdates")(function* (
+      instanceId?: ProviderInstanceId,
+    ) {
+      yield* invalidateModelCaches({ instanceId });
+      yield* instanceId !== undefined ? refreshInstance(instanceId) : refreshAll();
+    });
+
     return {
       getProviders: Ref.get(providersRef),
       refresh: (provider?: ProviderDriverKind) =>
@@ -1820,6 +1830,8 @@ export const layer = Layer.effect(
           Effect.catchCause(recoverRefreshFailure),
           Effect.asVoid,
         ),
+      refreshUpdates: (instanceId?: ProviderInstanceId) =>
+        refreshUpdates(instanceId).pipe(Effect.catchCause(recoverRefreshFailure), Effect.asVoid),
       getProviderMaintenanceCapabilitiesForInstance,
       setProviderMaintenanceActionState,
       get streamChanges() {
@@ -1853,6 +1865,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     invalidateModelCaches: Effect.fn("ProviderRegistry.invalidateModelCaches")(() => Effect.void),
     refreshModelCatalog: Effect.void,
     refreshUsageLimits: Effect.fn("ProviderRegistry.refreshUsageLimits")(() => Effect.void),
+    refreshUpdates: Effect.fn("ProviderRegistry.refreshUpdates")(() => Effect.void),
     getProviderMaintenanceCapabilitiesForInstance: Effect.fn(
       "ProviderRegistry.getProviderMaintenanceCapabilitiesForInstance",
     )(() => Effect.die("ProviderRegistry.layerEmpty: maintenance capabilities unavailable")),

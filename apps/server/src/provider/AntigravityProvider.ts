@@ -12,17 +12,20 @@ import type {
 } from "@t3tools/contracts/server";
 import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -262,6 +265,8 @@ interface AntigravityProviderOptions {
   /** The signed-in Google account's email, read only with usage access. */
   readonly readAccountEmail?: Effect.Effect<string | undefined>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
+  /** Bounded update check awaited by explicit refreshes before publishing the snapshot. */
+  readonly refreshAdvisory?: Effect.Effect<void>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
@@ -583,24 +588,53 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
-    enrichSnapshot: ({ getSnapshot: getPublished, publishSnapshot }) =>
-      Stream.merge(
-        SubscriptionRef.changes(metadata),
-        Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
-          SubscriptionRef.get(metadata),
-        ),
-      ).pipe(
-        // Enrichment retains the published windows. Let the health check publish a new
-        // identity and its windows together.
-        Stream.runForEach(
-          Effect.fnUntraced(function* ({ draft }) {
+    awaitEnrichmentOnRefresh: true,
+    enrichSnapshot: Effect.fn("AntigravityProvider.enrichSnapshot")(function* ({
+      getSnapshot: getPublished,
+      publishSnapshot,
+      signalEnriched,
+    }) {
+      const initialMetadata = yield* SubscriptionRef.get(metadata);
+      let advisoryReady = false;
+      const publishing = Semaphore.makeUnsafe(1);
+      // Enrichment retains the published windows. Let the health check publish a new
+      // identity and its windows together.
+      const publishCurrent = () =>
+        publishing.withPermit(
+          Effect.gen(function* () {
+            const { draft } = yield* SubscriptionRef.get(metadata);
             const published = yield* getPublished;
             if (published.usageLimits?.windows.length && published.auth.email !== draft.auth.email)
               return;
             yield* publishSnapshot(yield* options.stampIdentity(draft));
           }),
-        ),
-      ),
+        );
+      yield* Effect.all(
+        [
+          (options.refreshAdvisory ?? Effect.void).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("Antigravity update check failed during enrichment", cause),
+            ),
+            Effect.andThen(
+              Effect.suspend(() => {
+                advisoryReady = true;
+                return publishCurrent();
+              }),
+            ),
+            Effect.onExit((exit) => (Exit.hasInterrupts(exit) ? Effect.void : signalEnriched)),
+          ),
+          Stream.merge(
+            SubscriptionRef.changes(metadata).pipe(
+              Stream.filter((state) => advisoryReady || state !== initialMetadata),
+            ),
+            (options.snapshotInputChanges ?? Stream.empty).pipe(Stream.filter(() => advisoryReady)),
+          ).pipe(Stream.runForEach(() => publishCurrent())),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
+    }),
   });
   yield* Deferred.succeed(republish, managed.refresh);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);

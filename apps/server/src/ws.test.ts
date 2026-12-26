@@ -14,6 +14,7 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
+import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -2939,6 +2940,134 @@ it.effect(
       assert.equal(realSourceUpdate.type, "usageLimitSourcesUpdated");
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "server.refreshProviders updatesOnly skips session model discovery and full refresh isolates per-instance model failures",
+  () =>
+    Effect.gen(function* () {
+      const failedId = ProviderInstanceId.make("antigravity-signed-out");
+      const okId = ProviderInstanceId.make("antigravity-ok");
+      const driver = ProviderDriverKind.make("antigravity");
+      const makeSnapshot = (instanceId: ProviderInstanceId): ServerProvider =>
+        makeTestServerProvider({
+          instanceId,
+          driver,
+          version: "1.5.18",
+          auth: { status: "unknown" },
+          checkedAt: "2026-10-25T00:00:00.000Z",
+        });
+      const registryProviders: ReadonlyArray<ServerProvider> = [
+        makeSnapshot(failedId),
+        makeSnapshot(okId),
+      ];
+      let invalidations = 0;
+      let fullRefreshes = 0;
+      let updateRefreshes = 0;
+      let usageRefreshes = 0;
+      const refreshedInstances: Array<ProviderInstanceId> = [];
+      const modelRefreshes: Array<ProviderInstanceId> = [];
+
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("refresh-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed(registryProviders),
+          invalidateModelCaches: () =>
+            Effect.sync(() => {
+              invalidations += 1;
+            }),
+          refresh: () =>
+            Effect.sync(() => {
+              fullRefreshes += 1;
+              return registryProviders;
+            }),
+          refreshUpdates: () =>
+            Effect.sync(() => {
+              updateRefreshes += 1;
+            }),
+          refreshInstance: (instanceId) =>
+            Effect.sync(() => {
+              refreshedInstances.push(instanceId);
+              return registryProviders;
+            }),
+        }),
+        overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          listInstances: Effect.succeed([
+            makeTestProviderInstance({
+              instanceId: failedId,
+              driverKind: driver,
+              refreshModels: () =>
+                Effect.sync(() => {
+                  modelRefreshes.push(failedId);
+                }).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      new ProviderDriverError({
+                        driver,
+                        instanceId: failedId,
+                        detail:
+                          "Sign in to Antigravity in provider settings before refreshing models.",
+                      }),
+                    ),
+                  ),
+                ),
+            }),
+            makeTestProviderInstance({
+              instanceId: okId,
+              driverKind: driver,
+              refreshModels: () =>
+                Effect.sync(() => {
+                  modelRefreshes.push(okId);
+                }),
+            }),
+          ]),
+        }),
+        overrideService(UsageLimitSources.UsageLimitSources, {
+          refresh: Effect.sync(() => {
+            usageRefreshes += 1;
+          }),
+        }),
+      );
+
+      const client = yield* RpcTest.makeClient(RpcGroup.make(WsServerRefreshProvidersRpc)).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("refresh-test", [AuthOrchestrationReadScope]).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        ),
+      );
+
+      const updatesOnly = yield* client[WS_METHODS.serverRefreshProviders]({
+        refreshModels: true,
+        updatesOnly: true,
+      });
+      assert.deepEqual(updatesOnly, { providers: [] });
+      assert.equal(updateRefreshes, 1);
+      assert.equal(invalidations, 0);
+      assert.equal(fullRefreshes, 0);
+      assert.equal(usageRefreshes, 0);
+      assert.deepEqual(modelRefreshes, []);
+
+      yield* client[WS_METHODS.serverRefreshProviders]({ refreshModels: true });
+      assert.equal(invalidations, 1);
+      assert.equal(fullRefreshes, 1);
+      assert.equal(usageRefreshes, 1);
+      assert.deepEqual(modelRefreshes, [failedId, okId]);
+      assert.deepEqual(refreshedInstances, [okId]);
+
+      const targetedExit = yield* client[WS_METHODS.serverRefreshProviders]({
+        instanceId: failedId,
+        refreshModels: true,
+      }).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(targetedExit));
+      if (Exit.isFailure(targetedExit)) {
+        assert.include(
+          String(Cause.squash(targetedExit.cause)),
+          "Sign in to Antigravity in provider settings before refreshing models.",
+        );
+      }
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
