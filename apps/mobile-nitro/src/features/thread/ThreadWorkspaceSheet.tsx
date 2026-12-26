@@ -2,12 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
+  isMoveThreadTarget,
+  sortProjectsByGroupOrder,
+} from "@t3tools/client-runtime/state/project-grouping";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -30,6 +34,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
+import { projectOrderFamily } from "../keyboard/CommandPalette.tsx";
 import { type MissingWorkspaceState, useCanMoveThreadWorkspace } from "./useThreadWorkspace.ts";
 
 export function MissingWorkspaceCard(props: {
@@ -114,12 +119,11 @@ export function ThreadWorkspaceSheet() {
   );
   const current = useAtomValue(projectAtomOrNone(environmentId, thread?.projectId));
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
-  const projects = allProjects.filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      project.archivedAt == null &&
-      !project.isScratch &&
-      (project.id !== thread?.projectId || thread.worktreePath !== null),
+  const projects = sortProjectsByGroupOrder(
+    allProjects.filter(
+      (project) => !project.isScratch && isMoveThreadTarget(project, environmentId, thread),
+    ),
+    useAtomValue(projectOrderFamily(m)),
   );
   const [selection, setSelection] = useState<ProjectId | "scratch" | null>(null);
   const [pending, setPending] = useState(false);

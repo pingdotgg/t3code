@@ -3,15 +3,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  GitCommandError,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   TrimmedNonEmptyString,
-  VcsProcessSpawnError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -22,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
@@ -64,6 +63,7 @@ import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
+import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -364,6 +364,10 @@ const layerStartupDependencies = (options: {
   return Layer.mergeAll(
     layerCoreBase,
     layerProjectService,
+    ManagedProjectFolders.layer.pipe(
+      Layer.provide(Layer.mergeAll(layerProjectService, layerWorkflow, layerGit)),
+      Layer.provide(layerCoreBase),
+    ),
     layerAuth,
     layerServerEnvironment,
     ServerLifecycleEvents.layer,

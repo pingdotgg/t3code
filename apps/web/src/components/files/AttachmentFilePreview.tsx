@@ -3,7 +3,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { downloadWithRetry, readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -149,6 +151,7 @@ export function AttachmentFilePreview(props: {
    * renders its actions into this element. `null` while the host's slot is mounting.
    */
   actionsTarget?: HTMLElement | null | undefined;
+  hideSave?: boolean | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
@@ -670,7 +673,7 @@ export function AttachmentFilePreview(props: {
           <FolderOpenIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {url ? (
+      {url && !props.hideSave ? (
         <FileSurfaceAction
           label={saving ? gt`Preparing file…` : gt`Save file`}
           disabled={saving}

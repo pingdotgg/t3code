@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
@@ -44,6 +45,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadShell,
   OrchestrationV2TurnItemStatus,
   type OrchestrationV2ThreadHandoff,
   isProviderNativeSubagentThread,
@@ -523,11 +525,34 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
 });
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
 
+/**
+ * A listed thread. Clients outside a thread (the CLI, linked environments on other versions) get
+ * every `OrchestratorMcpThreadListItem` field. An agent's rows leave out most unset and default ones,
+ * a `projectId` the list already names, and `latestRunId`, which `t3_thread_read` returns. They
+ * always have `settledAt` and `snoozedUntil`, null when it is neither, so not the matching booleans.
+ */
+export const OrchestratorMcpThreadListRow = OrchestratorMcpThreadListItem.mapFields(
+  Struct.mapPick(
+    [
+      "projectId",
+      "latestRunId",
+      "interactionMode",
+      "linkedPullRequest",
+      "settled",
+      "snoozed",
+      "parentThreadId",
+      "relationshipToParent",
+    ],
+    Schema.optional,
+  ),
+);
+export type OrchestratorMcpThreadListRow = typeof OrchestratorMcpThreadListRow.Type;
+
 export const OrchestratorMcpThreadListResult = Schema.Struct({
   /** null with `allProjects`. */
   projectId: Schema.NullOr(ProjectId),
   currentThreadId: Schema.NullOr(ThreadId),
-  threads: Schema.Array(OrchestratorMcpThreadListItem),
+  threads: Schema.Array(OrchestratorMcpThreadListRow),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
 });
@@ -560,6 +585,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   creationSource: OrchestrationV2CreationSource,
   status: OrchestratorMcpThreadStatus,
   latestRunId: Schema.NullOr(RunId),
+  lastErrorClass: OrchestrationV2ThreadShell.fields.lastErrorClass,
+  usageLimitResetAt: OrchestrationV2ThreadShell.fields.usageLimitResetAt,
   activeRunId: Schema.NullOr(RunId),
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
@@ -655,6 +682,40 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   note: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
+
+/** A read item. An agent's leave out unset and default fields, and `text` that the command fields repeat. */
+export const OrchestratorMcpThreadReadItem = OrchestratorMcpThreadTimelineItem.mapFields(
+  Struct.mapPick(
+    [
+      "visibility",
+      "sourceThreadId",
+      "messageId",
+      "createdBy",
+      "creationSource",
+      "status",
+      "title",
+      "text",
+      "textTruncated",
+    ],
+    Schema.optional,
+  ),
+);
+export type OrchestratorMcpThreadReadItem = typeof OrchestratorMcpThreadReadItem.Type;
+
+/**
+ * What `t3_thread_read` returns. Clients outside a thread (the CLI, linked environments on other
+ * versions) get every `OrchestratorMcpThreadReadResult` field. An agent's items are short, and its
+ * later pages only identify the thread.
+ */
+export const OrchestratorMcpThreadReadPage = Schema.Struct({
+  ...OrchestratorMcpThreadReadResult.fields,
+  thread: Schema.Struct({
+    ...Struct.map(OrchestratorMcpThreadDetail.fields, Schema.optional),
+    ...Struct.pick(OrchestratorMcpThreadDetail.fields, ["threadId", "title", "link"]),
+  }),
+  items: Schema.Array(OrchestratorMcpThreadReadItem),
+});
+export type OrchestratorMcpThreadReadPage = typeof OrchestratorMcpThreadReadPage.Type;
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
@@ -818,6 +879,13 @@ export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
+  /** Set when the thread was pinned, with its place among the pins. */
+  pin: Schema.optional(
+    Schema.Struct({
+      pinnedAt: Schema.DateTimeUtcFromString,
+      orderKey: Schema.NullOr(TrimmedNonEmptyString),
+    }),
+  ),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
     environmentId: EnvironmentId,
