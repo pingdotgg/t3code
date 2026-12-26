@@ -324,7 +324,7 @@ export const UsageSourcesSettings = Html.component({
     return h.div.class("space-y-2").children(
       Settings.Section(h, {
         id: "usage-providers",
-        title: m(msg("Usage providers")),
+        title: m(msg("Usage sources")),
         headerAction: h.div.class("flex flex-wrap justify-end gap-2").children(
           Button(h, {
             variant: "outline",
