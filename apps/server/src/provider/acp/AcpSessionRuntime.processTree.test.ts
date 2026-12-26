@@ -47,4 +47,39 @@ describe("AcpSessionRuntime process scope", () => {
         expect(yield* closed.stopped).toBe(false);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "ends a Windows job while the agent runs, before a tree kill can reach what left the job",
+    () =>
+      Effect.gen(function* () {
+        const running = new Set<number>();
+        const endedByJob: Array<number> = [];
+        yield* AcpSessionRuntime.make({
+          cwd: process.cwd(),
+          clientInfo: { name: "t3-test", version: "0.0.0" },
+          spawn: { command: "/bin/sh", args: ["-c", "exec sleep 60"], shell: false },
+        }).pipe(
+          Effect.provideService(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(8)),
+          ),
+          Effect.provideService(AgentScope, {
+            ...AgentScope.defaultValue(),
+            wrap: ({ command, args }) => Effect.succeed({ command, args, unit: "t3code-acp.job" }),
+            hold: (_unit, pid) => Effect.sync(() => running.add(pid)),
+            windowsJobPids: () => [...running],
+            stop: () =>
+              Effect.sync(() => {
+                for (const pid of running) {
+                  // Throws once the agent has been killed.
+                  process.kill(pid, "SIGKILL");
+                  endedByJob.push(pid);
+                }
+              }),
+          }),
+          Effect.scoped,
+        );
+        expect(endedByJob).toEqual([...running]);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

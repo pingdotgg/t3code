@@ -564,6 +564,19 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     );
   }
 
+  // The spawner's kill on Windows is `taskkill /T`, which also reaches a daemon that left the job
+  // while its parent runs. Ending the job first leaves that kill nothing to do.
+  const endWindowsJob = Effect.suspend(() =>
+    scopeUnit !== undefined && agentScope.windowsJobPids?.(scopeUnit).length
+      ? stopper
+          .stop()
+          .pipe(
+            Effect.andThen(child.exitCode.pipe(Effect.ignore, Effect.timeoutOption("2 seconds"))),
+            Effect.asVoid,
+          )
+      : Effect.void,
+  );
+  yield* Scope.addFinalizer(runtimeScope, endWindowsJob);
   // Registered last of the finalizers that kill the agent, so it runs before them.
   yield* Scope.addFinalizer(runtimeScope, Effect.sync(stopper.beginTeardown));
   yield* child.stderr.pipe(
@@ -578,6 +591,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             stopper.beginTeardown();
             yield* recordTermination(error);
             yield* Deferred.fail(stderrFailure, error);
+            yield* endWindowsJob;
             yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
           }),
         ),

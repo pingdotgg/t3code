@@ -31,7 +31,7 @@ export interface AgentScopeShape {
   /**
    * Reaps processes left after the owning agent exits, including setsid
    * descendants outside its process group. Daemons of mounted filesystems stay, because
-   * other threads can use the mount. `sigkill` says the agent died of a SIGKILL
+   * other threads can use the mount; on Windows, processes that asked to leave the job do. `sigkill` says the agent died of a SIGKILL
    * T3 did not send, which `oomKilled` reports if the kernel counted an OOM kill.
    */
   readonly stop: (

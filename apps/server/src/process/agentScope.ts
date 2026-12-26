@@ -484,16 +484,18 @@ export const make = Effect.gen(function* () {
     const pids = (yield* readCgroupFile(controlGroup, "cgroup.procs")).split("\n").filter(Boolean);
     if (pids.length === 0) return;
     const mountNamespace = yield* readLink("/proc/self/ns/mnt");
-    for (const pid of pids) {
+    const servesMount = Effect.fnUntraced(function* (pid: string) {
       // A container's mounts are private to it and end with it.
-      if ((yield* readLink(`/proc/${pid}/ns/mnt`)) !== mountNamespace) continue;
+      if ((yield* readLink(`/proc/${pid}/ns/mnt`)) !== mountNamespace) return false;
       const fds = yield* fileSystem
         .readDirectory(`/proc/${pid}/fd`)
         .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
       const links = yield* Effect.forEach(fds, (fd) => readLink(`/proc/${pid}/fd/${fd}`), {
         concurrency: "unbounded",
       });
-      if (!links.includes("/dev/fuse")) continue;
+      return links.includes("/dev/fuse");
+    });
+    for (const pid of yield* Effect.filter(pids, servesMount, { concurrency: 8 })) {
       const unit = unitName("mount", "scope");
       const moved = yield* run(systemdRun, [
         "--user",
@@ -550,9 +552,11 @@ export const make = Effect.gen(function* () {
       const scopes = yield* fileSystem
         .readDirectory(path.join("/sys/fs/cgroup", controlGroup))
         .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-      for (const unit of scopes.filter((entry) => entry.endsWith(".scope"))) {
-        yield* releaseMounts(systemdRun, path.join(controlGroup, unit));
-      }
+      yield* Effect.forEach(
+        scopes.filter((entry) => entry.endsWith(".scope")),
+        (unit) => releaseMounts(systemdRun, path.join(controlGroup, unit)),
+        { concurrency: 4, discard: true },
+      );
     }
     const stopped = yield* runner
       .run({ command: systemctl, args: ["--user", "stop", ownedSlice], timeout: "30 seconds" })
