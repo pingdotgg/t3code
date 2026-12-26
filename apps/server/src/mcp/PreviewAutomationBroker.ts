@@ -746,7 +746,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       }),
     );
     if (input.updateCurrentTab === false) return result;
-    const responseTabId = readResultTabId(result);
+    // Evaluation returns arbitrary page data, including objects with their own tabId.
+    const responseTabId = input.operation === "evaluate" ? undefined : readResultTabId(result);
     const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
     if (
       requestContext.tabId !== undefined &&
