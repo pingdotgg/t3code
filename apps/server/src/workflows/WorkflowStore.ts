@@ -624,16 +624,19 @@ export const make = Effect.gen(function* () {
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
-  const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
+  type SubjectFilter = { readonly kind: string; readonly key: string } | string;
+  const subjectDeclared = (subject: SubjectFilter) =>
     typeof subject === "string"
-      ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
-          SELECT run_id FROM workflow_run_references
-          WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
-        ))`
-      : sql`((subject_kind = ${subject.kind} AND subject_key = ${subject.key}) OR run_id IN (
-          SELECT run_id FROM workflow_run_references
-          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}
-        ))`;
+      ? sql`(subject_url = ${subject} OR subject_key = ${subject})`
+      : sql`(subject_kind = ${subject.kind} AND subject_key = ${subject.key})`;
+  const subjectTouched = (subject: SubjectFilter) =>
+    typeof subject === "string"
+      ? sql`${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})`
+      : sql`${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}`;
+  const subjectMatch = (subject: SubjectFilter) =>
+    sql`(${subjectDeclared(subject)} OR run_id IN (
+      SELECT run_id FROM workflow_run_references WHERE ${subjectTouched(subject)}
+    ))`;
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
   const summaryColumns = sql`${runColumns}, result_json`;
   const previewColumns = sql`${runColumns}, COALESCE(
@@ -1858,6 +1861,13 @@ export const make = Effect.gen(function* () {
         filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
+      // Completed history is most runs. The walk along its status index tests each run's subject
+      // against rowids from the subject's indexes, since the subject columns sit past the run's
+      // result in its row and reading them reads the result. run_id comes before the result.
+      const subjectWalk =
+        filter.status === "completed" &&
+        filter.subject !== undefined &&
+        filter.workflow === undefined;
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
@@ -1875,7 +1885,14 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
+        ...(filter.subject === undefined
+          ? []
+          : subjectWalk
+            ? [
+                sql`(r.rowid IN (SELECT rowid FROM workflow_runs WHERE ${subjectDeclared(filter.subject)})
+                  OR run_id IN (SELECT run_id FROM workflow_run_references WHERE ${subjectTouched(filter.subject)}))`,
+              ]
+            : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.before === undefined
           ? []
@@ -1887,11 +1904,12 @@ export const make = Effect.gen(function* () {
       ]);
       // SQLite picks workflow_runs_status_started, which reads every run of the status to get at
       // its tags; this index holds the tags itself, so only tagged runs are read.
-      const index =
-        filter.status !== undefined &&
-        filter.tag !== undefined &&
-        filter.workflow === undefined &&
-        filter.subject === undefined
+      const index = subjectWalk
+        ? sql`INDEXED BY workflow_runs_status_started`
+        : filter.status !== undefined &&
+            filter.tag !== undefined &&
+            filter.workflow === undefined &&
+            filter.subject === undefined
           ? sql`INDEXED BY workflow_runs_status_tags`
           : sql``;
       const columns = filter.omitResult ? sql`${runColumns}, NULL AS result_json` : summaryColumns;
