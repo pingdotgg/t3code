@@ -3340,6 +3340,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               .pipe(Effect.flip);
             assert.equal(error.code, "model_unavailable");
           }
+          if (parentEnabled) {
+            // A model inherited from the parent is not checked against the catalog.
+            const inherit = { clientRequestId: "inherit", threads: [{}] };
+            const idle = yield* service.createThreads(scope, inherit);
+            const prompted = yield* service.createThreads(scope, {
+              ...inherit,
+              threads: [{ prompt: "Go" }],
+            });
+            assert.equal(prompted.threads[0]?.threadId, idle.threads[0]?.threadId);
+            assert.isNotNull(prompted.threads[0]!.runId);
+            assert.equal(prompted.threads[0]?.model, model);
+          }
           providers[selectedIndex] = original;
 
           yield* settings.updateSettings({

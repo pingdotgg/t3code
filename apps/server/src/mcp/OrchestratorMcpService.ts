@@ -2213,7 +2213,7 @@ const make = Effect.gen(function* () {
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
-    /** The target's options were accepted before, by a replayed command or on the saved thread. */
+    /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
@@ -4145,13 +4145,14 @@ const make = Effect.gen(function* () {
                 if (!(yield* threadManagement.hasAcceptedReceipt(dispatchCommandId))) {
                   const dispatchTarget = yield* resolveTargetRechecking({
                     parent,
+                    // Naming the saved model would refuse an inherited one the catalog no longer lists.
                     target: {
+                      ...request.target,
                       providerInstanceId: resolvedModelSelection.instanceId,
-                      model: resolvedModelSelection.model,
-                      options: resolvedModelSelection.options,
                     },
                     providers,
                     cwd,
+                    skipProjectEnablementFilter: true,
                     skipAgentModeRefusal: true,
                   });
                   yield* resolveRuntimeMode(
