@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -65,6 +66,7 @@ vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
 
 import { McpAppFrame } from "./McpAppFrame";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 
 describe("McpAppFrame", () => {
   it("stops the bridge when the app navigates away", async () => {
@@ -308,6 +310,61 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
       Reflect.deleteProperty(navigator, "userActivation");
       open.mockRestore();
     }
+  });
+
+  it("connects the document bridge in a popped-out window", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(
+        `<script>
+addEventListener("message", (event) => {
+  if (event.data?.id === "init") ${sizeChanged(200)}
+});
+parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params: {} }, "*");
+</script>`,
+        DOCUMENT_PROOF,
+      ),
+    );
+    const popoutWindow = window.open("", "", "width=800,height=600");
+    if (!popoutWindow) throw new Error("Expected pop-out window");
+    using _closePopout = { [Symbol.dispose]: () => popoutWindow.close() };
+    // Mirrors makeNodesWithThisDocument in threadPopoutStore.ts so React adopts nodes into the pop-out.
+    Object.defineProperties(popoutWindow.document, {
+      createElement: { value: document.createElement.bind(document) },
+      createElementNS: { value: document.createElementNS.bind(document) },
+      createTextNode: { value: document.createTextNode.bind(document) },
+      createComment: { value: document.createComment.bind(document) },
+      createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+    });
+    const host = document.createElement("div");
+    popoutWindow.document.body.append(host);
+
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <McpAppFrame
+            environmentId={EnvironmentId.make("environment")}
+            threadId={ThreadId.make("thread")}
+            conversationThreadId={ThreadId.make("thread")}
+            itemId={TurnItemId.make("item")}
+            revision="1"
+            app={{
+              attachmentId: "attachment",
+              server: "Demo",
+              tool: "show",
+              resourceUri: "ui://demo/app",
+            }}
+            onSendMessage={undefined}
+          />
+        </OwnerWindowContext>,
+        host,
+      ),
+    );
+    const frame = popoutWindow.document.querySelector<HTMLIFrameElement>(
+      'iframe[title="Demo app"]',
+    );
+    if (!frame) throw new Error("Expected Demo app iframe in pop-out");
+    const row = frame.parentElement!.parentElement!;
+    await vi.waitFor(() => expect(row.style.height).toBe("200px"));
   });
 });
 
