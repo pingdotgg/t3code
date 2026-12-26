@@ -148,9 +148,13 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     else addTurn(shell.id, shell.latestRunStartedAt, shell.latestRunCompletedAt);
   }
 
+  let isComplete = true;
   const read = Effect.fnUntraced(function* (id: OrchestrationV2ThreadShell["id"]) {
     const projection = yield* readThread(id);
-    if (projection === null) return true;
+    if (projection === null) {
+      isComplete = false;
+      return true;
+    }
     // A server that does not know `fields` sends the thread itself, which is far too much to read.
     if (projection.turnItems.length > 0 || projection.visibleTurnItems.length > 0) return false;
     const runs = new Map(projection.runs.map((run) => [run.id, run]));
@@ -194,5 +198,6 @@ export const readWrappedThreadHistory = Effect.fn("WrappedThreadHistory.read")(f
     turns,
     tasks,
     fromThreads: 1,
+    ...(isComplete ? { namesRetired: 1 } : {}),
   } satisfies WrappedHistory;
 });
