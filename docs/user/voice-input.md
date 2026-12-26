@@ -1,6 +1,6 @@
 # Voice input
 
-Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
+Dictate into the composer, answers to an agent’s questions, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
 
 ## Send a recording
 
@@ -42,7 +42,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
-- Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
+- Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically. On mobile, stop dictating before you submit an answer to an agent’s question.
 
 ## Improve recognition and cleanup
 

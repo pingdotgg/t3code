@@ -418,6 +418,29 @@ export function pruneResolvedUserInputDrafts<T>(
     : Object.fromEntries(retained);
 }
 
+/** Names one question's answer field to voice input. */
+export function userInputVoiceOwnerKey(
+  environmentId: string,
+  threadId: string,
+  requestId: string,
+  questionId: string,
+): string {
+  return `${userInputDraftKey(environmentId, threadId, requestId)}:${questionId}`;
+}
+
+/** Whether `ownerKey` names an answer field whose request is no longer pending. */
+export function isResolvedUserInputVoiceOwner(
+  ownerKey: string,
+  { environmentId, threadId, pendingRequestIds }: ThreadRequestsResolved,
+): boolean {
+  return (
+    ownerKey.startsWith(`${JSON.stringify([environmentId, threadId]).slice(0, -1)},`) &&
+    !pendingRequestIds.some((requestId) =>
+      ownerKey.startsWith(`${userInputDraftKey(environmentId, threadId, requestId)}:`),
+    )
+  );
+}
+
 /** Custom answers typed for `unansweredRequestIds`, which closed unsent. */
 export function unsentCustomAnswers(
   draftsByRequestKey: Record<string, Record<string, PendingUserInputDraftAnswer>>,
@@ -484,6 +507,7 @@ const threadRequestsResolvedListeners = new Set<(event: ThreadRequestsResolved) 
  * Clients register draft pruners once at module level. Thread state announces
  * when its synchronized projection first lands and whenever a request leaves
  * pending, wherever the resolution came from (another device, interrupt, turn end).
+ * A thread nobody reads does not sync, so it announces when it is next opened.
  */
 export function onThreadRequestsResolved(
   listener: (event: ThreadRequestsResolved) => void,

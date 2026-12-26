@@ -9,6 +9,7 @@ import {
   appendUnsentAnswers,
   declinePendingApprovals,
   displacedCustomAnswer,
+  isResolvedUserInputVoiceOwner,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   questionAnswerModel,
@@ -25,6 +26,7 @@ import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy
 import * as Atom from "effect/reactivity/Atom";
 
 import { queueComposerDraft } from "../features/thread/Composer.tsx";
+import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { readComposerDraft, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
@@ -48,7 +50,12 @@ export const respondingRequestsAtom = Atom.make<Readonly<Record<string, true>>>(
 
 // Another device, an interrupt or the turn ending can resolve a request; its drafts go with it.
 // Stop, expiry or dismissal sent nothing, so typed answers move to the thread's composer first.
-onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
+onThreadRequestsResolved((event) => {
+  const { environmentId, threadId, pendingRequestIds, unansweredRequestIds } = event;
+  const voiceOwnerKey = globalVoiceSession.getSnapshot().ownerKey;
+  if (voiceOwnerKey !== null && isResolvedUserInputVoiceOwner(voiceOwnerKey, event)) {
+    globalVoiceSession.cancel(voiceOwnerKey);
+  }
   const drafts = appAtomRegistry.get(userInputDraftsAtom);
   const unsentAnswers = unsentCustomAnswers(drafts, environmentId, threadId, unansweredRequestIds);
   if (unsentAnswers.length > 0) {
