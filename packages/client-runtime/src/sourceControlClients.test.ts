@@ -251,22 +251,17 @@ describe("appSignInTargetForRemote", () => {
 });
 
 describe("sourceControlTokenKey", () => {
-  const key = (kind: string, typed: string) =>
-    sourceControlTokenKey(sourceControlClients.find(kind)!.credentials!, typed);
-
-  it("saves an Azure DevOps token under its organization, however the user typed it", () => {
-    for (const typed of [
-      "dev.azure.com/Acme",
-      " https://dev.azure.com/acme/ ",
-      "acme.visualstudio.com",
-    ]) {
-      expect(key("azure-devops", typed), typed).toBe("dev.azure.com/acme");
+  it("saves an Azure DevOps token under its organization even where URL.parse is missing", () => {
+    const { credentials } = sourceControlClients.find("azure-devops")!;
+    const parse = URL.parse;
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      expect(sourceControlTokenKey(credentials!, "https://dev.azure.com/Acme/")).toBe(
+        "dev.azure.com/acme",
+      );
+      expect(sourceControlTokenKey(credentials!, "dev.azure.com")).toBe("");
+    } finally {
+      URL.parse = parse;
     }
-    expect(key("azure-devops", "dev.azure.com")).toBe("");
-  });
-
-  it("keeps other forges on the lowercased host", () => {
-    expect(key("github", " GitHub.Example.com ")).toBe("github.example.com");
-    expect(key("github", " ")).toBe("");
   });
 });

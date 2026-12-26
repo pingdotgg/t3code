@@ -1,3 +1,5 @@
+import { parseUrl } from "@t3tools/shared/url";
+
 // Azure DevOps organization names: letters, digits and inner hyphens.
 const ORGANIZATION_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
 // git@ssh.dev.azure.com:v3/{org}/… and ssh://git@ssh.dev.azure.com/v3/{org}/…
@@ -27,7 +29,7 @@ export function azureDevOpsOrganizationKey(input: string): string | null {
   const ssh = SSH_REMOTE.exec(trimmed);
   if (ssh !== null) return keyOf(ssh[1]!);
   // Parsed as a URL so the organization is the one a request to it reaches, after dot segments.
-  const url = URL.parse(HAS_SCHEME.test(trimmed) ? trimmed : `https://${trimmed}`);
+  const url = parseUrl(HAS_SCHEME.test(trimmed) ? trimmed : `https://${trimmed}`);
   if (url === null || url.protocol !== "https:" || url.port !== "") return null;
   if (url.hostname === "dev.azure.com") {
     const segment = url.pathname.split("/")[1];
