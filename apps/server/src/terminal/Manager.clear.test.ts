@@ -93,6 +93,9 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
         (unsubscribe) =>
           Deferred.succeed(resume, undefined).pipe(Effect.andThen(Effect.sync(unsubscribe))),
       );
+      // Attached after the held subscriber, so it is handed the old output only after the clear.
+      const late = yield* Stream.toPull(manager.attachOutputStream(input, "late"));
+      yield* late;
       const emitData = onData.mock.calls[0]![0];
       emitData(row.publishing);
       yield* Deferred.await(publishing);
@@ -102,17 +105,20 @@ it.layer(Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node))), {
       yield* manager.clear(input);
       const [cleared] = yield* live;
       expect(cleared?.type).toBe("cleared");
+      expect((yield* late)[0]).toEqual(cleared);
       yield* Deferred.succeed(resume, undefined);
 
       if (row.exit) {
         emitData(row.afterClear);
         const [exited] = yield* live;
         expect(exited).toMatchObject({ type: "exited", exitCode: row.exit.exitCode });
+        expect((yield* late)[0]).toEqual(exited);
         return;
       }
       if (row.pending) expect(cleared).toMatchObject({ pendingControlSequence: row.pending });
       emitData(row.afterClear);
       yield* Deferred.await(printed);
+      expect((yield* late)[0]).toMatchObject({ type: "output", data: row.afterClear });
 
       const reopened = yield* Stream.toPull(manager.attachOutputStream(input, "reopened"));
       const [event] = yield* reopened;

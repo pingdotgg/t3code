@@ -4505,6 +4505,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const bufferedEvents: TerminalEvent[] = [];
       let deliverLive = false;
       let snapshotFloor: number | null = null;
+      let outputFloor: number | null = null;
 
       yield* subscribeSession(
         input.threadId,
@@ -4520,17 +4521,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
           // Fanout can finish after a snapshot that already includes the event.
           // Keep only its sequence, not its history, until the session changes.
-          if (snapshotFloor !== null) {
-            if (
-              event.type === "started" ||
-              event.type === "restarted" ||
-              event.type === "error" ||
-              event.type === "closed"
-            ) {
-              snapshotFloor = null;
-            } else if (typeof event.sequence === "number" && event.sequence <= snapshotFloor) {
-              return Effect.void;
-            }
+          if (
+            event.type === "started" ||
+            event.type === "restarted" ||
+            event.type === "error" ||
+            event.type === "closed"
+          ) {
+            snapshotFloor = null;
+            outputFloor = "snapshot" in event ? (event.sequence ?? null) : null;
+          } else if (typeof event.sequence === "number") {
+            const floor = event.type === "output" ? outputFloor : snapshotFloor;
+            if (floor !== null && event.sequence <= floor) return Effect.void;
+            // Batching joins late output to newer output, so drop what a clear already removed here.
+            // An exit from before the clear still has to reach the viewer.
+            if (event.type === "cleared") outputFloor = event.sequence;
           }
 
           const attachEvent = terminalEventToAttachEvent(event);
@@ -4580,6 +4584,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       bufferedEvents.length = 0;
 
       snapshotFloor = initialSnapshot?.sequence ?? null;
+      outputFloor = snapshotFloor;
       deliverLive = true;
       return stop;
     }).pipe(

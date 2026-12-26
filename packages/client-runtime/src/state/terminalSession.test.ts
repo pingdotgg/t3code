@@ -505,7 +505,17 @@ describe("terminal session reducers", () => {
       sequence: 2,
     });
     expect(cleared.sessionGeneration).toBeNull();
-    expect(cleared.lastSequence).toBeNull();
+    expect(cleared.lastSequence).toBe(2);
+
+    // The server can deliver output from before the clear after it.
+    const late = applyTerminalAttachStreamEvent(cleared, {
+      type: "output",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      sequence: 1,
+      data: "printed before the clear",
+    });
+    expect(late).toBe(cleared);
   });
 
   it("does not advance lastSequence on activity, exited, or error events", () => {
