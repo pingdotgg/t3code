@@ -1,6 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
-import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
 import type {
   ServerProvider,
   ServerProviderModel,
@@ -50,6 +49,7 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import type { ClaudeResetCreditsReading } from "./claudeResetCredits.ts";
 import { resolveClaudeSdkExecutablePath } from "./Drivers/ClaudeExecutable.ts";
 import {
   claudeSignedOutMessage,
@@ -836,7 +836,10 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
   /** Shared with the adapter so turn events reuse the scoped-bucket names this probe saw. */
   scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>,
-  resolveResetCredits?: (version: string) => Effect.Effect<ServerProviderResetCredits | undefined>,
+  resolveResetCredits?: (
+    version: string,
+    checkedAt: string,
+  ) => Effect.Effect<ClaudeResetCreditsReading | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
@@ -1077,7 +1080,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     capabilities.subscriptionType &&
     !usageLimits.unavailable &&
     parsedVersion
-      ? yield* resolveResetCredits(parsedVersion)
+      ? yield* resolveResetCredits(parsedVersion, usageLimits.checkedAt)
       : undefined;
   const provider = buildServerProvider({
     presentation: CLAUDE_PRESENTATION,
@@ -1098,7 +1101,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         ...(authMetadata ? authMetadata : {}),
       },
       ...(versionUpgradeMessage ? { message: versionUpgradeMessage } : {}),
-      usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
+      usageLimits: resetCredits ? { ...usageLimits, ...resetCredits } : usageLimits,
     },
   });
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and

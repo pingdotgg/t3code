@@ -436,6 +436,43 @@ describe("pools", () => {
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
   });
 
+  it("ranks a kept reset balance by when it was confirmed, below a later answer of none", () => {
+    const kept = provider({
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: {
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [window],
+        resetCredits: { availableCount: 1, confirmedAt: "2026-09-03T11:00:00.000Z" },
+      },
+    });
+    const none = {
+      ...kept,
+      usageLimits: {
+        checkedAt: "2026-09-03T11:30:00.000Z",
+        windows: [window],
+        noResetCredits: true as const,
+      },
+    };
+    const pooled = (first: typeof kept, second: typeof kept) =>
+      collectLimitAccounts(
+        new Map([
+          [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [first] } }],
+          [
+            EnvironmentId.make("env-b"),
+            { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [second] } },
+          ],
+        ]),
+      )[0];
+    expect(pooled(kept, none)?.limits.resetCredits).toBeUndefined();
+    expect(pooled(none, kept)?.limits.resetCredits).toBeUndefined();
+
+    const other = { ...none, instanceId: ProviderInstanceId.make("codex-other") };
+    const composer = (providers: ReadonlyArray<ServerProvider>) =>
+      collectProviderUsageLimits(kept.instanceId, providers, [], now)?.accounts[0];
+    expect(composer([kept, other])?.limits.resetCredits).toBeUndefined();
+    expect(composer([other, kept])?.limits.resetCredits).toBeUndefined();
+  });
+
   it("redeems on the environment whose snapshot supplied the credits on show", () => {
     const stale = provider({
       auth: { status: "authenticated", email: "same@example.com" },

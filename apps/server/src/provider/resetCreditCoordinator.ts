@@ -13,6 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 interface AccountRedemptionState {
   readonly lock: Semaphore.Semaphore;
   readonly pendingKey: Ref.Ref<string | null>;
+  readonly attempts: Ref.Ref<number>;
 }
 
 export class ResetCreditCoordinator extends Context.Service<
@@ -24,6 +25,8 @@ export class ResetCreditCoordinator extends Context.Service<
       consume: (idempotencyKey: string) => Effect.Effect<ProviderConsumeResetCreditOutcome, E, R>,
       isSettled?: (error: E) => boolean,
     ) => Effect.Effect<ProviderConsumeResetCreditOutcome, E | PlatformError.PlatformError, R>;
+    /** Redemptions started on the account; a balance read before the latest may be spent. */
+    readonly attempts: (accountKey: string) => Effect.Effect<number>;
   }
 >()("t3/provider/resetCreditCoordinator") {}
 
@@ -39,6 +42,7 @@ export const make = Effect.gen(function* () {
     const candidate = {
       lock: yield* Semaphore.make(1),
       pendingKey: yield* Ref.make<string | null>(null),
+      attempts: yield* Ref.make(0),
     };
     return yield* Ref.modify(statesRef, (states) => {
       const current = states.get(accountKey);
@@ -58,6 +62,7 @@ export const make = Effect.gen(function* () {
         const existing = yield* Ref.get(state.pendingKey);
         const idempotencyKey = existing ?? (yield* random.uuidV4());
         yield* Ref.set(state.pendingKey, idempotencyKey);
+        yield* Ref.update(state.attempts, (count) => count + 1);
         const outcome = yield* consume(idempotencyKey).pipe(
           Effect.tapError((error) =>
             isSettled?.(error) ? Ref.set(state.pendingKey, null) : Effect.void,
@@ -69,7 +74,15 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  return { redeem } satisfies ResetCreditCoordinator["Service"];
+  const attempts: ResetCreditCoordinator["Service"]["attempts"] = (accountKey) =>
+    Ref.get(statesRef).pipe(
+      Effect.flatMap((states) => {
+        const state = states.get(accountKey);
+        return state ? Ref.get(state.attempts) : Effect.succeed(0);
+      }),
+    );
+
+  return { redeem, attempts } satisfies ResetCreditCoordinator["Service"];
 });
 
 type UsageSnapshot = Pick<ServerProvider, "usageLimits">;

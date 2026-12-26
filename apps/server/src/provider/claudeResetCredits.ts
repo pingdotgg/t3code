@@ -2,13 +2,17 @@ import type {
   ProviderConsumeResetCreditOutcome,
   ServerProviderResetCreditOption,
   ServerProviderResetCredits,
+  ServerProviderUsageLimits,
 } from "@t3tools/contracts/providerUsageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -129,21 +133,37 @@ const grantKind = (grant: typeof Grant.Type): ResetKind => {
   return session && !other ? "session" : other && !session ? "weekly" : "full";
 };
 
-export function claudeResetCreditsToContract(
-  block: unknown,
-  nowMs: number,
-): ServerProviderResetCredits | undefined {
+interface UsableGrants {
+  readonly grants: ReadonlyArray<typeof Grant.Type>;
+  readonly nextGrantId: string | null | undefined;
+}
+
+/** `undefined` when the block says nothing about the account. */
+const usableGrants = (block: unknown): UsableGrants | "ineligible" | undefined => {
   const parsed = decodeCedarEmber(block);
-  if (Option.isNone(parsed) || !parsed.value.eligible) return undefined;
-  const live = (parsed.value.grants ?? [])
-    .flatMap((raw) => Option.toArray(decodeGrant(raw)))
-    .filter(
-      (grant) =>
-        !grant.paused &&
-        grant.usable_now &&
-        (grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs)),
-    );
-  const next = live.find((grant) => grant.id === parsed.value.next_grant_id);
+  if (Option.isNone(parsed)) return undefined;
+  if (!parsed.value.eligible) return "ineligible";
+  return {
+    grants: (parsed.value.grants ?? [])
+      .flatMap((raw) => Option.toArray(decodeGrant(raw)))
+      .filter((grant) => !grant.paused && grant.usable_now),
+    nextGrantId: parsed.value.next_grant_id,
+  };
+};
+
+// Claude names the grant a plain redeem spends. Only an earlier answer can outlive that grant,
+// and then the first one still redeemable stands in so the others stay on offer.
+const grantsToContract = (
+  { grants, nextGrantId }: UsableGrants,
+  nowMs: number,
+  retained = false,
+): ServerProviderResetCredits => {
+  const live = grants.filter(
+    (grant) => grant.ends_at == null || isFutureTimestamp(grant.ends_at, nowMs),
+  );
+  const next =
+    live.find((grant) => grant.id === nextGrantId) ??
+    (retained ? live.find((grant) => grant.resets_left > 0) : undefined);
   const expiresAt = (grant: typeof Grant.Type | undefined) => {
     const at = grant?.ends_at ? DateTime.make(grant.ends_at) : Option.none();
     return Option.isSome(at) ? DateTime.formatIso(at.value) : undefined;
@@ -152,19 +172,21 @@ export function claudeResetCreditsToContract(
   for (const grant of live) {
     if (grant.resets_left === 0) continue;
     const kind = grantKind(grant);
-    byKind.set(kind, [...(byKind.get(kind) ?? []), grant]);
+    const sameKind = byKind.get(kind);
+    if (sameKind) sameKind.push(grant);
+    else byKind.set(kind, [grant]);
   }
   const options = (Object.keys(RESET_KINDS) as Array<ResetKind>).flatMap(
     (kind): Array<ServerProviderResetCreditOption> => {
-      const grants = byKind.get(kind);
-      const target = grants?.[0];
-      if (!grants || !target) return [];
+      const sameKind = byKind.get(kind);
+      const target = sameKind?.[0];
+      if (!sameKind || !target) return [];
       const optionExpiresAt = expiresAt(target);
       return [
         {
           creditId: target.id,
           ...RESET_KINDS[kind],
-          availableCount: grants.reduce((sum, grant) => sum + grant.resets_left, 0),
+          availableCount: sameKind.reduce((sum, grant) => sum + grant.resets_left, 0),
           ...(optionExpiresAt ? { expiresAt: optionExpiresAt } : {}),
         },
       ];
@@ -177,7 +199,7 @@ export function claudeResetCreditsToContract(
     ...(next ? { nextCreditId: next.id } : {}),
     ...(next ? { options } : {}),
   };
-}
+};
 
 const readJson = Effect.fn("claudeResetCredits.readJson")(function* <S extends Schema.Top>(
   schema: S,
@@ -209,27 +231,83 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
-export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (configDir: string, version: string) {
-    const token = yield* readAccessToken(configDir);
+// Covers reading the sign-in and the request together.
+const READ_BUDGET = Duration.seconds(10);
+
+export type ClaudeResetCreditsReading = Pick<
+  ServerProviderUsageLimits,
+  "resetCredits" | "noResetCredits"
+>;
+
+/**
+ * Reads the account's reset credits. When Claude does not answer (rate limit, outage, timeout),
+ * its last answer to the same sign-in stands, minus what has expired, until a redemption starts.
+ */
+export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsReader")(function* (
+  configDir: string,
+  redemptionAttempts: Effect.Effect<number>,
+) {
+  const lastAnswer = yield* Ref.make<
+    | (UsableGrants & {
+        readonly token: string;
+        readonly attempts: number;
+        readonly checkedAt: string;
+      })
+    | undefined
+  >(undefined);
+
+  /** `checkedAt` is that of the limits the reading is published with. */
+  return Effect.fn("readClaudeResetCredits")(function* (version: string, checkedAt: string) {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const token = yield* readAccessToken(configDir).pipe(
+      Effect.timeout(READ_BUDGET),
+      Effect.orElseSucceed(() => undefined),
+    );
     if (!token) return undefined;
+    const attempts = yield* redemptionAttempts;
     const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
-        urlParams: { cedar_ember: "1", skip_spend: "1" },
-      }).pipe(withClaudeHeaders(token, version)),
+    const spent = (yield* Clock.currentTimeMillis) - startedAt;
+    const fetched = yield* Effect.gen(function* () {
+      const response = yield* client.execute(
+        HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
+          urlParams: { cedar_ember: "1", skip_spend: "1" },
+        }).pipe(withClaudeHeaders(token, version)),
+      );
+      if (response.status === 429 || response.status >= 500) return "unanswered" as const;
+      // Any other refusal, such as a revoked sign-in, ends what the last answer offered.
+      return yield* HttpClientResponse.filterStatusOk(response).pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(UsageResponse)),
+        Effect.map((body) => usableGrants(body.cedar_ember)),
+        Effect.orElseSucceed(() => undefined),
+      );
+    }).pipe(
+      Effect.timeout(Duration.subtract(READ_BUDGET, Duration.millis(spent))),
+      Effect.orElseSucceed(() => "unanswered" as const),
     );
-    const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (fetched === "unanswered") {
+      const last = yield* Ref.get(lastAnswer);
+      if (!last || last.token !== token || last.attempts !== (yield* redemptionAttempts)) {
+        return undefined;
+      }
+      return {
+        resetCredits: { ...grantsToContract(last, nowMs, true), confirmedAt: last.checkedAt },
+      } satisfies ClaudeResetCreditsReading;
+    }
+    yield* Ref.set(
+      lastAnswer,
+      fetched === undefined || fetched === "ineligible"
+        ? undefined
+        : { ...fetched, token, attempts, checkedAt },
     );
-    return claudeResetCreditsToContract(
-      body.cedar_ember,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
-  },
-  Effect.timeout("10 seconds"),
-  Effect.orElseSucceed(() => undefined),
-);
+    if (fetched === undefined) return undefined;
+    return (
+      fetched === "ineligible"
+        ? { noResetCredits: true }
+        : { resetCredits: grantsToContract(fetched, nowMs) }
+    ) satisfies ClaudeResetCreditsReading;
+  });
+});
 
 export const readClaudeOauthAccount = (accountConfigPath: string) =>
   readJson(Config, accountConfigPath).pipe(

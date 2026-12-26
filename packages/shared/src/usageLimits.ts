@@ -432,6 +432,12 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
+/** When the provider last answered about reset credits for these limits, if it has. */
+function resetCreditsReadAt(limits: ServerProviderUsageLimits): number | null {
+  if (limits.resetCredits) return Date.parse(limits.resetCredits.confirmedAt ?? limits.checkedAt);
+  return limits.noResetCredits ? Date.parse(limits.checkedAt) : null;
+}
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
@@ -448,10 +454,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       hubRedeems.set(key, next);
     }
     const previousCredit = creditSources.get(key);
+    const creditsReadAt = resetCreditsReadAt(next.limits);
     if (
-      next.limits.resetCredits &&
-      (!previousCredit ||
-        Date.parse(next.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+      creditsReadAt !== null &&
+      (!previousCredit || creditsReadAt > (resetCreditsReadAt(previousCredit.limits) ?? 0))
     ) {
       creditSources.set(key, next);
     }
@@ -1245,10 +1251,10 @@ export function collectProviderUsageLimits(
       (usable === previousUsable &&
         Date.parse(snapshot.limits.checkedAt) > Date.parse(previous.usage.limits.checkedAt));
     const previousCredit = previous?.credits;
+    const creditsReadAt = resetCreditsReadAt(snapshot.limits);
     const credits =
-      snapshot.limits.resetCredits &&
-      (!previousCredit ||
-        Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
+      creditsReadAt !== null &&
+      (!previousCredit || creditsReadAt > (resetCreditsReadAt(previousCredit.limits) ?? 0))
         ? snapshot
         : (previousCredit ?? null);
     nativeByAccount.set(key, {
@@ -1289,7 +1295,7 @@ export function collectProviderUsageLimits(
       hubCredits &&
       (!credits ||
         Date.parse(hubCredits.account.usageLimits.checkedAt) >
-          Date.parse(credits.limits.checkedAt));
+          (resetCreditsReadAt(credits.limits) ?? 0));
     const shownCredits = showHubCredits
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;
@@ -1311,7 +1317,7 @@ export function collectProviderUsageLimits(
       ...(provider.displayName ? { displayName: provider.displayName } : {}),
       ...(provider.accentColor ? { accentColor: provider.accentColor } : {}),
       ...(provider.auth.email ? { email: provider.auth.email } : {}),
-      limits: shownCredits ? { ...orderedLimits, resetCredits: shownCredits } : orderedLimits,
+      limits: { ...orderedLimits, resetCredits: shownCredits },
     });
   }
   for (const source of shownHubs) {

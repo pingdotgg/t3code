@@ -1,14 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
-import { describe, expect, it } from "vite-plus/test";
+import * as TestClock from "effect/testing/TestClock";
+import { expect } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
 
@@ -38,43 +43,46 @@ const respond = (status: number, body: unknown) =>
     Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status }))),
   );
 
-describe("claudeResetCreditsToContract", () => {
-  it("offers each kind of reset by its own grant", () => {
-    const credits = ClaudeResetCredits.claudeResetCreditsToContract(
-      {
-        eligible: true,
-        next_grant_id: "weekly_a",
-        grants: [
-          grant({ id: "weekly_a", clears: ["seven_day"], ends_at: "2026-12-10T22:00:00Z" }),
-          grant({
-            id: "fable_a",
-            clears: ["seven_day_overage_included"],
-            gives_back_weekly: true,
-            ends_at: "2027-03-09T07:59:00Z",
-          }),
-          grant({ id: "fable_b", gives_back_weekly: true, type: "weekly" }),
-          grant({ id: "session_a", type: "session" }),
-          grant({ id: "spent", clears: ["seven_day"], resets_left: 0 }),
-        ],
-      },
-      NOW,
-    );
-    expect(
-      credits?.options?.map(({ creditId, label, availableCount }) => [
-        creditId,
-        label,
-        availableCount,
-      ]),
-    ).toEqual([
-      ["session_a", "5-hour reset", 1],
-      ["weekly_a", "Weekly reset", 1],
-      ["fable_a", "Fable reset", 2],
-    ]);
-    expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
-  });
+const usage = (cedarEmber: unknown) => ({ status: 200, body: { cedar_ember: cedarEmber } });
+const rateLimited = { status: 429, body: {} };
+
+/** A reader whose requests are answered by `answers` in turn, the last one repeating. */
+const makeReader = Effect.fn(function* (
+  answers: ReadonlyArray<{ status: number; body: unknown; after?: Duration.Input }>,
+  redemptionAttempts: Effect.Effect<number> = Effect.succeed(0),
+) {
+  const { configDir } = yield* writeLogin;
+  const requests = yield* Ref.make(0);
+  const sent = yield* Queue.unbounded<void>();
+  const client = HttpClient.make((request) =>
+    Effect.gen(function* () {
+      const index = yield* Ref.getAndUpdate(requests, (count) => count + 1);
+      yield* Queue.offer(sent, undefined);
+      const answer = answers[Math.min(index, answers.length - 1)]!;
+      if (answer.after) yield* Effect.sleep(answer.after);
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json(answer.body, { status: answer.status }),
+      );
+    }),
+  );
+  const read = yield* ClaudeResetCredits.makeClaudeResetCreditsReader(
+    configDir,
+    redemptionAttempts,
+  );
+  return {
+    configDir,
+    /** The sign-in is read from disk first, so time may only move once the request is out. */
+    requestSent: Queue.take(sent),
+    read: (checkedAt = "2026-09-22T12:00:00.000Z") =>
+      read("2.1.0", checkedAt).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(HttpClient.HttpClient, client),
+      ),
+  };
 });
 
-effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
+effectIt.layer(NodeServices.layer)("makeClaudeResetCreditsReader", (it) => {
   it.effect("reads the grants with the CLI's request", () =>
     Effect.gen(function* () {
       const { configDir } = yield* writeLogin;
@@ -94,11 +102,159 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const read = yield* ClaudeResetCredits.makeClaudeResetCreditsReader(
+        configDir,
+        Effect.succeed(0),
+      );
+      const reading = yield* read("2.1.0", "2026-09-22T12:00:00.000Z").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
-      expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
+      expect(reading).toEqual({
+        resetCredits: expect.objectContaining({ availableCount: 1, nextCreditId: "grant_a" }),
+      });
+    }),
+  );
+
+  it.effect("offers each kind of reset by its own grant", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { read } = yield* makeReader([
+        usage({
+          eligible: true,
+          next_grant_id: "weekly_a",
+          grants: [
+            grant({ id: "weekly_a", clears: ["seven_day"], ends_at: "2026-12-10T22:00:00Z" }),
+            grant({
+              id: "fable_a",
+              clears: ["seven_day_overage_included"],
+              gives_back_weekly: true,
+              ends_at: "2027-03-09T07:59:00Z",
+            }),
+            grant({ id: "fable_b", gives_back_weekly: true, type: "weekly" }),
+            grant({ id: "session_a", type: "session" }),
+            grant({ id: "spent", clears: ["seven_day"], resets_left: 0 }),
+          ],
+        }),
+      ]);
+      const credits = (yield* read())?.resetCredits;
+      expect(
+        credits?.options?.map(({ creditId, label, availableCount }) => [
+          creditId,
+          label,
+          availableCount,
+        ]),
+      ).toEqual([
+        ["session_a", "5-hour reset", 1],
+        ["weekly_a", "Weekly reset", 1],
+        ["fable_a", "Fable reset", 2],
+      ]);
+      expect(credits).toMatchObject({ availableCount: 4, nextCreditId: "weekly_a" });
+      expect(credits?.confirmedAt).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps the other resets on offer when the next one expires while rate limited", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { read } = yield* makeReader([
+        usage({
+          eligible: true,
+          next_grant_id: "session_a",
+          grants: [
+            grant({ id: "session_a", type: "session", ends_at: "2026-09-22T12:02:00Z" }),
+            grant({ id: "weekly_b", type: "weekly", ends_at: "2026-09-23T12:00:00Z" }),
+          ],
+        }),
+        rateLimited,
+      ]);
+      yield* read("2026-09-22T12:00:00.000Z");
+
+      yield* TestClock.adjust("1 minute");
+      expect((yield* read("2026-09-22T12:01:00.000Z"))?.resetCredits).toMatchObject({
+        availableCount: 2,
+        nextCreditId: "session_a",
+        confirmedAt: "2026-09-22T12:00:00.000Z",
+      });
+
+      yield* TestClock.adjust("2 minutes");
+      const credits = (yield* read("2026-09-22T12:03:00.000Z"))?.resetCredits;
+      expect(credits).toMatchObject({
+        availableCount: 1,
+        nextCreditId: "weekly_b",
+        confirmedAt: "2026-09-22T12:00:00.000Z",
+      });
+      expect(credits?.options?.map((option) => option.creditId)).toEqual(["weekly_b"]);
+
+      yield* TestClock.adjust("1 day");
+      expect((yield* read())?.resetCredits).toMatchObject({ availableCount: 0 });
+    }),
+  );
+
+  it.effect("reports an account Claude says has no resets, and stops offering the old ones", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { read } = yield* makeReader([
+        usage({ eligible: true, next_grant_id: "grant_a", grants: [grant({})] }),
+        usage({ eligible: false }),
+        rateLimited,
+      ]);
+      yield* read();
+      expect(yield* read()).toEqual({ noResetCredits: true });
+      expect(yield* read()).toBeUndefined();
+    }),
+  );
+
+  it.effect("drops the kept resets once a redemption starts or the sign-in changes", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const one = usage({ eligible: true, next_grant_id: "grant_a", grants: [grant({})] });
+
+      const attempts = yield* Ref.make(0);
+      const redeemed = yield* makeReader([one, rateLimited], Ref.get(attempts));
+      yield* redeemed.read();
+      expect((yield* redeemed.read())?.resetCredits?.availableCount).toBe(1);
+      yield* Ref.set(attempts, 1);
+      expect(yield* redeemed.read()).toBeUndefined();
+
+      const switched = yield* makeReader([one, rateLimited]);
+      yield* switched.read();
+      yield* fs.writeFileString(
+        path.join(switched.configDir, ".credentials.json"),
+        '{"claudeAiOauth":{"accessToken":"another-token"}}',
+      );
+      expect(yield* switched.read()).toBeUndefined();
+
+      const revoked = yield* makeReader([one, { status: 401, body: {} }, rateLimited]);
+      yield* revoked.read();
+      expect(yield* revoked.read()).toBeUndefined();
+      expect(yield* revoked.read()).toBeUndefined();
+    }),
+  );
+
+  it.effect("takes an answer inside ten seconds and falls back to the kept resets after", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const one = usage({ eligible: true, next_grant_id: "grant_a", grants: [grant({})] });
+      const { read, requestSent } = yield* makeReader([
+        { ...one, after: "9500 millis" },
+        { ...one, after: "10500 millis" },
+      ]);
+
+      const answered = yield* read().pipe(Effect.forkChild);
+      yield* requestSent;
+      yield* TestClock.adjust("9500 millis");
+      expect((yield* Fiber.join(answered))?.resetCredits).toMatchObject({ availableCount: 1 });
+
+      const late = yield* read("2026-09-22T12:05:00.000Z").pipe(Effect.forkChild);
+      yield* requestSent;
+      yield* TestClock.adjust("10 seconds");
+      expect((yield* Fiber.join(late))?.resetCredits).toMatchObject({
+        availableCount: 1,
+        confirmedAt: "2026-09-22T12:00:00.000Z",
+      });
     }),
   );
 });
