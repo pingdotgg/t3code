@@ -10,8 +10,6 @@ import {
 } from "@dnd-kit/core";
 import { T, useGT, useMessages } from "gt-react";
 import {
-  ArrowUpIcon,
-  ArrowDownIcon,
   XIcon,
   ChevronDownIcon,
   ClockIcon,
@@ -28,7 +26,6 @@ import {
 } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
   type RefObject,
   useLayoutEffect,
   useRef,
@@ -87,6 +84,7 @@ import {
 import { Button } from "../ui/button";
 import {
   Menu,
+  MenuItem,
   MenuGroup,
   MenuGroupLabel,
   MenuPopup,
@@ -133,7 +131,7 @@ export function SidebarRowLayoutRow() {
   const reset = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
   const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
-  const [view, setView] = useState<EditorView>("canvas");
+
   return (
     <SettingsRow
       {...searchableSetting("sidebar-row-layout")}
@@ -159,29 +157,17 @@ export function SidebarRowLayoutRow() {
           </DialogTrigger>
           <DialogPopup className="max-w-[58rem]">
             <DialogHeader>
-              <div className="flex flex-wrap items-center justify-between gap-3 pe-7">
-                <DialogTitle>
-                  <T>Thread rows</T>
-                </DialogTitle>
-                <ToggleGroup
-                  variant="segmented"
-                  aria-label={gt`Editor view`}
-                  value={[view]}
-                  onValueChange={([next]) => {
-                    if (next === "canvas" || next === "items" || next === "lines") setView(next);
-                  }}
-                >
-                  <Toggle value="canvas">{gt`Canvas`}</Toggle>
-                  <Toggle value="items">{gt`Items`}</Toggle>
-                  <Toggle value="lines">{gt`By line`}</Toggle>
-                </ToggleGroup>
-              </div>
-              <DialogDescription className="sr-only">
-                <T>Choose which details appear in each thread row.</T>
+              <DialogTitle>
+                <T>Thread rows</T>
+              </DialogTitle>
+              <DialogDescription>
+                <T>
+                  Open a line to edit it. Drag details to reorder them or move them between lines.
+                </T>
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
-              <SidebarRowLayoutEditor view={view} sensorRef={sensorRef} />
+              <SidebarRowLayoutEditor sensorRef={sensorRef} />
             </DialogPanel>
             <DialogFooter>
               <Button
@@ -209,12 +195,9 @@ export function SidebarRowLayoutRow() {
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 
-type EditorView = "canvas" | "items" | "lines";
 function SidebarRowLayoutEditor({
   sensorRef,
-  view,
 }: {
-  view: EditorView;
   sensorRef: RefObject<SidebarPointerSensor | null>;
 }) {
   const gt = useGT();
@@ -224,6 +207,7 @@ function SidebarRowLayoutEditor({
   );
   // Nothing moves while dragging: an insertion mark shows the drop spot, and the layout changes once
   // on drop. Positions are measured when the drag starts so the mark cannot shift its own target.
+  const [openLine, setOpenLine] = useState<SidebarRowLine>("top");
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const geometryRef = useRef<DragGeometry | null>(null);
@@ -308,8 +292,11 @@ function SidebarRowLayoutEditor({
     const current = dragRef.current;
     const release = releaseRef.current;
     const target = current && release ? targetAt(current.key, release) : current?.target;
-    if (current && target)
-      saveLayout(moveSidebarRowToken(layout, current.key, target.line, target.index));
+    if (current && target) {
+      const next = moveSidebarRowToken(layout, current.key, target.line, target.index);
+      if (findSidebarRowToken(next, current.key)) setOpenLine(target.line);
+      saveLayout(next);
+    }
     endDrag();
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A moved item remounts in its new line; refocus it before workspace focus recovery scrolls to an older control.
@@ -362,6 +349,7 @@ function SidebarRowLayoutEditor({
         gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );
     }
+    if (findSidebarRowToken(next, key)) setOpenLine(target.line);
     saveLayout(next);
   };
   const draggedToken = drag ? findSidebarRowToken(layout, drag.key)?.token : undefined;
@@ -372,8 +360,6 @@ function SidebarRowLayoutEditor({
     hidden: gt({ context: "sidebar row items that are not shown" })`Hidden`,
   };
 
-  if (view !== "canvas")
-    return <ItemEditor layout={layout} byLine={view === "lines"} labels={lineLabels} />;
   return (
     <DndContext
       sensors={sensors}
@@ -405,46 +391,29 @@ function SidebarRowLayoutEditor({
         <div aria-live="polite" className="sr-only">
           {announcement}
         </div>
-        <section className="flex flex-col gap-2">
-          <PreviewSidebar layout={layout} strip />
-        </section>
-        <div className="flex min-w-0 flex-col gap-4">
-          <section className="flex flex-col gap-2">
-            <div className="flex min-h-7 items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">
-                <T>Drag items between lines or use the arrow keys.</T>
-              </p>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={() =>
-                  saveLayout(
-                    insertSidebarRowSpacer(layout, "bottom", Number.POSITIVE_INFINITY).layout,
-                  )
-                }
-              >
-                <PlusIcon aria-hidden />
-                <T context="flexible empty space in a layout">Spacer</T>
-              </Button>
-            </div>
-            <div className="flex flex-col divide-y divide-border/60 rounded-xl border border-border/70">
-              {LINES.map((line) => (
-                <Lane
-                  key={line}
-                  layout={layout}
-                  line={line}
-                  label={lineLabels[line]}
-                  tokens={layout[line]}
-                  draggingKey={drag?.key ?? null}
-                  insertAt={drag?.target?.line === line ? drag.target.index : null}
-                  refusesDrag={line === "hidden" && draggedToken?.id === "title"}
-                  onKeyMove={moveWithKey}
-                />
-              ))}
-            </div>
+        <div className="grid gap-6 lg:min-h-[29rem] lg:grid-cols-[minmax(0,1fr)_22rem]">
+          <section className="min-w-0">
+            {LINES.map((line) => (
+              <Lane
+                key={line}
+                expanded={openLine === line}
+                onExpand={() => setOpenLine(line)}
+                labels={lineLabels}
+                layout={layout}
+                line={line}
+                label={lineLabels[line]}
+                tokens={layout[line]}
+                draggingKey={drag?.key ?? null}
+                insertAt={drag?.target?.line === line ? drag.target.index : null}
+                refusesDrag={line === "hidden" && draggedToken?.id === "title"}
+                onKeyMove={moveWithKey}
+              />
+            ))}
           </section>
-          <RowHeightChoice layout={layout} />
+          <section className="flex min-h-0 min-w-0 flex-col gap-3 max-lg:order-first">
+            <PreviewSidebar layout={layout} />
+            <RowHeightChoice layout={layout} />
+          </section>
         </div>
       </div>
       {/* The dialog animates with a transform, which would offset a fixed overlay inside it.
@@ -462,184 +431,10 @@ function SidebarRowLayoutEditor({
 const tokenIdOf = (layout: SidebarRowLayout, key: string | number) =>
   findSidebarRowToken(layout, String(key))?.token.id ?? "spacer";
 
-function ItemEditor({
-  layout,
-  byLine,
-  labels,
-}: {
-  layout: SidebarRowLayout;
-  byLine: boolean;
-  labels: Record<SidebarRowLine, string>;
-}) {
-  const gt = useGT();
-  const label = useItemLabel();
-  const [line, setLine] = useState<Exclude<SidebarRowLine, "hidden">>("top");
-  const all = LINES.flatMap((l) => layout[l]);
-  const items = byLine ? layout[line] : all;
-  const move = (token: SidebarRowToken, to: SidebarRowLine, index = layout[to].length) =>
-    saveLayout(moveSidebarRowToken(layout, token.key, to, index));
-  const addSpacer = (
-    <Button
-      size="xs"
-      variant="outline"
-      onClick={() =>
-        saveLayout(
-          insertSidebarRowSpacer(layout, byLine ? line : "bottom", Number.POSITIVE_INFINITY).layout,
-        )
-      }
-    >
-      <PlusIcon />
-      <T>Spacer</T>
-    </Button>
-  );
-  const list = (
-    <div className="divide-y divide-border/60">
-      {items.map((token) => {
-        const found = findSidebarRowToken(layout, token.key)!;
-        const name = label(token.id);
-        return (
-          <div key={token.key} className="flex min-h-10 flex-wrap items-center gap-1 py-1 text-xs">
-            <div className="flex min-w-28 flex-1 items-center gap-1">
-              {token.id === "spacer" ? (
-                <span className="text-muted-foreground">
-                  <T>Spacer</T>
-                </span>
-              ) : (
-                <ItemFace token={token} />
-              )}
-              {token.form !== null ? (
-                <ItemFormMenu token={token} layout={layout} name={name} />
-              ) : null}
-            </div>
-            <div className="flex items-center gap-0.5">
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                disabled={found.index === 0}
-                aria-label={gt`Move ${{ item: name }} earlier`}
-                onClick={() => move(token, found.line, found.index - 1)}
-              >
-                <ArrowUpIcon />
-              </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                disabled={found.index === layout[found.line].length - 1}
-                aria-label={gt`Move ${{ item: name }} later`}
-                onClick={() => move(token, found.line, found.index + 1)}
-              >
-                <ArrowDownIcon />
-              </Button>
-            </div>
-            {byLine ? (
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                disabled={token.id === "title"}
-                aria-label={gt`Remove ${{ item: name }}`}
-                onClick={() => move(token, "hidden")}
-              >
-                <XIcon />
-              </Button>
-            ) : (
-              <ToggleGroup
-                variant="segmented"
-                aria-label={name}
-                value={[found.line]}
-                onValueChange={([next]) => {
-                  const target = LINES.find((l) => l === next);
-                  if (target) move(token, target);
-                }}
-              >
-                {LINES.map((l) => (
-                  <Toggle key={l} value={l} disabled={l === "hidden" && token.id === "title"}>
-                    {l === "hidden" && token.id === "spacer" ? gt`Remove` : labels[l]}
-                  </Toggle>
-                ))}
-              </ToggleGroup>
-            )}
-          </div>
-        );
-      })}
-      {items.length === 0 ? (
-        <p className="py-5 text-sm text-muted-foreground">
-          <T>Choose an item to add it to this line.</T>
-        </p>
-      ) : null}
-    </div>
-  );
-  if (!byLine)
-    return (
-      <div className="grid gap-6 lg:grid-cols-[21rem_minmax(0,1fr)]">
-        <section className="flex min-h-0 min-w-0 flex-col gap-3">
-          <PreviewSidebar layout={layout} />
-          <RowHeightChoice layout={layout} />
-        </section>
-        <section className="min-w-0">
-          <div className="flex items-center justify-between gap-2 pb-2">
-            <p className="text-xs text-muted-foreground">
-              <T>Choose a line for each item.</T>
-            </p>
-            {addSpacer}
-          </div>
-          {list}
-        </section>
-      </div>
-    );
-  return (
-    <div className="grid gap-6 lg:min-h-[30rem] lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <section className="min-w-0 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <ToggleGroup
-            variant="segmented"
-            aria-label={gt`Edit line`}
-            value={[line]}
-            onValueChange={([next]) => {
-              if (next === "top" || next === "middle" || next === "bottom") setLine(next);
-            }}
-          >
-            {(["top", "middle", "bottom"] as const).map((l) => (
-              <Toggle key={l} value={l}>
-                {labels[l]} · {layout[l].length}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-          {addSpacer}
-        </div>
-        <div className="max-h-64 overflow-y-auto">{list}</div>
-        <div className="space-y-3 border-t border-border/60 pt-4">
-          <h3 className="text-sm font-medium">
-            <T>Move to this line</T>
-          </h3>
-          <div className="grid gap-1 sm:grid-cols-2">
-            {all
-              .filter((t) => t.id !== "spacer" && !items.includes(t))
-              .map((t) => (
-                <Button
-                  key={t.key}
-                  size="sm"
-                  variant="ghost"
-                  title={labels[findSidebarRowToken(layout, t.key)!.line]}
-                  onClick={() => move(t, line)}
-                >
-                  <span className="flex min-w-0 flex-1 items-center gap-2">
-                    <ItemFace token={t} />
-                  </span>
-                  <PlusIcon />
-                </Button>
-              ))}
-          </div>
-        </div>
-      </section>
-      <section className="flex min-h-0 min-w-0 flex-col gap-3 max-lg:order-first">
-        <PreviewSidebar layout={layout} />
-        <RowHeightChoice layout={layout} />
-      </section>
-    </div>
-  );
-}
-
 function Lane(props: {
+  expanded: boolean;
+  onExpand: () => void;
+  labels: Record<SidebarRowLine, string>;
   layout: SidebarRowLayout;
   line: SidebarRowLine;
   label: string;
@@ -649,48 +444,106 @@ function Lane(props: {
   refusesDrag: boolean;
   onKeyMove: (key: string, event: ReactKeyboardEvent) => void;
 }) {
-  const hidden = props.line === "hidden";
-  // The insertion index skips the dragged item, matching how a move removes it first.
-  const nodes: ReactNode[] = [];
-  let position = 0;
-  const marker = <span key="insert" aria-hidden className={INSERTION_MARK_CLASS_NAME} />;
-  for (const token of props.tokens) {
-    if (props.insertAt === position && token.key !== props.draggingKey) nodes.push(marker);
-    if (token.key !== props.draggingKey) position++;
-    nodes.push(
-      <DraggableChip
-        key={token.key}
-        layout={props.layout}
-        token={token}
-        line={props.line}
-        dragging={token.key === props.draggingKey}
-        onKeyMove={props.onKeyMove}
-      />,
-    );
-  }
-  if (props.insertAt !== null && props.insertAt >= position) nodes.push(marker);
+  const gt = useGT();
+  const label = useItemLabel();
+  const line = props.line;
+  const { layout, tokens, expanded } = props;
+  const available = LINES.filter((l) => l !== line).flatMap((l) =>
+    layout[l].filter((t) => t.id !== "spacer").map((token) => ({ token, from: l })),
+  );
   return (
-    <div
-      data-layout-line={props.line}
-      role="group"
-      aria-label={props.label}
+    <section
+      data-layout-line={line}
       className={cn(
-        "flex min-h-15 items-center gap-2 px-3 py-3 first:rounded-t-xl last:rounded-b-xl",
-        hidden && "bg-muted/40",
-        props.insertAt !== null && "bg-accent/50 ring-1 ring-ring/50 ring-inset",
+        "border-b border-border/60 last:border-none",
+        props.insertAt !== null && "bg-muted/60",
         props.refusesDrag && "opacity-50",
       )}
     >
-      <span className="w-14 shrink-0 text-xs font-medium text-muted-foreground">{props.label}</span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-        {nodes}
-        {props.tokens.length === 0 && props.insertAt === null ? (
-          <span className="text-xs text-muted-foreground">
-            {hidden ? <T>Drop an item here to hide it.</T> : <T>Drop items here</T>}
-          </span>
+      <div className="flex min-h-14 items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={props.onExpand}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-3 text-start text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <ChevronDownIcon
+            className={cn("size-3.5 shrink-0 text-muted-foreground", !expanded && "-rotate-90")}
+          />
+          <span className="shrink-0 font-medium">{props.label}</span>
+          {!expanded ? (
+            <span className="ms-auto truncate ps-3 text-xs text-muted-foreground">
+              {tokens.length > 2
+                ? gt`${{ count: tokens.length }} details`
+                : tokens.map((t) => label(t.id)).join(" · ") || gt`Empty`}
+            </span>
+          ) : null}
+        </button>
+        {expanded && line !== "hidden" ? (
+          <Menu>
+            <MenuTrigger render={<Button size="sm" variant="outline" />}>
+              <PlusIcon />
+              <T>Add detail</T>
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {available.map(({ token, from }) => (
+                <MenuItem
+                  key={token.key}
+                  onClick={() =>
+                    saveLayout(moveSidebarRowToken(layout, token.key, line, tokens.length))
+                  }
+                >
+                  <ItemFace token={token} />
+                  <span className="ms-auto ps-4 text-xs text-muted-foreground">
+                    {props.labels[from]}
+                  </span>
+                </MenuItem>
+              ))}
+              <MenuItem
+                onClick={() =>
+                  saveLayout(insertSidebarRowSpacer(layout, line, tokens.length).layout)
+                }
+              >
+                <PlusIcon />
+                <T>Spacer</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
         ) : null}
       </div>
-    </div>
+      {expanded ? (
+        <div className="mb-3 max-h-56 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/70">
+          {tokens.map((token, index) => (
+            <div
+              key={token.key}
+              className={cn(
+                props.insertAt !== null &&
+                  index === props.insertAt &&
+                  "border-t-2 border-t-foreground",
+                props.insertAt === tokens.length &&
+                  index === tokens.length - 1 &&
+                  "border-b-2 border-b-foreground",
+              )}
+            >
+              <DraggableChip
+                layout={layout}
+                token={token}
+                line={line}
+                dragging={token.key === props.draggingKey}
+                onKeyMove={props.onKeyMove}
+              />
+            </div>
+          ))}
+          {!tokens.length ? (
+            <p className="px-4 py-5 text-xs text-muted-foreground">
+              {line === "hidden"
+                ? gt`All details are visible.`
+                : gt`Add a detail or drag one here.`}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -705,42 +558,65 @@ function DraggableChip(props: {
   const label = useItemLabel();
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.token.key });
   const name = label(props.token.id);
-  const chip = (
-    <span
-      ref={setNodeRef}
-      {...attributes}
-      {...listeners}
-      onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
-      data-layout-key={props.token.key}
-      data-layout-item-line={props.line}
-      aria-label={gt`Move ${{ item: name }}`}
-      className={cn(
-        "min-w-0 cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
-        props.token.id === "spacer" && "min-w-16 flex-1",
-        props.dragging && props.token.form === null && "opacity-40",
-      )}
-    >
-      <ItemChip token={props.token} joined={props.token.form !== null} />
-    </span>
-  );
-  if (props.token.id === "spacer") return chip;
-  const tooltip = (
-    <Tooltip>
-      <TooltipTrigger render={chip} />
-      <TooltipPopup side="top">{name}</TooltipPopup>
-    </Tooltip>
-  );
-  if (props.token.form === null) return tooltip;
   return (
-    <span
-      className={cn(
-        "inline-flex h-7 max-w-full items-center rounded-md border border-foreground/15 bg-background pe-0.5 shadow-xs",
-        props.dragging && "opacity-40",
-      )}
-    >
-      {tooltip}
-      <ItemFormMenu layout={props.layout} token={props.token} name={name} />
-    </span>
+    <div className={cn("flex min-h-11 items-center gap-1 px-2", props.dragging && "opacity-40")}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              ref={setNodeRef}
+              {...attributes}
+              {...listeners}
+              onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
+              data-layout-key={props.token.key}
+              data-layout-item-line={props.line}
+              aria-label={gt`Move ${{ item: name }}`}
+              className="flex min-w-0 flex-1 cursor-grab touch-none items-center gap-3 rounded-md py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+            />
+          }
+        >
+          <GripVerticalIcon className="size-4 shrink-0 text-muted-foreground/60" />
+          {props.token.id === "spacer" ? gt`Spacer` : <ItemFace token={props.token} />}
+        </TooltipTrigger>
+        <TooltipPopup>{name}</TooltipPopup>
+      </Tooltip>
+      {props.token.form ? (
+        <ItemFormMenu layout={props.layout} token={props.token} name={name} />
+      ) : null}
+      {props.line === "hidden" ? (
+        <Menu>
+          <MenuTrigger render={<Button size="xs" variant="outline" />}>
+            <T>Move to</T>
+            <ChevronDownIcon />
+          </MenuTrigger>
+          <MenuPopup>
+            {(["top", "middle", "bottom"] as const).map((l) => (
+              <MenuItem
+                key={l}
+                onClick={() =>
+                  saveLayout(
+                    moveSidebarRowToken(props.layout, props.token.key, l, props.layout[l].length),
+                  )
+                }
+              >
+                {l === "top" ? gt`Top` : l === "middle" ? gt`Middle` : gt`Bottom`}
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      ) : props.token.id !== "title" ? (
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={gt`Remove ${{ item: name }}`}
+          onClick={() =>
+            saveLayout(moveSidebarRowToken(props.layout, props.token.key, "hidden", 0))
+          }
+        >
+          <XIcon />
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -767,12 +643,13 @@ function ItemFormMenu(props: { layout: SidebarRowLayout; token: SidebarRowToken;
         render={
           <Button
             type="button"
-            size="icon-xs"
+            size="xs"
             variant="ghost-muted"
             aria-label={gt`Show ${{ item: props.name }} as`}
           />
         }
       >
+        {props.token.form ? formLabel(props.token.form) : null}
         <ChevronDownIcon aria-hidden />
       </MenuTrigger>
       <MenuPopup align="start">
@@ -890,7 +767,7 @@ function PreviewWidthHandle(props: {
 }
 
 /** Sample threads drawn by the sidebar's own row, so the preview cannot drift from the sidebar. */
-function PreviewSidebar(props: { layout: SidebarRowLayout; strip?: boolean }) {
+function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const gt = useGT();
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
@@ -955,25 +832,21 @@ function PreviewSidebar(props: { layout: SidebarRowLayout; strip?: boolean }) {
         <div
           className={cn(
             "scrollbar-gutter-both flex justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/40 px-3 py-3",
-            props.strip ? "max-h-44" : "h-48 lg:absolute lg:inset-0 lg:h-auto",
+            "h-48 lg:absolute lg:inset-0 lg:h-auto",
           )}
         >
           <div
             className={cn(
               "relative h-fit max-w-full shrink-0 text-sidebar-foreground",
-              props.strip ? "w-full" : "rounded-lg bg-sidebar shadow-sm ring-1 ring-border/70",
+              "rounded-lg bg-sidebar shadow-sm ring-1 ring-border/70",
             )}
-            style={props.strip ? undefined : { width }}
+            style={{ width }}
           >
             {/* Rows hover like the sidebar's, but a click only selects one: caught here before
               any row control (Settle, Snooze, a pull request link) can act on a sample thread. */}
             <ul
               role="presentation"
-              className={
-                props.strip
-                  ? "grid gap-3 sm:grid-cols-2 lg:grid-cols-3 [&>li]:min-w-0 [&>li]:rounded-lg [&>li]:bg-sidebar [&>li]:shadow-xs [&>li]:ring-1 [&>li]:ring-border/60 max-sm:[&>li:nth-child(n+2)]:hidden max-lg:[&>li:nth-child(n+3)]:hidden"
-                  : "flex flex-col p-1"
-              }
+              className="flex flex-col p-1"
               onClickCapture={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -990,7 +863,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout; strip?: boolean }) {
                 event.stopPropagation();
               }}
             >
-              {(props.strip ? threads.slice(0, 3) : threads).map((sample) => (
+              {threads.map((sample) => (
                 <SidebarThreadRow
                   key={sample.thread.id}
                   preview
@@ -1045,13 +918,11 @@ function PreviewSidebar(props: { layout: SidebarRowLayout; strip?: boolean }) {
                 />
               ))}
             </ul>
-            {!props.strip ? (
-              <PreviewWidthHandle
-                width={width}
-                onWidthChange={(next) => setWidth(Math.max(PREVIEW_MIN_WIDTH, Math.round(next)))}
-                onReset={() => setWidth(readSidebarWidth())}
-              />
-            ) : null}
+            <PreviewWidthHandle
+              width={width}
+              onWidthChange={(next) => setWidth(Math.max(PREVIEW_MIN_WIDTH, Math.round(next)))}
+              onReset={() => setWidth(readSidebarWidth())}
+            />
           </div>
         </div>
       </div>
@@ -1117,10 +988,6 @@ function RowHeightChoice(props: { layout: SidebarRowLayout }) {
   );
 }
 
-const INSERTION_MARK_CLASS_NAME =
-  // Negative margins cancel the lane's gap, so the mark does not push items aside.
-  "-mx-[4px] h-5 w-0.5 shrink-0 rounded-full bg-primary";
-
 type DropTarget = { line: SidebarRowLine; index: number };
 type Drag = { key: string; target: DropTarget | null };
 
@@ -1154,16 +1021,17 @@ function dropTargetAt(
   point: { x: number; y: number },
 ): DropTarget | null {
   const lane = geometry.lines.find(
-    ({ rect }) => point.y >= rect.top - 4 && point.y <= rect.bottom + 4,
+    ({ rect }) =>
+      point.x >= rect.left &&
+      point.x <= rect.right &&
+      point.y >= rect.top &&
+      point.y <= rect.bottom,
   );
   if (!lane) return null;
   if (lane.line === "hidden" && tokenId === "title") return null;
   const index = geometry.items.filter(
     (item) =>
-      item.line === lane.line &&
-      item.key !== key &&
-      (item.rect.bottom < point.y ||
-        (item.rect.top <= point.y && item.rect.left + item.rect.width / 2 < point.x)),
+      item.line === lane.line && item.key !== key && item.rect.top + item.rect.height / 2 < point.y,
   ).length;
   return { line: lane.line, index };
 }

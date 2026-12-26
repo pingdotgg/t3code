@@ -8,6 +8,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   CalendarClockIcon,
+  CheckIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -1726,6 +1727,7 @@ function ScheduledTaskEditorForm({
     draft.editingId !== null &&
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
@@ -2273,7 +2275,7 @@ function ScheduledTaskEditorForm({
                   </div>
                 ) : draft.scheduleMode === "fixed" ? (
                   <div className="@container/timing">
-                    <div className="grid items-end gap-4 @min-[26rem]/timing:grid-cols-[minmax(0,1fr)_auto]">
+                    <div className="grid items-end gap-4 @min-[26rem]/timing:grid-cols-[9rem_minmax(0,1fr)]">
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-baseline justify-between gap-x-1">
                           <Label htmlFor="scheduled-task-time">
@@ -2317,7 +2319,7 @@ function ScheduledTaskEditorForm({
                               type="button"
                               aria-pressed={draft.weekdays.has(day)}
                               aria-label={weekdayShortLabel(day, locale)}
-                              className="h-8 min-w-0 cursor-pointer rounded-lg border border-border bg-background text-xs font-medium text-muted-foreground outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-transparent aria-pressed:bg-foreground aria-pressed:text-background @min-[26rem]/timing:w-8"
+                              className="flex h-8 min-w-0 cursor-pointer items-center justify-center gap-0.5 rounded-lg border border-border bg-background text-xs font-medium text-muted-foreground outline-none hover:border-foreground/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-transparent aria-pressed:bg-foreground aria-pressed:text-background"
                               onClick={() =>
                                 setDraft((current) => {
                                   const weekdays = new Set(current.weekdays);
@@ -2329,12 +2331,31 @@ function ScheduledTaskEditorForm({
                                 })
                               }
                             >
+                              {draft.weekdays.has(day) ? (
+                                <CheckIcon aria-hidden className="size-3 shrink-0" />
+                              ) : null}
                               {messages(WEEKDAY_SHORT[day])}
                             </button>
                           ))}
                         </div>
                       </div>
                     </div>
+                    {draft.timeOfDay ? (
+                      <p role="status" className="mt-2 text-xs text-muted-foreground">
+                        {scheduleLabel(
+                          {
+                            type: "fixed_time",
+                            timeOfDay: draft.timeOfDay,
+                            weekdays: [...draft.weekdays],
+                          },
+                          timestampFormat,
+                          tasksQuery.data?.timeZone,
+                          undefined,
+                          messages,
+                          locale,
+                        )}
+                      </p>
+                    ) : null}
                   </div>
                 ) : (
                   <div className="flex items-center gap-2">

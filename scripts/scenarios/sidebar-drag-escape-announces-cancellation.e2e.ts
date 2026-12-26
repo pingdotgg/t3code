@@ -35,10 +35,10 @@ test(
       await dialog.getByText("Picked up Thread title.", { exact: true }).waitFor();
       await browser.keyboard.press("Tab");
       await browser.evaluate(() => {
-        document.querySelector<HTMLElement>('[aria-label="Move Project icon"]')?.focus();
+        document.querySelector<HTMLElement>('[aria-label="Move Time and status"]')?.focus();
         return null;
       });
-      await browser.locator('[data-slot="tooltip-popup"]:has-text("Project icon")').waitFor();
+      await browser.locator('[data-slot="tooltip-popup"]:has-text("Time and status")').waitFor();
       await browser.evaluate(() => {
         return document.activeElement!.dispatchEvent(
           new KeyboardEvent("keydown", {
