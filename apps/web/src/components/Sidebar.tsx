@@ -214,6 +214,7 @@ import {
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
+  isOpenThreadRenameKey,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
@@ -3672,6 +3673,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (isInsideKeybindingCapture(event.target)) return;
+      if (
+        !capture &&
+        routeThreadRef &&
+        routeThreadKey &&
+        isOpenThreadRenameKey(event, routeThreadKey)
+      ) {
+        // A shortcut bound to the key in the composer keeps it.
+        const bound = resolveShortcutCommand(event, keybindings, {
+          platform: navigator.platform,
+          readContext: () => ({ ...threadShortcutContext(routeThreadRef), composerFocus: true }),
+        });
+        const routeThread = threadByKey.get(routeThreadKey);
+        if (bound === null && routeThread) {
+          event.preventDefault();
+          startThreadRename(routeThreadRef, routeThread.title);
+          return;
+        }
+      }
       const command = resolveShortcutCommand(event, keybindings, {
         platform: navigator.platform,
         matchCommand: (candidate) =>
@@ -3726,7 +3745,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     navigateToThread,
     orderedRowKeys,
     routeRowKey,
+    routeThreadKey,
+    routeThreadRef,
     shortcutPanelRef,
+    startThreadRename,
     threadByKey,
   ]);
 
