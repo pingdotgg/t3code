@@ -1,4 +1,6 @@
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
+import { usageSummaryPersistence } from "@t3tools/client-runtime/state/server";
+import { wrappedUsageInput, wrappedUsageSince } from "@t3tools/client-runtime/state/wrapped";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -733,4 +735,59 @@ it.effect("a pointer on a thread in the workday clock shows its hours and title,
       ),
     ),
   ),
+);
+
+it.effect(
+  "a machine that is offline now counts with the usage this device saved of it, as apps/web",
+  () => {
+    const records = new Map([
+      [`build-box ${SAVED_YEAR_KEY}`, JSON.stringify(WRAPPED_SPEND_HISTORY)],
+    ]);
+    const report = buildWrappedReport(
+      [WRAPPED_SPEND_HISTORY],
+      new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    );
+    // apps/web's key for a usage summary: its query's label and the read's input.
+    const usageKey = JSON.stringify([
+      "environment-data:server:usage-summary",
+      wrappedUsageInput(wrappedUsageSince(report, [WRAPPED_SPEND_HISTORY])!),
+    ]);
+    return Effect.gen(function* () {
+      yield* usageSummaryPersistence.save(
+        EnvironmentId.make("build-box"),
+        usageKey,
+        WRAPPED_USAGE_SUMMARY,
+      );
+      assert.isTrue(records.has(`build-box ${usageKey}`));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Build box", { exact: true })).toExist();
+      // This machine's own agents are asked about; the offline one's were answered before.
+      yield* play.click(button("Allow"));
+      yield* play.click(button("Start"));
+      yield* play.expect(firstSlide).toExist();
+      yield* play.press("ArrowRight");
+      yield* play.press("ArrowRight");
+      yield* play.expect(heading("Your tools came to at least $60.")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: { wrapped: {} },
+            saved: [
+              {
+                environmentId: EnvironmentId.make("build-box"),
+                label: "Build box",
+                transport: (host) => {
+                  host.endpointBehavior().failSocketOpen = true;
+                },
+              },
+            ],
+          }).pipe(Layer.provide(queryCache(records))),
+          queryCache(records),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    );
+  },
 );

@@ -380,8 +380,8 @@ const usageArgs = (
   const report = state.isPending || state.ready.length === 0 ? null : reportOf(state.ready);
   const since = wrappedUsageSince(report, state.ready);
   if (since === null) return [];
+  // A machine offline now answers with the usage this device saved of it.
   return state.sources.flatMap(({ environmentId, connected, history }) =>
-    connected &&
     readsWrappedUsage(
       { environmentId, label: "", kind: "server", history, usage: null, hasUnreadAgents: false },
       grantsOf({ ...queries, usage: [] }, environmentId),
@@ -389,6 +389,7 @@ const usageArgs = (
       ? [
           {
             environmentId,
+            connected,
             since,
             answered: answeredOf(successOf(queries.configs, environmentId)),
           },

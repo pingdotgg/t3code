@@ -1010,7 +1010,11 @@ const USAGE_MAX_STALE_MS = 60_000;
 
 const baseUsageSummaryPersistence = persistQuery(UsageSummary);
 const isHourlyUsagePersistenceKey = (key: string) => key.includes('"resolution":"hour"');
-const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
+/** The label `serverEnvironment.usageSummary` saves its answers under on this device. */
+export const USAGE_SUMMARY_QUERY_LABEL = "environment-data:server:usage-summary";
+
+/** Saved summaries in this contract, whole scans only, and never the hourly ones. */
+export const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
   load: (environmentId, key) =>
     isHourlyUsagePersistenceKey(key)
       ? Effect.succeedNone
@@ -1805,7 +1809,7 @@ export function createServerEnvironmentAtoms<R, E>(
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
     usageSummary: createEnvironmentQueryAtomFamily(runtime, {
-      label: "environment-data:server:usage-summary",
+      label: USAGE_SUMMARY_QUERY_LABEL,
       persistence: usageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
