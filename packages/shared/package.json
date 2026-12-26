@@ -60,6 +60,7 @@
     "./schemaYaml": "./src/schemaYaml.ts",
     "./grepOutput": "./src/grepOutput.ts",
     "./toolActivity": "./src/toolActivity.ts",
+    "./toolTargets": "./src/toolTargets.ts",
     "./terminalOutput": "./src/terminalOutput.ts",
     "./notebookOutput": "./src/notebookOutput.ts",
     "./toolOutput": "./src/toolOutput.ts",

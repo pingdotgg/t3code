@@ -3,6 +3,8 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ToolLifecycleItemType } from "@t3tools/contracts/providerRuntime";
+import { truncate } from "./String.ts";
+import { localToolPath } from "./toolTargets.ts";
 
 const MULTI_COMMAND_NOTIFICATION_JOINER =
   /"(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))?(?: and command "|, command(?: "|(?: (?:finished|failed|was stopped|updated))?(?: \(exit -?\d+\))? and command "))/u;
@@ -111,6 +113,40 @@ export type DynamicToolTitle =
   | { readonly kind: "computer-use" }
   | { readonly kind: "run-javascript" }
   | { readonly kind: "skill"; readonly name: string };
+
+/** A short identifier for an ordinary call, independent of file and command presentation. */
+export function dynamicToolTargetTitle(
+  toolName: string,
+  input: unknown,
+  retainedTitle?: string | null,
+): string | undefined {
+  if (retainedTitle?.trim() && retainedTitle !== toolName) {
+    return retainedTitle.startsWith(`${toolName} · `) ? retainedTitle : undefined;
+  }
+  const record = asRecord(input);
+  const query = asTrimmedString(record?.query);
+  const value = query ?? asTrimmedString(record?.uri);
+  if (!value) return undefined;
+  // A query can itself be a URL. Keep userinfo, query parameters and fragments out of labels.
+  if (value.includes("://")) {
+    if (
+      !/^[a-z][a-z\d+.-]*:\/\//i.test(value) ||
+      /^data:/i.test(value) ||
+      value.indexOf("://") !== value.lastIndexOf("://")
+    ) {
+      return undefined;
+    }
+    try {
+      const url = new URL(value);
+      const path = decodeURI(url.pathname).replace(/\s+/g, " ");
+      return `${toolName} · ${truncate(`${url.protocol}//${url.host}${path}`, 120)}`;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!query || /^data:/i.test(query)) return undefined;
+  return `${toolName} · ${truncate(query, 120).replace(/\s+/g, " ")}`;
+}
 
 export function describeDynamicToolTitle(
   toolName: string | null | undefined,
@@ -251,8 +287,8 @@ function collectPaths(value: unknown, paths: string[], seen: Set<string>, depth:
     return;
   }
   for (const key of PATH_KEYS) {
-    const candidate = record[key];
-    if (typeof candidate !== "string" || !candidate.trim() || seen.has(candidate)) {
+    const candidate = localToolPath(record[key]);
+    if (!candidate || seen.has(candidate)) {
       continue;
     }
     seen.add(candidate);

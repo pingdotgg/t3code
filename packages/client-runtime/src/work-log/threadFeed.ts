@@ -746,10 +746,11 @@ function itemSummary(
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
   if (item.type === "error") return providerErrorPresentation(item, resolve, locale).label;
-  const title =
-    (item.type === "dynamic_tool"
-      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
-      : undefined) ?? item.title?.trim();
+  if (item.type === "dynamic_tool") {
+    const label = dynamicToolTitle(item.toolName, item.input, item.title, resolve);
+    if (label) return toolPresentation?.displayName ?? label;
+  }
+  const title = item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));
   if (title) return toolPresentation?.displayName ?? capitalizePhrase(title);

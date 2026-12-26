@@ -1,7 +1,11 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { describeDynamicToolTitle, searchToolLabelParts } from "./toolActivity.ts";
+import {
+  describeDynamicToolTitle,
+  dynamicToolTargetTitle,
+  searchToolLabelParts,
+} from "./toolActivity.ts";
 
 /** @public */
 export function dynamicToolTitle(
@@ -12,8 +16,16 @@ export function dynamicToolTitle(
 ): string | undefined {
   const title = describeDynamicToolTitle(toolName, input, retainedTitle);
   switch (title?.kind) {
-    case undefined:
-      return undefined;
+    case undefined: {
+      if (!toolName) return undefined;
+      // Keep identifiers verbatim even before the first arguments arrive.
+      return (
+        dynamicToolTargetTitle(toolName, input, retainedTitle) ??
+        ((!retainedTitle || retainedTitle === toolName) && toolName.includes("_")
+          ? toolName
+          : undefined)
+      );
+    }
     case "title":
       return title.title;
     case "computer-use":

@@ -7,7 +7,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 
-import { openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
+import { openCodeCommandFailed, openCodeToolOutput, openCodeToolTurnItem } from "./toolItems.ts";
 
 describe("openCodeToolOutput", () => {
   it("preserves inline raster file content and leaves other files unserved", () => {
@@ -45,15 +45,13 @@ describe("openCodeToolOutput", () => {
 });
 
 describe("openCodeToolTurnItem", () => {
-  it.each([
-    {
-      name: "deletion",
-      toolName: "edit",
-      input: { oldString: "old\n", newString: "", newText: "fallback" },
-      expected: { oldStr: "old\n", newStr: "" },
-    },
-  ])("preserves exact file content for $name", ({ toolName, input, expected }) => {
-    const item = openCodeToolTurnItem(
+  const project = (
+    name: string,
+    input: Record<string, unknown>,
+    status: "running" | "completed" | "failed" | "interrupted" = "completed",
+    completedMetadata?: unknown,
+  ) =>
+    openCodeToolTurnItem(
       {
         id: TurnItemId.make("tool-item"),
         threadId: ThreadId.make("thread"),
@@ -64,19 +62,88 @@ describe("openCodeToolTurnItem", () => {
         nativeItemRef: null,
         parentItemId: null,
         ordinal: 0,
-        status: "completed",
-        title: toolName,
+        status,
+        title: null,
         startedAt: null,
         completedAt: null,
-        updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+        updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
       },
       {
-        name: toolName,
-        input: { filePath: "src/index.ts", ...input },
-        output: undefined,
-        completedMetadata: undefined,
+        name,
+        input,
+        output: status === "failed" ? "Could not apply edit\n" : undefined,
+        completedMetadata,
       },
     );
+
+  it("only interprets native tools as commands, searches or file changes", () => {
+    const input = { path: "README", query: "needle", command: "test" };
+    const metadata = { exitCode: 1, files: [{ file: "README", status: "modified" }] };
+    for (const name of [
+      "openviking_write",
+      "openviking_search",
+      "github_edit_issue",
+      "github_update_patch",
+      "dispatch_job",
+      "credit_check",
+      "rewrite_prompt",
+      "crm_shell_info",
+      "newsroom_webhook",
+      "remote_bash",
+      "remote_grep",
+      "remote_glob",
+      "remote_lsp",
+      "custom",
+    ]) {
+      expect(project(name, input, "completed", metadata)).toMatchObject({
+        type: "dynamic_tool",
+        toolName: name,
+        input,
+      });
+      expect(openCodeCommandFailed(name, metadata)).toBe(false);
+    }
+    for (const name of ["shell", "bash"]) {
+      expect(openCodeCommandFailed(name, metadata)).toBe(true);
+    }
+  });
+
+  it.each(["edit", "write", "patch", "apply_patch"])("requires a local target for %s", (name) => {
+    expect(project(name, {}, "running")).toMatchObject({
+      type: "dynamic_tool",
+      title: name.replace("_", " "),
+      toolName: name,
+    });
+    for (const status of ["running", "failed", "interrupted", "completed"] as const) {
+      for (const path of [
+        undefined,
+        "  ",
+        "viking://~/doc",
+        "https://example.org/doc",
+        "x://remote/doc",
+        "data:,x",
+        "file:///tmp/encoded%2fseparator",
+        "file:///tmp/name%0a",
+      ]) {
+        expect(project(name, { path }, status)).toMatchObject({
+          type: "dynamic_tool",
+          toolName: name,
+        });
+      }
+    }
+    for (const path of ["patch", "openviking_edit", "README"]) {
+      expect(project(name, { path })).toMatchObject({ type: "file_change", fileName: path });
+    }
+  });
+
+  it.each([
+    {
+      name: "deletion",
+      toolName: "edit",
+      input: { oldString: "old\n", newString: "", newText: "fallback" },
+      expected: { oldStr: "old\n", newStr: "" },
+    },
+  ])("preserves exact file content for $name", ({ toolName, input, expected }) => {
+    const item = project(toolName, { filePath: "src/index.ts", ...input });
     expect(item).toMatchObject({ type: "file_change", fileName: "src/index.ts", ...expected });
   });
 
@@ -84,33 +151,109 @@ describe("openCodeToolTurnItem", () => {
     ["running", "patch", "*** Update File: src/my file.ts\r\n@@\r\n-old\r\n+new", "src/my file.ts"],
     ["failed", "patch", "*** Add File: new.ts\n+new", "new.ts"],
     ["running", "apply_patch", "*** Delete File: old.ts", "old.ts"],
-    ["running", "patch", "*** Delete File: a.ts\n*** Add File: b.ts\n+new", "patch"],
-    ["running", "patch", "*** Update File: a.ts\n*** Move to: b.ts", "patch"],
+    ["running", "patch", "*** Delete File: a.ts\n*** Add File: b.ts\n+new", "a.ts"],
+    ["completed", "patch", "*** Add File: file:///tmp/a%20b\n+*** Delete File: b", "/tmp/a b"],
   ] as const)("labels a %s %s without file metadata for %s", (status, name, body, fileName) => {
-    const base = {
-      id: TurnItemId.make("patch-item"),
-      threadId: ThreadId.make("thread"),
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 0,
-      status,
-      title: name,
-      startedAt: null,
-      completedAt: null,
-      updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+    const item = project(name, { patchText: `*** Begin Patch\n${body}\n*** End Patch\n` }, status);
+    expect(item).toMatchObject({ type: "file_change", fileName });
+    if (status === "failed") expect(item).toHaveProperty("diffStr", "Could not apply edit\n");
+  });
+
+  it("keeps ordered targets and pairs a move with its update, even without metadata", () => {
+    const patchText = [
+      "*** Begin Patch",
+      "*** Update File: patch",
+      "*** Move to: openviking_edit",
+      "@@",
+      "-*** Delete File: fake",
+      "+*** Add File: fake",
+      "*** End of File",
+      "*** Delete File: README",
+      "*** Add File: 文 件.md",
+      "+body",
+      "*** End Patch",
+    ].join("\r\n");
+    for (const status of ["running", "failed", "completed"] as const) {
+      expect(project("patch", { patchText }, status)).toMatchObject({
+        type: "file_change",
+        fileName: "openviking_edit",
+        changes: [
+          { operation: "move", oldPath: "patch", path: "openviking_edit" },
+          { operation: "delete", path: "README" },
+          { operation: "add", path: "文 件.md" },
+        ],
+      });
+    }
+    const input = {
+      patchText: "*** Begin Patch\n*** Update File: a.ts\n*** Move to: b.ts\n*** End Patch",
     };
-    const output = status === "failed" ? "Patch failed: file already exists\n" : undefined;
-    const item = openCodeToolTurnItem(base, {
-      name,
-      input: { patchText: `*** Begin Patch\n${body}\n*** End Patch\n` },
-      output,
-      completedMetadata: undefined,
+    const move = {
+      type: "file_change",
+      fileName: "b.ts",
+      changes: [{ operation: "move", oldPath: "a.ts", path: "b.ts" }],
+    };
+    expect(project("apply_patch", input, "running")).toMatchObject(move);
+    expect(
+      project("patch", input, "completed", { files: [{ file: "b.ts", status: "modified" }] }),
+    ).toMatchObject(move);
+    expect(
+      project(
+        "patch",
+        {
+          patchText: "*** Begin Patch\n*** Update File: C:/old\n*** Move to: C:/new\n*** End Patch",
+        },
+        "completed",
+        { files: [{ file: "C:\\new", status: "modified" }] },
+      ),
+    ).toMatchObject({ changes: [{ operation: "move", oldPath: "C:/old", path: "C:/new" }] });
+    expect(
+      project("apply_patch", input, "completed", {
+        files: [{ filePath: "a.ts", movePath: "b.ts", type: "update" }],
+      }),
+    ).toMatchObject(move);
+  });
+
+  it("retains the input and error instead of guessing a partial patch target", () => {
+    for (const patchText of [
+      "invalid",
+      "*** Begin Patch\n*** Delete File: README",
+      "*** Update File: README\n*** End Patch",
+      ...[
+        "*** Update File:",
+        "*** Move to: alone",
+        "*** Add File: a\n*** Move to: b",
+        "*** Update File: a\n*** Move to: b\n*** Move to: c",
+        "*** Update File: a\n@@\n+body\n*** Move to: b",
+        "*** Update File: a\n*** Move to: viking://~/b",
+        "*** Delete File: a\n*** Update File: https://example.org/b",
+        "*** Delete File: a\n*** Malformed File: b",
+      ].map((body) => `*** Begin Patch\n${body}\n*** End Patch`),
+    ]) {
+      expect(project("patch", { patchText }, "failed")).toMatchObject({
+        type: "dynamic_tool",
+        toolName: "patch",
+        input: { patchText },
+        output: "Could not apply edit\n",
+      });
+    }
+  });
+
+  it("uses reported targets before input paths and never pairs a diff with a resource URI", () => {
+    const input = { path: "requested" };
+    const file = { file: "file:///tmp/reported", status: "modified", patch: "actual diff" };
+    expect(project("edit", input, "completed", { files: [file] })).toMatchObject({
+      type: "file_change",
+      fileName: "/tmp/reported",
+      diffStr: "actual diff\n",
     });
-    expect(item).toEqual({ ...base, type: "file_change", fileName, diffStr: output });
+    for (const other of [{ file: "data:,x" }, { movePath: "viking://~/doc" }]) {
+      expect(
+        project("patch", input, "completed", { files: [file, { ...file, ...other }] }),
+      ).toMatchObject({
+        type: "dynamic_tool",
+        toolName: "patch",
+      });
+    }
   });
 
   it("lists the files of an OpenCode 2 patch", () => {
