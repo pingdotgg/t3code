@@ -53,6 +53,10 @@ import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPickerVisibility";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { eventDocument } from "../lib/ownerWindow";
+import { isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { ESCAPE_LAYER_SELECTOR } from "./chat/composerFocusRedirect";
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
@@ -900,6 +904,18 @@ type ThreadStatusInput = Pick<
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
+
+const UNSETTLE_BLOCKING_LAYER = `:is(${ESCAPE_LAYER_SELECTOR}):not([data-slot="sidebar"][data-mobile="true"])`;
+
+export function canUnsettleLast(event: KeyboardEvent) {
+  const doc = eventDocument(event);
+  return (
+    !isInsideKeybindingCapture(event.target) &&
+    !isCommandPaletteOpen(doc.defaultView ?? undefined) &&
+    !isModelPickerOpen(doc) &&
+    doc.querySelector(UNSETTLE_BLOCKING_LAYER) === null
+  );
+}
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
 export function threadShortcutContext(routeThreadRef: ScopedThreadRef | null) {

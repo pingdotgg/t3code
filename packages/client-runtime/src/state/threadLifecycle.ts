@@ -22,7 +22,11 @@ import {
   ThreadCommandQueue,
   type ThreadShellUpdate,
 } from "./threadCommandQueue.ts";
-import { applyQueuedTriages, queuedThreadIds } from "./threadTriageOutbox.ts";
+import {
+  applyQueuedTriages,
+  cancellableSettleThreadIds,
+  queuedThreadIds,
+} from "./threadTriageOutbox.ts";
 
 type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
 
@@ -149,6 +153,11 @@ export function createOptimisticThreadLifecycle<R, E>(
     Atom.make((get) => queuedThreadIds(get(queuedAtom(environmentId)))),
   );
 
+  /** Threads whose settle can be taken back while the environment is unreachable. */
+  const cancellableSettlesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => cancellableSettleThreadIds(get(queuedAtom(environmentId)))),
+  );
+
   const through = <Input extends { readonly threadId: ThreadId }, A, CE, B, BE>(
     command: AtomCommand<Target<Input>, A, CE>,
     run: (
@@ -206,6 +215,7 @@ export function createOptimisticThreadLifecycle<R, E>(
     snapshotAtom,
     pendingThreadIdsAtom,
     pendingSyncAtom,
+    cancellableSettlesAtom,
     wrap,
     queueWhenOffline,
     cancelQueued,
