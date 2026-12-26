@@ -523,6 +523,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         if (issue.fields.status.name === input.state) return;
         const transitions = issue.transitions ?? [];
         const reaching = transitions.filter((transition) => transition.to.name === input.state);
+        // A move can share its name with a status it does not lead to, so destinations win.
         const candidates = reaching.length > 0 ? reaching : transitions;
         const named = candidates.find((transition) => transition.name === input.state);
         if (named === undefined && reaching.length > 1) {
