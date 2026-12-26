@@ -1416,6 +1416,70 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each(["ShellNotFoundError", "LocationNotFoundError", "untagged"] as const)(
+    "reports a listed job whose shell is gone once and unloads (%s)",
+    (miss) =>
+      Effect.gen(function* () {
+        const id = "sh_evicted";
+        const jobs = reqData(
+          "job.list",
+          { sessionID: SESSION, kind: "shell", descendants: "true" },
+          [
+            {
+              kind: "shell",
+              shellID: id,
+              sessionID: SESSION,
+              command: "true",
+              status: "completed",
+            },
+          ],
+        );
+        const { harness, thread, session } = yield* openResumed([], {
+          version: "2.2.6",
+          external: true,
+          shellRecovery: [
+            ...jobs,
+            ...req(
+              "shell.get",
+              { id },
+              {
+                status: 404,
+                body:
+                  miss === "untagged"
+                    ? {}
+                    : miss === "ShellNotFoundError"
+                      ? { _tag: miss, id, message: "Not found" }
+                      : { _tag: miss, location: { directory: WORK }, message: "Not found" },
+              },
+            ),
+            // The second open lists the job again and must not look its shell up.
+            ...reqData(
+              "session.get",
+              { sessionID: SESSION },
+              sessionInfo({ permissions: externalT3Rules }),
+            ),
+            ...openRequests(),
+            ...req("rpc.call", "<any>", { output: null }),
+            ...jobs,
+          ],
+        });
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution",
+        );
+        const providerThread = thread.currentProviderThread();
+        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(providerThread));
+        yield* session.unloadThread!({ providerThread });
+        yield* session.resumeThread({ providerThread });
+        assert.deepEqual(
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem.status] : [])),
+          ["interrupted"],
+        );
+      }),
+  );
+
   it.effect("recovers and stops shells launched on either side of a missed session move", () =>
     Effect.gen(function* () {
       const id = "sh_moved";

@@ -17,6 +17,7 @@ import {
   type OpenCodeEvent,
 } from "@opencode/client/effect";
 import * as Shell from "@opencode/schema/shell";
+import { ShellNotFoundError } from "@opencode/protocol/errors";
 import { Mcp } from "@opencode/schema/mcp";
 import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import {
@@ -1267,6 +1268,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
     >();
 
+    // OpenCode 2.2.6+ keeps listing a finished job after it drops the shell. Null marks a reported
+    // result; a string is the directory whose lookup missed, as a move can make another one worth trying.
+    const settledShells = new Map<string, string | null>();
+    const rememberSettledShell = (id: string, missingIn: string | null) => {
+      settledShells.delete(id);
+      settledShells.set(id, missingIn);
+      if (settledShells.size > 128) settledShells.delete(settledShells.keys().next().value!);
+    };
+
     // A held wake routes its shell launches only when T3 starts its run, so marks wait on the wake.
     const heldLaunch = (state: ThreadState, taskId: string) =>
       sessionsOf(state)
@@ -2273,7 +2283,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       shell: TrackedShell,
     ) {
       const get = (directory: string) =>
-        client.shell.get({ id: Shell.ID.make(id), location: { directory } });
+        client.shell.get({ id: Shell.ID.make(id), location: { directory } }).pipe(
+          // A dropped shell can also answer with a missing location or an untagged 404.
+          Effect.catchIf(
+            (error) =>
+              P.isTagged(error, "LocationNotFoundError") ||
+              OpenCode2Server.httpFailureOf(error)?.response?.status === 404,
+            () => Effect.fail(new ShellNotFoundError({ id, message: "Shell not found" })),
+          ),
+        );
       const found = yield* get(shell.directory).pipe(
         Effect.catchTags({
           // Jobs omit the launch directory. The shell may have started on either side of a missed move.
@@ -2397,6 +2415,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // flags it fetchable (the fetch reads the live tail); settlement stores the bounded tail.
       const output = status !== "running" || needsOutputRow(shell) ? shell.output : undefined;
       if (output !== undefined) shell.outputPublished = true;
+      if (status !== "running") rememberSettledShell(id, null);
       if (shell.turn === undefined || shell.toolId === undefined || shell.tool === undefined) {
         const updatedAt = yield* DateTime.now;
         const { threadId, itemId } = shellOutputTarget(id, shell);
@@ -2495,6 +2514,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ? jobs.value.data.map((job) => ({
                 id: Shell.ID.make(job.shellID),
                 command: job.command,
+                status: job.status,
                 metadata: { sessionID: job.sessionID },
               }))
             : [
@@ -2516,6 +2536,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 ownerOf(sessionId) ??
                 (jobs?._tag === "Some" ? state : undefined));
           if (owner === undefined || !sessionsOf(state).includes(owner)) continue;
+          const settled = settledShells.get(info.id);
+          if (
+            settled === null ||
+            (settled !== undefined &&
+              info.status !== "running" &&
+              owner.directoryInvalidation === undefined &&
+              settled === (shellInfo.get(info.id)?.directory ?? owner.directory))
+          )
+            continue;
           if (!shells.has(info.id)) {
             if (state.active === undefined && !hasBackground(state)) {
               state.sessionScopedBackground = true;
@@ -2569,6 +2598,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
+              rememberSettledShell(
+                id,
+                shell.directoryUnconfirmed ? shell.state.directory : shell.directory,
+              );
               shells.delete(id);
               return;
             }
