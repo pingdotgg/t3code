@@ -228,6 +228,7 @@ export interface ProviderEventIngestInput {
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapter.ProviderAdapterEvent;
+  readonly observedAt?: DateTime.Utc;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -490,7 +491,7 @@ export const layer: Layer.Layer<
           payload: {
             ...stored,
             status: terminal.status,
-            completedAt: stored.completedAt ?? (yield* DateTime.now),
+            completedAt: stored.completedAt ?? input.observedAt ?? (yield* DateTime.now),
             ...(promptDropped ? { promptDropped: true } : {}),
           },
         }),

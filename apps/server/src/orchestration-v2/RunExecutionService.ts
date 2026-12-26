@@ -2170,6 +2170,8 @@ export const layer: Layer.Layer<
                 ? event.providerTurn.id
                 : undefined;
           firstRootProviderTurnId ??= rootProviderTurnId;
+          const observedAt =
+            event.type === "turn.terminal" ? yield* Ref.get(terminalObservedAt) : null;
           const storedEvents = yield* providerEventIngestor.ingestNormalized({
             analyticsContext: nativeChildTurn
               ? {
@@ -2191,6 +2193,7 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(observedAt === null ? {} : { observedAt }),
             ...(writesDelayed ? { keepLaterEnd: true } : {}),
             ...(isRootProviderThreadUpdate
               ? rootTerminalAlreadySeen
@@ -2592,7 +2595,8 @@ export const layer: Layer.Layer<
                 Effect.gen(function* () {
                   const terminal = yield* Ref.get(terminalEvent);
                   yield* launches.finish(input.attempt.id, terminal?.status === "completed");
-                  const completedAt = (yield* Ref.get(terminalObservedAt)) ?? (yield* DateTime.now);
+                  const failureObservedAt = yield* DateTime.now;
+                  const completedAt = (yield* Ref.get(terminalObservedAt)) ?? failureObservedAt;
                   const routing = yield* Ref.get(eventRouting);
                   const latestTurn = yield* Ref.get(latestRootProviderTurn);
                   // A terminal provider update can omit counters and rely on the preceding write.
@@ -2622,11 +2626,15 @@ export const layer: Layer.Layer<
                         failure: null,
                         threadDisposition: "reusable",
                       },
-                      completedAt,
+                      failureObservedAt,
                       rootProviderTurn === null ||
                         isTerminalProviderTurnStatus(rootProviderTurn.status)
                         ? undefined
-                        : { ...rootProviderTurn, status: "interrupted", completedAt },
+                        : {
+                            ...rootProviderTurn,
+                            status: "interrupted",
+                            completedAt: failureObservedAt,
+                          },
                     ).pipe(
                       Effect.as(true),
                       Effect.catchCauseIf(
@@ -2640,7 +2648,7 @@ export const layer: Layer.Layer<
                     );
                     if (handedOff) {
                       // Any other open tools died with the process.
-                      yield* endWorkLostAfterRootRun(completedAt);
+                      yield* endWorkLostAfterRootRun(failureObservedAt);
                       return;
                     }
                   }
@@ -2655,7 +2663,7 @@ export const layer: Layer.Layer<
                     isProviderEventStreamError(squashed.cause) &&
                     squashed.cause.raisedByT3 !== true;
                   if (yield* Ref.get(rootRunFinalized)) {
-                    if (runtimeLost) yield* endWorkLostAfterRootRun(completedAt);
+                    if (runtimeLost) yield* endWorkLostAfterRootRun(failureObservedAt);
                     return;
                   }
                   const providerThread = yield* Ref.get(latestProviderThread);

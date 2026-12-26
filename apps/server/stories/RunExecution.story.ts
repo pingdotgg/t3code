@@ -847,6 +847,10 @@ describe("Regressions: Run Execution", () => {
           assert.equal(p.providerTurns[0]?.status, "completed");
           assert.equal(p.turnItems.filter((item) => item.type === "error").length, 0);
           assert.isBelow(DateTime.toEpochMillis(p.runs[0]!.completedAt!) - beforeOutageAt, 5_000);
+          assert.isBelow(
+            DateTime.toEpochMillis(p.providerTurns[0]!.completedAt!) - beforeOutageAt,
+            5_000,
+          );
         }),
         Story.emit(Provider.nativeChild(parent, { child, status: "completed" })),
         Story.projection(parent, (p) => {
