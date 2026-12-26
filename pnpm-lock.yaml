@@ -447,7 +447,7 @@ patchedDependencies:
   '@alchemy.run/test@2.0.0-beta.88': 29c0539ea71d9cc372f0b16558640599beb9bc609605feb2a493da268d72713e
   '@clerk/expo-native-components@1.1.3': a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df
   '@cursor/sdk@1.7.0': 47a9f46b03981430fe70c5ba27df1918bd979e5d93385d4e0f7898c6b46b6b12
-  '@effect/platform-node-shared@4.2.2': 95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8
+  '@effect/platform-node-shared@4.2.2': abe01be72659fcf81b6d14355ab59645389132bbb2178185b78a64be8d822996
   '@effect/vitest@4.2.0': ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
@@ -1169,7 +1169,7 @@ importers:
         version: 4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)
       '@effect/platform-node-shared':
         specifier: 4.2.2
-        version: 4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
+        version: 4.2.2(patch_hash=abe01be72659fcf81b6d14355ab59645389132bbb2178185b78a64be8d822996)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
       '@ff-labs/fff-node':
         specifier: 0.11.0
         version: 0.11.0(patch_hash=93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252)
@@ -17818,13 +17818,13 @@ snapshots:
 
   '@effect/platform-bun@4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))':
     dependencies:
-      '@effect/platform-node-shared': 4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
+      '@effect/platform-node-shared': 4.2.2(patch_hash=abe01be72659fcf81b6d14355ab59645389132bbb2178185b78a64be8d822996)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
 
-  '@effect/platform-node-shared@4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))':
+  '@effect/platform-node-shared@4.2.2(patch_hash=abe01be72659fcf81b6d14355ab59645389132bbb2178185b78a64be8d822996)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))':
     dependencies:
       '@types/ws': 8.18.2
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
@@ -17835,7 +17835,7 @@ snapshots:
 
   '@effect/platform-node@4.2.0(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(redis@6.2.1)':
     dependencies:
-      '@effect/platform-node-shared': 4.2.2(patch_hash=95fd646fc352cb31aaf9005e7d3bbd8599d9848ba6ba9cf016908ad1fc797ab8)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
+      '@effect/platform-node-shared': 4.2.2(patch_hash=abe01be72659fcf81b6d14355ab59645389132bbb2178185b78a64be8d822996)(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))
       effect: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
       redis: 6.2.1
       undici: 8.12.4
