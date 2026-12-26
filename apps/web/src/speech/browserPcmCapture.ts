@@ -20,8 +20,6 @@ const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
 /** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
 const MUTE_GRACE_MS = 1_000;
-/** Chunks this soon after a mute can still hold sound captured before it. */
-const MUTE_SETTLE_MS = 500;
 
 type PreparedBrowserTranscription = PreparedVoiceTranscription & {
   readonly streaming?: VoiceStreamingSession & { readonly feed: (pcm: Float32Array) => void };
@@ -50,7 +48,7 @@ export function createBrowserPcmCapture(
   let feed: ((pcm: Float32Array) => void) | undefined;
   let recordingStarted: (() => void) | undefined;
   let muteTimeout: ReturnType<typeof setTimeout> | undefined;
-  let mutedAt = 0;
+  let checkingMute = false;
   let onRecord: (() => void) | undefined;
   let stopped:
     | { readonly resolve: () => void; readonly reject: (error: Error) => void }
@@ -59,6 +57,7 @@ export function createBrowserPcmCapture(
   const cleanupCapture = () => {
     clearTimeout(muteTimeout);
     muteTimeout = undefined;
+    checkingMute = false;
     onRecord = undefined;
     worklet?.disconnect();
     worklet?.port.close();
@@ -116,6 +115,7 @@ export function createBrowserPcmCapture(
         const onTrackSilenced = () => {
           clearTimeout(muteTimeout);
           muteTimeout = undefined;
+          checkingMute = false;
           if (captureSignal.aborted) return;
           input.onError({
             ...translatableMessage(msg("The microphone disconnected.")),
@@ -126,8 +126,13 @@ export function createBrowserPcmCapture(
         const onTrackMuted = () => {
           // Until recording starts no samples arrive that could show the flag is wrong.
           if (!recording || muteTimeout !== undefined) return;
-          mutedAt = performance.now();
-          muteTimeout = setTimeout(onTrackSilenced, MUTE_GRACE_MS);
+          muteTimeout = setTimeout(() => {
+            muteTimeout = undefined;
+            checkingMute = true;
+            // Only the audio thread knows when sound was captured; a busy page gets chunks late.
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+            worklet?.port.postMessage("check-sound");
+          }, MUTE_GRACE_MS);
         };
         onRecord = () => {
           recording = true;
@@ -142,6 +147,7 @@ export function createBrowserPcmCapture(
           track.addEventListener("unmute", () => {
             clearTimeout(muteTimeout);
             muteTimeout = undefined;
+            checkingMute = false;
           });
           if (track.readyState === "ended") onTrackSilenced();
         }
@@ -153,8 +159,13 @@ export function createBrowserPcmCapture(
         worklet = node;
         node.port.onmessage = ({
           data,
-        }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped">) => {
+        }: MessageEvent<Float32Array<ArrayBuffer> | number | "stopped" | "sound" | "silence">) => {
           if (captureSignal.aborted) return;
+          if (data === "sound" || data === "silence") {
+            if (checkingMute && data === "silence") onTrackSilenced();
+            checkingMute = false;
+            return;
+          }
           if (data === "stopped") {
             stopped?.resolve();
             return;
@@ -162,14 +173,6 @@ export function createBrowserPcmCapture(
           if (typeof data === "number") {
             input.onLevel(data);
             return;
-          }
-          if (
-            muteTimeout !== undefined &&
-            performance.now() - mutedAt >= MUTE_SETTLE_MS &&
-            data.some((sample) => sample !== 0)
-          ) {
-            clearTimeout(muteTimeout);
-            muteTimeout = undefined;
           }
           if (feed) feed(data);
           else chunks.push(data);
