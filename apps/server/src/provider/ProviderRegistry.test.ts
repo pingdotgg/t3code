@@ -623,6 +623,35 @@ it.layer(
   Layer.mergeAll(layerTestNodeServices, ServerSettingsModule.layerTest(), layerTestHttpClient),
 )("ProviderRegistry", (it) => {
   describe("checkCodexProviderStatus", () => {
+    it.effect.each([
+      { reasoningEffort: "low", expected: "low" },
+      { reasoningEffort: "none", expected: "high" },
+    ])(
+      "uses a configured Codex effort of $reasoningEffort only on models that advertise it",
+      ({ reasoningEffort, expected }) =>
+        Effect.gen(function* () {
+          const status = yield* checkCodexProviderStatus(
+            decodeCodexSettings({ customModels: ["private-model"] }),
+            () => Effect.succeed(makeCodexProbeSnapshot({ reasoningEffort })),
+          );
+          const defaults = status.models.map((model) => {
+            const effort = model.capabilities?.optionDescriptors?.find(
+              (descriptor) => descriptor.id === "reasoningEffort",
+            );
+            assert.ok(effort?.type === "select");
+            return [
+              model.slug,
+              effort.currentValue,
+              effort.options.filter((option) => option.isDefault).map((option) => option.id),
+            ];
+          });
+          assert.deepEqual(defaults, [
+            ["gpt-live-codex", expected, [expected]],
+            ["private-model", "high", ["high"]],
+          ]);
+        }),
+    );
+
     it.effect("uses the app-server account and model list for provider status", () =>
       Effect.gen(function* () {
         const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
