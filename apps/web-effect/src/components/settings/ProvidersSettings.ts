@@ -541,14 +541,18 @@ const environmentOf = (queries: {
   return projected;
 };
 
-/** The pushed provider when the page follows the server, else the fetched projection. */
+/**
+ * The pushed provider when the page follows the server, else the fetched snapshot's, as apps/web
+ * reads the fetched config before any push.
+ */
 const pushedProviderOf = (
   config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  environment: AgentsEnvironment,
   row: AgentsProviderRow,
 ) =>
-  AsyncResult.isSuccess(config)
-    ? config.value.providers.find((provider) => provider.instanceId === row.instanceId)
-    : undefined;
+  (AsyncResult.isSuccess(config) ? config.value.providers : environment.serverProviders)?.find(
+    (provider) => provider.instanceId === row.instanceId,
+  );
 
 const liveProviderOf = (
   config: AsyncResult.AsyncResult<ServerConfig, unknown>,
@@ -2885,7 +2889,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                                 row,
                                 selected?.instanceId === row.instanceId,
                                 model.updating.includes(row.instanceId),
-                                pushedProviderOf(h.queries.config, row),
+                                pushedProviderOf(h.queries.config, environment, row),
                               ),
                             ),
                           ),
@@ -2908,7 +2912,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             model,
                             projects,
                             liveProviderOf(h.queries.config, selected),
-                            pushedProviderOf(h.queries.config, selected),
+                            pushedProviderOf(h.queries.config, environment, selected),
                           )
                         : h.p
                             .class("px-3 py-6 text-sm text-muted-foreground sm:px-4")

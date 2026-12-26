@@ -14,7 +14,7 @@ import { ProviderInstanceConfig, ProviderInstanceId } from "@t3tools/contracts/p
 import { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import { SecretProviderConfig, ServerSettings } from "@t3tools/contracts/settings";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
-import { type ServerConfig } from "@t3tools/contracts/server";
+import { type ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import * as Query from "effect/ui/Query";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -121,6 +121,8 @@ export const AgentsEnvironment = Schema.Struct({
   platform: Schema.String,
   cwd: Schema.String,
   providers: Schema.Array(AgentsLiveProvider),
+  /** The snapshot's providers as the server sent them, read until a status push arrives. */
+  serverProviders: Schema.optionalKey(Schema.Array(ServerProvider)),
   providerInstances: Schema.Record(ProviderInstanceId, ProviderInstanceConfig),
   hiddenModels: Schema.Record(ProviderInstanceId, Schema.Array(Schema.String)),
   secretProviderSettings: Schema.Boolean,
