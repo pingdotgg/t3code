@@ -603,6 +603,30 @@ describe("Spec: Thread Stop & Held Queues", () => {
     },
   );
 
+  it.effect("[#66245] a run that fails while Stop is pending records the Stop's result", () => {
+    const t1 = Thread.ref("stop-then-provider-dies");
+    return story(
+      Story.runningTurn(t1, "work"),
+      Story.when(Thread.stop(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" })),
+      Story.succeed(Provider.interruptTurn),
+      Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(t1, ["failed"]),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.turnItems.flatMap((item) =>
+            item.type === "run_interrupt_request" || item.type === "run_interrupt_result"
+              ? [item.type]
+              : [],
+          ),
+          ["run_interrupt_request", "run_interrupt_result"],
+        );
+      }),
+    );
+  });
+
   const claudeStory = Story.make({
     name: "thread-stop-claude",
     providers: { claudeAgent: { driver: "claudeAgent" } },
