@@ -155,9 +155,17 @@ function danglingNonseamTerminal(
   atSentenceStart: boolean,
   rightRaw: string,
   clauseHasWh: boolean,
+  prefix: string,
 ): boolean {
   const left = norm(leftRaw);
   if (left === "the" || left === "an" || leftRaw === "a" || (atSentenceStart && leftRaw === "A"))
+    return true;
+  // In "by the time I arrive", the pronoun starts the clause that supplies the time.
+  if (
+    left === "time" &&
+    /(?:^|[ \t])by[ \t]+the[ \t]+$/i.test(prefix) &&
+    /^(?:I|you|we|they|he|she|it)(?:['’](?:m|re|s|ve|d|ll))?$/i.test(rightRaw)
+  )
     return true;
   if (clauseHasWh) return false;
   return PREPOSITIONS.includes(left) && AUXILIARIES.includes(norm(rightRaw).replaceAll("’", "'"));
@@ -319,7 +327,7 @@ function render(
       !hasRawPunct &&
       (punct === 3 || punct === 4) &&
       nextCore !== undefined &&
-      danglingNonseamTerminal(atom.core, prevEndedSentence, nextCore, clauseHasWh)
+      danglingNonseamTerminal(atom.core, prevEndedSentence, nextCore, clauseHasWh, out)
     )
       punct = 0;
     let caseEdit = 0;
