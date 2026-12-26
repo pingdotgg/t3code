@@ -2400,6 +2400,38 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
+  it.effect("reopening a thread offline never shows a pending question without its card", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        streamFor: () =>
+          Stream.concat(
+            Stream.make(
+              snapshot({ ...PROJECTION_WITH_QUESTION, turnItems: [] }, 9),
+              synchronized(),
+            ),
+            Stream.never,
+          ),
+      });
+      const threads = yield* harness.threads;
+      const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+      const live = yield* Deferred.make<void>();
+      const reader = yield* threads.changes(ref).pipe(
+        Stream.runForEach((state) =>
+          state.status === "live" ? Deferred.succeed(live, undefined) : Effect.void,
+        ),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(live);
+      // The resume snapshot is stored after the live state is published.
+      yield* TestClock.adjust("500 millis");
+      yield* Fiber.interrupt(reader);
+
+      yield* SubscriptionRef.set(harness.supervisorSession, Option.none());
+      const reopened = yield* threads.changes(ref).pipe(Stream.runHead);
+      expect(Option.isNone(Option.getOrThrow(reopened).data)).toBe(true);
+    }),
+  );
+
   it.effect("rewrites an open thread's cache at most every two minutes", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
