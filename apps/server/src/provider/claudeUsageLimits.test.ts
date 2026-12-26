@@ -1,3 +1,5 @@
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
+import { paceOf, paceRemainingPercent } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
@@ -63,6 +65,60 @@ describe("claudeUsageResponseToLimits", () => {
         ],
       },
     });
+  });
+
+  it("gives an unstarted session the weekly reset while the weekly limit is spent", () => {
+    const windows = (fiveHourUtilization: number, fiveHourResetsAt: string | null = null) =>
+      claudeUsageResponseToLimits({
+        checkedAt,
+        response: {
+          rate_limits_available: true,
+          rate_limits: {
+            five_hour: { utilization: fiveHourUtilization, resets_at: fiveHourResetsAt },
+            seven_day: { utilization: 100, resets_at: "2026-07-24T08:59:00Z" },
+          },
+        },
+      }).limits.windows;
+
+    const unstartedSession = windows(0)[0]!;
+    expect(unstartedSession).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 0,
+      resetsAt: "2026-07-24T08:59:00.000Z",
+    });
+    for (const now of [
+      Date.parse("2026-07-20T08:59:00.000Z"),
+      Date.parse("2026-07-24T06:59:00.000Z"),
+    ]) {
+      expect(paceOf(unstartedSession, now)).toBeNull();
+      expect(paceRemainingPercent(unstartedSession, now)).toBeNull();
+    }
+    expect(windows(12)[0]).not.toHaveProperty("resetsAt");
+    expect(windows(0, "2026-07-18T14:39:00Z")[0]).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 0,
+      windowDurationMins: 300,
+      resetsAt: "2026-07-18T14:39:00.000Z",
+    });
+  });
+
+  it("leaves an unstarted session without a reset while weekly usage remains", () => {
+    expect(
+      claudeUsageResponseToLimits({
+        checkedAt,
+        response: {
+          rate_limits_available: true,
+          rate_limits: {
+            five_hour: { utilization: 0, resets_at: null },
+            seven_day: { utilization: 99, resets_at: "2026-07-24T08:59:00Z" },
+          },
+        },
+      }).limits.windows[0],
+    ).not.toHaveProperty("resetsAt");
   });
 
   const enterpriseResponse = {
@@ -149,5 +205,93 @@ describe("claudeRateLimitEventToUpdate", () => {
         },
       ],
     });
+  });
+
+  it("omits window duration without a reset so borrowed weekly resets stay unpaced while real sessions keep pace", () => {
+    const borrowed = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: 0, resets_at: null },
+          seven_day: { utilization: 100, resets_at: "2026-07-24T08:59:00Z" },
+        },
+      },
+    }).limits;
+
+    const noResetUpdate = claudeRateLimitEventToUpdate(
+      { status: "rejected", rateLimitType: "five_hour", utilization: 0.12 },
+      noNames,
+    )!;
+    expect(noResetUpdate.windows[0]).not.toHaveProperty("windowDurationMins");
+
+    const afterBorrowedEvent = applyUsageLimitsUpdate({
+      previous: borrowed,
+      update: noResetUpdate,
+      checkedAt: "2026-07-18T10:05:00.000Z",
+    })!;
+    const borrowedSession = afterBorrowedEvent.windows[0]!;
+    expect(borrowedSession).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 12,
+      resetsAt: "2026-07-24T08:59:00.000Z",
+    });
+    const twoHoursBeforeWeekly = Date.parse("2026-07-24T06:59:00.000Z");
+    expect(paceOf(borrowedSession, twoHoursBeforeWeekly)).toBeNull();
+    expect(paceRemainingPercent(borrowedSession, twoHoursBeforeWeekly)).toBeNull();
+
+    const realResetUpdate = claudeRateLimitEventToUpdate(
+      {
+        status: "allowed",
+        rateLimitType: "five_hour",
+        utilization: 0.1,
+        resetsAt: Math.floor(Date.parse("2026-07-24T13:59:00.000Z") / 1000),
+      },
+      noNames,
+    )!;
+    const restoredSession = applyUsageLimitsUpdate({
+      previous: afterBorrowedEvent,
+      update: realResetUpdate,
+      checkedAt: "2026-07-24T09:05:00.000Z",
+    })!.windows[0]!;
+    expect(restoredSession).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 10,
+      windowDurationMins: 300,
+      resetsAt: "2026-07-24T13:59:00.000Z",
+    });
+    expect(paceRemainingPercent(restoredSession, Date.parse("2026-07-24T11:59:00.000Z"))).toBe(40);
+
+    const started = claudeUsageResponseToLimits({
+      checkedAt,
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: 20, resets_at: "2026-07-18T14:39:00Z" },
+          seven_day: { utilization: 50, resets_at: "2026-07-24T08:59:00Z" },
+        },
+      },
+    }).limits;
+    const startedSession = applyUsageLimitsUpdate({
+      previous: started,
+      update: claudeRateLimitEventToUpdate(
+        { status: "allowed", rateLimitType: "five_hour", utilization: 0.35 },
+        noNames,
+      )!,
+      checkedAt: "2026-07-18T10:39:00.000Z",
+    })!.windows[0]!;
+    expect(startedSession).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 35,
+      windowDurationMins: 300,
+      resetsAt: "2026-07-18T14:39:00.000Z",
+    });
+    expect(paceRemainingPercent(startedSession, Date.parse("2026-07-18T12:39:00.000Z"))).toBe(40);
   });
 });
