@@ -7,7 +7,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { truncate } from "@t3tools/shared/String";
 
-import { collectComposerModelMentions } from "../composerModelMentions.ts";
+import { composerModelMentionsToPlainText } from "../composerModelMentions.ts";
 
 export interface ThreadTitleSeedInput {
   readonly text: string;
@@ -20,16 +20,6 @@ export interface ThreadTitleSeedInput {
 function normalizeTitleSeed(value: string): string {
   // Mentioned macOS paths can be NFD; titles show them composed.
   return assistantCitationsToPlainText(value).trim().replace(/\s+/gu, " ").normalize("NFC");
-}
-
-function modelMentionsAsSlugs(value: string): string {
-  let result = "";
-  let cursor = 0;
-  for (const mention of collectComposerModelMentions(value)) {
-    result += value.slice(cursor, mention.start) + mention.model;
-    cursor = mention.end;
-  }
-  return result + value.slice(cursor);
 }
 
 function attachedImagesTitle(count: number, resolve: M): string {
@@ -46,8 +36,12 @@ export function threadTitleTextFromPrompt(value: string, resolve: M = mSource): 
     return reference.label;
   });
   return (
-    normalizeTitleSeed(modelMentionsAsSlugs(composerFileLinksToPlainText(prose))) ||
-    (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
+    normalizeTitleSeed(
+      composerModelMentionsToPlainText(
+        composerFileLinksToPlainText(prose),
+        (_source, { model }) => model,
+      ),
+    ) || (imageIds.size > 0 ? attachedImagesTitle(imageIds.size, resolve) : "")
   );
 }
 
