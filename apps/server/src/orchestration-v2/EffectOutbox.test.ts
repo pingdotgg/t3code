@@ -528,6 +528,27 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
+  it.effect("claims a waiting effect after the clock is set back", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const effectId = "effect:outbox-clock-set-back";
+      yield* TestClock.adjust("2 hours");
+      yield* outbox.enqueue([
+        {
+          id: effectId,
+          commandId: CommandId.make("command:outbox-clock-set-back"),
+          threadId: ThreadId.make("thread:outbox-clock-set-back"),
+          request: { type: "provider-turn.start", runId: RunId.make("run:outbox-clock-set-back") },
+        },
+      ]);
+      yield* TestClock.setTime(0);
+      assert.equal(
+        Option.getOrUndefined(yield* outbox.claimNext({ workerId: "clock-set-back-worker" }))?.id,
+        effectId,
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
   it.effect("runs distinct threads concurrently while serializing effects within a thread", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;

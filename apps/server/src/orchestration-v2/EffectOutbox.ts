@@ -480,7 +480,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ${
           availableBefore === undefined
             ? sql`1 = 1`
-            : sql`candidate.available_at <= ${availableBefore}`
+            : // A row written later than now was scheduled before the clock was set back. Waiting for
+              // that clock again could hold up its thread for hours.
+              sql`(candidate.available_at <= ${availableBefore} OR candidate.updated_at > ${availableBefore})`
         }
         AND candidate.status = 'pending'
         AND ${
