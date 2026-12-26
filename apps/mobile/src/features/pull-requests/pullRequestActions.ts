@@ -6,11 +6,8 @@ import {
   sourceControlClients,
   type ChangeRequestTerminology,
 } from "@t3tools/client-runtime/source-control-clients";
-import type {
-  PullRequestAction,
-  PullRequestMergeMethod,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { mSource, msg, select } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -184,6 +181,7 @@ export function mergeUnavailableReason(
   if (pr.isDraft) return resolve(msg("Mark this draft ready for review before merging."));
   if (pr.mergeability === "conflicting")
     return resolve(msg("Resolve the branch conflicts before merging."));
+  if (pr.unresolvedThreadsBlockMerge) return resolve(msg("Resolve all threads before merging."));
   if (!allowedPullRequestMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
   return null;

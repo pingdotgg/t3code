@@ -321,7 +321,9 @@ function SnoozePresetList(props: {
                   <span className="ps-2 tabular-nums">{preview.when}</span>
                 </span>
               ) : (
-                <span className="truncate">{preview.text}</span>
+                <span dir="auto" className="truncate">
+                  {preview.text}
+                </span>
               )}
               <Button
                 variant="ghost-muted"

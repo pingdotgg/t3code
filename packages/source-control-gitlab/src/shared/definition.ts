@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -29,6 +29,12 @@ const ISSUE_PATH =
   /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/(?:issues(?:\/incident)?|work_items)\/(\d+)(?:\/|$)/u;
 // Every GitLab page inside a project sits below its first `/-/`.
 const REPOSITORY_PAGE_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+?)\/-\//u;
+// The repository's own page, which a README heading's link opens with a fragment.
+const REPOSITORY_HOME_PATH = /^\/(?!groups\/)((?:(?!-\/)[^/]+\/)+[^/]+)\/?$/u;
+
+// `+` after the number shows the title, and `+s` the title with assignees and milestone.
+const REFERENCE_FORMAT =
+  /^((?:https?:)?\/\/[^?#]+\/-\/(?:issues(?:\/incident)?|work_items|epics|merge_requests)\/\d+)\+s?(?=$|[/?#])/u;
 
 const KIND = SourceControlProviderKind.make("gitlab");
 
@@ -81,7 +87,9 @@ export const definition = defineSourceControl({
   parseIssueUrl: (url) => parseIssuePath(url, ISSUE_PATH),
   commitUrl: (input) => buildCommitUrl({ ...input, host: webHost(input.host) }, "-/commit"),
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
-  repositoryUrlFromPage: (url) => repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH),
+  repositoryUrlFromPage: (url, known) =>
+    repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) ??
+    (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null),
   // `!12` already links the merge request itself; `#12` is always an issue.
   changeRequestUrlFromReferenceAutolink: (url) =>
     CHANGE_REQUEST_PATH.test(url.pathname) ? url.toString() : null,
@@ -106,8 +114,10 @@ export const definition = defineSourceControl({
   authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitLabReferenceAutolinks,
+  githubEmoji: true,
+  referenceFormat: REFERENCE_FORMAT,
   reviewSummaryRequired: () => false,
-  // Approvals arrive as system notes, which activity leaves out.
+  // Activity can lack the viewer’s approval note, so the header cannot infer whether to offer approval.
   omitsReviewVerdicts: true,
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),

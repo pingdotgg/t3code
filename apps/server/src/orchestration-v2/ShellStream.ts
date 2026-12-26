@@ -1,24 +1,23 @@
-import type {
-  ApplicationStoredEvent,
-  OrchestrationProjectShell,
-  OrchestrationV2OlderSettledCount,
-  OrchestrationV2OlderSettledThreads,
-  OrchestrationV2ShellSnapshot,
-  OrchestrationV2ThreadShell,
-  OrchestrationV2ThreadShellPatch,
-  OrchestrationV2ThreadShellSnapshot,
-  OrchestrationV2ShellStreamItem,
-  OrchestrationV2StoredEvent,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type OrchestrationProjectShell,
+  OrchestrationProjectShell as ProjectShellSchema,
+} from "@t3tools/contracts/orchestrationProject";
+import {
+  type OrchestrationV2OlderSettledCount,
+  type OrchestrationV2OlderSettledThreads,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellPatch,
+  type OrchestrationV2ThreadShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2StoredEvent,
   isListedThreadLineage,
   isLiveSubagentShell,
   isMovedThreadId,
   isOlderSettledThreadShell,
-  OrchestrationProjectShell as ProjectShellSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
@@ -46,6 +45,10 @@ export const SHELL_EVENT_BATCH_SIZE = 512;
 // Bound the fallback replay by both event count and bytes. A single tool payload can be large.
 const SHELL_RESUME_MAX_GAP = 1_000;
 const SHELL_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
+// A changed row costs what a snapshot row does, about 1.6 KB decoded. A busy host's trimmed
+// snapshot (the 25 newest settled threads plus every open one) is about 50 rows, so a cursor with
+// more rows to send after it takes the snapshot. One replay batch reads all of them.
+const SHELL_RESUME_MAX_CHANGED_ROWS = 50;
 
 /**
  * How a shell resume catches up from a cursor: replay the events through `throughSequence`, read
@@ -56,18 +59,42 @@ export type ShellResumePlan =
   | { readonly kind: "events"; readonly throughSequence: number }
   | ({ readonly kind: "changes" } & ShellChanges);
 
+/** The changes after a cursor, or undefined when the log misses one or too many would be sent. */
+const sendableShellChanges = Effect.fnUntraced(function* <E, R>(
+  events: Pick<OrchestrationEventStore.OrchestrationEventStore["Service"], "shellChangesAfter">,
+  afterSequence: number,
+  listActiveSubagentThreadIds: Effect.Effect<ReadonlyArray<ThreadId>, E, R>,
+) {
+  const found = yield* events.shellChangesAfter(afterSequence);
+  if (found === undefined || found.changes.length <= SHELL_RESUME_MAX_CHANGED_ROWS) return found;
+  // Replay drops these only when the thread is an active subagent.
+  const transcriptOnly = found.changes.flatMap((change) =>
+    "aggregateKind" in change || change.subagentSequence > afterSequence ? [] : [change.threadId],
+  );
+  const sentRows = found.changes.length - transcriptOnly.length;
+  if (sentRows > SHELL_RESUME_MAX_CHANGED_ROWS) return undefined;
+  const subagentThreadIds = new Set(yield* listActiveSubagentThreadIds);
+  const otherRows = transcriptOnly.filter((threadId) => !subagentThreadIds.has(threadId)).length;
+  return sentRows + otherRows > SHELL_RESUME_MAX_CHANGED_ROWS ? undefined : found;
+});
+
 /**
  * Plans a shell resume from a cursor. The socket resume and the HTTP snapshot's `resumeFrom` ask
  * the same question, so a client the route tells to resume is not refused by the socket.
  */
-export const planShellResume = Effect.fnUntraced(function* (
+export const planShellResume = Effect.fnUntraced(function* <E, R>(
   events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter"
+    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "holdsCursor"
   >,
   afterSequence: number,
   headSequence: number,
+  listActiveSubagentThreadIds: Effect.Effect<ReadonlyArray<ThreadId>, E, R>,
+  eventLogId?: string,
 ) {
+  if (!events.holdsCursor({ sequence: afterSequence, eventLogId })) {
+    return { kind: "snapshot" } satisfies ShellResumePlan;
+  }
   // A cursor at the head missed nothing, even where pruning has passed the head.
   if (afterSequence === headSequence) {
     return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
@@ -77,7 +104,7 @@ export const planShellResume = Effect.fnUntraced(function* (
   // The log already coalesced one batch. Across batches a parent may appear both before and
   // after a waking child. Keeping only its last update would force a snapshot in guardShellChains.
   if (replayGap <= SHELL_EVENT_BATCH_SIZE) {
-    const changes = yield* events.shellChangesAfter(afterSequence);
+    const changes = yield* sendableShellChanges(events, afterSequence, listActiveSubagentThreadIds);
     if (changes?.throughSequence === headSequence) {
       return { kind: "changes", ...changes } satisfies ShellResumePlan;
     }
@@ -99,7 +126,7 @@ export const planShellResume = Effect.fnUntraced(function* (
   // Past the event caps, one current row per changed project or thread still catches up. The log
   // must hold the head read above: a commit it never recorded could be pruned before the tail
   // reads it from the database.
-  const changes = yield* events.shellChangesAfter(afterSequence);
+  const changes = yield* sendableShellChanges(events, afterSequence, listActiveSubagentThreadIds);
   return changes === undefined || changes.throughSequence < headSequence
     ? ({ kind: "snapshot" } satisfies ShellResumePlan)
     : ({ kind: "changes", ...changes } satisfies ShellResumePlan);
@@ -109,12 +136,18 @@ export const planShellResume = Effect.fnUntraced(function* (
  * Answers a client that asks for the shell with the cursor of the rows it holds: `resumable`
  * when the socket can replay from that cursor, so the client keeps its rows, else the snapshot.
  */
-export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(input: {
+export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R, E2, R2>(input: {
   readonly events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "shellChangesAfter" | "latestApplicationSequence"
+    | "prunedThroughSequence"
+    | "getReplayStats"
+    | "shellChangesAfter"
+    | "holdsCursor"
+    | "latestApplicationSequence"
   >;
   readonly resumeFrom: number | undefined;
+  readonly eventLogId: string | undefined;
+  readonly listActiveSubagentThreadIds: Effect.Effect<ReadonlyArray<ThreadId>, E2, R2>;
   readonly loadSnapshot: Effect.Effect<A, E, R>;
 }) {
   if (
@@ -123,6 +156,8 @@ export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(in
       input.events,
       input.resumeFrom,
       yield* input.events.latestApplicationSequence,
+      input.listActiveSubagentThreadIds,
+      input.eventLogId,
     )).kind !== "snapshot"
   ) {
     return { resumable: true as const };
@@ -232,27 +267,32 @@ interface ShellTrimFacts {
 
 const NEWEST_SETTLED_KEPT = 25;
 
+/** With fewer than 25 settled, the oldest one is the cut, so nothing is older. */
+function newestSettledCutMs(rows: ReadonlyArray<ShellTrimRow>): number | undefined {
+  const settledTimes = rows
+    .flatMap((row) =>
+      isListedThreadLineage(row.lineage) &&
+      row.settledOverride === "settled" &&
+      row.settledAt !== null
+        ? [DateTime.toEpochMillis(row.settledAt)]
+        : [],
+    )
+    .sort((left, right) => right - left);
+  return settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
+}
+
 function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const subagentParentIds = new Set<string>();
   const subagentThreadIds = new Set<string>();
   const remoteTaskParentIds = new Set<string>();
-  const settledTimes: Array<number> = [];
   for (const row of rows) {
     if (row.hasRemoteTasks === true) remoteTaskParentIds.add(row.id);
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
-    } else if (
-      isListedThreadLineage(row.lineage) &&
-      row.settledOverride === "settled" &&
-      row.settledAt !== null
-    ) {
-      settledTimes.push(DateTime.toEpochMillis(row.settledAt));
     }
   }
-  settledTimes.sort((left, right) => right - left);
-  // With fewer than 25, the oldest one is the cut, so nothing is older.
-  const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
+  const olderSettledBeforeMs = newestSettledCutMs(rows);
   const counts = new Map<ProjectId, number>();
   const nestedSubagentAncestorIds = new Set<string>();
   for (const row of rows) {
@@ -432,14 +472,24 @@ function selectSubscriberThreads(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
+  // Settled steps are trimmed too, but by a cut that counts them: many can settle after the 25th
+  // newest listed thread, and every one of them would be sent.
+  const asListed = (entry: ActiveShellIndexEntry): ActiveShellIndexEntry =>
+    entry.lineage.workflowStep === true
+      ? { ...entry, lineage: { ...entry.lineage, workflowStep: false } }
+      : entry;
+  const stepBeforeMs = newestSettledCutMs(index.map(asListed));
+  const isOlderSettled = (entry: ActiveShellIndexEntry) => {
+    const cutMs = entry.lineage.workflowStep === true ? stepBeforeMs : beforeMs;
+    return cutMs !== undefined && isOlderSettledThreadShell(asListed(entry), cutMs);
+  };
   const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
       : !options.omitOlderSettled ||
-          beforeMs === undefined ||
-          !isOlderSettledThreadShell(entry, beforeMs) ||
+          !isOlderSettled(entry) ||
           entry.pinnedAt != null ||
           isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||
