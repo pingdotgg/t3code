@@ -1122,13 +1122,28 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       assert.deepEqual(yield* pagesOnDisk, [true, true, false]);
 
       // `first` still shows the deleted source's inherited response, but nothing shows its later one.
-      yield* fork(sourceThreadId, inherited.runId, ThreadId.make("html-fork-of-inherited"));
-      const forkOfUnshown = yield* fork(
-        sourceThreadId,
-        later.runId,
-        ThreadId.make("html-fork-of-unshown"),
-      ).pipe(Effect.flip);
-      assert.include(String("cause" in forkOfUnshown && forkOfUnshown.cause), "was deleted");
+      // Agents name the fork they read it in, not the source.
+      const forkOfInherited = ThreadId.make("html-fork-of-inherited");
+      yield* fork(first, inherited.runId, forkOfInherited);
+      assert.deepEqual(
+        (yield* projections.getThreadRecords(forkOfInherited, [])).thread.forkedFrom,
+        {
+          type: "run",
+          threadId: sourceThreadId,
+          runId: inherited.runId,
+        },
+      );
+      for (const [from, error] of [
+        [sourceThreadId, "was deleted"],
+        [first, "No stable source run"],
+      ] as const) {
+        const forkOfUnshown = yield* fork(
+          from,
+          later.runId,
+          ThreadId.make(`html-fork-of-unshown:${from}`),
+        ).pipe(Effect.flip);
+        assert.include(String("cause" in forkOfUnshown && forkOfUnshown.cause), error);
+      }
 
       // `first`'s delete pauses after reading what to free. A fork of it and the project delete,
       // which reaches `second`, must each wait on a lock it holds rather than decide on the same

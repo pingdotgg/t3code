@@ -255,6 +255,7 @@ import {
   emptyProjection,
   isSnoozed,
   threadShellFromProjection,
+  inheritedRunFork,
   ProjectionStoreV2,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
@@ -2477,6 +2478,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     projectionStore
       .findThread(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
+  /** A fork shows its source's responses but does not own their runs, so fork the run's owner. */
+  const withForkRunOwner = Effect.fn("Orchestrator.withForkRunOwner")(
+    function* (command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>) {
+      const { sourcePoint, sourceThreadId } = command;
+      if (sourcePoint.type === "latest_stable" || command.sideChat === true) return command;
+      const filter: ProjectionRecordFilter =
+        sourcePoint.type === "run"
+          ? { runIds: [sourcePoint.runId], checkpointIds: [] }
+          : { checkpointIds: [sourcePoint.checkpointId] };
+      let thread = yield* projectionStore.findThread(sourceThreadId);
+      if (thread === null || thread.deletedAt !== null) return command;
+      let shownRunIds: ReadonlyArray<RunId> | undefined;
+      while (thread !== null) {
+        const records = yield* projectionStore.getThreadRecords(
+          thread.id,
+          ["runs", "checkpoints"],
+          filter,
+        );
+        const run = runForSourcePoint(records, sourcePoint);
+        if (run !== null) {
+          return shownRunIds?.includes(run.id)
+            ? { ...command, sourceThreadId: thread.id }
+            : command;
+        }
+        const forkedFrom = inheritedRunFork(thread);
+        if (forkedFrom === null) return command;
+        shownRunIds = yield* projectionStore.getForkSourceRunIds(thread.id);
+        thread = yield* projectionStore.findThread(forkedFrom.threadId);
+      }
+      return command;
+    },
+    (effect, { sourceThreadId }) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: sourceThreadId, cause }),
+        ),
+      ),
+  );
 
   /** Side chats live inside their parent, so deleting or archiving the parent takes them too. */
   const liveSideChatIds = Effect.fn("Orchestrator.liveSideChatIds")(
@@ -20680,7 +20720,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  const dispatchWithReceipt = Effect.fnUntraced(function* (requested: DispatchCommand) {
+    const command =
+      requested.type === "thread.fork" ? yield* withForkRunOwner(requested) : requested;
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
