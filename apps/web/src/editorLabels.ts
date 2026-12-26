@@ -11,7 +11,9 @@ export function editorLabelForPlatform(
   editorId: EditorId,
   platform: string,
   resolve: MessageResolver = mSource,
+  shiftHeld = false,
 ): string {
+  if (editorId === "cursor" && shiftHeld) return "Cursor";
   if (editorId === "file-manager") {
     return getLocalFileManagerName(platform, resolve);
   }
