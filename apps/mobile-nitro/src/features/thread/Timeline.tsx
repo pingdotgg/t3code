@@ -1347,7 +1347,7 @@ function tail(text: string): string {
     : `…\n${lines.slice(-OUTPUT_TAIL_LINES).join("\n")}`;
 }
 
-function DetailText(props: {
+export function DetailText(props: {
   readonly text: string;
   readonly tone?: "muted" | "foreground" | "danger";
 }) {
@@ -1505,7 +1505,7 @@ function WorkRowDetail(props: {
   );
 }
 
-function CommandOutputNotice({ path }: { path: string | null }) {
+export function CommandOutputNotice({ path }: { path: string | null }) {
   const m = useMessages();
   const [copied, setCopied] = useState(false);
   return (

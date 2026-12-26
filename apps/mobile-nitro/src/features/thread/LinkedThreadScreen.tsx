@@ -6,12 +6,21 @@ import {
   linkedThreadFailure,
 } from "@t3tools/client-runtime/linked-thread";
 import {
+  toolCallLines,
+  turnItemDetailRevision,
+  turnItemOutputText,
+} from "@t3tools/client-runtime/work-log/item-detail";
+import {
   buildThreadFeed,
   createThreadFeedCache,
+  formatItemFullDetail,
+  type ThreadFeedActivity,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -29,25 +38,153 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { workflowQueryError } from "../workflows/WorkflowStepCard.tsx";
+import { CommandOutputNotice, DetailText } from "./Timeline.tsx";
+
+function linkedItemAtom(target: LinkedThreadTarget, activity: ThreadFeedActivity) {
+  const row = activity.projectedItem;
+  return peerLinkEnvironment.threadItem({
+    environmentId: target.viaEnvironmentId,
+    input: {
+      environmentId: target.environmentId,
+      threadId: row.sourceThreadId,
+      itemId: row.sourceItemId,
+      revision: turnItemDetailRevision(row.item),
+    },
+  });
+}
+
+type LinkedItemResult =
+  ReturnType<typeof linkedItemAtom> extends Atom.Atom<infer Result> ? Result : never;
+
+/** The stream leaves long output out; an open row reads its item in full through the link. */
+function FetchedActivityDetail(props: {
+  readonly activity: ThreadFeedActivity;
+  readonly target: LinkedThreadTarget;
+}) {
+  const atom = linkedItemAtom(props.target, props.activity);
+  return (
+    <ActivityDetail
+      activity={props.activity}
+      fetched={useAtomValue(atom)}
+      onRetry={useAtomRefresh(atom)}
+    />
+  );
+}
+
+function DetailBox(props: { readonly text: string }) {
+  const theme = useTheme();
+  return (
+    <View layout={{ padding: 8 }} style={{ background: theme.subtle, cornerRadius: 8 }}>
+      <DetailText text={props.text} />
+    </View>
+  );
+}
+
+/** apps/mobile's open ActivityRow: what was called, then its output. */
+function ActivityDetail(props: {
+  readonly activity: ThreadFeedActivity;
+  readonly fetched: LinkedItemResult | null;
+  readonly onRetry?: () => void;
+}) {
+  const m = useMessages();
+  const { activity, fetched } = props;
+  const row = activity.projectedItem;
+  const fetchedItem =
+    fetched !== null && AsyncResult.isSuccess(fetched) ? (fetched.value.item ?? null) : null;
+  const failed = fetched !== null && AsyncResult.isFailure(fetched);
+  const shownItem = fetchedItem ?? row.item;
+  const call =
+    shownItem.type === "command_execution"
+      ? toolCallLines({ command: shownItem.input })
+      : shownItem.type === "dynamic_tool"
+        ? toolCallLines({ args: shownItem.input })
+        : shownItem.type === "file_search"
+          ? toolCallLines({ args: { pattern: shownItem.pattern } })
+          : shownItem.type === "web_search"
+            ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
+            : null;
+  const body = call
+    ? (call.command ??
+      call.args?.map(({ key, text }) => `${key}: ${text}`).join("\n") ??
+      call.argsText)
+    : shownItem.type === "reasoning"
+      ? shownItem.text
+      : fetchedItem
+        ? formatItemFullDetail(row, fetchedItem)
+        : (activity.getFullDetail() ?? activity.detail);
+  const output =
+    fetched === null
+      ? turnItemOutputText(row.item)
+      : fetchedItem
+        ? (turnItemOutputText(fetchedItem) ?? (call === null && body ? null : m(msg("No output."))))
+        : AsyncResult.isFailure(fetched)
+          ? m(msg`Couldn't load output: ${{ error: workflowQueryError(fetched.cause, m) }}`)
+          : AsyncResult.isSuccess(fetched)
+            ? m(msg("Output is no longer available."))
+            : m(msg("Loading output…"));
+  return (
+    <View layout={{ gap: 4, paddingTop: 4 }}>
+      {body ? <DetailBox text={body} /> : null}
+      {output ? <DetailBox text={output} /> : null}
+      {shownItem.type === "command_execution" && shownItem.savedOutputPath !== undefined ? (
+        <CommandOutputNotice path={shownItem.savedOutputPath} />
+      ) : null}
+      {failed && props.onRetry ? (
+        <View layout={{ alignSelf: "flex-start", marginTop: 2 }}>
+          <Button label={m(msg("Try again"))} compact onPress={props.onRetry} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function ActivityRow(props: {
+  readonly activity: ThreadFeedActivity;
+  readonly target: LinkedThreadTarget;
+}) {
+  const theme = useTheme();
+  const { activity } = props;
+  const [open, setOpen] = useState(false);
+  return (
+    <View>
+      <Pressable
+        disabled={!activity.canExpand}
+        onPress={() => setOpen(!open)}
+        layout={open ? { minHeight: 44, justifyContent: "center" } : {}}
+      >
+        <Text
+          fontSize={12}
+          color={activity.status === "failure" ? theme.danger : theme.muted}
+          numberOfLines={open ? 0 : 1}
+          iosRenderer="label"
+        >
+          {activity.summary}
+        </Text>
+      </Pressable>
+      {!open ? null : activity.fetchesDetail ? (
+        <FetchedActivityDetail activity={activity} target={props.target} />
+      ) : (
+        <ActivityDetail activity={activity} fetched={null} />
+      )}
+    </View>
+  );
+}
 
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
-function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
+function LinkedThreadEntry(props: {
+  readonly entry: ThreadFeedEntry;
+  readonly target: LinkedThreadTarget;
+}) {
   const theme = useTheme();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
       <View layout={{ gap: 6 }}>
         {entry.activities.map((activity) => (
-          <Text
-            key={activity.id}
-            fontSize={12}
-            color={activity.status === "failure" ? theme.danger : theme.muted}
-            numberOfLines={1}
-            iosRenderer="label"
-          >
-            {activity.summary}
-          </Text>
+          <ActivityRow key={activity.id} activity={activity} target={props.target} />
         ))}
       </View>
     );
@@ -238,7 +375,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
               </Text>
             ) : null}
             {feed.map((entry) => (
-              <LinkedThreadEntry key={entry.id} entry={entry} />
+              <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
             ))}
             {failure === null ? null : (
               <FailureCard key="failure" failure={failure} stale onRetry={retry} />
