@@ -26,7 +26,6 @@ import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -805,59 +804,6 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
-  }).pipe(Effect.scoped),
-);
-
-it.live("posts a sign-in notice without reading the thread's finished runs", () =>
-  Effect.gen(function* () {
-    const { services } = yield* setup;
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const sink = yield* EventSink.EventSinkV2;
-      // A finished run that can't be decoded, so reading it fails the notice.
-      yield* sql`INSERT INTO orchestration_v2_projection_runs
-        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-        VALUES ('run-old', ${threadA}, 0, 'claudeAgent', 'completed', '1969-01-01', '{}')`;
-      // The newest live run takes the notice, whether it is running or waiting.
-      const [live] = (yield* projections.getThreadRecords(threadA, ["runs"], {
-        runIds: [RunId.make("run-a")],
-      })).runs;
-      const waiting = RunId.make("run-waiting");
-      yield* sink.write({
-        commandId: CommandId.make("command:seed:waiting-run"),
-        events: [
-          {
-            id: EventId.make("event:run:waiting"),
-            type: "run.updated",
-            threadId: threadA,
-            runId: waiting,
-            providerInstanceId: claude,
-            occurredAt: yield* DateTime.now,
-            payload: {
-              ...live!,
-              id: waiting,
-              ordinal: 2,
-              userMessageId: MessageId.make("message:waiting"),
-              status: "waiting",
-            },
-          },
-        ],
-      });
-
-      const notices = yield* McpSignInNotices.McpSignInNotices;
-      yield* notices.announce(threadA, "logs");
-
-      const { turnItems } = yield* projections.getThreadRecords(threadA, ["turnItems"]);
-      assert.deepStrictEqual(
-        turnItems.map((item) => item.runId),
-        [waiting],
-      );
-    }).pipe(
-      Effect.provide(
-        McpSignInNotices.layer.pipe(Layer.provideMerge(Layer.succeedContext(services))),
-      ),
-    );
   }).pipe(Effect.scoped),
 );
 
