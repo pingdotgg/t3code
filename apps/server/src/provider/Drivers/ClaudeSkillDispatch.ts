@@ -1,5 +1,6 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import { projectedComposerContextRanges } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -37,12 +38,19 @@ export function planClaudeSkillDispatch(
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
+  /** The adapter may append filenames and captured window text after the request. */
+  mentionsUntil = prompt.length,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
+  const message = prompt.slice(0, mentionsUntil);
+  const context = projectedComposerContextRanges(message);
+  let range = 0;
+  const mentions = [...message.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
     if (!skill || start < mentionsFrom) return [];
+    while (range < context.length && start >= context[range]!.end) range++;
+    if (range < context.length && start >= context[range]!.start) return [];
     return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });
   const last = mentions.at(-1);

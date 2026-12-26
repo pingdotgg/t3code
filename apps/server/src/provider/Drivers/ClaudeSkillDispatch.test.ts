@@ -1,3 +1,7 @@
+import {
+  projectComposerContextForProvider,
+  toComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { planClaudeSkillDispatch, type ClaudeSkillTarget } from "./ClaudeSkillDispatch.ts";
@@ -10,6 +14,31 @@ const skillMap = (names: Iterable<string>) =>
 const SKILLS = skillMap(["2spec", "implement", "review", "re-release-version"]);
 
 describe("planClaudeSkillDispatch", () => {
+  // regression: #37127 a terminal label or log selected a native command the user didn't request
+  it("passes attached skill names through as data even when the request also names a skill", () => {
+    const log = projectComposerContextForProvider({
+      text: "[log $review](t3-context://v1/terminal/log)",
+      records: [
+        {
+          version: 1,
+          contextId: toComposerContextId("log"),
+          kind: "terminal",
+          label: "log $review",
+          terminalId: "term-1",
+          terminalLabel: "Terminal 1",
+          lineStart: 1,
+          lineEnd: 1,
+          text: "$implement",
+        },
+      ],
+    });
+    expect(planClaudeSkillDispatch(`Explain ${log}`, SKILLS)).toBeUndefined();
+    expect(planClaudeSkillDispatch(`Please $review ${log}`, SKILLS)).toEqual({
+      leadingText: `Please /review ${log}`,
+      commandText: `/review ${log}`,
+    });
+  });
+
   // regression: #9128 skills picked from the composer did not run
   it("leaves a prompt without a known skill untouched", () => {
     expect(planClaudeSkillDispatch("fix the build", SKILLS)).toBeUndefined();
