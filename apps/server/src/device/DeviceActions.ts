@@ -488,7 +488,7 @@ const isNotRunError = (error: unknown): error is DeviceOperationError =>
   isOperationError(error) && NOT_RUN_EXIT_CODES.has(error.exitCode);
 
 /** Like `quiet`, but still fails when the host did not run the command. */
-const quietIfRun = <A, E>(effect: Effect.Effect<A, E>) =>
+const quietIfRun = <A>(effect: Effect.Effect<A, DeviceOperationError | Schema.SchemaError>) =>
   effect.pipe(Effect.catchIf(isNotRunError, Effect.fail, () => Effect.undefined));
 
 const readIos = Effect.fn("DeviceActions.readIos")(function* (
