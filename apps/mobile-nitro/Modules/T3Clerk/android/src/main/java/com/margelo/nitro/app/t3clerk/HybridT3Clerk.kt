@@ -32,7 +32,9 @@ import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.clerk.api.Clerk
 import com.clerk.api.FrameworkIntegrationApi
 import com.clerk.api.network.serialization.ClerkResult
@@ -74,8 +76,15 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
   override fun configure(publishableKey: String): Promise<Unit> =
     Promise.async {
       val adopted = withContext(Dispatchers.Main) {
-        if (configuredKey == publishableKey) return@withContext false
+        if (configuredKey == publishableKey) {
+          if (!Clerk.isInitialized.value) {
+            runCatching { Clerk.attachActivity(AndroidHost.activity) }
+            runCatching { Clerk.reinitialize() }
+          }
+          return@withContext false
+        }
         Clerk.initialize(AndroidHost.context.applicationContext, publishableKey)
+        applyT3ClerkRedirectApplicationId(publishableKey)
         configuredKey = publishableKey
         runCatching { Clerk.attachActivity(AndroidHost.activity) }
         adoptLegacySession()
@@ -162,12 +171,17 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
     if (configuredKey == null) return false
     activeDialog?.dismiss()
     Clerk.attachActivity(activity)
+    if (!Clerk.isInitialized.value) {
+      runCatching { Clerk.reinitialize() }
+    }
     // UserProfileView and the screens it pushes read the global theme, not only their parameter. Set
     // on each open so it follows the app's current palette.
     Clerk.customTheme = t3Theme(profile = true)
     val dialog = BottomSheetDialog(activity)
     val store = ViewModelStore()
     val view = ComposeView(activity).apply {
+      setViewTreeLifecycleOwner(activity)
+      setViewTreeSavedStateRegistryOwner(activity)
       setViewTreeViewModelStoreOwner(
         object : ViewModelStoreOwner {
           override val viewModelStore = store
@@ -210,6 +224,21 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
     private var activeDialog: BottomSheetDialog? = null
     @Volatile private var configuredKey: String? = null
     private const val CONFIGURE_TIMEOUT_MS = 10_000L
+    private const val T3_CLERK_LIVE_KEY = "pk_live_Y2xlcmsudDMuY29kZXMk"
+    private const val T3_NITRO_REDIRECT_APP_ID = "com.t3tools.nitrotrial"
+
+    /**
+     * When using T3 Connect's hosted Clerk instance from the side-by-side com.akcode.nitro build,
+     * align Clerk's OAuth redirect applicationId with the allowlisted Nitro callback host while
+     * keeping com.akcode.nitro as the Android package ID.
+     */
+    private fun applyT3ClerkRedirectApplicationId(publishableKey: String) {
+      if (publishableKey != T3_CLERK_LIVE_KEY) return
+      runCatching {
+        val setter = Clerk::class.java.getMethod("setApplicationId\$api", String::class.java)
+        setter.invoke(Clerk, T3_NITRO_REDIRECT_APP_ID)
+      }
+    }
 
     /**
      * The app palette as Clerk's colors, so sign-in and the profile follow the theme. The profile
@@ -285,7 +314,7 @@ private fun AccountSheet(
     val globe = context.resources.getIdentifier("ic_pierre_globe", "drawable", context.packageName)
     UserProfileView(
       clerkTheme = theme,
-      customRows = if (connectPage == null) emptyList() else listOf(
+      customRows = if (connectPage == null || globe == 0) emptyList() else listOf(
         UserProfileCustomRow(routeKey = CONNECT_ROUTE, title = "T3 Connect", icon = UserProfileRowIcon.Resource(globe)),
       ),
       customDestination = { routeKey -> if (routeKey == CONNECT_ROUTE) HostedPage(connectPage) },

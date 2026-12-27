@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.CAMERA" />
@@ -35,6 +36,7 @@
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="t3nitro" />
         <data android:scheme="t3nitro-dev" />
+        <data android:scheme="akcode-nitro" />
       </intent-filter>
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />
@@ -149,5 +151,24 @@
     <receiver
       android:name="com.margelo.nitro.app.t3platform.T3AgentActivityExpiryReceiver"
       android:exported="false" />
+
+    <!-- Accept T3 Connect's allowlisted Nitro Clerk OAuth callback alongside com.akcode.nitro -->
+    <activity
+      android:name="com.clerk.api.sso.SSOReceiverActivity"
+      android:exported="true"
+      tools:node="merge">
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="clerk" android:host="com.t3tools.nitrotrial.callback" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="clerk" android:host="com.t3tools.nitrotrial.oauth" />
+      </intent-filter>
+    </activity>
   </application>
 </manifest>
