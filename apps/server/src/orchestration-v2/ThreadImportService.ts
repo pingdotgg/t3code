@@ -283,9 +283,11 @@ const make = Effect.gen(function* () {
     "ThreadImportService.importThread",
   )(function* (input) {
     const threadId = yield* importedThreadId(crypto, input.source);
+    const start = yield* FiberMap.runtime(running)<never>();
+    // Nothing yields from this lookup to `start`, so only one import runs per thread.
     const current = FiberMap.getUnsafe(running, threadId);
     if (Option.isSome(current)) {
-      yield* Fiber.join(current.value);
+      yield* Fiber.await(current.value);
       return yield* importThread(input);
     }
     const failed = failedUploads.get(threadId);
@@ -293,10 +295,7 @@ const make = Effect.gen(function* () {
       return yield* failed.failure;
     }
     failedUploads.delete(threadId);
-    const started = yield* FiberMap.run(running, threadId, runImport(threadId, input), {
-      onlyIfMissing: true,
-    });
-    return yield* Fiber.join(started);
+    return yield* Fiber.join(start(threadId, runImport(threadId, input)));
   });
 
   /** Sends the continuation prompt once; a retry replays the same command. */
