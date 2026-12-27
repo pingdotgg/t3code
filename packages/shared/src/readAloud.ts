@@ -52,7 +52,14 @@ function parsedReply(markdown: string, used: typeof parser | typeof mathParser):
 const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
 const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
 const SENTENCE_END = new RegExp(`[.!?؟۔।॥…:;。！？：；]${CLOSING_MARKS}$`, "u");
-const SPACED_END = `[.!?۔।॥]${CLOSING_MARKS}`;
+const LETTER = String.raw`[\p{Lu}\p{Ll}]`;
+// Words whose period does not end a sentence. "No." and "etc." can end one, so what follows decides.
+const ABBREVIATION =
+  String.raw`(?<![^\s("“„«\[])(?:(?:${LETTER}\.){0,3}${LETTER}|Ph\.D` +
+  "|Mrs?|Ms|Dr|Prof|Sra?|St|[Vv]s|[Aa]pprox|[Cc]f|[Cc]a|[Ii]ncl|[Rr]esp|[Bb]zw|ex|ej" +
+  String.raw`|(?:[Nn]os?|[Nn]r|[Ff]igs?|[Aa]bb|[Vv]ol|[Cc]h|[Ss]ec|pp)(?=\.\s\d)` +
+  String.raw`|(?:etc|usw|Inc|Ltd|Corp|Jr)(?=\.\)?\s\p{Ll}))`;
+const SPACED_END = String.raw`(?:[!?۔।॥]|(?<!${ABBREVIATION})\.)${CLOSING_MARKS}`;
 const CJK_END = /[。！？]["'”’）」』]?[”’）」』]*/u.source;
 const ARABIC_QUESTION = /؟["'”’)\]]?[”’)\]]*/u.source + CLOSING_GUILLEMET;
 // Playback can restart after an Arabic question mark without a space. Audio chunks
@@ -684,7 +691,7 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
     let at = 0;
-    for (const match of rest.slice(0, limit + 1).matchAll(CHUNK_END)) {
+    for (const match of rest.slice(0, limit + 2).matchAll(CHUNK_END)) {
       const end = match.index + match[0].length;
       if (end <= limit) at = end;
     }
@@ -708,9 +715,12 @@ const MAX_LEAD_IN = 400;
  * voice reads the word in context, unless that sentence runs too long before it.
  */
 export function readAloudSentenceStart(text: string, at: number) {
-  const prefix = text.slice(0, at);
   let start = 0;
-  while (RESTART_END.test(prefix)) start = RESTART_END.lastIndex;
+  for (const match of text.matchAll(RESTART_END)) {
+    const end = match.index + match[0].length;
+    if (end > at) break;
+    start = end;
+  }
   return at - start > MAX_LEAD_IN ? at : start;
 }
 

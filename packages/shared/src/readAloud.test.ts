@@ -635,6 +635,14 @@ it("does not end a sentence at the period of an abbreviation", () => {
     "It needs Node 3.5 or v1.2. ",
   ])
     expect(sentences(`${sentence}Then stop.`)).toEqual([sentence, "Then stop."]);
+  for (const sentence of ["Is it done? No. ", "It can't. ", "Das ist schön. ", "Edit main.c. "])
+    expect(sentences(`${sentence}Then stop.`).at(-1)).toBe("Then stop.");
+  const numbered = "Done. See No. 7 first.";
+  expect(readAloudSentenceStart(numbered, numbered.indexOf("7"))).toBe(numbered.indexOf("See"));
+  expect(splitReadAloudText("It runs. Ask Dr. Smith now.", 20)).toEqual([
+    "It runs.",
+    "Ask Dr. Smith now.",
+  ]);
 });
 
 it("keeps words separate across raw HTML line breaks", () => {
