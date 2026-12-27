@@ -266,9 +266,9 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
+// A thread shows the HTML in a user message as typed, so tags are found here only to keep them.
 const USER_SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n|(?<!\\)</g;
-// A tag inside a code span can contain its closing backticks. Shield attributes only
-// when the forward scan reaches the tag outside code.
+// Tested only at a `<` outside code: a tag in a code span can hold the span's closing backticks.
 const USER_SNIPPET_TAG =
   /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/y;
 // Script numbers, comments and tags never hold a backtick, so code spans pair as if they were
