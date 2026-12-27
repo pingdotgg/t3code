@@ -317,7 +317,18 @@ export function createPreviewStreamClient(
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
-  let fileChooser: string | null = null;
+  let fileChooser: {
+    readonly id: string;
+    readonly multiple: boolean;
+    readonly accept: string;
+  } | null = null;
+  const offerFileChooser = (chooser: NonNullable<typeof fileChooser>) =>
+    events.onFileChooser?.({
+      multiple: chooser.multiple,
+      accept: chooser.accept,
+      uploadUrl: previewStreamUploadUrl(transferTarget(), chooser.id),
+      credentials: access.credentials,
+    });
   let selectMenu: string | null = null;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
   let pausedFrame: ArrayBuffer | null = null;
@@ -410,13 +421,8 @@ export function createPreviewStreamClient(
         typeof multiple === "boolean" &&
         typeof accept === "string"
       ) {
-        fileChooser = id;
-        events.onFileChooser?.({
-          multiple,
-          accept,
-          uploadUrl: previewStreamUploadUrl(transferTarget(), id),
-          credentials: access.credentials,
-        });
+        fileChooser = { id, multiple, accept };
+        offerFileChooser(fileChooser);
       } else if (
         type === "selectMenu" &&
         typeof id === "string" &&
@@ -432,7 +438,7 @@ export function createPreviewStreamClient(
       } else if (type === "selectMenuClosed" && typeof id === "string") {
         if (selectMenu === id) withdrawSelectMenu();
       } else if (type === "fileChooserClosed" && typeof id === "string") {
-        if (fileChooser !== id) return;
+        if (fileChooser?.id !== id) return;
         fileChooser = null;
         events.onFileChooser?.(null);
       } else if (
@@ -541,6 +547,8 @@ export function createPreviewStreamClient(
       const ws = socket;
       if (ws?.readyState !== WebSocket.OPEN) return false;
       if (!pingSupported && control?.controller !== "you") return false;
+      // The server offers an open picker once per viewer, so its answer needs the new access here.
+      if (fileChooser !== null) offerFileChooser(fileChooser);
       if (pingTimer !== null) return true;
       ws.send(pingSupported ? PING_MESSAGE : LIVENESS_PROBE_MESSAGE);
       // A socket that died with the app's own can stay open without a close event.

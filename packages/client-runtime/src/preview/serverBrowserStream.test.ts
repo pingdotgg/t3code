@@ -142,10 +142,12 @@ describe("preview stream control", () => {
       const onConnectedChange = vi.fn();
       const onDownload = vi.fn();
       const onProbe = vi.fn();
+      const onFileChooser = vi.fn();
       const client = createPreviewStreamClient(target, {
         onFrame: vi.fn(),
         onDownload,
         onProbe,
+        onFileChooser,
         onViewport: vi.fn(),
         onConnectedChange,
         onUnauthorized: vi.fn(),
@@ -167,7 +169,17 @@ describe("preview stream control", () => {
       socket.sent.length = 0;
 
       socket.message(JSON.stringify({ type: "pingSupported" }));
+      // A picker opened before the renewal is answered, or cancelled, with the new ticket.
+      socket.message(
+        JSON.stringify({ type: "fileChooser", id: "c1", multiple: false, accept: "" }),
+      );
+      expect(onFileChooser.mock.lastCall![0].uploadUrl).toContain("wsTicket=old-server");
       expect(client.setAccess(renewed("second"))).toBe(true);
+      expect(onFileChooser).toHaveBeenCalledTimes(2);
+      expect(onFileChooser.mock.lastCall![0]).toMatchObject({
+        multiple: false,
+        uploadUrl: expect.stringContaining("chooser=c1&wsTicket=second"),
+      });
       expect(socket.sent).toEqual(['{"type":"ping"}']);
       socket.message(JSON.stringify({ type: "pong" }));
       vi.advanceTimersByTime(60_000);

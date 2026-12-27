@@ -70,16 +70,19 @@ type StreamProps = StreamBridge & {
 const MAX_REFUSALS = 3;
 
 // The page's file input. Picking files to upload is not ported yet, so the page hears a cancel.
-async function answerFileChooser(chooser: PreviewStreamFileChooser) {
+async function answerFileChooser(latest: () => PreviewStreamFileChooser) {
+  const chooser = latest();
   await showAlert(
     chooser.multiple ? m(msg("The page asks for files.")) : m(msg("The page asks for a file.")),
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
+  // The offer is repeated with new access while the alert is open; the answer uses the newest.
+  const answered = latest();
+  const response = await fetch(answered.uploadUrl, {
     method: "POST",
     body: new FormData(),
-    credentials: chooser.credentials ? "include" : "omit",
+    credentials: answered.credentials ? "include" : "omit",
   }).catch(() => null);
   if (response !== null && !response.ok) {
     void showAlert(m(msg("Could not send the files to the page")), await response.text());
@@ -240,6 +243,7 @@ function PreviewStreamDocumentView(
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const dialogRef = useRef<PreviewStreamControl["dialog"]>(null);
   const promptDraft = useRef("");
+  const fileChooser = useRef<PreviewStreamFileChooser | null>(null);
   const handlers = useRef(props);
   useLayoutEffect(() => {
     handlers.current = props;
@@ -416,7 +420,15 @@ function PreviewStreamDocumentView(
         void offerDownload(message);
         return;
       case "fileChooser":
-        if (message.chooser !== null && !compact) void answerFileChooser(message.chooser);
+        if (message.chooser !== null && !compact) {
+          const asking = fileChooser.current !== null;
+          fileChooser.current = message.chooser;
+          if (asking) return;
+          const { chooser } = message;
+          void answerFileChooser(() => fileChooser.current ?? chooser).finally(() => {
+            fileChooser.current = null;
+          });
+        }
         return;
       case "selectMenu": {
         const menu = message.menu;
