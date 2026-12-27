@@ -566,6 +566,50 @@ it.each([
   expect(serializeEditorDoc(editor.state.doc).value).toBe(pasted);
 });
 
+// regression: #67114 only the links of copied rich text survived a paste
+it.each([
+  {
+    format: "inline styles",
+    plain: "Some bold, struck and inline",
+    html: "<p>Some <b>bold</b>, <s>struck</s> and <code>inline</code></p>",
+    expected: "Some **bold**, ~~struck~~ and `inline`",
+  },
+  {
+    format: "a heading",
+    plain: "Plan title",
+    html: "<h2>Plan title</h2>",
+    expected: "## Plan title",
+  },
+  {
+    format: "a list",
+    plain: "one\ntwo",
+    html: "<ul><li>one</li><li>two</li></ul>",
+    expected: "- one\n- two",
+  },
+  {
+    format: "a code block",
+    plain: "const a = 1;\nconst b = 2;",
+    html: "<pre><code>const a = 1;\nconst b = 2;</code></pre>",
+    expected: "```\nconst a = 1;\nconst b = 2;\n```",
+  },
+  {
+    format: "a table",
+    plain: "H1\tH2\nc1\tc2",
+    html: "<table><tr><th>H1</th><th>H2</th></tr><tr><td>c1</td><td>c2</td></tr></table>",
+    expected: "| H1 | H2 |\n| --- | --- |\n| c1 | c2 |",
+  },
+])("keeps $format when pasting rich text", async ({ plain, html, expected }) => {
+  await using screen = await mountEditor("");
+  const { editor } = screen;
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", plain);
+    clipboardData.setData("text/html", html);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value.trim()).toBe(expected);
+});
+
 // A drag leaves the code styled; a caret in it shows its backticks, one position each.
 it.each([
   { place: "at the caret", from: 9, to: 9, expected: "run `fooone $babysit bar` out" },
