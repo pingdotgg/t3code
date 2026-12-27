@@ -2014,9 +2014,11 @@ it.live("restores a worktree whose Git registration was pruned", () =>
       yield* run(subrepo, "worktree", "remove", other);
 
       // The files a sparse checkout left out would come back as deletions.
-      yield* run(subrepo, "config", "extensions.worktreeConfig", "true");
-      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
-      yield* run(subrepo, "config", "--unset", "extensions.worktreeConfig");
+      for (const setting of ["extensions.worktreeConfig", "core.sparseCheckout"]) {
+        yield* run(subrepo, "config", setting, "true");
+        assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
+        yield* run(subrepo, "config", "--unset", setting);
+      }
       assert.equal(yield* worktreeCount(subrepo), 1);
 
       yield* restore;

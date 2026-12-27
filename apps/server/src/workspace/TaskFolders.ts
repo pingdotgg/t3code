@@ -742,10 +742,15 @@ const make = Effect.gen(function* () {
       // Git would report every file left out of the checkout as deleted.
       const ownSettings = yield* run(
         checkout.repositoryPath,
-        ["config", "--type=bool", "--get", "extensions.worktreeConfig"],
+        [
+          "config",
+          "--type=bool",
+          "--get-regexp",
+          "^(extensions.worktreeconfig|core.sparsecheckout)$",
+        ],
         true,
       );
-      if (ownSettings.stdout.trim() === "true") return false;
+      if (/ true$/mu.test(ownSettings.stdout)) return false;
       // Without the local branch, `git worktree add` could make one from a remote's.
       if (
         !(yield* git.hasCommit({ cwd: checkout.repositoryPath, refName: `refs/heads/${branch}` }))
